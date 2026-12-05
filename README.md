@@ -42,9 +42,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**30 of 643 CalculiX test decks** (4.7%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
+**31 of 643 CalculiX test decks** (4.8%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
 
-Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keywords (17 of these items partially; 19 more keywords are accepted but have no effect).
+Supported: 2 of 20 analysis procedures, 8 of 68 element types and 26 of 155 keywords (17 of these items partially; 19 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -62,7 +62,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | `*GREEN` | Not supported |  | 6 | 3 |
 | `*HEAT TRANSFER` | Not supported |  | 131 | 3 |
 | `*MODAL DYNAMIC` | Not supported |  | 19 | 0 |
-| `*NO ANALYSIS` | Not supported |  | 1 | 1 |
+| `*NO ANALYSIS` | Supported |  | 1 | — |
 | `*ROBUST DESIGN` | Not supported |  | 1 | 0 |
 | `*SENSITIVITY` | Not supported |  | 27 | 0 |
 | `*STATIC` | Partial | Linear analysis only (no NLGEOM). SOLVER= SPOOLES, PARDISO or PASTIX (or none), all solved by ccx-rs's direct sparse Cholesky; the iterative solvers are rejected. Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START. | 355 | — |
@@ -148,7 +148,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 25 of 155 supported</summary>
+<summary>Keywords: 26 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -254,7 +254,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | `*MOHR COULOMB HARDENING` | Not supported |  | 2 | 0 |
 | `*MPC` | Not supported |  | 11 | 7 |
 | `*NETWORK MPC` | Not supported |  | 1 | 0 |
-| `*NO ANALYSIS` | Not supported |  | 1 | 1 |
+| `*NO ANALYSIS` | Supported |  | 1 | — |
 | `*NODAL THICKNESS` | Not supported |  | 12 | 0 |
 | `*NODE` | Supported |  | 638 | — |
 | `*NODE FILE` | Partial | Outputs U and RF, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=. | 174 | — |
@@ -325,6 +325,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | Empty sets with a section | Runs with section-less elements when an \*ELSET with no members is given a \*SOLID SECTION (test deck opt2). | Rejects the deck, as the CalculiX development source does. | Elements without a section are undefined behaviour in ccx 2.24. |
 | Input limits | Splits lines longer than 1319 characters and truncates fields longer than 132 characters. | Does neither. More than 16 fields on a data line is an error; \*INCLUDE nests up to 9 levels, as in ccx. | Splitting and truncation silently change the input. |
 | \*STATIC solver choice | Solves with the direct solver named by SOLVER= (SPOOLES, PARDISO, PASTIX) or with ITERATIVE SCALING / ITERATIVE CHOLESKY. | Accepts the direct solvers and solves all of them with its own sparse Cholesky. The iterative solvers and unknown values are hard errors. | The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance. So the test decks beampic and beampis are unsupported rather than compared. |
+| Steps after \*NO ANALYSIS | Reads and runs the deck one step at a time and stops after a \*NO ANALYSIS step, so later steps are neither run nor read: an error in them goes unreported. | Reads and checks the whole deck first, then also stops after the \*NO ANALYSIS step and writes the same .dat and .frd as ccx. | ccx-rs checks all input before it solves anything, so an unsupported or wrong card is never silently skipped. |
 | Run stamps | Writes its version, local date and time, and compile time into the .frd header. | Writes VERSION "ccx-rs x.y.z", UTC date and time, and a blank COMPILETIME. | The output identifies the program that wrote it. Comparisons skip these lines. |
 
 The inventory comes from the manual (doc/CalculiX.tex) of the CalculiX development version (57a4e71), cross-checked against its keyword parser (src/calinput.f) and test decks. That version is newer than ccx 2.24, the baseline for ccx-rs's behaviour and accuracy. † marks items missing from the manual's lists: keywords found only in calinput.f or in the test decks, element types found only in the test decks, and Abaqus-style cards that ccx-rs skips. Decks using counts the CalculiX test decks that contain the keyword or element type; Blocked only by this counts those whose only Not supported keyword or element type it is. Both come from a static scan of keyword names and *ELEMENT TYPE= values, so parameter-level blockers (an unsupported parameter or option of a supported keyword) are not counted, and a deck counted as blocked only by an item may still need more work.

@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use super::loads::{Amplitude, Amplitudes, BodyLoadSlots, LoadDatabase};
 use super::{Diagnostic, DiagnosticLog};
 use crate::model::{
-    Dof, ElementId, ElementPrint, FileRequests, NodeId, NodeOutput, NodePrint, PrintRequest, Step,
+    Dof, ElementId, ElementPrint, FileRequests, NodeId, NodeOutput, NodePrint, PrintRequest,
+    Procedure, Step,
 };
 
 /// `OP=` of a load or boundary card.
@@ -156,7 +157,7 @@ pub struct StepHistory {
 
 struct OpenStep {
     time_period: f64,
-    has_procedure: bool,
+    procedure: Option<Procedure>,
 }
 
 impl StepHistory {
@@ -211,7 +212,7 @@ impl StepHistory {
         self.kinds_seen.clear();
         self.open_step = Some(OpenStep {
             time_period: 1.0,
-            has_procedure: false,
+            procedure: None,
         });
         Ok(())
     }
@@ -225,7 +226,18 @@ impl StepHistory {
         if let Some(period) = time_period.filter(|&p| p > 0.0) {
             open.time_period = period;
         }
-        open.has_procedure = true;
+        open.procedure = Some(Procedure::Static);
+        Ok(())
+    }
+
+    /// `*NO ANALYSIS`, which like ccx noanalysiss.f resets the step time period to 1.
+    pub fn no_analysis_procedure(&mut self) -> Result<(), String> {
+        let open = self
+            .open_step
+            .as_mut()
+            .ok_or_else(|| outside_step("*NO ANALYSIS"))?;
+        open.time_period = 1.0;
+        open.procedure = Some(Procedure::NoAnalysis);
         Ok(())
     }
 
@@ -357,14 +369,15 @@ impl StepHistory {
     /// Closes the open step, with every load and boundary at its end-of-step value.
     pub fn end_step(&mut self) -> Result<(), String> {
         let open = self.open_step.take().ok_or("*END STEP without *STEP")?;
-        if !open.has_procedure {
-            return Err("step has no procedure (only *STATIC is supported)".into());
-        }
+        let procedure = open
+            .procedure
+            .ok_or("step has no procedure (only *STATIC and *NO ANALYSIS are supported)")?;
         let step_time = open.time_period;
         let end_time = self.total_time + step_time;
         let loads = &self.loads;
         let amplitudes = &self.amplitudes;
         let step = Step {
+            procedure,
             time_period: step_time,
             prescribed_displacements: loads
                 .boundaries

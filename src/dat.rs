@@ -21,12 +21,13 @@ pub fn write_step(
     if step.prints.is_empty() {
         return;
     }
+    write_step_header(out, step_number);
     writeln!(
         out,
-        "\n                        S T E P {step_number:>7}\n\n"
+        "\n                                INCREMENT {:>5}\n",
+        1
     )
     .unwrap();
-    writeln!(out, "                                INCREMENT {:>5}\n", 1).unwrap();
     for request in &step.prints {
         match request {
             PrintRequest::Node(request) => write_node_print(out, model, request, time, result),
@@ -35,6 +36,18 @@ pub fn write_step(
             }
         }
     }
+}
+
+/// Appends what ccx writes for a `*NO ANALYSIS` step: the step header if the step has print
+/// requests (calinput.f), but no increment and no print output.
+pub fn write_no_analysis_step(out: &mut String, step_number: usize, step: &Step) {
+    if !step.prints.is_empty() {
+        write_step_header(out, step_number);
+    }
+}
+
+fn write_step_header(out: &mut String, step_number: usize) {
+    writeln!(out, "\n                        S T E P {step_number:>7}\n").unwrap();
 }
 
 fn write_element_print(
