@@ -189,9 +189,58 @@ fn cylindrical_orientation_is_rejected_as_unsupported() {
 }
 
 #[test]
-fn anisotropic_elastic_is_rejected_as_unsupported() {
-    let deck = MESH.replace("*ELASTIC\n", "*ELASTIC,TYPE=ANISO\n") + "*STEP\n*STATIC\n*END STEP\n";
-    assert_fails_with(solve_text("aniso.inp", &deck), &["TYPE=ANISO", "line 13"]);
+fn unknown_elastic_type_is_rejected() {
+    let deck = MESH.replace("*ELASTIC\n", "*ELASTIC,TYPE=HYPER\n") + "*STEP\n*STATIC\n*END STEP\n";
+    assert_fails_with(solve_text("hyper.inp", &deck), &["TYPE=HYPER", "line 13"]);
+}
+
+const ANISO_LINES: [&str; 3] = [
+    "1.,2.,3.,4.,5.,6.,7.,8.",
+    "9.,10.,11.,12.,13.,14.,15.,16.",
+    "17.,18.,19.,20.,21.",
+];
+
+fn aniso_deck(lines: &[&str]) -> String {
+    let elastic = format!("*ELASTIC,TYPE=ANISO\n{}\n", lines.join("\n"));
+    MESH.replace("*ELASTIC\n210000.,0.3\n", &elastic) + "*STEP\n*STATIC\n*END STEP\n"
+}
+
+#[test]
+fn incomplete_aniso_definition_is_reported() {
+    assert_fails_with(
+        solve_text("aniso.inp", &aniso_deck(&ANISO_LINES[..2])),
+        &["*ELASTIC", "TYPE=ANISO", "three data lines", "line 13"],
+    );
+}
+
+#[test]
+fn aniso_line_with_too_few_constants_is_reported() {
+    let short_first = ["1.,2.,3.,4.,5.,6.,7.", ANISO_LINES[1], ANISO_LINES[2]];
+    assert_fails_with(
+        solve_text("aniso.inp", &aniso_deck(&short_first)),
+        &["constants", "line 14"],
+    );
+    let short_last = [ANISO_LINES[0], ANISO_LINES[1], "17.,18.,19.,20."];
+    assert_fails_with(
+        solve_text("aniso.inp", &aniso_deck(&short_last)),
+        &["constants", "line 16"],
+    );
+}
+
+#[test]
+fn aniso_temperature_table_is_unsupported() {
+    let two_temperatures = [
+        ANISO_LINES[0],
+        ANISO_LINES[1],
+        "17.,18.,19.,20.,21.,0.",
+        ANISO_LINES[0],
+        ANISO_LINES[1],
+        "17.,18.,19.,20.,21.,100.",
+    ];
+    assert_fails_with(
+        solve_text("aniso.inp", &aniso_deck(&two_temperatures)),
+        &["temperature tables are unsupported", "line 13"],
+    );
 }
 
 #[test]
