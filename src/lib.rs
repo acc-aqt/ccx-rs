@@ -76,7 +76,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 frd.write_step(&deck.model, number, total_time, step, &result);
             }),
             StepEvent::NoAnalysis(number, step) => {
-                println!(" STEP {number:>12}\n\n No analysis was selected\n");
+                println!(
+                    " STEP {number:>12}\n\n *WARNING: no analysis option was chosen\n \
+                     No analysis was selected\n"
+                );
                 dat::write_no_analysis_step(&mut dat, number, step);
                 stopped = true;
             }

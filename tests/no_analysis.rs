@@ -77,3 +77,12 @@ fn no_analysis_takes_no_data_lines() {
         format!("{FREE_CUBE}{NO_ANALYSIS_STEP}").replace("*NO ANALYSIS\n", "*NO ANALYSIS\n1.\n");
     assert_fails_with(solve_text("noan6.inp", &deck), &["*NOANALYSIS", "line 18"]);
 }
+
+#[test]
+fn binary_prints_ccx_s_warning_and_notice_on_stdout() {
+    let run = common::run_deck("noan", &format!("{FREE_CUBE}{NO_ANALYSIS_STEP}"));
+    assert!(run.succeeded(), "{}", run.stderr);
+    let expected = " STEP            1\n\n *WARNING: no analysis option was chosen\n \
+                    No analysis was selected\n";
+    assert!(run.stdout.contains(expected), "stdout:\n{}", run.stdout);
+}
