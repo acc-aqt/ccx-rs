@@ -192,3 +192,65 @@ fn normalized(v: [f64; 3]) -> Option<[f64; 3]> {
     let length = dot(v, v).sqrt();
     (length > 0.0).then(|| v.map(|x| x / length))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// D1111, D1122, D2222, D1133, D2233, D3333, D1212, D1313, D2323: all distinct.
+    const ORTHOTROPIC: OrthotropicConstants =
+        [100.0, 20.0, 90.0, 15.0, 18.0, 80.0, 30.0, 25.0, 35.0];
+
+    fn oblique_axes() -> Axes {
+        rectangular_axes([1.0, 2.0, -0.5], [-0.3, 0.4, 1.1]).unwrap()
+    }
+
+    fn assert_matrix_eq(actual: &ElasticityMatrix, expected: &ElasticityMatrix, tolerance: f64) {
+        for r in 0..6 {
+            for c in 0..6 {
+                assert!(
+                    (actual[r][c] - expected[r][c]).abs() < tolerance,
+                    "[{r}][{c}]: {}, expected {}",
+                    actual[r][c],
+                    expected[r][c]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_isotropic_material_is_the_same_in_every_orientation() {
+        let d = isotropic(IsotropicElastic {
+            youngs_modulus: 210_000.0,
+            poissons_ratio: 0.3,
+        });
+        assert_matrix_eq(&rotate_to_global(&d, &oblique_axes()), &d, 1e-9);
+    }
+
+    #[test]
+    fn a_quarter_turn_about_z_swaps_the_x_and_y_material_directions() {
+        // Material axis 1 along global y, axis 2 along global -x, axis 3 along z.
+        let axes = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        let [
+            d1111,
+            d1122,
+            d2222,
+            d1133,
+            d2233,
+            d3333,
+            d1212,
+            d1313,
+            d2323,
+        ] = ORTHOTROPIC;
+        let expected = [
+            [d2222, d1122, d2233, 0.0, 0.0, 0.0],
+            [d1122, d1111, d1133, 0.0, 0.0, 0.0],
+            [d2233, d1133, d3333, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, d1212, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, d2323, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0, d1313],
+        ];
+        let global = rotate_to_global(&orthotropic(&ORTHOTROPIC), &axes);
+        assert_matrix_eq(&global, &expected, 1e-12);
+    }
+}

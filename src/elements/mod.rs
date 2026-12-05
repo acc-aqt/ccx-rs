@@ -10,6 +10,8 @@ mod c3d8;
 mod c3d8r;
 mod face;
 mod isoparametric;
+#[cfg(test)]
+mod tests;
 mod tet;
 
 use c3d20::Integration;
