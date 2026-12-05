@@ -241,12 +241,13 @@ fn find_values_end(line: &str, tokens: &[&str]) -> Result<usize, String> {
     Ok(pos)
 }
 
-/// Spec accuracy gate per block (field, set, step): `max|a-b| <= 1e-6 max|b| + 1e-12`,
+/// Spec accuracy gate per block (field, set, step): `max|a-b| <= relative max|b| + 1e-12`
+/// (`relative` = 1e-6 unless a tolerance decision loosens it),
 /// plus structural equality of steps, block headers, row ids, layout and suffixes.
 /// A `total force` block is gated against the larger of its own magnitude and the reference
 /// `forces` (RF) of the same set in the step: on a set mixing free and fixed nodes the total
 /// cancels to round-off noise, whose size follows the reactions, not the total.
-pub fn compare(actual: &DatFile, reference: &DatFile) -> Result<(), String> {
+pub fn compare(actual: &DatFile, reference: &DatFile, relative: f64) -> Result<(), String> {
     if actual.steps.len() != reference.steps.len() {
         return Err(format!(
             "{} steps, reference has {}",
@@ -277,7 +278,7 @@ pub fn compare(actual: &DatFile, reference: &DatFile) -> Result<(), String> {
             ));
         }
         for (ba, bb) in a.blocks.iter().zip(&b.blocks) {
-            compare_block(ba, bb, reaction_scale(b, bb))
+            compare_block(ba, bb, reaction_scale(b, bb), relative)
                 .map_err(|e| format!("step {}, '{}' for set {}: {e}", a.step, bb.kind, bb.set))?;
         }
     }
@@ -296,8 +297,13 @@ fn reaction_scale(step: &DatStep, block: &DatBlock) -> f64 {
         .fold(0.0, |max, v| max.max(v.abs()))
 }
 
-fn compare_block(a: &DatBlock, b: &DatBlock, scale_floor: f64) -> Result<(), String> {
-    if (a.time - b.time).abs() > gate_tolerance(b.time.abs()) {
+fn compare_block(
+    a: &DatBlock,
+    b: &DatBlock,
+    scale_floor: f64,
+    relative: f64,
+) -> Result<(), String> {
+    if (a.time - b.time).abs() > gate_tolerance(relative, b.time.abs()) {
         return Err(format!("time {} vs reference {}", a.time, b.time));
     }
     if a.rows.len() != b.rows.len() {
@@ -322,7 +328,7 @@ fn compare_block(a: &DatBlock, b: &DatBlock, scale_floor: f64) -> Result<(), Str
             max_diff = max_diff.max((va - vb).abs());
         }
     }
-    let tolerance = gate_tolerance(max_ref.max(scale_floor));
+    let tolerance = gate_tolerance(relative, max_ref.max(scale_floor));
     if max_diff > tolerance {
         return Err(format!("max|a-b| = {max_diff:e} exceeds {tolerance:e}"));
     }

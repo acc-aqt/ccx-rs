@@ -77,7 +77,7 @@ note = "Rectangular systems (SYSTEM=R) given by the coordinates of two points (D
 
 [items."*STATIC"]
 partial = true
-note = "Linear analysis only (no NLGEOM). SOLVER= SPOOLES, PARDISO or PASTIX (or none), all solved by ccx-rs's direct sparse Cholesky; the iterative solvers are rejected. Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START."
+note = "Linear analysis only (no NLGEOM). Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START."
 
 [items."*STEP"]
 partial = true
@@ -222,8 +222,8 @@ why = "Splitting and truncation silently change the input."
 render = ["readme", "report"]
 what = "*STATIC solver choice"
 ccx = "Solves with the direct solver named by SOLVER= (SPOOLES, PARDISO, PASTIX) or with ITERATIVE SCALING / ITERATIVE CHOLESKY."
-ccx_rs = "Accepts the direct solvers and solves all of them with its own sparse Cholesky. The iterative solvers and unknown values are hard errors."
-why = "The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance. So the test decks beampic and beampis are unsupported rather than compared."
+ccx_rs = "Accepts the direct and the iterative solvers and solves all of them with its own direct sparse Cholesky; for ITERATIVE SCALING / ITERATIVE CHOLESKY it prints a warning. Unknown values are hard errors."
+why = "The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance, so the warning says results differ from ccx within that tolerance. The test deck beampis is compared at a looser tolerance and beampic is excluded (see the tolerance decision and comparison note in bench/REPORT.md)."
 
 [[differences]]
 render = ["readme", "report"]
@@ -250,6 +250,16 @@ text = "The .frd prints values as %12.5E, i.e. 6 significant digits, so two resu
 render = ["report"]
 title = "TOTALS against the set's RF scale"
 text = "A *NODE PRINT TOTALS=YES row sums the reaction forces of a set. Over a set that mixes free and supported nodes the total cancels to round-off, and 1e-6 of a round-off-sized reference is unattainable. The total-force block is gated with 1e-6 max(max|total_ref|, max|RF_ref| of the same set's forces block in the step) + 1e-12. TOTALS=ONLY has no forces block and keeps the plain gate."
+
+[[tolerance_decisions]]
+render = ["report"]
+title = "beampis: iterative solver"
+text = "beampis solves with SOLVER=ITERATIVE SCALING, which ccx 2.24 runs iteratively and ccx-rs directly. ccx stops within 2.3e-7 (displacements) and 1.3e-6 (stresses) relative of the direct solution, so the deck is gated with 1e-5 instead of 1e-6 relative (tests/suite/tolerances.txt, read by tests/ccx_test_suite.rs and bench/report.py)."
+
+[[comparison_notes]]
+render = ["report"]
+title = "beampic: excluded, iterative solver"
+text = "beampic solves with SOLVER=ITERATIVE CHOLESKY, which ccx 2.24 runs iteratively and ccx-rs directly. ccx stops 1.7e-3 (displacements) and 1.8e-3 (stresses) relative away from the direct solution, measured against ccx 2.24 with SPOOLES on the same deck, far beyond the gate. The deck is excluded (tests/suite/excluded.txt): tests run it but do not compare it."
 
 [[comparison_notes]]
 render = ["report"]

@@ -1,0 +1,4 @@
+# In-scope CalculiX test-suite decks compared with a looser relative gate tolerance than 1e-6.
+# Format: <deck name> <relative tolerance> <reason>. Each line is a [[tolerance_decisions]] entry
+# of docs/ccx-notes.toml. Read by tests/ccx_test_suite.rs and bench/report.py.
+beampis 1e-5 ccx 2.24 solves SOLVER=ITERATIVE SCALING iteratively; ccx-rs solves directly

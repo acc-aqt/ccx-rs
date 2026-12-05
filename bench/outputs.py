@@ -115,9 +115,10 @@ def compare(actual, reference):
     return None
 
 
-def gate_ratio(actual, reference):
+def gate_ratio(actual, reference, rel=REL):
     """Worst |a-b| over its allowed difference (tolerance plus last-digit unit) across all
-    blocks: <= 1 passes the gate; inf if the structure differs or a value is not finite."""
+    blocks: <= 1 passes the gate; inf if the structure differs or a value is not finite.
+    `rel` is the gate's relative part, loosened only by a tolerance decision for a deck."""
     if [b.title for b in actual] != [b.title for b in reference]:
         return math.inf
     worst = 0.0
@@ -125,7 +126,7 @@ def gate_ratio(actual, reference):
         if a.ids != b.ids or [len(r) for r in a.rows] != [len(r) for r in b.rows]:
             return math.inf
         scale = max((abs(v) for row in b.rows for v in row), default=0.0)
-        tol = REL * scale + ABS
+        tol = rel * scale + ABS
         for ra, rb, ua, ub in zip(a.rows, b.rows, a.last_digit, b.last_digit, strict=True):
             for va, vb, da, db in zip(ra, rb, ua, ub, strict=True):
                 if not math.isfinite(va):

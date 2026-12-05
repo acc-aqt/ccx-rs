@@ -65,24 +65,31 @@ fn direct_solver_choices_are_in_scope() {
     for parameters in ["", ",SOLVER=SPOOLES", ",SOLVER=PARDISO", ",SOLVER=PASTIX"] {
         let run = common::run_deck_with_args("direct", &static_step(parameters), &["--check"]);
         assert!(run.succeeded(), "{parameters}: {}", run.stderr);
+        assert!(!run.stderr.contains("*WARNING"), "stderr:\n{}", run.stderr);
     }
 }
 
 #[test]
-fn iterative_and_unknown_solvers_are_out_of_scope() {
-    for (parameters, value) in [
-        (",SOLVER=ITERATIVE SCALING", "ITERATIVESCALING"),
-        (",SOLVER=ITERATIVE CHOLESKY", "ITERATIVECHOLESKY"),
-        (",SOLVER=FOO", "FOO"),
-    ] {
+fn iterative_solvers_are_in_scope_with_a_warning() {
+    for parameters in [",SOLVER=ITERATIVE SCALING", ",SOLVER=ITERATIVE CHOLESKY"] {
         let run = common::run_deck_with_args("iterative", &static_step(parameters), &["--check"]);
-        assert_eq!(run.exit_code, Some(201), "{parameters}");
+        assert!(run.succeeded(), "{parameters}: {}", run.stderr);
         assert!(
             run.stderr
-                .contains(&format!("unsupported *STATIC SOLVER={value}"))
-                && run.stderr.contains("line 22"),
+                .contains("*WARNING reading input, line 22 of iterative.inp"),
             "stderr:\n{}",
             run.stderr
         );
     }
+}
+
+#[test]
+fn unknown_solvers_are_out_of_scope() {
+    let run = common::run_deck_with_args("unknown", &static_step(",SOLVER=FOO"), &["--check"]);
+    assert_eq!(run.exit_code, Some(201));
+    assert!(
+        run.stderr.contains("unsupported *STATIC SOLVER=FOO") && run.stderr.contains("line 22"),
+        "stderr:\n{}",
+        run.stderr
+    );
 }
