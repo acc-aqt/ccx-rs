@@ -253,6 +253,8 @@ pub struct NodePrint {
 pub enum ElementOutput {
     Stress,
     Strain,
+    /// COORD: global coordinates of the integration points.
+    Coordinates,
 }
 
 #[derive(Debug, Clone)]
