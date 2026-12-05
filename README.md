@@ -42,7 +42,7 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**31 of 643 CalculiX test decks** (4.8%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
+**32 of 643 CalculiX test decks** (5.0%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
 
 Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keywords (17 of these items partially; 19 more keywords are accepted but have no effect).
 
@@ -199,7 +199,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | `*DISTRIBUTING COUPLING` | Not supported |  | 9 | 0 |
 | `*DISTRIBUTION` | Not supported |  | 2 | 2 |
 | `*DISTRIBUTIONTABLE` † | Not supported |  | 0 | 0 |
-| `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces) and GRAV only, with OP= and AMPLITUDE=. No CENTRIF, NEWTON, BX/BY/BZ, non-uniform or edge loads. | 159 | — |
+| `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a \*BOUNDARY on DOF 2 of the node (no fluid network pressure), and GRAV only, with OP= and AMPLITUDE=. No CENTRIF, NEWTON, BX/BY/BZ, non-uniform or edge loads. | 159 | — |
 | `*DSLOAD` | Not supported |  | 4 | 1 |
 | `*DYNAMIC` | Not supported |  | 54 | 19 |
 | `*EL FILE` | Partial | Outputs S, E, ERR and NOE, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=. | 140 | — |
