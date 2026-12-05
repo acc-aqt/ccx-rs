@@ -231,6 +231,13 @@ why = "The direct solvers give the same results; the iterative ones converge onl
 
 [[differences]]
 render = ["readme", "report"]
+what = "Steps after *NO ANALYSIS"
+ccx = "Reads and runs the deck one step at a time and stops after a *NO ANALYSIS step, so later steps are neither run nor read: an error in them goes unreported."
+ccx_rs = "Reads and checks the whole deck first, then also stops after the *NO ANALYSIS step and writes the same .dat and .frd as ccx."
+why = "ccx-rs checks all input before it solves anything, so an unsupported or wrong card is never silently skipped."
+
+[[differences]]
+render = ["readme", "report"]
 what = "Run stamps"
 ccx = "Writes its version, local date and time, and compile time into the .frd header."
 ccx_rs = "Writes VERSION \"ccx-rs x.y.z\", UTC date and time, and a blank COMPILETIME."

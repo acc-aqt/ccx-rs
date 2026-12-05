@@ -16,6 +16,9 @@ pub struct FrdFile {
     /// The `3C` line and its `-1`/`-2` element records, verbatim.
     pub elements: Vec<String>,
     pub results: Vec<FrdResult>,
+    /// False if the file stops without the ` 9999` end marker, as ccx leaves it after a
+    /// `*NO ANALYSIS` step.
+    pub ended: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -120,7 +123,10 @@ pub fn parse(text: &str) -> Result<FrdFile, String> {
             rows,
         });
     }
-    cursor.expect(|l| l == " 9999", "9999 end marker")?;
+    let ended = cursor.peek().is_some();
+    if ended {
+        cursor.expect(|l| l == " 9999", "9999 end marker")?;
+    }
     if let Some(extra) = cursor.peek() {
         return Err(format!(
             "line {}: text after 9999: {extra:?}",
@@ -133,6 +139,7 @@ pub fn parse(text: &str) -> Result<FrdFile, String> {
         nodes,
         elements,
         results,
+        ended,
     })
 }
 
@@ -263,6 +270,12 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile) -> Result<(), String> {
             "result blocks {:?}\n reference {:?}",
             actual.result_names(),
             reference.result_names()
+        ));
+    }
+    if actual.ended != reference.ended {
+        return Err(format!(
+            "9999 end marker present: {} vs reference {}",
+            actual.ended, reference.ended
         ));
     }
     for (a, b) in actual.results.iter().zip(&reference.results) {

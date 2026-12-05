@@ -74,6 +74,12 @@ impl FrdWriter {
         self.out
     }
 
+    /// The file as ccx leaves it when it stops after a `*NO ANALYSIS` step
+    /// (stopwithout201.f): without the closing ` 9999`.
+    pub fn stop(self) -> String {
+        self.out
+    }
+
     /// `1C`, one `1U` line per `*HEADING` line, the `1U` metadata and `1UMAT` lines.
     fn write_header(&mut self, model: &Model, heading: &[String]) {
         let (date, clock) = date_and_time();

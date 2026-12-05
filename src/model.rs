@@ -309,8 +309,18 @@ pub struct FileRequests {
     pub stress_error: bool,
 }
 
+/// The analysis a step runs: its procedure card.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Procedure {
+    #[default]
+    Static,
+    /// `*NO ANALYSIS`: nothing is solved, and like ccx the job stops after the step.
+    NoAnalysis,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Step {
+    pub procedure: Procedure,
     /// Step time period of `*STATIC` (output time).
     pub time_period: f64,
     /// SPCs active in the step with their end-of-step values (amplitudes applied).
