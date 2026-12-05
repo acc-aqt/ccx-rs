@@ -272,12 +272,20 @@ pub struct ElementPrint {
     pub global: bool,
 }
 
-/// `.dat` print requests; ccx keeps node and element requests in one list (prlab) and
-/// writes them in that order.
+/// `*SECTION PRINT` SOF/SOM: force and moment statistics over an element-face surface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionPrint {
+    pub surface: String,
+}
+
+/// `.dat` print requests; ccx keeps all requests in one list (prlab) and writes node and
+/// element prints in that order, then the section prints in theirs (printout.f, then
+/// printoutface.f).
 #[derive(Debug, Clone)]
 pub enum PrintRequest {
     Node(NodePrint),
     Element(ElementPrint),
+    Section(SectionPrint),
 }
 
 /// `.frd` output requests. ccx writes the blocks in a fixed order (DISP, STRESS,

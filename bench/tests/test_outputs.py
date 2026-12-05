@@ -65,3 +65,29 @@ def test_dat_rows_in_an_orientation_system_keep_the_orientation_name_as_structur
     assert a[0].rows[0][0] == 337.7245
     assert gate_ratio(a, a) == 0.0
     assert gate_ratio(a, b) == math.inf
+
+
+def test_section_print_parts_are_blocks_named_after_their_surface(tmp_path):
+    def section(surface, shear):
+        return (
+            f"\n\n\n statistics for surface set {surface} and time  0.1000000E+01\n\n"
+            "   total surface force (fx,fy,fz) and moment about the origin(mx,my,mz)\n\n"
+            "    1.298273E-11  8.999640E+00  3.023359E-12 -7.199727E+01  1.049432E-10"
+            "  4.499820E+00\n\n"
+            "   area, normal force (+ = tension), shear force (size), torque and bending moment"
+            " (size)\n\n"
+            f"    1.000000E+00  3.023359E-12  {shear}E+00 -1.844902E-11  1.799943E+01\n"
+        )
+
+    (tmp_path / "a.dat").write_text(
+        "\n                        S T E P       1\n\n\n"
+        "                                INCREMENT     1\n\n"
+        + section("S1", "8.999640")
+        + section("S2", "7.000000")
+    )
+    blocks = read_dat(tmp_path / "a.dat")
+    area = "area, normal force (+ = tension), shear force (size), torque and bending moment (size)"
+    titles = [b.title for b in blocks]
+    assert f"statistics for surface set S1: {area}" in titles
+    s2 = blocks[titles.index(f"statistics for surface set S2: {area}")]
+    assert s2.ids == [()] and s2.rows[0][2] == 7.0

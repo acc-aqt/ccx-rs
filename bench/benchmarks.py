@@ -141,6 +141,7 @@ class Cantilever(Benchmark):
         ]
         lines += m.inp_lines()
         lines += _nset("ROOT", root) + _nset("TIPLINE", tip_line)
+        lines += self.model_extras(m)
         lines += _material(self.E, 0.0)
         lines += ["*STEP", "*STATIC", "*BOUNDARY"]
         for n in sorted(root):
@@ -157,12 +158,17 @@ class Cantilever(Benchmark):
             "U",
             "*EL FILE",
             "S",
-            "*END STEP",
-            "",
         ]
+        lines += self.step_extras() + ["*END STEP", ""]
         return Case(
             self.name, kind, level, H / level, m.dof, "\n".join(lines), {"top_root": top_root}
         )
+
+    def model_extras(self, m):
+        return []
+
+    def step_extras(self):
+        return []
 
     def extract(self, case, dat, frd):
         tip = outputs.dat_block(dat, "displacements (vx,vy,vz) for set TIPLINE")
@@ -172,6 +178,42 @@ class Cantilever(Benchmark):
             "tip_deflection": sum(r[1] for r in tip.rows) / len(tip.rows),
             "root_stress": sum(stress[n][0] for n in top) / len(top),
         }
+
+
+class CantileverSections(Cantilever):
+    """The Timoshenko cantilever with a *SECTION PRINT on the cross section x = X_CUT (the
+    faces of the elements on the root side, outward normal +x). Beam theory: the part beyond
+    the cut carries the end shear, so the section shear force is P and the bending moment
+    P (L - X_CUT). ccx integrates the traction of the extrapolated, averaged nodal stresses
+    over the faces (printoutface.f), so both converge with the nodal stress. X_CUT = 2 is a
+    node plane of every level (5n cells over L = 5).
+    """
+
+    name = "cantilever_sections"
+    quantities = {"cut_shear_force": "stress", "cut_bending_moment": "stress"}
+    X_CUT = 2.0
+
+    def exact(self):
+        return {"cut_shear_force": self.P, "cut_bending_moment": self.P * (self.L - self.X_CUT)}
+
+    def model_extras(self, m):
+        def root_side(face):
+            element = m.elements[face.element - 1]
+            return sum(m.nodes[n][0] for n in element) / len(element) < self.X_CUT
+
+        faces = [f for f in m.faces_where(lambda x, y, z: _close(x, self.X_CUT)) if root_side(f)]
+        return ["*SURFACE,NAME=CUT"] + [f"{f.element},S{f.number}" for f in faces]
+
+    def step_extras(self):
+        return ["*SECTION PRINT,SURFACE=CUT,NAME=SP1", "SOF,SOM"]
+
+    def extract(self, case, dat, frd):
+        title = (
+            "statistics for surface set CUT: area, normal force (+ = tension), shear force "
+            "(size), torque and bending moment (size)"
+        )
+        _, _, shear, _, bending = outputs.dat_block(dat, title).rows[0]
+        return {"cut_shear_force": shear, "cut_bending_moment": bending}
 
 
 class GravityBar(Benchmark):
@@ -702,6 +744,7 @@ BENCHMARKS = {
     b.name: b
     for b in (
         Cantilever(),
+        CantileverSections(),
         GravityBar(),
         Lame(),
         NafemsLE1(),

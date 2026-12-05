@@ -41,7 +41,7 @@ const NATURAL: [[f64; 3]; NODES] = [
 ];
 
 /// Face node tables (ccx e_c3d.f `ifaceq`, 0-based): corners, then midsides; outward normal.
-const FACES: [[usize; 8]; 6] = [
+pub(super) const FACES: [[usize; 8]; 6] = [
     [3, 2, 1, 0, 10, 9, 8, 11],
     [4, 5, 6, 7, 12, 13, 14, 15],
     [0, 1, 5, 4, 8, 17, 12, 16],
@@ -81,7 +81,7 @@ fn integration_points(integration: Integration) -> Vec<Point> {
     points
 }
 
-fn face_points(integration: Integration) -> &'static [FacePoint] {
+pub(super) fn face_points(integration: Integration) -> &'static [FacePoint] {
     match integration {
         Integration::Full => &QUAD_GAUSS_3X3,
         Integration::Reduced => &QUAD_GAUSS_2X2,

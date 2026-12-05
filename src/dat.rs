@@ -1,14 +1,15 @@
 //! `.dat` writer reproducing ccx's Fortran-formatted output (printout.f, printoutnode.f,
-//! printoutint.f).
+//! printoutint.f, printoutface.f).
 
 use std::fmt::Write as _;
 
 use crate::analysis::{self, StepResult};
-use crate::elements;
-use crate::material;
+use crate::material::{self, cross};
 use crate::model::{
-    ElementOutput, ElementPrint, Model, NodeOutput, NodePrint, PrintRequest, Step, Totals, to_local,
+    ElementOutput, ElementPrint, Model, NodeOutput, NodePrint, PrintRequest, SectionPrint, Step,
+    Totals, to_local,
 };
+use crate::{elements, frd};
 
 /// Appends one step's print output. Writes nothing for a step without print requests.
 pub fn write_step(
@@ -35,8 +36,144 @@ pub fn write_step(
             PrintRequest::Element(request) => {
                 write_element_print(out, model, request, time, result);
             }
+            PrintRequest::Section(_) => {}
         }
     }
+    write_section_prints(out, model, step, time, result);
+}
+
+/// printoutface.f: the section prints after all node and element prints, from the nodal
+/// stresses (extrapolated and averaged as in the .frd).
+fn write_section_prints(
+    out: &mut String,
+    model: &Model,
+    step: &Step,
+    time: f64,
+    result: &StepResult,
+) {
+    let sections: Vec<&SectionPrint> = step
+        .prints
+        .iter()
+        .filter_map(|request| match request {
+            PrintRequest::Section(section) => Some(section),
+            _ => None,
+        })
+        .collect();
+    if sections.is_empty() {
+        return;
+    }
+    let stress = frd::nodal_average(model, result, |p| p.stress);
+    for section in sections {
+        let s = SurfaceStatistics::integrate(model, &model.surfaces[&section.surface], &stress);
+        write_surface_statistics(out, &section.surface, time, &s);
+    }
+}
+
+/// Totals over a surface (printoutface.f): force and moment about the origin of the
+/// traction `stress · n`, area, centre of gravity and mean normal.
+struct SurfaceStatistics {
+    force: [f64; 3],
+    moment: [f64; 3],
+    area: f64,
+    centre: [f64; 3],
+    normal: [f64; 3],
+}
+
+impl SurfaceStatistics {
+    fn integrate(model: &Model, faces: &[(usize, usize)], stress: &[[f64; 6]]) -> Self {
+        let mut s = SurfaceStatistics {
+            force: [0.0; 3],
+            moment: [0.0; 3],
+            area: 0.0,
+            centre: [0.0; 3],
+            normal: [0.0; 3],
+        };
+        for &(id, face) in faces {
+            let element = &model.elements[model.element_index[&id]];
+            let coords: Vec<[f64; 3]> = element
+                .nodes
+                .iter()
+                .map(|&n| model.node(n).unwrap_or_default())
+                .collect();
+            let (face_nodes, samples) = elements::face_samples(element.kind, &coords, face);
+            for sample in samples {
+                let mut t = [0.0; 6];
+                for (n_a, &local) in sample.shape.iter().zip(face_nodes) {
+                    for (t_k, s_k) in t.iter_mut().zip(stress[element.nodes[local]]) {
+                        *t_k += n_a * s_k;
+                    }
+                }
+                let [xx, yy, zz, xy, xz, yz] = t;
+                let tensor = [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]];
+                let n = sample.normal;
+                let w = sample.weight;
+                let df: [f64; 3] = std::array::from_fn(|i| {
+                    (tensor[i][0] * n[0] + tensor[i][1] * n[1] + tensor[i][2] * n[2]) * w
+                });
+                let x = sample.position;
+                let dm = cross(x, df);
+                let size = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                for i in 0..3 {
+                    s.force[i] += df[i];
+                    s.moment[i] += dm[i];
+                    s.centre[i] += x[i] * size * w;
+                    s.normal[i] += n[i] * w;
+                }
+                s.area += size * w;
+            }
+        }
+        for i in 0..3 {
+            s.centre[i] /= s.area;
+            s.normal[i] /= s.area;
+        }
+        s
+    }
+}
+
+fn write_surface_statistics(out: &mut String, surface: &str, time: f64, s: &SurfaceStatistics) {
+    let row = |values: &[f64]| format!("  {}", e13_6_columns(values));
+    let [f, n] = [s.force, s.normal];
+    let cg_moment = cross(s.centre, f);
+    let moment: [f64; 3] = std::array::from_fn(|i| s.moment[i] - cg_moment[i]);
+    let normal_force = dot(f, n);
+    let shear = norm(std::array::from_fn(|i| f[i] - normal_force * n[i]));
+    let torque = dot(moment, n);
+    let bending = norm(std::array::from_fn(|i| moment[i] - torque * n[i]));
+    let [f1, f2, f3] = f;
+    let [m1, m2, m3] = s.moment;
+    let [c1, c2, c3] = s.centre;
+    let [n1, n2, n3] = n;
+    writeln!(
+        out,
+        "\n\n\n statistics for surface set {surface} and time {}\n",
+        e14_7(time)
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "   total surface force (fx,fy,fz) and moment about the origin(mx,my,mz)\n"
+    )
+    .unwrap();
+    writeln!(out, "{}\n", row(&[f1, f2, f3, m1, m2, m3])).unwrap();
+    writeln!(out, "   center of gravity and mean normal\n").unwrap();
+    writeln!(out, "{}\n", row(&[c1, c2, c3, n1, n2, n3])).unwrap();
+    writeln!(out, "   moment about the center of gravity(mx,my,mz)\n").unwrap();
+    writeln!(out, "{}\n", row(&moment)).unwrap();
+    writeln!(out, "   area, normal force (+ = tension), shear force (size), torque and bending moment (size)\n").unwrap();
+    writeln!(
+        out,
+        "{}",
+        row(&[s.area, normal_force, shear, torque, bending])
+    )
+    .unwrap();
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn norm(a: [f64; 3]) -> f64 {
+    dot(a, a).sqrt()
 }
 
 /// Appends what ccx writes for a `*NO ANALYSIS` step: the step header if the step has print

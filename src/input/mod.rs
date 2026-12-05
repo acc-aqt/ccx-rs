@@ -18,7 +18,7 @@ use crate::material::{self, Axes};
 use crate::model::{
     AnisotropicConstants, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint,
     ElementType, EquationTerm, IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint,
-    Orientation, Step, Totals, Transform, TransformKind,
+    Orientation, SectionPrint, Step, Totals, Transform, TransformKind,
 };
 use cards::{Card, DataLine};
 use history::{
@@ -227,6 +227,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*ELPRINT", 100, DeckReader::read_element_print),
     Keyword::ordered("*NODEFILE", 100, DeckReader::read_node_file),
     Keyword::ordered("*ELFILE", 100, DeckReader::read_element_file),
+    Keyword::ordered("*SECTIONPRINT", 100, DeckReader::read_section_print),
     Keyword::ordered("*ENDSTEP", 100, DeckReader::read_end_step),
     Keyword::before_ordering("*HEADING"),
     Keyword::before_ordering("*INCLUDE"),
@@ -1182,6 +1183,32 @@ impl DeckReader {
             }
         }
         self.add_request(card, Request::ElementPrint(prints))
+    }
+
+    /// `*SECTION PRINT` (ccx sectionprints.f): SOF and SOM, and SOAREA, which ccx stores as
+    /// SOF, all print the same statistics of the surface.
+    fn read_section_print(&mut self, card: &Card) -> Result<()> {
+        self.history
+            .check_in_step(&card.keyword)
+            .map_err(|message| card.error(message))?;
+        card.check_params(&["SURFACE", "NAME"])?;
+        let surface = card.required_param("SURFACE")?.to_string();
+        card.required_param("NAME")?;
+        if !self.model.surfaces.contains_key(&surface) {
+            return Err(card.error(format!("surface {surface} is not defined")));
+        }
+        let mut prints = Vec::new();
+        for data in &card.data {
+            for label in data.fields.iter().filter(|f| !f.is_empty()) {
+                if !matches!(label.as_str(), "SOF" | "SOM" | "SOAREA") {
+                    return Err(data.error(format!("unsupported *SECTION PRINT output {label}")));
+                }
+                prints.push(SectionPrint {
+                    surface: surface.clone(),
+                });
+            }
+        }
+        self.add_request(card, Request::SectionPrint(prints))
     }
 
     fn read_node_file(&mut self, card: &Card) -> Result<()> {

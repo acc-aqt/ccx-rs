@@ -75,6 +75,10 @@ note = "Outputs U and RF, with NSET=, TOTALS= and GLOBAL=. No FREQUENCY or TIME 
 partial = true
 note = "Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation, or by a *DISTRIBUTION (without an extra rotation). No SYSTEM=C or other DEFINITION."
 
+[items."*SECTION PRINT"]
+partial = true
+note = "SOF, SOM and SOAREA (all three print the same force and moment statistics) on an element-face surface. No DRAG or FLUX, FREQUENCYF or TIME POINTS."
+
 [items."*STATIC"]
 partial = true
 note = "Linear analysis only (no NLGEOM). Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START."

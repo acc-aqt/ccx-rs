@@ -268,7 +268,7 @@ fn output_axes(model: &Model, values: &[[f64; 3]], local: bool) -> Vec<[f64; 3]>
 
 /// ccx extrapolate.f: each element extrapolates its integration-point values to its nodes;
 /// a node gets the plain mean over the elements containing it. Indexed by node id.
-fn nodal_average(
+pub(crate) fn nodal_average(
     model: &Model,
     result: &StepResult,
     pick: impl Fn(&IntegrationPointResult) -> [f64; 6],

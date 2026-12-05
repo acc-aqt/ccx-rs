@@ -60,6 +60,13 @@ pub fn parse(text: &str) -> Result<DatFile, String> {
     let mut steps: Vec<DatStep> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
+        if is_section_statistics(&lines, i) {
+            let step = steps
+                .last_mut()
+                .ok_or("section statistics before first S T E P header")?;
+            i = parse_section_statistics(&lines, i, &mut step.blocks)?;
+            continue;
+        }
         expect_blank(&lines, i)?;
         i += 1;
         let line = get(&lines, i)?;
@@ -110,6 +117,60 @@ pub fn parse(text: &str) -> Result<DatFile, String> {
         });
     }
     Ok(DatFile { steps })
+}
+
+const STATISTICS_HEADER: &str = " statistics for surface set ";
+
+/// The subheadings of a `*SECTION PRINT` statistics section (printoutface.f), in order.
+const STATISTICS_PARTS: [&str; 4] = [
+    "   total surface force (fx,fy,fz) and moment about the origin(mx,my,mz)",
+    "   center of gravity and mean normal",
+    "   moment about the center of gravity(mx,my,mz)",
+    "   area, normal force (+ = tension), shear force (size), torque and bending moment (size)",
+];
+
+/// Three blank lines, then a statistics header.
+fn is_section_statistics(lines: &[&str], i: usize) -> bool {
+    lines.get(i..i + 4).is_some_and(|l| {
+        l[..3].iter().all(|line| line.is_empty()) && l[3].starts_with(STATISTICS_HEADER)
+    })
+}
+
+/// One statistics section starting at line `i`: each part becomes a one-row block named
+/// `statistics: <part>` for the surface. Returns the line after the section.
+fn parse_section_statistics(
+    lines: &[&str],
+    i: usize,
+    blocks: &mut Vec<DatBlock>,
+) -> Result<usize, String> {
+    let header = lines[i + 3];
+    let (set, time) = header[STATISTICS_HEADER.len()..]
+        .split_once(" and time ")
+        .ok_or_else(|| format!("line {}: no time in header: {header:?}", i + 4))?;
+    let time = parse_fortran_real(time.trim())
+        .filter(|_| time.len() == 14)
+        .ok_or_else(|| format!("line {}: bad time {time:?}", i + 4))?;
+    let mut i = i + 4;
+    for part in STATISTICS_PARTS {
+        expect_blank(lines, i)?;
+        if get(lines, i + 1)? != part {
+            return Err(format!(
+                "line {}: expected {part:?}, got {:?}",
+                i + 2,
+                lines[i + 1]
+            ));
+        }
+        expect_blank(lines, i + 2)?;
+        let row = parse_row(get(lines, i + 3)?).map_err(|e| format!("line {}: {e}", i + 4))?;
+        blocks.push(DatBlock {
+            kind: format!("statistics: {}", part.trim()),
+            set: set.to_string(),
+            time,
+            rows: vec![row],
+        });
+        i += 4;
+    }
+    Ok(i)
 }
 
 fn get<'a>(lines: &[&'a str], i: usize) -> Result<&'a str, String> {

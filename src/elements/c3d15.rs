@@ -107,8 +107,8 @@ fn shape_functions([xi, et, ze]: [f64; 3]) -> (Vec<f64>, Vec<[f64; 3]>) {
 
 /// Face node tables (ccx e_c3d.f `ifacew`, 0-based), corners then midsides, ordered for an
 /// outward normal. Faces 1-2 are triangles, 3-5 quads.
-const TRIANGLES: [[usize; 6]; 2] = [[0, 2, 1, 8, 7, 6], [3, 4, 5, 9, 10, 11]];
-const QUADS: [[usize; 8]; 3] = [
+pub(super) const TRIANGLES: [[usize; 6]; 2] = [[0, 2, 1, 8, 7, 6], [3, 4, 5, 9, 10, 11]];
+pub(super) const QUADS: [[usize; 8]; 3] = [
     [0, 1, 4, 3, 6, 13, 9, 12],
     [1, 2, 5, 4, 7, 14, 10, 13],
     [3, 5, 2, 0, 11, 14, 8, 12],

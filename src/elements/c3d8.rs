@@ -21,7 +21,7 @@ const CORNERS: [[f64; 3]; NODES] = [
 ];
 
 /// Face node tables (ccx e_c3d.f `ifaceq`, 0-based), ordered for an outward normal.
-const FACES: [[usize; 4]; 6] = [
+pub(super) const FACES: [[usize; 4]; 6] = [
     [3, 2, 1, 0],
     [4, 5, 6, 7],
     [0, 1, 5, 4],

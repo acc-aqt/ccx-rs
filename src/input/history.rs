@@ -9,7 +9,7 @@ use super::loads::{Amplitude, Amplitudes, BodyLoadKind, BodyLoadSlots, LoadDatab
 use super::{Diagnostic, DiagnosticLog};
 use crate::model::{
     Dof, ElementId, ElementPrint, FileRequests, NodeId, NodeOutput, NodePrint, PrintRequest,
-    Procedure, Step,
+    Procedure, SectionPrint, Step,
 };
 
 /// `OP=` of a load or boundary card.
@@ -81,6 +81,7 @@ pub enum Request {
         local: bool,
     },
     ElementFile(Vec<ElementFileLabel>),
+    SectionPrint(Vec<SectionPrint>),
 }
 
 /// A `*EL FILE` label.
@@ -107,6 +108,7 @@ enum CardKind {
     ElementPrint,
     NodeFile,
     ElementFile,
+    SectionPrint,
 }
 
 impl CardKind {
@@ -120,6 +122,7 @@ impl CardKind {
             CardKind::ElementPrint => "*ELPRINT",
             CardKind::NodeFile => "*NODEFILE",
             CardKind::ElementFile => "*ELFILE",
+            CardKind::SectionPrint => "*SECTIONPRINT",
         }
     }
 
@@ -149,6 +152,7 @@ impl Request {
             Request::ElementPrint(_) => CardKind::ElementPrint,
             Request::NodeFile { .. } => CardKind::NodeFile,
             Request::ElementFile(_) => CardKind::ElementFile,
+            Request::SectionPrint(_) => CardKind::SectionPrint,
         }
     }
 }
@@ -386,6 +390,22 @@ impl StepHistory {
                 }
                 self.prints
                     .extend(prints.into_iter().map(PrintRequest::Element));
+            }
+            Request::SectionPrint(prints) => {
+                if replace {
+                    self.prints
+                        .retain(|p| !matches!(p, PrintRequest::Section(_)));
+                }
+                // ccx sectionprints.f keeps one request per surface (SOM is stored as SOF).
+                for print in prints {
+                    if !self
+                        .prints
+                        .iter()
+                        .any(|p| matches!(p, PrintRequest::Section(known) if *known == print))
+                    {
+                        self.prints.push(PrintRequest::Section(print));
+                    }
+                }
             }
             Request::NodeFile { labels, local } => {
                 if replace {

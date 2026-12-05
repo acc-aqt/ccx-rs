@@ -16,7 +16,7 @@ pub enum Tet {
 
 /// Face node tables (ccx e_c3d.f `ifacet`, 0-based): corners, then midside nodes,
 /// ordered for an outward normal.
-const FACES: [[usize; 6]; 4] = [
+pub(super) const FACES: [[usize; 6]; 4] = [
     [0, 2, 1, 6, 5, 4],
     [0, 1, 3, 4, 8, 7],
     [1, 2, 3, 5, 9, 8],
