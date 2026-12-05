@@ -76,7 +76,10 @@ fn cantilever(name: &str) -> (f64, f64) {
 }
 
 fn gravity_bar(name: &str) -> (f64, f64) {
-    let out = run(name);
+    gravity_bar_errors(run(name))
+}
+
+fn gravity_bar_errors(out: Outcome) -> (f64, f64) {
     let tip = out.dat.block(0, "displacements (vx,vy,vz)", "TIP").rows[0].values[0];
     let support = mean_sxx(&out.frd, |[x, _, _]| close(x, 4.0));
     (
@@ -118,6 +121,120 @@ fn quadratic_elements_reproduce_the_self_weight_solution() {
             "{name}: support stress error {support}"
         );
     }
+}
+
+/// BX is a force per unit volume (not scaled by the density): BX = -rho g on the hanging
+/// bar is its self-weight.
+#[test]
+fn volume_force_bx_reproduces_the_self_weight_solution() {
+    let name = "gravity_bar_c3d20_n1";
+    let deck = std::fs::read_to_string(common::repo_path(&format!("tests/decks/{name}.inp")))
+        .expect("read deck");
+    let grav = "EALL,GRAV,9810,-1.,0.,0.";
+    assert!(deck.contains(grav), "{name} no longer has the GRAV line");
+    let deck = deck.replace(grav, &format!("EALL,BX,{}", -RHO_G));
+    let run = common::run_deck("bx_bar", &deck);
+    assert!(run.succeeded(), "ccx-rs failed:\n{}", run.stderr);
+    let (tip, support) = gravity_bar_errors(Outcome {
+        dat: run.dat(),
+        frd: run.frd(),
+    });
+    assert!(tip.abs() < 1e-6, "tip error {tip}");
+    assert!(support.abs() < 1e-4, "support stress error {support}");
+}
+
+/// Bar rotating about the z axis through its end x = 0: L = 4, A = 1 x 1, E = 210000,
+/// nu = 0, rho w^2 = 7.85e-3 * 1e4. Axial stress rho w^2 (L^2 - x^2) / 2, free-end
+/// displacement rho w^2 L^3 / (3E).
+const RHO_OMEGA2: f64 = 7.85e-3 * 1.0e4;
+
+fn rotating_bar_stress(x: f64) -> f64 {
+    RHO_OMEGA2 * (16.0 - x * x) / 2.0
+}
+
+#[test]
+fn rotating_bar_has_the_axial_stress_of_the_closed_form() {
+    let out = run("rotating_bar_c3d20_n2");
+    for x in [0.0, 1.0, 2.0, 3.0] {
+        let stress = mean_sxx(&out.frd, |[px, _, _]| close(px, x));
+        let error = relative_error(stress, rotating_bar_stress(x));
+        assert!(error.abs() < 0.01, "sxx at x = {x}: error {error}");
+    }
+    let tip = &out.dat.block(0, "displacements (vx,vy,vz)", "TIP").rows;
+    let mean = tip.iter().map(|r| r.values[0]).sum::<f64>() / tip.len() as f64;
+    let exact = RHO_OMEGA2 * 64.0 / (3.0 * 210_000.0);
+    let error = relative_error(mean, exact);
+    assert!(error.abs() < 1e-4, "tip displacement error {error}");
+}
+
+/// Rotating hollow disk, plane strain (Timoshenko): a = 1, b = 2, E = 210000, nu = 0.3,
+/// rho w^2 = 7.85e-3 * 1e4; K = (3 - 2 nu) / (8 (1 - nu)), c = (1 + 2 nu) / (3 - 2 nu).
+/// sr = K rho w^2 (a^2 + b^2 - a^2 b^2 / r^2 - r^2),
+/// st = K rho w^2 (a^2 + b^2 + a^2 b^2 / r^2 - c r^2); at the bore sr = 0 and
+/// u_r = a (1 + nu) (1 - nu) st / E.
+const DISK_K: f64 = 2.4 / 5.6 * RHO_OMEGA2;
+const DISK_HOOP_BORE: f64 = DISK_K * (1.0 + 4.0 + 4.0 - 1.6 / 2.4);
+const DISK_UR_BORE: f64 = 1.3 * 0.7 * DISK_HOOP_BORE / 210_000.0;
+/// sr at mid-wall r = 1.5.
+const DISK_RADIAL_MIDWALL: f64 = DISK_K * (1.0 + 4.0 - 4.0 / 2.25 - 2.25);
+
+/// Mean nodal (sr, st) over the nodes at radius `r` and mean u_r there (.frd).
+fn polar_means(out: &Outcome, radius: f64) -> (f64, f64, f64) {
+    let disp = out.frd.result(1, "DISP");
+    let stress = out.frd.result(1, "STRESS");
+    let value = |rows: &[common::frd::FrdRow], node: usize| -> Vec<f64> {
+        rows.iter().find(|r| r.node == node).unwrap().values.clone()
+    };
+    let (mut ur, mut sr, mut st, mut count) = (0.0, 0.0, 0.0, 0.0);
+    for node in &out.frd.nodes {
+        let (x, y) = (node.values[0], node.values[1]);
+        let r = x.hypot(y);
+        if (r - radius).abs() > 1e-6 {
+            continue;
+        }
+        let (c, s) = (x / r, y / r);
+        let u = value(&disp.rows, node.node);
+        let t = value(&stress.rows, node.node);
+        ur += u[0] * c + u[1] * s;
+        sr += t[0] * c * c + t[1] * s * s + 2.0 * t[3] * c * s;
+        st += t[0] * s * s + t[1] * c * c - 2.0 * t[3] * c * s;
+        count += 1.0;
+    }
+    assert!(count > 0.0, "no node at r = {radius}");
+    (ur / count, sr / count, st / count)
+}
+
+/// Relative errors of the bore u_r, the bore hoop stress and the mid-wall radial stress.
+fn rotating_disk(name: &str) -> (f64, f64, f64) {
+    let out = run(name);
+    let (ur, _, st) = polar_means(&out, 1.0);
+    let (_, sr, _) = polar_means(&out, 1.5);
+    (
+        relative_error(ur, DISK_UR_BORE),
+        relative_error(st, DISK_HOOP_BORE),
+        relative_error(sr, DISK_RADIAL_MIDWALL),
+    )
+}
+
+#[test]
+fn c3d20_rotating_disk_matches_the_closed_form_on_a_coarse_curved_mesh() {
+    let (ur, st, sr) = rotating_disk("rotating_disk_c3d20_n4");
+    assert!(ur.abs() < 1e-4, "bore u_r error {ur}");
+    assert!(st.abs() < 0.01, "bore hoop stress error {st}");
+    assert!(sr.abs() < 0.06, "mid-wall radial stress error {sr}");
+}
+
+#[test]
+fn c3d8_rotating_disk_converges_toward_the_closed_form() {
+    let coarse = rotating_disk("rotating_disk_c3d8_n4");
+    let fine = rotating_disk("rotating_disk_c3d8_n8");
+    let rate = (coarse.0 / fine.0).abs().log2();
+    assert!(rate > 1.7, "u_r rate {rate} (errors {coarse:?}, {fine:?})");
+    assert!(fine.0.abs() < 0.005, "n=8 u_r error {}", fine.0);
+    assert!(
+        fine.1.abs() < coarse.1.abs() && fine.2.abs() < coarse.2.abs(),
+        "stress errors must drop: {coarse:?} -> {fine:?}"
+    );
 }
 
 /// Lamé cylinder, plane strain: a = 1, b = 2, internal pressure p = 100, E = 210000, nu = 0.3.

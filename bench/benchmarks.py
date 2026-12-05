@@ -354,6 +354,188 @@ class Lame(Benchmark):
         }
 
 
+class RotatingBar(Benchmark):
+    """Prismatic bar rotating about the z axis through its end x = 0 (*DLOAD CENTRIF).
+
+    Bar x in [0, L], y, z in [-A/2, A/2], nu = 0, body force rho w^2 (x, y, 0). Exact
+    solution (nu = 0 decouples the directions):
+      sxx = rho w^2 (L^2 - x^2) / 2,  syy = rho w^2 (A^2/4 - y^2) / 2,  other stresses 0,
+      u = rho w^2 (L^2 x - x^3/3) / (2E),  v = rho w^2 (A^2 y/4 - y^3/3) / (2E),  w = 0.
+    The x = 0 face gets the exact u, v, w; the rest is free. Quantities: axial displacement of
+    the free end (mean over the x = L nodes, all of which move by u(L) = rho w^2 L^3 / 3E)
+    and the mean .frd nodal sxx over the x = 0 face, exact rho w^2 L^2 / 2. The displacement
+    is cubic in x, so quadratic elements are not exact.
+    """
+
+    name = "rotating_bar"
+    quantities = {"tip_displacement": "displacement", "root_stress": "stress"}
+    L, A = 4.0, 1.0
+    E, RHO, OMEGA2 = 210000.0, 7.85e-3, 1.0e4
+
+    def exact(self):
+        rw = self.RHO * self.OMEGA2
+        return {
+            "tip_displacement": rw * self.L**3 / (3 * self.E),
+            "root_stress": rw * self.L**2 / 2,
+        }
+
+    def case(self, kind, level):
+        L, A = self.L, self.A
+        m = meshing.block(kind, (4 * level, level, level), (L, A, A), origin=(0.0, -A / 2, -A / 2))
+        root = m.nodes_where(lambda x, y, z: _close(x, 0))
+        tip = m.nodes_where(lambda x, y, z: _close(x, L))
+        rw, E = self.RHO * self.OMEGA2, self.E
+        lines = [f"** Bar rotating about its end, {kind}, level {level}: exact displacement on x=0"]
+        lines += m.inp_lines()
+        lines += _nset("ROOT", root) + _nset("TIP", tip)
+        lines += _material(E, 0.0, self.RHO)
+        lines += ["*STEP", "*STATIC", "*BOUNDARY"]
+        for n in sorted(root):
+            y = m.nodes[n][1]
+            lines += [f"{n},1,1,0.", f"{n},2,2,{rw * (A * A * y / 4 - y**3 / 3) / (2 * E):.12g}"]
+            lines.append(f"{n},3,3,0.")
+        lines += [
+            "*DLOAD",
+            f"EALL,CENTRIF,{self.OMEGA2:.12g},0.,0.,0.,0.,0.,1.",
+            "*NODE PRINT,NSET=TIP",
+            "U",
+            "*NODE PRINT,NSET=ROOT,TOTALS=ONLY",
+            "RF",
+            "*NODE FILE",
+            "U",
+            "*EL FILE",
+            "S,NOE",  # the stress error estimate is roundoff noise here (C3D8: 1e-12)
+            "*END STEP",
+            "",
+        ]
+        return Case(self.name, kind, level, A / level, m.dof, "\n".join(lines), {"root": root})
+
+    def extract(self, case, dat, frd):
+        tip = outputs.dat_block(dat, "displacements (vx,vy,vz) for set TIP")
+        stress = outputs.frd_field(frd, "STRESS")
+        root = case.probes["root"]
+        return {
+            "tip_displacement": sum(r[0] for r in tip.rows) / len(tip.rows),
+            "root_stress": sum(stress[n][0] for n in root) / len(root),
+        }
+
+
+class RotatingDisk(Benchmark):
+    """Hollow disk rotating about its axis z (*DLOAD CENTRIF), plane strain (Timoshenko &
+    Goodier, Theory of Elasticity, rotating disks and long cylinders).
+
+    Quarter of the annulus a <= r <= b with one layer along z, meshed and supported like Lame
+    (symmetry on x = 0 and y = 0, u_z = 0 on both z faces, so the 3D solution is the
+    plane-strain one); both cylindrical surfaces free. With K = (3 - 2 nu) / (8 (1 - nu)) and
+    c = (1 + 2 nu) / (3 - 2 nu):
+      sr = K rho w^2 (a^2 + b^2 - a^2 b^2 / r^2 - r^2),
+      st = K rho w^2 (a^2 + b^2 + a^2 b^2 / r^2 - c r^2),
+      u_r = r (1 + nu) / E ((1 - nu) st - nu sr).
+    Quantities: u_r and st at the bore (r = a, where st is largest and sr = 0), and sr at
+    mid-wall (r = (a + b)/2, a node line at every level), all as means over the nodes there
+    (u_r from the .dat, stresses from the .frd rotated into (r, theta)).
+    """
+
+    name = "rotating_disk"
+    quantities = {
+        "bore_radial_displacement": "displacement",
+        "bore_hoop_stress": "stress",
+        "midwall_radial_stress": "stress",
+    }
+    A_IN, B_OUT = 1.0, 2.0
+    E, NU, RHO, OMEGA2 = 210000.0, 0.3, 7.85e-3, 1.0e4
+
+    def levels(self, kind):
+        return Lame().levels(kind)
+
+    def stresses(self, r):
+        a2, b2, nu = self.A_IN**2, self.B_OUT**2, self.NU
+        k = (3 - 2 * nu) / (8 * (1 - nu)) * self.RHO * self.OMEGA2
+        c = (1 + 2 * nu) / (3 - 2 * nu)
+        return k * (a2 + b2 - a2 * b2 / r**2 - r**2), k * (a2 + b2 + a2 * b2 / r**2 - c * r**2)
+
+    def exact(self):
+        a, nu = self.A_IN, self.NU
+        sr, st = self.stresses(a)
+        return {
+            "bore_radial_displacement": a * (1 + nu) / self.E * ((1 - nu) * st - nu * sr),
+            "bore_hoop_stress": st,
+            "midwall_radial_stress": self.stresses((a + self.B_OUT) / 2)[0],
+        }
+
+    def case(self, kind, level):
+        a, b = self.A_IN, self.B_OUT
+        thickness = (b - a) / level
+
+        def polar(rtz):
+            r, t, z = rtz
+            return (r * math.cos(t), r * math.sin(t), z)
+
+        m = meshing.block(
+            kind,
+            (level, 2 * level, 1),
+            (b - a, math.pi / 2, thickness),
+            origin=(a, 0.0, 0.0),
+            mapping=polar,
+        )
+        bore = m.nodes_where(lambda x, y, z: _close(math.hypot(x, y), a))
+        midwall = m.nodes_where(lambda x, y, z: _close(math.hypot(x, y), (a + b) / 2))
+        lines = [
+            f"** Rotating disk (plane strain quarter), {kind}, level {level}: "
+            f"speed squared {self.OMEGA2:g}"
+        ]
+        lines += m.inp_lines()
+        lines += _nset("YSYM", m.nodes_where(lambda x, y, z: _close(y, 0)))
+        lines += _nset("XSYM", m.nodes_where(lambda x, y, z: _close(x, 0)))
+        lines += _nset(
+            "ZFACES", m.nodes_where(lambda x, y, z: _close(z, 0) or _close(z, thickness))
+        )
+        lines += _nset("BORE", bore)
+        lines += _material(self.E, self.NU, self.RHO)
+        lines += ["*BOUNDARY", "YSYM,2,2", "XSYM,1,1", "ZFACES,3,3", "*STEP", "*STATIC", "*DLOAD"]
+        lines += [f"EALL,CENTRIF,{self.OMEGA2:.12g},0.,0.,0.,0.,0.,1."]
+        lines += ["*NODE PRINT,NSET=BORE", "U", "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+
+        def angles(nodes):
+            return {n: math.atan2(m.nodes[n][1], m.nodes[n][0]) for n in nodes}
+
+        return Case(
+            self.name,
+            kind,
+            level,
+            (b - a) / level,
+            m.dof,
+            "\n".join(lines),
+            {"bore": angles(bore), "midwall": angles(midwall)},
+        )
+
+    def extract(self, case, dat, frd):
+        disp = outputs.dat_block(dat, "displacements (vx,vy,vz) for set BORE")
+        stress = outputs.frd_field(frd, "STRESS")
+        bore = case.probes["bore"]
+        ur = sum(
+            row[0] * math.cos(bore[n]) + row[1] * math.sin(bore[n])
+            for (n,), row in zip(disp.ids, disp.rows, strict=True)
+        )
+        return {
+            "bore_radial_displacement": ur / len(disp.rows),
+            "bore_hoop_stress": _mean_polar_stress(stress, bore)[1],
+            "midwall_radial_stress": _mean_polar_stress(stress, case.probes["midwall"])[0],
+        }
+
+
+def _mean_polar_stress(stress, angles):
+    """Mean (sr, st) over the nodes in `angles` (node -> polar angle) from global sxx, syy,
+    sxy."""
+    sr = st = 0.0
+    for n, t in angles.items():
+        sxx, syy, _, sxy = stress[n][:4]
+        c, s = math.cos(t), math.sin(t)
+        sr += sxx * c * c + syy * s * s + 2 * sxy * c * s
+        st += sxx * s * s + syy * c * c - 2 * sxy * c * s
+    return sr / len(angles), st / len(angles)
+
+
 def _squared(t, n):
     """Lattice coordinate t in [0, 1] (n cells, midside nodes at half steps) moved to t^2 at
     the cell corners; a midside node stays at the midpoint of its moved corners (mapping it as
@@ -516,4 +698,15 @@ class NafemsLE10(_EllipticQuarter):
         return self._deck(kind, level, m, "NAFEMS LE10 thick plate", sorted(constraints), dload, d)
 
 
-BENCHMARKS = {b.name: b for b in (Cantilever(), GravityBar(), Lame(), NafemsLE1(), NafemsLE10())}
+BENCHMARKS = {
+    b.name: b
+    for b in (
+        Cantilever(),
+        GravityBar(),
+        Lame(),
+        NafemsLE1(),
+        NafemsLE10(),
+        RotatingBar(),
+        RotatingDisk(),
+    )
+}

@@ -4,7 +4,7 @@
 
 use super::face::{self, FacePoint, QUAD_GAUSS_2X2, QUAD_GAUSS_3X3};
 use super::isoparametric::{self, Point, Shape};
-use super::{ElementStiffness, c3d8};
+use super::{BodyForce, ElementStiffness, c3d8};
 use crate::material::ElasticityMatrix;
 
 const NODES: usize = 20;
@@ -162,14 +162,9 @@ pub fn pressure_forces(
 pub fn body_forces(
     integration: Integration,
     coords: &[[f64; 3]],
-    force_per_volume: [f64; 3],
+    force: &BodyForce,
 ) -> Result<Vec<f64>, String> {
-    isoparametric::body_forces(
-        &Hex20,
-        &integration_points(integration),
-        coords,
-        force_per_volume,
-    )
+    isoparametric::body_forces(&Hex20, &integration_points(integration), coords, force)
 }
 
 pub fn strains(

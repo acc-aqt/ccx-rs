@@ -42,7 +42,7 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**37 of 643 CalculiX test decks** (5.8%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
+**40 of 643 CalculiX test decks** (6.2%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
 
 Supported: 2 of 20 analysis procedures, 8 of 68 element types and 28 of 155 keywords (19 of these items partially; 19 more keywords are accepted but have no effect).
 
@@ -157,7 +157,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 28 of 155 keyw
 | `*BASE MOTION` | Not supported |  | 2 | 0 |
 | `*BEAM SECTION` | Not supported |  | 35 | 0 |
 | `*BEAMGENERALSECTION` † | Not supported |  | 0 | 0 |
-| `*BOUNDARY` | Partial | Translational DOFs 1-3 with OP=, AMPLITUDE= and FIXED. FIXED cannot be combined with AMPLITUDE= or used on \*TRANSFORM-ed nodes. No USER, SUBMODEL, MASS FLOW, TIME DELAY or LOAD CASE. | 617 | — |
+| `*BOUNDARY` | Partial | Translational DOFs 1-3 with OP=, AMPLITUDE= and FIXED. FIXED cannot be combined with AMPLITUDE=. No USER, SUBMODEL, MASS FLOW, TIME DELAY or LOAD CASE. | 617 | — |
 | `*BOUNDARYF` † | Not supported |  | 0 | 0 |
 | `*BUCKLE` | Not supported |  | 3 | 3 |
 | `*CFD` | Not supported |  | 16 | 0 |
@@ -190,7 +190,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 28 of 155 keyw
 | `*DAMPING` | Accepted (no effect) | Only used by dynamic analyses, which ccx-rs does not support. | 6 | — |
 | `*DASHPOT` | Not supported |  | 4 | 0 |
 | `*DEFORMATION PLASTICITY` | Not supported |  | 4 | 1 |
-| `*DENSITY` | Partial | One constant value (used by GRAV loads). No temperature dependence. | 342 | — |
+| `*DENSITY` | Partial | One constant value (used by GRAV and CENTRIF loads). No temperature dependence. | 342 | — |
 | `*DEPVAR` | Not supported |  | 3 | 0 |
 | `*DESIGN RESPONSE` | Not supported |  | 27 | 0 |
 | `*DESIGN VARIABLES` | Not supported |  | 27 | 0 |
@@ -199,7 +199,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 28 of 155 keyw
 | `*DISTRIBUTING COUPLING` | Not supported |  | 9 | 0 |
 | `*DISTRIBUTION` | Partial | Rectangular element orientations for an \*ORIENTATION used by a \*SOLID SECTION, one per element or element set. No TABLE=, LOCATION=, cylindrical systems or per-integration-point orientations. | 2 | — |
 | `*DISTRIBUTIONTABLE` † | Not supported |  | 0 | 0 |
-| `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a \*BOUNDARY on DOF 2 of the node (no fluid network pressure), and GRAV only, with OP= and AMPLITUDE=. No CENTRIF, NEWTON, BX/BY/BZ, non-uniform or edge loads. | 159 | — |
+| `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a \*BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. No NEWTON, non-uniform (user subroutine) or edge loads. | 159 | — |
 | `*DSLOAD` | Partial | Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET. | 4 | — |
 | `*DYNAMIC` | Not supported |  | 54 | 19 |
 | `*EL FILE` | Partial | Outputs S, E, ERR and NOE, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=. | 140 | — |
@@ -321,7 +321,8 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 28 of 155 keyw
 | \*EQUATION with a repeated DOF | A DOF that appears twice in one equation (and is not cascaded) gives unbalanced reactions. | Merges the terms and gives balanced reactions. | This is a ccx 2.24 defect. Such decks are not used in ccx comparisons. |
 | \*EQUATION cycles | Resolves mutually dependent equations by its cascade; a dependent coefficient that becomes zero gives a warning and is replaced by 1e-5 times the smallest coefficient. | Resolves them by Gauss-Jordan elimination like the cascade; a dependent coefficient that becomes zero is an error. | The substituted coefficient is arbitrary and makes the constraint meaningless. |
 | Cylindrical \*ORIENTATION | Supports \*ORIENTATION, SYSTEM=C. | Rejects SYSTEM=C; SYSTEM=R is supported, and so is \*TRANSFORM, TYPE=C for boundary conditions and loads. | A cylindrical material system needs a material matrix per integration point, which ccx-rs does not have yet. |
-| \*BOUNDARY, FIXED limits | Accepts FIXED with AMPLITUDE= and on \*TRANSFORM-ed nodes. | Rejects both with a hard error. | On transformed nodes ccx applies the global component of the previous displacement to the local DOF. |
+| \*BOUNDARY, FIXED with AMPLITUDE= | Accepts FIXED together with AMPLITUDE=. | Rejects the combination with a hard error. | FIXED takes its value from the previous step; scaling it by an amplitude is not ported. |
+| An element in two CENTRIF loads | Applies one of them, the last in the order of the set names (mafillsm.f), and prints the first as CENT (printoutelem.f). A repeated CENTRIF line on the same set counts as a second load if its axis differs, or if its point lies beyond the old point in the axis direction (bodyadd.f); a load removed by OP=NEW still counts. | Rejects the deck with a hard error naming the element. | Which load ccx applies depends on set-name order, and the force and the CENT output disagree. |
 | Empty sets with a section | Runs with section-less elements when an \*ELSET with no members is given a \*SOLID SECTION (test deck opt2). | Rejects the deck, as the CalculiX development source does. | Elements without a section are undefined behaviour in ccx 2.24. |
 | Input limits | Splits lines longer than 1319 characters and truncates fields longer than 132 characters. | Does neither. More than 16 fields on a data line is an error; \*INCLUDE nests up to 9 levels, as in ccx. | Splitting and truncation silently change the input. |
 | \*STATIC solver choice | Solves with the direct solver named by SOLVER= (SPOOLES, PARDISO, PASTIX) or with ITERATIVE SCALING / ITERATIVE CHOLESKY. | Accepts the direct and the iterative solvers and solves all of them with its own direct sparse Cholesky; for ITERATIVE SCALING / ITERATIVE CHOLESKY it prints a warning. Unknown values are hard errors. | The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance, so the warning says results differ from ccx within that tolerance. The test deck beampis is compared at a looser tolerance and beampic is excluded (see the tolerance decision and comparison note in bench/REPORT.md). |

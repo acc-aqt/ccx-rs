@@ -24,6 +24,11 @@ DECKS = [
     ("nafems_le1", "C3D8", 4),
     ("nafems_le10", "C3D20", 2),
     ("nafems_le10", "C3D10", 1),
+    ("rotating_bar", "C3D20", 2),
+    ("rotating_disk", "C3D20", 4),
+    ("rotating_disk", "C3D8", 4),
+    ("rotating_disk", "C3D8", 8),
+    ("rotating_disk", "C3D10", 2),
 ]
 
 if __name__ == "__main__":
