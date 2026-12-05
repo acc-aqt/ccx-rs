@@ -103,6 +103,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         model: Model::default(),
         equations: Equations::default(),
         history: StepHistory::new(log.clone()),
+        diagnostics: log.clone(),
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -267,6 +268,7 @@ struct DeckReader {
     equations: Equations,
     /// What carries over from step to step, and the finished steps.
     history: StepHistory,
+    diagnostics: DiagnosticLog,
 }
 
 impl DeckReader {
@@ -837,9 +839,18 @@ impl DeckReader {
 
     fn read_static(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["SOLVER"])?;
-        // ccx's direct solvers all give the same results; its iterative ones do not.
+        // ccx's direct solvers all give the same results. Its iterative ones converge to the
+        // same solution only within their tolerance, so ccx-rs solves directly and says so.
         match card.param("SOLVER") {
             None | Some("SPOOLES" | "PARDISO" | "PASTIX") => {}
+            Some(solver @ ("ITERATIVESCALING" | "ITERATIVECHOLESKY")) => {
+                self.diagnostics.push(Diagnostic::Warning(format!(
+                    "*WARNING reading input, line {} of {}: *STATIC SOLVER={solver}: ccx 2.24 \
+                     solves the system iteratively; ccx-rs solves the system directly, so results \
+                     differ from ccx within its iterative solver's tolerance",
+                    card.line, card.file
+                )));
+            }
             Some(other) => return Err(card.error(format!("unsupported *STATIC SOLVER={other}"))),
         }
         // Checked before the time period is read, so a misplaced *STATIC is reported before
