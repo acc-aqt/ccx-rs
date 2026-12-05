@@ -15,7 +15,9 @@ pub struct DatFile {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DatStep {
     pub step: u32,
-    pub increment: u32,
+    /// `None` for the last step of a job ccx stopped after a `*NO ANALYSIS` step: its header
+    /// is the end of the file.
+    pub increment: Option<u32>,
     pub blocks: Vec<DatBlock>,
 }
 
@@ -63,6 +65,14 @@ pub fn parse(text: &str) -> Result<DatFile, String> {
         let line = get(&lines, i)?;
         if let Some(step) = parse_step_header(line) {
             expect_blank(&lines, i + 1)?;
+            if i + 2 == lines.len() {
+                steps.push(DatStep {
+                    step,
+                    increment: None,
+                    blocks: Vec::new(),
+                });
+                break;
+            }
             expect_blank(&lines, i + 2)?;
             let increment = parse_increment(get(&lines, i + 3)?).ok_or_else(|| {
                 format!(
@@ -74,7 +84,7 @@ pub fn parse(text: &str) -> Result<DatFile, String> {
             expect_blank(&lines, i + 4)?;
             steps.push(DatStep {
                 step,
-                increment,
+                increment: Some(increment),
                 blocks: Vec::new(),
             });
             i += 5;
