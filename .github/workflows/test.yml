@@ -17,8 +17,8 @@ jobs:
 
       - uses: astral-sh/setup-uv@v6
 
-      - name: cargo test --release
-        run: cargo test --release
+      - name: cargo test --release --locked
+        run: cargo test --release --locked
 
       - name: pytest -q bench/tests
         run: >-
