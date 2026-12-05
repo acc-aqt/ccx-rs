@@ -167,3 +167,62 @@ fn pressure_on_every_face_balances_like_a_closed_surface() {
         }
     }
 }
+
+fn reference_element(kind: ElementType) -> Vec<[f64; 3]> {
+    let (mut coords, _) = reference_corners(kind);
+    for &[a, b] in midside_edges(kind) {
+        coords.push(std::array::from_fn(|i| 0.5 * (coords[a][i] + coords[b][i])));
+    }
+    coords
+}
+
+fn assert_points_eq(kind: ElementType, got: &[[f64; 3]], want: &[[f64; 3]]) {
+    assert_eq!(got.len(), want.len(), "{kind:?}");
+    for (point, (g, w)) in got.iter().zip(want).enumerate() {
+        for i in 0..3 {
+            assert!(
+                (g[i] - w[i]).abs() < 1e-12,
+                "{kind:?} point {point}: {g:?} vs {w:?}"
+            );
+        }
+    }
+}
+
+/// On the reference hexahedron and tetrahedron the coordinates are the natural coordinates of
+/// the rule: 2x2x2 Gauss points with xi fastest (ccx gauss3d2), or the centroid.
+#[test]
+fn integration_point_coordinates_of_reference_elements_are_the_rule_points() {
+    let g = 1.0 / 3.0_f64.sqrt();
+    let gauss2: Vec<[f64; 3]> = (0..8)
+        .map(|i| [i & 1, (i >> 1) & 1, (i >> 2) & 1].map(|bit| if bit == 0 { -g } else { g }))
+        .collect();
+    let cases = [
+        (ElementType::C3D8, gauss2.clone()),
+        (ElementType::C3D20R, gauss2),
+        (ElementType::C3D8R, vec![[0.0; 3]]),
+        (ElementType::C3D4, vec![[0.25; 3]]),
+    ];
+    for (kind, want) in cases {
+        let got = integration_point_coordinates(kind, &reference_element(kind));
+        assert_points_eq(kind, &got, &want);
+    }
+}
+
+/// The isoparametric map x = Σ N_a(ξ) x_a of an affine element is that affine map applied to
+/// the reference element's points.
+#[test]
+fn integration_point_coordinates_follow_the_isoparametric_mapping() {
+    for kind in ElementType::ALL {
+        let (coords, _) = element(kind, 0.0);
+        let reference = integration_point_coordinates(kind, &reference_element(kind));
+        let mapped: Vec<_> = reference.into_iter().map(affine).collect();
+        let got = integration_point_coordinates(kind, &coords);
+        assert_points_eq(kind, &got, &mapped);
+        let u = vec![0.0; 3 * coords.len()];
+        assert_eq!(
+            got.len(),
+            strains(kind, &coords, &u).unwrap().len(),
+            "{kind:?}"
+        );
+    }
+}

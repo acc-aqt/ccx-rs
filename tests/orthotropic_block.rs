@@ -118,3 +118,18 @@ fn rotated_orthotropic_block_prints_global_axes_with_global_yes() {
     assert_every_point(&dat, STRESS_BLOCK, [STRESS, 0.0, 0.0, 0.0, 0.0, 0.0], "");
     assert_every_point(&dat, STRAIN_BLOCK, [e2, e1, e3, 0.0, 0.0, 0.0], "");
 }
+
+/// A distribution whose element entry carries the quarter turn (its default entry does not)
+/// gives the same output as the single `*ORIENTATION` with that turn.
+#[test]
+fn distribution_giving_every_element_the_same_axes_equals_a_single_orientation() {
+    let single = run_block(&block_deck(QUARTER_TURN, ",ORIENTATION=TURN", ""));
+    for element in ["1", "EALL"] {
+        let distribution = format!(
+            "*DISTRIBUTION,NAME=DI\n,1.,0.,0.,0.,1.,0.\n{element},0.,1.,0.,-1.,0.,0.\n\
+             *ORIENTATION,NAME=TURN\nDI\n"
+        );
+        let distributed = run_block(&block_deck(&distribution, ",ORIENTATION=TURN", ""));
+        assert_eq!(distributed, single, "element entry {element}");
+    }
+}

@@ -66,6 +66,10 @@ pub fn strains(coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> 
     isoparametric::strains(&Wedge6, &RULE, coords, u)
 }
 
+pub fn integration_point_coordinates(coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
+    isoparametric::point_coordinates(&Wedge6, &RULE, coords)
+}
+
 /// Triangular faces use the 1-point gauss2d4 rule, quad faces the 1-point gauss2d1 rule.
 pub fn pressure_forces(coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f64> {
     let (nodes, face_forces): (&[usize], Vec<[f64; 3]>) = if face <= 2 {

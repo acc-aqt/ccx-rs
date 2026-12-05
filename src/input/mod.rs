@@ -9,11 +9,12 @@ mod loads;
 mod source;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::constraints::Equations;
 use crate::error::{Error, Result};
-use crate::material;
+use crate::material::{self, Axes};
 use crate::model::{
     AnisotropicConstants, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint,
     ElementType, EquationTerm, IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint,
@@ -103,6 +104,8 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         model: Model::default(),
         equations: Equations::default(),
         history: StepHistory::new(log.clone()),
+        distributions: Vec::new(),
+        distributed_elements: HashMap::new(),
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -204,6 +207,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*MATERIAL", 60, DeckReader::read_material),
     Keyword::ordered("*ELASTIC", 60, DeckReader::read_elastic),
     Keyword::ordered("*DENSITY", 60, DeckReader::read_density),
+    Keyword::ordered("*DISTRIBUTION", 65, DeckReader::read_distribution),
     Keyword::ordered("*ORIENTATION", 70, DeckReader::read_orientation),
     Keyword::ordered("*AMPLITUDE", 80, DeckReader::read_amplitude),
     Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),
@@ -268,6 +272,19 @@ struct DeckReader {
     equations: Equations,
     /// What carries over from step to step, and the finished steps.
     history: StepHistory,
+    distributions: Vec<Distribution>,
+    /// Element index → (distribution, entry) of the line that listed it last (ccx
+    /// distributions.f: a negative `ielorien`).
+    distributed_elements: HashMap<usize, (usize, usize)>,
+}
+
+/// `*DISTRIBUTION`: one set of rectangular axes per data line, the first being the default.
+struct Distribution {
+    name: String,
+    entries: Vec<Axes>,
+    /// Index in `Model::orientations` of the first entry, once an `*ORIENTATION` uses the
+    /// distribution (the entries are then orientations named after it, in entry order).
+    first_orientation: Option<usize>,
 }
 
 impl DeckReader {
@@ -604,8 +621,63 @@ impl DeckReader {
         Ok(())
     }
 
-    /// `*ORIENTATION, NAME=, SYSTEM=R`: points a and b on local axes 1 and 2, then an
-    /// optional line `axis, angle` for an extra rotation about that local axis.
+    /// `*DISTRIBUTION, NAME=`: lines `element or element set, a, b` (ccx distributions.f);
+    /// the first line, with an empty element field, is the default. A later line overrides an
+    /// earlier one for the elements it lists.
+    fn read_distribution(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["NAME"])?;
+        let name = card.required_param("NAME")?.to_string();
+        if self.distributions.iter().any(|d| d.name == name) {
+            return Err(card.error(format!("distribution {name} is defined twice")));
+        }
+        if card.data.is_empty() {
+            return Err(card.error("*DISTRIBUTION needs at least one data line"));
+        }
+        let index = self.distributions.len();
+        let mut entries = Vec::with_capacity(card.data.len());
+        for data in &card.data {
+            for element in self.distribution_elements(data)? {
+                self.distributed_elements
+                    .insert(element, (index, entries.len()));
+            }
+            entries.push(rectangular_axes_from(data, 1)?);
+        }
+        self.distributions.push(Distribution {
+            name,
+            entries,
+            first_orientation: None,
+        });
+        Ok(())
+    }
+
+    /// Element indices of a distribution line: none for an empty field or 0, else the
+    /// element with that number or the elements of that set.
+    fn distribution_elements(&self, data: &DataLine) -> Result<Vec<usize>> {
+        let field = data.field(0);
+        if field.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let Ok(id) = field.parse::<i64>() {
+            if id <= 0 {
+                return Ok(Vec::new());
+            }
+            let index = usize::try_from(id)
+                .ok()
+                .and_then(|id| self.model.element_index.get(&id))
+                .ok_or_else(|| data.error(format!("element {id} is not defined")))?;
+            return Ok(vec![*index]);
+        }
+        let ids = self
+            .model
+            .element_sets
+            .get(field)
+            .ok_or_else(|| data.error(format!("element set {field} is not defined")))?;
+        Ok(ids.iter().map(|id| self.model.element_index[id]).collect())
+    }
+
+    /// `*ORIENTATION, NAME=, SYSTEM=R`: points a and b on local axes 1 and 2, or the name of a
+    /// `*DISTRIBUTION` whose entries become orientations of this name; then an optional line
+    /// `axis, angle` for an extra rotation about that local axis.
     fn read_orientation(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["NAME", "SYSTEM", "DEFINITION"])?;
         let name = card.required_param("NAME")?.to_string();
@@ -625,11 +697,33 @@ impl DeckReader {
             [points, rotation] => (points, Some(rotation)),
             _ => return Err(card.error("*ORIENTATION needs one or two data lines")),
         };
-        let a = [points.real(0)?, points.real(1)?, points.real(2)?];
-        let b = [points.real(3)?, points.real(4)?, points.real(5)?];
-        let mut axes = material::rectangular_axes(a, b).ok_or_else(|| {
-            points.error("orientation points a and b must be non-zero and not parallel")
-        })?;
+        // orientations.f: a first field that is not a number names a distribution.
+        let field = points.field(0);
+        if !field.is_empty() && points.real(0).is_err() {
+            if let Some(line) = rotation {
+                // ccx 2.24 converts the angle to radians again for every entry.
+                return Err(line.error(
+                    "an extra rotation of an *ORIENTATION using a distribution is not supported",
+                ));
+            }
+            let distribution = self
+                .distributions
+                .iter_mut()
+                .find(|d| d.name == field)
+                .ok_or_else(|| points.error(format!("distribution {field} is not defined")))?;
+            if distribution.first_orientation.is_some() {
+                return Err(points.error(format!(
+                    "distribution {field} is already used by another *ORIENTATION"
+                )));
+            }
+            distribution.first_orientation = Some(self.model.orientations.len());
+            for &axes in &distribution.entries {
+                let name = name.clone();
+                self.model.orientations.push(Orientation { name, axes });
+            }
+            return Ok(());
+        }
+        let mut axes = rectangular_axes_from(points, 0)?;
         if let Some(line) = rotation {
             let axis = line.int(0)?;
             if !(1..=3).contains(&axis) {
@@ -668,9 +762,18 @@ impl DeckReader {
             .get(set)
             .ok_or_else(|| card.error(format!("element set {set} is not defined")))?;
         for id in ids {
-            let element = &mut self.model.elements[self.model.element_index[id]];
+            let index = self.model.element_index[id];
+            // solidsections.f: an element listed in the distribution of the section's
+            // orientation gets its own entry; every other element the first (default) one.
+            let own = orientation.and_then(|default| {
+                let &(distribution, entry) = self.distributed_elements.get(&index)?;
+                let own = self.distributions[distribution].first_orientation? + entry;
+                let orientations = &self.model.orientations;
+                (orientations[own].name == orientations[default].name).then_some(own)
+            });
+            let element = &mut self.model.elements[index];
             element.material = Some(material);
-            element.orientation = orientation;
+            element.orientation = own.or(orientation);
         }
         Ok(())
     }
@@ -1021,6 +1124,7 @@ impl DeckReader {
                 let output = match label.as_str() {
                     "S" => ElementOutput::Stress,
                     "E" => ElementOutput::Strain,
+                    "COORD" => ElementOutput::Coordinates,
                     other => {
                         return Err(data.error(format!("unsupported *EL PRINT output {other}")));
                     }
@@ -1208,6 +1312,19 @@ fn read_isotropic(card: &Card) -> Result<Elastic> {
         return Err(data.error("invalid isotropic constants (need E > 0, -1 < nu < 0.5)"));
     }
     Ok(Elastic::Isotropic(elastic))
+}
+
+/// Rectangular axes from points a and b in the six fields starting at `first`.
+fn rectangular_axes_from(data: &DataLine, first: usize) -> Result<Axes> {
+    let point = |offset: usize| -> Result<[f64; 3]> {
+        Ok([
+            data.real(first + offset)?,
+            data.real(first + offset + 1)?,
+            data.real(first + offset + 2)?,
+        ])
+    };
+    material::rectangular_axes(point(0)?, point(3)?)
+        .ok_or_else(|| data.error("orientation points a and b must be non-zero and not parallel"))
 }
 
 /// `*ELASTIC, TYPE=ORTHO | ENGINEERING CONSTANTS` (ccx elastics.f): eight constants on the
