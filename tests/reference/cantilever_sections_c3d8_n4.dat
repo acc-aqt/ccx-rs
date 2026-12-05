@@ -1,0 +1,38 @@
+
+                        S T E P       1
+
+
+                                INCREMENT     1
+
+
+ displacements (vx,vy,vz) for set TIPLINE and time  0.1000000E+01
+
+        63  2.056636E-15  2.364421E-01  1.589164E-14
+       168  9.163053E-16  2.364421E-01  1.589334E-14
+       273 -2.363625E-16  2.364421E-01  1.587772E-14
+       378 -1.374960E-15  2.364421E-01  1.585711E-14
+       483 -2.514817E-15  2.364421E-01  1.585369E-14
+
+ total force (fx,fy,fz) for set ROOT and time  0.1000000E+01
+
+        1.193712E-11 -1.000000E+02 -5.292655E-12
+
+
+
+ statistics for surface set CUT and time  0.1000000E+01
+
+   total surface force (fx,fy,fz) and moment about the origin(mx,my,mz)
+
+   -1.419664E-11  9.090515E+01  4.660018E-12 -4.545257E+01 -3.743278E-11  4.727093E+02
+
+   center of gravity and mean normal
+
+    2.000000E+00 -2.602085E-18  5.000000E-01  1.000000E+00  0.000000E+00  0.000000E+00
+
+   moment about the center of gravity(mx,my,mz)
+
+    1.079520E-11 -2.101442E-11  2.908990E+02
+
+   area, normal force (+ = tension), shear force (size), torque and bending moment (size)
+
+    1.000000E+00 -1.419664E-11  9.090515E+01  1.079520E-11  2.908990E+02

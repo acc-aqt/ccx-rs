@@ -16,8 +16,8 @@ const RULE: [Point; 2] = {
 
 /// Face node tables (ccx e_c3d.f `ifacew`, 0-based), ordered for an outward normal.
 /// Faces 1-2 are triangles, 3-5 quads.
-const TRIANGLES: [[usize; 3]; 2] = [[0, 2, 1], [3, 4, 5]];
-const QUADS: [[usize; 4]; 3] = [[0, 1, 4, 3], [1, 2, 5, 4], [3, 5, 2, 0]];
+pub(super) const TRIANGLES: [[usize; 3]; 2] = [[0, 2, 1], [3, 4, 5]];
+pub(super) const QUADS: [[usize; 4]; 3] = [[0, 1, 4, 3], [1, 2, 5, 4], [3, 5, 2, 0]];
 
 /// ccx extrapolate.f `a2` literals (rows = nodes, columns = integration points). ccx maps
 /// the upper point to nodes 2, 4 and 6; reproduced as is so the .frd matches ccx.

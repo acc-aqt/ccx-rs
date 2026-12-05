@@ -15,6 +15,8 @@ mod tests;
 mod tet;
 
 use c3d20::Integration;
+pub use face::FaceSample;
+use face::{FacePoint, FaceShape, QUAD_GAUSS_1, QUAD_GAUSS_2X2, TRI_GAUSS_1, TRI_GAUSS_3};
 
 use crate::material::ElasticityMatrix;
 use crate::model::ElementType;
@@ -77,6 +79,40 @@ pub fn pressure_forces(
         ElementType::C3D20 => c3d20::pressure_forces(Integration::Full, coords, face, pressure),
         ElementType::C3D20R => c3d20::pressure_forces(Integration::Reduced, coords, face, pressure),
     }
+}
+
+/// The integration points ccx printoutface.f uses on `face` (1-based) for section prints,
+/// with the face's element-local nodes in face-table order (outward normal). The rules are
+/// those of the face pressures.
+pub fn face_samples(
+    kind: ElementType,
+    coords: &[[f64; 3]],
+    face: usize,
+) -> (&'static [usize], Vec<FaceSample>) {
+    let (nodes, shape, points): (&'static [usize], FaceShape, &[FacePoint]) = match kind {
+        ElementType::C3D8 => (&c3d8::FACES[face - 1], FaceShape::Quad4, &QUAD_GAUSS_2X2),
+        ElementType::C3D8R => (&c3d8::FACES[face - 1], FaceShape::Quad4, &QUAD_GAUSS_1),
+        ElementType::C3D20 | ElementType::C3D20R => {
+            let integration = match kind {
+                ElementType::C3D20 => Integration::Full,
+                _ => Integration::Reduced,
+            };
+            let points = c3d20::face_points(integration);
+            (&c3d20::FACES[face - 1], FaceShape::Quad8, points)
+        }
+        ElementType::C3D4 => (&tet::FACES[face - 1][..3], FaceShape::Tri3, &TRI_GAUSS_1),
+        ElementType::C3D10 => (&tet::FACES[face - 1], FaceShape::Tri6, &TRI_GAUSS_3),
+        ElementType::C3D6 if face <= 2 => {
+            (&c3d6::TRIANGLES[face - 1], FaceShape::Tri3, &TRI_GAUSS_1)
+        }
+        ElementType::C3D6 => (&c3d6::QUADS[face - 3], FaceShape::Quad4, &QUAD_GAUSS_1),
+        ElementType::C3D15 if face <= 2 => {
+            (&c3d15::TRIANGLES[face - 1], FaceShape::Tri6, &TRI_GAUSS_3)
+        }
+        ElementType::C3D15 => (&c3d15::QUADS[face - 3], FaceShape::Quad8, &QUAD_GAUSS_2X2),
+    };
+    let face_coords: Vec<[f64; 3]> = nodes.iter().map(|&n| coords[n]).collect();
+    (nodes, face::samples(shape, &face_coords, points))
 }
 
 /// Consistent nodal forces (node-major, `3 * nodes`) of a uniform body force per unit

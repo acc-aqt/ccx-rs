@@ -316,3 +316,18 @@ fn benchmark_lame_c3d8_n4_matches_ccx() {
 fn benchmark_lame_c3d8_n8_matches_ccx() {
     common::assert_deck_matches_ccx("lame_c3d8_n8");
 }
+
+#[test]
+fn benchmark_cantilever_sections_c3d8_n4_section_print_matches_ccx() {
+    common::assert_deck_matches_ccx("cantilever_sections_c3d8_n4");
+}
+
+#[test]
+fn benchmark_cantilever_sections_c3d20r_n2_section_print_matches_ccx() {
+    common::assert_deck_matches_ccx("cantilever_sections_c3d20r_n2");
+}
+
+#[test]
+fn section_print_bar_c3d10_matches_ccx() {
+    common::assert_deck_matches_ccx("section_print_bar_c3d10");
+}

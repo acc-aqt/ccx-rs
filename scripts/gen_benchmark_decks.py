@@ -15,6 +15,8 @@ DECKS = [
     ("cantilever", "C3D8", 4),
     ("cantilever", "C3D20R", 2),
     ("cantilever", "C3D10", 1),
+    ("cantilever_sections", "C3D8", 4),
+    ("cantilever_sections", "C3D20R", 2),
     ("gravity_bar", "C3D20", 1),
     ("gravity_bar", "C3D15", 1),
     ("lame", "C3D20", 4),
