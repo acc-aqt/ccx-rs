@@ -126,13 +126,54 @@ fn body_forces_add_up_to_the_force_per_volume_times_the_volume() {
     let force_per_volume = [1.5, -2.0, 0.7];
     for kind in ElementType::ALL {
         let (coords, volume) = element(kind, 0.0);
-        let forces = body_forces(kind, &coords, force_per_volume).unwrap();
+        let forces = body_forces(kind, &coords, &BodyForce::uniform(force_per_volume)).unwrap();
         for (axis, per_volume) in force_per_volume.iter().enumerate() {
             let total: f64 = forces.iter().skip(axis).step_by(3).sum();
             let expected = per_volume * volume;
             assert!(
                 (total - expected).abs() < 1e-12 * expected.abs(),
                 "{kind:?} axis {axis}: total {total}, expected {expected}"
+            );
+        }
+    }
+}
+
+/// The centroid of the reference element mapped like its corners.
+fn centroid(kind: ElementType) -> [f64; 3] {
+    affine(match kind {
+        ElementType::C3D4 | ElementType::C3D10 => [0.25, 0.25, 0.25],
+        ElementType::C3D6 | ElementType::C3D15 => [1.0 / 3.0, 1.0 / 3.0, 0.0],
+        _ => [0.0, 0.0, 0.0],
+    })
+}
+
+/// On an affine element every rule integrates the (linear) centrifugal field exactly:
+/// the forces add up to rho omega^2 V times the centroid's offset from the axis.
+#[test]
+fn centrifugal_forces_add_up_to_the_load_at_the_centroid_times_the_volume() {
+    let factor = 3.0;
+    let point = [1.0, 2.0, -1.0];
+    let axis = [0.0, 0.6, 0.8];
+    let force = BodyForce {
+        uniform: [0.5, 0.0, -0.25],
+        rotation: Some(Rotation {
+            factor,
+            point,
+            axis,
+        }),
+    };
+    for kind in ElementType::ALL {
+        let (coords, volume) = element(kind, 0.0);
+        let forces = body_forces(kind, &coords, &force).unwrap();
+        let q: [f64; 3] = std::array::from_fn(|i| centroid(kind)[i] - point[i]);
+        let along: f64 = (0..3).map(|i| q[i] * axis[i]).sum();
+        for axis_index in 0..3 {
+            let total: f64 = forces.iter().skip(axis_index).step_by(3).sum();
+            let radial = q[axis_index] - along * axis[axis_index];
+            let expected = (force.uniform[axis_index] + factor * radial) * volume;
+            assert!(
+                (total - expected).abs() < 1e-11 * (factor * volume * 10.0),
+                "{kind:?} axis {axis_index}: total {total}, expected {expected}"
             );
         }
     }

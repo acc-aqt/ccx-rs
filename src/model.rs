@@ -292,6 +292,17 @@ pub struct FileRequests {
     pub stress_error: bool,
 }
 
+/// The `*DLOAD CENTRIF` load of an element at the end of a step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Centrifugal {
+    /// Rotational speed squared (amplitude applied).
+    pub speed_squared: f64,
+    /// A point on the rotation axis.
+    pub point: [f64; 3],
+    /// Unit direction of the rotation axis.
+    pub axis: [f64; 3],
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Step {
     /// Step time period of `*STATIC` (output time).
@@ -308,6 +319,10 @@ pub struct Step {
     pub pressures: BTreeMap<(ElementId, usize), f64>,
     /// Gravitational acceleration vector per element (`*DLOAD GRAV`, magnitude times unit direction).
     pub gravity: BTreeMap<ElementId, [f64; 3]>,
+    /// Centrifugal load per element (`*DLOAD CENTRIF`), at most one per element.
+    pub centrifugal: BTreeMap<ElementId, Centrifugal>,
+    /// Force per unit volume per element (`*DLOAD BX/BY/BZ`), not scaled by the density.
+    pub volume_forces: BTreeMap<ElementId, [f64; 3]>,
     pub prints: Vec<PrintRequest>,
     pub files: FileRequests,
 }

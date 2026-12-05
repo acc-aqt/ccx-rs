@@ -1,14 +1,14 @@
 //! Linear static step: assembly with eliminated constraints, solve, reaction forces,
 //! stress recovery.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::constraints::{Affine, DofMap, Equations};
-use crate::elements::{self, ElementStiffness};
+use crate::elements::{self, BodyForce, ElementStiffness, Rotation};
 use crate::error::{Error, Result};
 use crate::input::Deck;
 use crate::material::{self, ElasticityMatrix};
-use crate::model::{Dof, Elastic, Element, Model, NodeId, Step, to_global};
+use crate::model::{Dof, Elastic, Element, ElementId, Model, NodeId, Step, to_global, to_local};
 use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
 use crate::timing::{PhaseTimes, timed};
 
@@ -69,7 +69,7 @@ pub fn run_steps(
     for (index, step) in deck.steps.iter().enumerate() {
         let number = index + 1;
         on_event(StepEvent::Started(number))?;
-        let resolved = fixed.resolve(step);
+        let resolved = fixed.resolve(&deck.model, step);
         let step = resolved.as_ref().unwrap_or(step);
         let result = solve_static_step(deck, step, solver, times)?;
         fixed.finish_step(&result.displacements);
@@ -85,7 +85,8 @@ pub fn run_steps(
 }
 
 /// Values of `*BOUNDARY,FIXED` DOFs (ccx bounadd.f: the displacement at the end of the step
-/// before the one defining them), kept while later steps still refer to them.
+/// before the one defining them), kept while later steps still refer to them. On a
+/// transformed node the DOF is local, and so is the component it keeps (as ccx 2.24 does).
 #[derive(Default)]
 struct FixedDisplacements {
     finished_steps: usize,
@@ -95,7 +96,7 @@ struct FixedDisplacements {
 
 impl FixedDisplacements {
     /// A copy of the step with the values of its FIXED DOFs filled in, if it has any.
-    fn resolve(&mut self, step: &Step) -> Option<Step> {
+    fn resolve(&mut self, model: &Model, step: &Step) -> Option<Step> {
         if step.fixed_displacements.is_empty() {
             return None;
         }
@@ -103,10 +104,15 @@ impl FixedDisplacements {
         let previous = &self.previous;
         for (&key, &source) in &step.fixed_displacements {
             debug_assert!(source <= self.finished_steps);
-            let value = *self
-                .values
-                .entry((key, source))
-                .or_insert_with(|| previous.get(key.0).map_or(0.0, |u| u[key.1 - 1]));
+            let (node, dof) = key;
+            let value = *self.values.entry((key, source)).or_insert_with(|| {
+                previous
+                    .get(node)
+                    .map_or(0.0, |&u| match model.local_axes(node) {
+                        Some(axes) => to_local(&axes, u)[dof - 1],
+                        None => u[dof - 1],
+                    })
+            });
             resolved.prescribed_displacements.insert(key, value);
         }
         Some(resolved)
@@ -254,21 +260,47 @@ fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]>> {
         );
         scatter(&mut forces, element, &f);
     }
-    for (&id, &acceleration) in &step.gravity {
+    let loaded: BTreeSet<ElementId> = step
+        .gravity
+        .keys()
+        .chain(step.centrifugal.keys())
+        .chain(step.volume_forces.keys())
+        .copied()
+        .collect();
+    for id in loaded {
         let element = &model.elements[model.element_index[&id]];
-        let density = model
-            .material_of(element)
-            .density
-            .expect("validated density");
-        let f = elements::body_forces(
-            element.kind,
-            &element_coords(model, element),
-            acceleration.map(|a| density * a),
-        )
-        .map_err(|e| element_error(element, e))?;
+        let force = body_force(model, step, element);
+        let f = elements::body_forces(element.kind, &element_coords(model, element), &force)
+            .map_err(|e| element_error(element, e))?;
         scatter(&mut forces, element, &f);
     }
     Ok(forces)
+}
+
+/// The body force per unit volume of an element (ccx mafillsm.f, e_c3d.f): density times
+/// gravity and centrifugal acceleration, plus BX/BY/BZ. ccx drops a centrifugal load whose
+/// density times speed squared is not positive.
+fn body_force(model: &Model, step: &Step, element: &Element) -> BodyForce {
+    let density = model.material_of(element).density.unwrap_or(0.0);
+    let gravity = step.gravity.get(&element.id).copied().unwrap_or_default();
+    let volume_force = step
+        .volume_forces
+        .get(&element.id)
+        .copied()
+        .unwrap_or_default();
+    let rotation = step
+        .centrifugal
+        .get(&element.id)
+        .map(|c| Rotation {
+            factor: density * c.speed_squared,
+            point: c.point,
+            axis: c.axis,
+        })
+        .filter(|r| r.factor > 0.0);
+    BodyForce {
+        uniform: std::array::from_fn(|i| density * gravity[i] + volume_force[i]),
+        rotation,
+    }
 }
 
 fn scatter(forces: &mut [[f64; 3]], element: &Element, element_forces: &[f64]) {

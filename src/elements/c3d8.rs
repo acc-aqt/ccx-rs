@@ -1,9 +1,9 @@
 //! C3D8: 8-node trilinear hexahedron, full 2x2x2 Gauss integration (ccx shape8h.f,
 //! gauss3d2, e_c3d.f). Strain order xx, yy, zz, xy, xz, yz with engineering shear.
 
-use super::ElementStiffness;
 use super::face::{self, FacePoint, QUAD_GAUSS_2X2};
 use super::isoparametric::{self, Point, Shape};
+use super::{BodyForce, ElementStiffness};
 use crate::material::ElasticityMatrix;
 
 pub(super) const NODES: usize = 8;
@@ -97,8 +97,8 @@ pub(super) fn quad_face_forces(
     face::scatter(coords.len(), &nodes, &face_forces)
 }
 
-pub fn body_forces(coords: &[[f64; 3]], force_per_volume: [f64; 3]) -> Result<Vec<f64>, String> {
-    isoparametric::body_forces(&Hex8, &integration_points(), coords, force_per_volume)
+pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {
+    isoparametric::body_forces(&Hex8, &integration_points(), coords, force)
 }
 
 /// Engineering strains at the integration points, in gauss3d2 order.

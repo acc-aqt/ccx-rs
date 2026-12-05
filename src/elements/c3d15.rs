@@ -2,9 +2,9 @@
 //! Corners as C3D6; midsides 7(1-2) 8(2-3) 9(3-1) 10(4-5) 11(5-6) 12(6-4) 13(1-4)
 //! 14(2-5) 15(3-6).
 
-use super::ElementStiffness;
 use super::face::{self, QUAD_GAUSS_2X2, TRI_GAUSS_3};
 use super::isoparametric::{self, Point, Shape};
+use super::{BodyForce, ElementStiffness};
 use crate::material::ElasticityMatrix;
 
 /// ccx gauss3d8 / weight3d8 literals: 3-point triangle rule (fastest) times 3-point Gauss
@@ -118,8 +118,8 @@ pub fn stiffness(coords: &[[f64; 3]], d: &ElasticityMatrix) -> Result<ElementSti
     isoparametric::stiffness(&Wedge15, &RULE, coords, d)
 }
 
-pub fn body_forces(coords: &[[f64; 3]], force_per_volume: [f64; 3]) -> Result<Vec<f64>, String> {
-    isoparametric::body_forces(&Wedge15, &RULE, coords, force_per_volume)
+pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {
+    isoparametric::body_forces(&Wedge15, &RULE, coords, force)
 }
 
 /// Engineering strains at the nine integration points, in gauss3d8 order.

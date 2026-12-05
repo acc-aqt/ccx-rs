@@ -2,9 +2,9 @@
 //! Triangle (xi, eta) with node 1 at (0,0), 2 at (1,0), 3 at (0,1); zeta = -1 for
 //! nodes 1-3 and +1 for nodes 4-6.
 
-use super::ElementStiffness;
 use super::face::{self, QUAD_GAUSS_1, TRI_GAUSS_1};
 use super::isoparametric::{self, Point, Shape};
+use super::{BodyForce, ElementStiffness};
 use crate::material::ElasticityMatrix;
 
 /// ccx gauss3d7 / weight3d7 literals: triangle centroid at zeta = -+1/sqrt(3).
@@ -57,8 +57,8 @@ pub fn stiffness(coords: &[[f64; 3]], d: &ElasticityMatrix) -> Result<ElementSti
     isoparametric::stiffness(&Wedge6, &RULE, coords, d)
 }
 
-pub fn body_forces(coords: &[[f64; 3]], force_per_volume: [f64; 3]) -> Result<Vec<f64>, String> {
-    isoparametric::body_forces(&Wedge6, &RULE, coords, force_per_volume)
+pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {
+    isoparametric::body_forces(&Wedge6, &RULE, coords, force)
 }
 
 /// Engineering strains at the two integration points, in gauss3d7 order.

@@ -85,3 +85,82 @@ fn node_surfaces_are_rejected() {
     let run = run_with("*SURFACE,NAME=S,TYPE=NODE\n5\n", "S,P,1.");
     assert_fails_with(&run, &["TYPE=NODE", "line 21 of dload.inp"]);
 }
+
+const DENSITY: &str = "*DENSITY\n7.85E-3\n";
+
+#[test]
+fn centrifugal_load_without_density_is_an_error() {
+    let run = run_with("", "EALL,CENTRIF,1.E4,0.,0.,0.,0.,0.,1.");
+    assert_fails_with(&run, &["CENTRIF", "STEEL", "*DENSITY"]);
+}
+
+#[test]
+fn centrifugal_load_with_a_zero_axis_is_an_error() {
+    let run = run_with(DENSITY, "EALL,CENTRIF,1.E4,0.,0.,0.,0.,0.,0.");
+    assert_fails_with(
+        &run,
+        &["CENTRIF needs a non-zero axis", "line 26 of dload.inp"],
+    );
+}
+
+#[test]
+fn centrifugal_load_with_missing_axis_fields_is_an_error() {
+    let run = run_with(DENSITY, "EALL,CENTRIF,1.E4,0.,0.,0.");
+    assert_fails_with(&run, &["line 26 of dload.inp"]);
+}
+
+/// ccx applies one CENTRIF load per element, picked by set name order; ccx-rs does not
+/// guess. Same set with another axis: a second load on the same elements.
+#[test]
+fn element_in_two_centrifugal_loads_is_an_error() {
+    let run = run_with(
+        DENSITY,
+        "EALL,CENTRIF,1.E4,0.,0.,0.,0.,0.,1.\nEALL,CENTRIF,1.E4,0.,0.,0.,1.,0.,0.",
+    );
+    assert_fails_with(&run, &["element 1", "more than one CENTRIF"]);
+}
+
+/// ccx bodyadd.f: a repeat is the same load only if the old point lies on the new axis line
+/// in the +axis direction from the new point.
+#[test]
+fn centrifugal_repeat_with_its_point_beyond_the_old_one_is_a_second_load() {
+    let same = run_with(
+        DENSITY,
+        "EALL,CENTRIF,1.E4,0.,0.,0.,0.,0.,1.\nEALL,CENTRIF,1.E4,0.,0.,-3.,0.,0.,1.",
+    );
+    assert!(same.succeeded(), "{}", same.stderr);
+    let other = run_with(
+        DENSITY,
+        "EALL,CENTRIF,1.E4,0.,0.,0.,0.,0.,1.\nEALL,CENTRIF,1.E4,0.,0.,3.,0.,0.,1.",
+    );
+    assert_fails_with(&other, &["more than one CENTRIF"]);
+}
+
+#[test]
+fn volume_forces_need_no_density() {
+    let run = run_with("", "EALL,BX,1.\n1,BY,2.\nEALL,BZ,-1.");
+    assert!(run.succeeded(), "{}", run.stderr);
+}
+
+#[test]
+fn volume_forces_on_a_surface_are_an_error() {
+    let run = run_with("*SURFACE,NAME=S\n1,S2\n", "S,BX,1.");
+    assert_fails_with(
+        &run,
+        &["element set S is not defined", "line 26 of dload.inp"],
+    );
+}
+
+#[test]
+fn unsupported_body_load_labels_are_errors() {
+    for label in ["BXNU", "CENTRIFP", "NEWTON", "CORIO"] {
+        let run = run_with(DENSITY, &format!("EALL,{label},1.,0.,0.,0.,0.,0.,1."));
+        assert_fails_with(
+            &run,
+            &[
+                &format!("unsupported *DLOAD label {label}"),
+                "line 26 of dload.inp",
+            ],
+        );
+    }
+}

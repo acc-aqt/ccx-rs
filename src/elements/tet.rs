@@ -3,9 +3,9 @@
 //! nodes 2, 3, 4 on the xi, eta, zeta axes; C3D10 midside nodes 5 (1-2), 6 (2-3),
 //! 7 (3-1), 8 (1-4), 9 (2-4), 10 (3-4).
 
-use super::ElementStiffness;
 use super::face::{self, TRI_GAUSS_1, TRI_GAUSS_3};
 use super::isoparametric::{self, Point, Shape};
+use super::{BodyForce, ElementStiffness};
 use crate::material::ElasticityMatrix;
 
 #[derive(Debug, Clone, Copy)]
@@ -119,12 +119,8 @@ pub fn pressure_forces(tet: Tet, coords: &[[f64; 3]], face: usize, pressure: f64
     }
 }
 
-pub fn body_forces(
-    tet: Tet,
-    coords: &[[f64; 3]],
-    force_per_volume: [f64; 3],
-) -> Result<Vec<f64>, String> {
-    isoparametric::body_forces(&tet, tet.rule(), coords, force_per_volume)
+pub fn body_forces(tet: Tet, coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {
+    isoparametric::body_forces(&tet, tet.rule(), coords, force)
 }
 
 /// Engineering strains at the integration points, in gauss3d4 / gauss3d5 order.

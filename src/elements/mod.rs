@@ -79,22 +79,63 @@ pub fn pressure_forces(
     }
 }
 
-/// Consistent nodal forces (node-major, `3 * nodes`) of a uniform body force per unit
-/// volume (e.g. density times gravitational acceleration), integrated over the stiffness rule.
+/// A body force per unit volume as a function of position (ccx e_c3d.f): a uniform part
+/// (density times gravitational acceleration, plus BX/BY/BZ) and an optional centrifugal one.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BodyForce {
+    pub uniform: [f64; 3],
+    pub rotation: Option<Rotation>,
+}
+
+/// Centrifugal force per unit volume `factor * (q - (q . axis) axis)`, `q = x - point`.
+#[derive(Debug, Clone, Copy)]
+pub struct Rotation {
+    /// Density times the rotational speed squared.
+    pub factor: f64,
+    /// A point on the rotation axis.
+    pub point: [f64; 3],
+    /// Unit direction of the rotation axis.
+    pub axis: [f64; 3],
+}
+
+impl BodyForce {
+    #[cfg(test)]
+    pub fn uniform(force_per_volume: [f64; 3]) -> Self {
+        BodyForce {
+            uniform: force_per_volume,
+            rotation: None,
+        }
+    }
+
+    /// The force per unit volume at `x`.
+    pub fn at(&self, x: [f64; 3]) -> [f64; 3] {
+        let Some(rotation) = &self.rotation else {
+            return self.uniform;
+        };
+        let q: [f64; 3] = std::array::from_fn(|i| x[i] - rotation.point[i]);
+        let along: f64 = (0..3).map(|i| q[i] * rotation.axis[i]).sum();
+        std::array::from_fn(|i| {
+            self.uniform[i] + rotation.factor * (q[i] - along * rotation.axis[i])
+        })
+    }
+}
+
+/// Consistent nodal forces (node-major, `3 * nodes`) of a body force, evaluated at the
+/// integration points of the stiffness rule (undeformed geometry).
 pub fn body_forces(
     kind: ElementType,
     coords: &[[f64; 3]],
-    force_per_volume: [f64; 3],
+    force: &BodyForce,
 ) -> std::result::Result<Vec<f64>, String> {
     match kind {
-        ElementType::C3D8 => c3d8::body_forces(coords, force_per_volume),
-        ElementType::C3D8R => c3d8r::body_forces(coords, force_per_volume),
-        ElementType::C3D4 => tet::body_forces(Tet::Linear, coords, force_per_volume),
-        ElementType::C3D10 => tet::body_forces(Tet::Quadratic, coords, force_per_volume),
-        ElementType::C3D6 => c3d6::body_forces(coords, force_per_volume),
-        ElementType::C3D15 => c3d15::body_forces(coords, force_per_volume),
-        ElementType::C3D20 => c3d20::body_forces(Integration::Full, coords, force_per_volume),
-        ElementType::C3D20R => c3d20::body_forces(Integration::Reduced, coords, force_per_volume),
+        ElementType::C3D8 => c3d8::body_forces(coords, force),
+        ElementType::C3D8R => c3d8r::body_forces(coords, force),
+        ElementType::C3D4 => tet::body_forces(Tet::Linear, coords, force),
+        ElementType::C3D10 => tet::body_forces(Tet::Quadratic, coords, force),
+        ElementType::C3D6 => c3d6::body_forces(coords, force),
+        ElementType::C3D15 => c3d15::body_forces(coords, force),
+        ElementType::C3D20 => c3d20::body_forces(Integration::Full, coords, force),
+        ElementType::C3D20R => c3d20::body_forces(Integration::Reduced, coords, force),
     }
 }
 

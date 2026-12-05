@@ -1,10 +1,10 @@
 //! C3D8R: 8-node hexahedron with one-point mean-strain integration and Flanagan-Belytschko
 //! hourglass control (ccx shape8hr.f, hgstiffness.f). Shares geometry with C3D8.
 
-use super::ElementStiffness;
 use super::c3d8::{self, Hex8, NODES};
 use super::face::QUAD_GAUSS_1;
 use super::isoparametric::{self, Shape};
+use super::{BodyForce, ElementStiffness};
 use crate::material::ElasticityMatrix;
 
 const SIZE: usize = 3 * NODES;
@@ -105,9 +105,11 @@ pub fn pressure_forces(coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f
     c3d8::quad_face_forces(coords, face, pressure, &QUAD_GAUSS_1)
 }
 
-/// One-point rule with N = 1/8: each node carries V/8.
-pub fn body_forces(coords: &[[f64; 3]], force_per_volume: [f64; 3]) -> Result<Vec<f64>, String> {
+/// One-point rule with N = 1/8 at the centroid of the nodes (ccx shape8hr.f): each node
+/// carries V/8 of the force there.
+pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {
     let (_, volume) = mean_gradient(coords)?;
+    let force_per_volume = force.at(isoparametric::interpolate(&[1.0 / 8.0; NODES], coords));
     Ok((0..SIZE)
         .map(|i| force_per_volume[i % 3] * volume / 8.0)
         .collect())

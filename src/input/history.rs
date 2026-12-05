@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use super::loads::{Amplitude, Amplitudes, BodyLoadSlots, LoadDatabase};
+use super::loads::{Amplitude, Amplitudes, BodyLoadKind, BodyLoadSlots, LoadDatabase};
 use super::{Diagnostic, DiagnosticLog};
 use crate::model::{
     Dof, ElementId, ElementPrint, FileRequests, NodeId, NodeOutput, NodePrint, PrintRequest, Step,
@@ -30,11 +30,25 @@ pub enum Definitions {
     },
     /// `*CLOAD`.
     ConcentratedLoads(Vec<((NodeId, Dof), f64)>),
-    /// `*DLOAD`: face pressures per (element, 1-based face) and gravity loads.
+    /// `*DLOAD`: face pressures per (element, 1-based face), gravity and centrifugal loads,
+    /// and BX/BY/BZ per (element, 0-based direction).
     DistributedLoads {
         pressures: Vec<((ElementId, usize), f64)>,
         gravity: Vec<Gravity>,
+        centrifugal: Vec<CentrifugalLoad>,
+        volume_forces: Vec<((ElementId, usize), f64)>,
     },
+}
+
+/// One `*DLOAD CENTRIF` line.
+pub struct CentrifugalLoad {
+    /// The target as written: element set name or element number.
+    pub target: String,
+    pub point: [f64; 3],
+    /// Unit axis direction.
+    pub axis: [f64; 3],
+    pub elements: Vec<ElementId>,
+    pub speed_squared: f64,
 }
 
 /// One `*DLOAD GRAV` line.
@@ -126,6 +140,15 @@ impl Request {
             Request::ElementFile(_) => CardKind::ElementFile,
         }
     }
+}
+
+/// Per-direction values keyed by (element, 0-based direction) as one vector per element.
+fn per_element(values: BTreeMap<(ElementId, usize), f64>) -> BTreeMap<ElementId, [f64; 3]> {
+    let mut result = BTreeMap::new();
+    for ((id, direction), value) in values {
+        result.entry(id).or_insert([0.0; 3])[direction] += value;
+    }
+    result
 }
 
 /// The message for a card that is only allowed inside a step.
@@ -270,20 +293,41 @@ impl StepHistory {
                         .define(key, value, amplitude.clone())?;
                 }
             }
-            Definitions::DistributedLoads { pressures, gravity } => {
-                // OP=NEW on *DLOAD removes pressures and body loads alike (ccx dloads.f).
+            Definitions::DistributedLoads {
+                pressures,
+                gravity,
+                centrifugal,
+                volume_forces,
+            } => {
+                // OP=NEW on *DLOAD removes pressures and body loads, but not BX/BY/BZ
+                // (ccx 2.24 dloads.f zeroes only labels starting with P or I).
                 if clear {
                     loads.pressures.clear();
                     loads.gravity.clear();
+                    loads.centrifugal.zero();
                 }
                 for (key, value) in pressures {
                     loads.pressures.define(key, value, amplitude.clone())?;
                 }
                 for g in gravity {
-                    let slot = self
-                        .body_load_slots
-                        .slot(&g.target, g.direction, g.elements);
+                    let kind = BodyLoadKind::Gravity {
+                        direction: g.direction,
+                    };
+                    let slot = self.body_load_slots.slot(&g.target, kind, g.elements);
                     loads.gravity.define(slot, g.magnitude, amplitude.clone())?;
+                }
+                for c in centrifugal {
+                    let kind = BodyLoadKind::Centrifugal {
+                        point: c.point,
+                        axis: c.axis,
+                    };
+                    let slot = self.body_load_slots.slot(&c.target, kind, c.elements);
+                    loads
+                        .centrifugal
+                        .define(slot, c.speed_squared, amplitude.clone())?;
+                }
+                for (key, value) in volume_forces {
+                    loads.volume_forces.define(key, value, amplitude.clone())?;
                 }
             }
         }
@@ -379,6 +423,16 @@ impl StepHistory {
             gravity: self.body_load_slots.accelerations(
                 &loads
                     .gravity
+                    .values_at_step_end(amplitudes, step_time, end_time),
+            ),
+            centrifugal: self.body_load_slots.centrifugal(
+                &loads
+                    .centrifugal
+                    .values_at_step_end(amplitudes, step_time, end_time),
+            )?,
+            volume_forces: per_element(
+                loads
+                    .volume_forces
                     .values_at_step_end(amplitudes, step_time, end_time),
             ),
             prints: self.prints.clone(),

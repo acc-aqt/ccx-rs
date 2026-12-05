@@ -20,7 +20,7 @@ use crate::model::{
     Transform, TransformKind,
 };
 use cards::{Card, DataLine};
-use history::{Definitions, ElementFileLabel, Gravity, Op, Request, StepHistory};
+use history::{CentrifugalLoad, Definitions, ElementFileLabel, Gravity, Op, Request, StepHistory};
 use loads::Amplitude;
 pub use source::DeckSource;
 
@@ -281,12 +281,16 @@ impl DeckReader {
                 return Err(Error::Model(format!("material {name} has no *ELASTIC")));
             }
         }
-        for id in steps.iter().flat_map(|step| step.gravity.keys()) {
+        let density_loads = steps.iter().flat_map(|step| {
+            let gravity = step.gravity.keys().map(|id| (id, "GRAV"));
+            gravity.chain(step.centrifugal.keys().map(|id| (id, "CENTRIF")))
+        });
+        for (id, label) in density_loads {
             let element = &self.model.elements[self.model.element_index[id]];
             let material = self.model.material_of(element);
             if material.density.is_none() {
                 return Err(Error::Model(format!(
-                    "element {id} has a GRAV load but material {} has no *DENSITY",
+                    "element {id} has a {label} load but material {} has no *DENSITY",
                     material.name
                 )));
             }
@@ -731,11 +735,6 @@ impl DeckReader {
             }
             let value = if fixed { 0.0 } else { data.real(3)? };
             for node in nodes {
-                if fixed && self.model.node_transforms.contains_key(&node) {
-                    return Err(data.error(format!(
-                        "FIXED on node {node} with a *TRANSFORM is not supported"
-                    )));
-                }
                 for dof in first..=last {
                     definitions.push(((node, dof as Dof), value));
                 }
@@ -879,6 +878,8 @@ impl DeckReader {
         let amplitude = self.amplitude_param(card)?;
         let mut pressures = Vec::new();
         let mut gravity = Vec::new();
+        let mut centrifugal = Vec::new();
+        let mut volume_forces = Vec::new();
         for data in &card.data {
             let label = data.field(1);
             let magnitude = data.real(2)?;
@@ -890,6 +891,22 @@ impl DeckReader {
                     elements: self.target_elements(data)?,
                     magnitude,
                 });
+                continue;
+            }
+            if label == "CENTRIF" {
+                let axis = unit_vector(data, 6, "CENTRIF needs a non-zero axis direction")?;
+                centrifugal.push(CentrifugalLoad {
+                    target: data.field(0).to_string(),
+                    point: [data.real(3)?, data.real(4)?, data.real(5)?],
+                    axis,
+                    elements: self.target_elements(data)?,
+                    speed_squared: magnitude,
+                });
+                continue;
+            }
+            if let Some(direction) = ["BX", "BY", "BZ"].iter().position(|&l| l == label) {
+                let elements = self.target_elements(data)?;
+                volume_forces.extend(elements.into_iter().map(|id| ((id, direction), magnitude)));
                 continue;
             }
             let face = label
@@ -909,7 +926,12 @@ impl DeckReader {
                 _ => return Err(data.error(format!("unsupported *DLOAD label {label}"))),
             }
         }
-        let definitions = Definitions::DistributedLoads { pressures, gravity };
+        let definitions = Definitions::DistributedLoads {
+            pressures,
+            gravity,
+            centrifugal,
+            volume_forces,
+        };
         self.history
             .apply(op, amplitude, definitions)
             .map_err(|message| card.error(message))
@@ -1116,12 +1138,22 @@ enum DloadTarget {
 
 /// Unit gravity direction from fields 4-6 of a GRAV line (ccx bodyadd.f normalises it).
 fn gravity_direction(data: &DataLine) -> Result<[f64; 3]> {
-    let direction = [data.real(3)?, data.real(4)?, data.real(5)?];
-    let length = direction.iter().map(|c| c * c).sum::<f64>().sqrt();
+    unit_vector(data, 3, "GRAV needs a non-zero direction")
+}
+
+/// The vector in the three fields from 0-based `first` on, normalised (ccx dloads.f,
+/// bodyadd.f); fails with `message` if it is zero.
+fn unit_vector(data: &DataLine, first: usize, message: &str) -> Result<[f64; 3]> {
+    let vector = [
+        data.real(first)?,
+        data.real(first + 1)?,
+        data.real(first + 2)?,
+    ];
+    let length = vector.iter().map(|c| c * c).sum::<f64>().sqrt();
     if length == 0.0 {
-        return Err(data.error("GRAV needs a non-zero direction"));
+        return Err(data.error(message));
     }
-    Ok(direction.map(|c| c / length))
+    Ok(vector.map(|c| c / length))
 }
 
 /// `*ELASTIC` (TYPE=ISO): one line `E, nu[, T]`.
