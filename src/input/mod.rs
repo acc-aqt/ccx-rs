@@ -1171,6 +1171,7 @@ impl DeckReader {
                     "S" => ElementOutput::Stress,
                     "E" => ElementOutput::Strain,
                     "COORD" => ElementOutput::Coordinates,
+                    "CENT" => ElementOutput::Centrifugal,
                     other => {
                         return Err(data.error(format!("unsupported *EL PRINT output {other}")));
                     }

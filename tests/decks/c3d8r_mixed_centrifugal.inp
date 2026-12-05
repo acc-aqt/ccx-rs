@@ -1,5 +1,6 @@
 ** CENTRIF on a mixed C3D8R/C3D8 mesh with GRAV and BX: repeat on the same axis line,
-** amplitude, OP=NEW, a negative speed squared (ignored by ccx)
+** amplitude, OP=NEW, a negative speed squared (ignored by ccx), printed
+** with *EL PRINT CENT
 *NODE,NSET=NALL
 1,0.000000,0.027259,0.090000
 2,1.105991,0.067449,0.040824
@@ -95,7 +96,7 @@ U
 *NODE PRINT,NSET=FIX,TOTALS=ONLY
 RF
 *EL PRINT,ELSET=PRINTED
-S
+S,CENT
 *NODE FILE
 U
 *EL FILE

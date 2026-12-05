@@ -262,6 +262,8 @@ pub enum ElementOutput {
     Strain,
     /// COORD: global coordinates of the integration points.
     Coordinates,
+    /// CENT: the element's centrifugal speed squared, one row per element.
+    Centrifugal,
 }
 
 #[derive(Debug, Clone)]

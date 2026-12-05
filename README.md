@@ -42,7 +42,7 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**41 of 643 CalculiX test decks** (6.4%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
+**43 of 643 CalculiX test decks** (6.7%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
 
 Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keywords (20 of these items partially; 19 more keywords are accepted but have no effect).
 
@@ -203,7 +203,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*DSLOAD` | Partial | Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET. | 4 | — |
 | `*DYNAMIC` | Not supported |  | 54 | 19 |
 | `*EL FILE` | Partial | Outputs S, E, ERR and NOE, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=. | 140 | — |
-| `*EL PRINT` | Partial | Outputs S, E and COORD, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS. | 183 | — |
+| `*EL PRINT` | Partial | Outputs S, E, COORD and CENT, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS. | 183 | — |
 | `*ELASTIC` | Partial | All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature. No temperature tables. | 476 | — |
 | `*ELECTRICAL CONDUCTIVITY` | Accepted (no effect) | Only used by electromagnetic analyses, which ccx-rs does not support. | 3 | — |
 | `*ELECTROMAGNETICS` | Not supported |  | 3 | 0 |

@@ -49,7 +49,7 @@ note = "Outputs S, E, ERR and NOE, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS
 
 [items."*EL PRINT"]
 partial = true
-note = "Outputs S, E and COORD, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS."
+note = "Outputs S, E, COORD and CENT, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS."
 
 [items."*ELASTIC"]
 partial = true

@@ -34,7 +34,7 @@ pub fn write_step(
         match request {
             PrintRequest::Node(request) => write_node_print(out, model, request, time, result),
             PrintRequest::Element(request) => {
-                write_element_print(out, model, request, time, result);
+                write_element_print(out, model, request, time, step, result);
             }
             PrintRequest::Section(_) => {}
         }
@@ -193,12 +193,14 @@ fn write_element_print(
     model: &Model,
     request: &ElementPrint,
     time: f64,
+    step: &Step,
     result: &StepResult,
 ) {
     let title = match request.output {
         ElementOutput::Stress => "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
         ElementOutput::Strain => "strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)",
         ElementOutput::Coordinates => "global coordinates (elem, integ.pnt.,x,y,z)",
+        ElementOutput::Centrifugal => "centrifugal force(element,omega square)",
     };
     writeln!(
         out,
@@ -208,6 +210,12 @@ fn write_element_print(
     )
     .unwrap();
     for &id in &model.element_sets[&request.set] {
+        if request.output == ElementOutput::Centrifugal {
+            // printoutelem.f: the amplitude-scaled speed squared of the element's CENTRIF load.
+            let speed_squared = step.centrifugal.get(&id).map_or(0.0, |c| c.speed_squared);
+            writeln!(out, "{id:>10}{}", e13_6_columns(&[speed_squared])).unwrap();
+            continue;
+        }
         let element_index = model.element_index[&id];
         let element = &model.elements[element_index];
         if request.output == ElementOutput::Coordinates {
@@ -227,7 +235,9 @@ fn write_element_print(
             let global = match request.output {
                 ElementOutput::Stress => &point.stress,
                 ElementOutput::Strain => &point.strain,
-                ElementOutput::Coordinates => unreachable!("written above"),
+                ElementOutput::Coordinates | ElementOutput::Centrifugal => {
+                    unreachable!("written above")
+                }
             };
             let (values, suffix) = match orientation {
                 // printoutint.f: material axes, then the name as Fortran `1x,a20`.

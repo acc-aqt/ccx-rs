@@ -389,3 +389,24 @@ fn cylindrical_orientation_of_a_distribution_is_unsupported() {
     );
     assert_fails_with(solve_text("distcyl.inp", &deck), &["SYSTEM=C", "line 18"]);
 }
+
+#[test]
+fn el_print_totals_frequency_and_time_points_are_unsupported() {
+    for (parameter, name) in [
+        ("TOTALS=YES", "TOTALS"),
+        ("FREQUENCY=2", "FREQUENCY"),
+        ("TIME POINTS=T1", "TIMEPOINTS"),
+    ] {
+        let deck = format!(
+            "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n\
+             *EL PRINT,ELSET=EALL,{parameter}\nCENT\n*END STEP\n"
+        );
+        assert_fails_with(
+            solve_text("elprint.inp", &deck),
+            &[
+                &format!("unsupported parameter {name} on *ELPRINT"),
+                "line 23",
+            ],
+        );
+    }
+}

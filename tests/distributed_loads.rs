@@ -345,3 +345,30 @@ fn unsupported_body_load_labels_are_errors() {
         );
     }
 }
+
+const CENT_BLOCK: &str = "centrifugal force(element,omega square)";
+
+fn cent_rows(loads: &str) -> Vec<(Vec<i64>, Vec<f64>)> {
+    let deck =
+        format!("{MESH}{DENSITY}*STEP\n*STATIC\n{loads}*EL PRINT,ELSET=EALL\nS,CENT\n*END STEP\n");
+    let run = common::run_deck("cent", &deck);
+    assert!(run.succeeded(), "cent failed:\n{}", run.stderr);
+    run.dat()
+        .block(0, CENT_BLOCK, "EALL")
+        .rows
+        .iter()
+        .map(|row| (row.ids.clone(), row.values.clone()))
+        .collect()
+}
+
+#[test]
+fn el_print_cent_prints_the_centrifugal_speed_squared() {
+    let rows = cent_rows("*DLOAD\nEALL,CENTRIF,2.5E3,0.,0.,0.,0.,0.,1.\n");
+    assert_eq!(rows, vec![(vec![1], vec![2.5e3])]);
+}
+
+#[test]
+fn el_print_cent_prints_zero_without_a_centrifugal_load() {
+    let rows = cent_rows("*CLOAD\n7,3,1.\n");
+    assert_eq!(rows, vec![(vec![1], vec![0.0])]);
+}
