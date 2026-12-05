@@ -1,4 +1,4 @@
-use crate::model::{Elastic, IsotropicElastic, OrthotropicConstants};
+use crate::model::{AnisotropicConstants, Elastic, IsotropicElastic, OrthotropicConstants};
 
 /// 6x6 elasticity matrix, strain order xx, yy, zz, xy, xz, yz with engineering shear.
 pub type ElasticityMatrix = [[f64; 6]; 6];
@@ -14,6 +14,7 @@ pub fn elasticity(elastic: &Elastic) -> ElasticityMatrix {
     match elastic {
         Elastic::Isotropic(iso) => isotropic(*iso),
         Elastic::Orthotropic(constants) => orthotropic(constants),
+        Elastic::Anisotropic(constants) => anisotropic(constants),
     }
 }
 
@@ -44,6 +45,20 @@ pub fn orthotropic(c: &OrthotropicConstants) -> ElasticityMatrix {
     d[4][4] = c[7];
     d[5][5] = c[8];
     d
+}
+
+/// ccx anisotropic.f: the 21 tensor components to the symmetric Voigt matrix. With
+/// engineering shear strain, D[xx][xy] = D1112 and D[xy][xy] = D1212.
+pub fn anisotropic(c: &AnisotropicConstants) -> ElasticityMatrix {
+    let upper = [
+        [c[0], c[1], c[3], c[6], c[10], c[15]],
+        [0.0, c[2], c[4], c[7], c[11], c[16]],
+        [0.0, 0.0, c[5], c[8], c[12], c[17]],
+        [0.0, 0.0, 0.0, c[9], c[13], c[18]],
+        [0.0, 0.0, 0.0, 0.0, c[14], c[19]],
+        [0.0, 0.0, 0.0, 0.0, 0.0, c[20]],
+    ];
+    std::array::from_fn(|r| std::array::from_fn(|s| upper[r.min(s)][r.max(s)]))
 }
 
 /// ccx elastics.f: `TYPE=ENGINEERING CONSTANTS` (E1, E2, E3, nu12, nu13, nu23, G12, G13,
@@ -252,5 +267,40 @@ mod tests {
         ];
         let global = rotate_to_global(&orthotropic(&ORTHOTROPIC), &axes);
         assert_matrix_eq(&global, &expected, 1e-12);
+    }
+
+    #[test]
+    fn anisotropic_constants_fill_the_symmetric_voigt_matrix_in_ccx_order() {
+        let c: AnisotropicConstants = std::array::from_fn(|i| (i + 1) as f64);
+        let expected = [
+            [1.0, 2.0, 4.0, 7.0, 11.0, 16.0],
+            [2.0, 3.0, 5.0, 8.0, 12.0, 17.0],
+            [4.0, 5.0, 6.0, 9.0, 13.0, 18.0],
+            [7.0, 8.0, 9.0, 10.0, 14.0, 19.0],
+            [11.0, 12.0, 13.0, 14.0, 15.0, 20.0],
+            [16.0, 17.0, 18.0, 19.0, 20.0, 21.0],
+        ];
+        assert_matrix_eq(&anisotropic(&c), &expected, 1e-12);
+    }
+
+    #[test]
+    fn orthotropic_constants_as_anisotropic_give_the_orthotropic_matrix() {
+        let [
+            d1111,
+            d1122,
+            d2222,
+            d1133,
+            d2233,
+            d3333,
+            d1212,
+            d1313,
+            d2323,
+        ] = ORTHOTROPIC;
+        let mut c = [0.0; 21];
+        c[..6].copy_from_slice(&[d1111, d1122, d2222, d1133, d2233, d3333]);
+        c[9] = d1212;
+        c[14] = d1313;
+        c[20] = d2323;
+        assert_matrix_eq(&anisotropic(&c), &orthotropic(&ORTHOTROPIC), 1e-12);
     }
 }

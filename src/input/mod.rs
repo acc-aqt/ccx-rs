@@ -15,9 +15,9 @@ use crate::constraints::Equations;
 use crate::error::{Error, Result};
 use crate::material;
 use crate::model::{
-    Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint, ElementType, EquationTerm,
-    IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint, Orientation, Step, Totals,
-    Transform, TransformKind,
+    AnisotropicConstants, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint,
+    ElementType, EquationTerm, IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint,
+    Orientation, Step, Totals, Transform, TransformKind,
 };
 use cards::{Card, DataLine};
 use history::{Definitions, ElementFileLabel, Gravity, NetworkPressure, Op, Request, StepHistory};
@@ -569,6 +569,9 @@ impl DeckReader {
             }
             Some(kind) if kind.starts_with("ENGINEERINGCONSTANTS") => {
                 Elastic::Orthotropic(material::engineering_constants(read_nine_constants(card)?))
+            }
+            Some(kind) if kind.starts_with("ANISO") => {
+                Elastic::Anisotropic(read_anisotropic_constants(card)?)
             }
             Some(kind) => return Err(card.error(format!("unsupported *ELASTIC TYPE={kind}"))),
         };
@@ -1192,6 +1195,35 @@ fn read_nine_constants(card: &Card) -> Result<[f64; 9]> {
         *value = first.real(index)?;
     }
     values[8] = second.real(0)?;
+    Ok(values)
+}
+
+/// `*ELASTIC, TYPE=ANISO` (ccx elastics.f): constants 1-8, 9-16 and 17-21 on three lines,
+/// an optional temperature after the 21st.
+fn read_anisotropic_constants(card: &Card) -> Result<AnisotropicConstants> {
+    let [first, second, third] = card.data.as_slice() else {
+        return Err(card.error(
+            "*ELASTIC, TYPE=ANISO needs exactly three data lines for 21 constants \
+             (temperature tables are unsupported)",
+        ));
+    };
+    let mut values = [0.0; 21];
+    for (line, range, fields) in [
+        (first, 0..8, 8..=8),
+        (second, 8..16, 2..=8),
+        (third, 16..21, 5..=6),
+    ] {
+        if !fields.contains(&line.fields.len()) {
+            return Err(line.error(format!(
+                "expected constants {}-{} of TYPE=ANISO on this line",
+                range.start + 1,
+                range.end
+            )));
+        }
+        for (index, value) in range.clone().enumerate() {
+            values[value] = line.real(index)?;
+        }
+    }
     Ok(values)
 }
 
