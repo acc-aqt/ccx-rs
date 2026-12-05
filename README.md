@@ -204,7 +204,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*DYNAMIC` | Not supported |  | 54 | 19 |
 | `*EL FILE` | Partial | Outputs S, E, ERR and NOE, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=. | 140 | — |
 | `*EL PRINT` | Partial | Outputs S, E, COORD and CENT, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS. | 183 | — |
-| `*ELASTIC` | Partial | All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature. No temperature tables. | 476 | — |
+| `*ELASTIC` | Partial | All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature; as in ccx, constants 11-16 missing from the second ANISO line read as 0. No temperature tables. | 476 | — |
 | `*ELECTRICAL CONDUCTIVITY` | Accepted (no effect) | Only used by electromagnetic analyses, which ccx-rs does not support. | 3 | — |
 | `*ELECTROMAGNETICS` | Not supported |  | 3 | 0 |
 | `*ELEMENT` | Partial | TYPE= one of the supported element types, with ELSET=. No PARENT=. | 637 | — |

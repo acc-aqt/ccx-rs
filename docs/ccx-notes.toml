@@ -53,7 +53,7 @@ note = "Outputs S, E, COORD and CENT, with ELSET= and GLOBAL=. No TOTALS, FREQUE
 
 [items."*ELASTIC"]
 partial = true
-note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature. No temperature tables."
+note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature; as in ccx, constants 11-16 missing from the second ANISO line read as 0. No temperature tables."
 
 [items."*ELEMENT"]
 partial = true

@@ -220,6 +220,11 @@ fn aniso_line_with_too_few_constants_is_reported() {
         solve_text("aniso.inp", &aniso_deck(&short_first)),
         &["constants", "line 14"],
     );
+    let short_second = [ANISO_LINES[0], "9.", ANISO_LINES[2]];
+    assert_fails_with(
+        solve_text("aniso.inp", &aniso_deck(&short_second)),
+        &["constants", "line 15"],
+    );
     let short_last = [ANISO_LINES[0], ANISO_LINES[1], "17.,18.,19.,20."];
     assert_fails_with(
         solve_text("aniso.inp", &aniso_deck(&short_last)),

@@ -253,3 +253,26 @@ fn aniso_type_matches_by_ccx_prefix_and_ignores_a_single_temperature() {
         );
     }
 }
+
+#[test]
+fn like_ccx_a_short_second_aniso_line_reads_its_missing_constants_as_zero() {
+    // ccx 2.24 needs only constants 9 and 10 on the second line and reads 11-16 as 0
+    // (elastics.f; checked by running ccx 2.24 on the suite deck aniso both ways).
+    let deck = |elastic: &str| patch_deck("C3D8", &[[1e-3, 0.0, 0.0], [0.0; 3], [0.0; 3]], elastic);
+    let mut padded = ANISO;
+    padded[10..16].fill(0.0);
+    let lines = aniso_lines(&padded);
+    let second = format!("{:e},{:e}", ANISO[8], ANISO[9]);
+    let mut short: Vec<&str> = lines.lines().collect();
+    short[1] = &second;
+    assert_same_results(
+        &succeeded(solve_text(
+            "short.inp",
+            &deck(&format!("*ELASTIC,TYPE=ANISO\n{}\n", short.join("\n"))),
+        )),
+        &succeeded(solve_text(
+            "padded.inp",
+            &deck(&format!("*ELASTIC,TYPE=ANISO\n{lines}")),
+        )),
+    );
+}
