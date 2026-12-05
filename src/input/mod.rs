@@ -213,6 +213,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*STATIC", 100, DeckReader::read_static),
     Keyword::ordered("*CLOAD", 100, DeckReader::read_cload),
     Keyword::ordered("*DLOAD", 100, DeckReader::read_dload),
+    Keyword::ordered("*DSLOAD", 100, DeckReader::read_dsload),
     Keyword::ordered("*NODEPRINT", 100, DeckReader::read_node_print),
     Keyword::ordered("*ELPRINT", 100, DeckReader::read_element_print),
     Keyword::ordered("*NODEFILE", 100, DeckReader::read_node_file),
@@ -910,6 +911,36 @@ impl DeckReader {
             }
         }
         let definitions = Definitions::DistributedLoads { pressures, gravity };
+        self.history
+            .apply(op, amplitude, definitions)
+            .map_err(|message| card.error(message))
+    }
+
+    /// `*DSLOAD`: ccx reads it with the `*DLOAD` routine (dloads.f); ccx-rs takes only a
+    /// uniform pressure P on a facial surface.
+    fn read_dsload(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["OP", "AMPLITUDE"])?;
+        let op = op_param(card)?;
+        let amplitude = self.amplitude_param(card)?;
+        let mut pressures = Vec::new();
+        for data in &card.data {
+            let label = data.field(1);
+            if label != "P" {
+                return Err(data.error(format!("unsupported *DSLOAD label {label}")));
+            }
+            let magnitude = data.real(2)?;
+            let surface = data.field(0);
+            let faces = self
+                .model
+                .surfaces
+                .get(surface)
+                .ok_or_else(|| data.error(format!("surface {surface} is not defined")))?;
+            pressures.extend(faces.iter().map(|&key| (key, magnitude)));
+        }
+        let definitions = Definitions::DistributedLoads {
+            pressures,
+            gravity: Vec::new(),
+        };
         self.history
             .apply(op, amplitude, definitions)
             .map_err(|message| card.error(message))
