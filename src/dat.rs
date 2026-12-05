@@ -90,11 +90,7 @@ impl SurfaceStatistics {
         };
         for &(id, face) in faces {
             let element = &model.elements[model.element_index[&id]];
-            let coords: Vec<[f64; 3]> = element
-                .nodes
-                .iter()
-                .map(|&n| model.node(n).unwrap_or_default())
-                .collect();
+            let coords = analysis::element_coords(model, element);
             let (face_nodes, samples) = elements::face_samples(element.kind, &coords, face);
             for sample in samples {
                 let mut t = [0.0; 6];
@@ -107,12 +103,10 @@ impl SurfaceStatistics {
                 let tensor = [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]];
                 let n = sample.normal;
                 let w = sample.weight;
-                let df: [f64; 3] = std::array::from_fn(|i| {
-                    (tensor[i][0] * n[0] + tensor[i][1] * n[1] + tensor[i][2] * n[2]) * w
-                });
+                let df: [f64; 3] = std::array::from_fn(|i| dot(tensor[i], n) * w);
                 let x = sample.position;
                 let dm = cross(x, df);
-                let size = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                let size = norm(n);
                 for i in 0..3 {
                     s.force[i] += df[i];
                     s.moment[i] += dm[i];
