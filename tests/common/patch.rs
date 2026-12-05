@@ -28,12 +28,51 @@ pub fn nset(deck: &mut String, name: &str, ids: impl IntoIterator<Item = usize>)
     }
 }
 
-/// The deck: nodes, elements, the model-level `boundary` cards, an elastic material
-/// (`E`, `nu`) and one static step with the `step` cards.
+/// Id of node `(i, j, k)` of the 3x3x3 grid of [`hex_cube_mesh`].
+pub fn hex_node_id(i: usize, j: usize, k: usize) -> usize {
+    1 + i + 3 * (j + 3 * k)
+}
+
+/// 2x2x2 C3D8 mesh of the unit cube on a regular 3x3x3 node grid, with the nodes in `moved`
+/// placed at the given coordinates instead.
+pub fn hex_cube_mesh(moved: &BTreeMap<usize, [f64; 3]>) -> PatchMesh {
+    let mut nodes = BTreeMap::new();
+    let mut elements = Vec::new();
+    for k in 0..3 {
+        for j in 0..3 {
+            for i in 0..3 {
+                let id = hex_node_id(i, j, k);
+                let regular = [i as f64 * 0.5, j as f64 * 0.5, k as f64 * 0.5];
+                nodes.insert(id, *moved.get(&id).unwrap_or(&regular));
+                if i < 2 && j < 2 && k < 2 {
+                    elements.push(vec![
+                        hex_node_id(i, j, k),
+                        hex_node_id(i + 1, j, k),
+                        hex_node_id(i + 1, j + 1, k),
+                        hex_node_id(i, j + 1, k),
+                        hex_node_id(i, j, k + 1),
+                        hex_node_id(i + 1, j, k + 1),
+                        hex_node_id(i + 1, j + 1, k + 1),
+                        hex_node_id(i, j + 1, k + 1),
+                    ]);
+                }
+            }
+        }
+    }
+    PatchMesh { nodes, elements }
+}
+
+/// The `*ELASTIC` card of an isotropic material with Young's modulus `E` and Poisson's ratio `nu`.
+pub fn isotropic(nu: f64) -> String {
+    format!("*ELASTIC\n{E},{nu}\n")
+}
+
+/// The deck: nodes, elements, the model-level `boundary` cards, material `M` defined by the
+/// `material` cards (e.g. [`isotropic`]) and one static step with the `step` cards.
 pub fn patch_deck(
     element_type: &str,
     mesh: &PatchMesh,
-    nu: f64,
+    material: &str,
     boundary: &str,
     step: &str,
 ) -> String {
@@ -54,7 +93,7 @@ pub fn patch_deck(
     }
     write!(
         deck,
-        "{boundary}*MATERIAL,NAME=M\n*ELASTIC\n{E},{nu}\n*SOLID SECTION,ELSET=EALL,MATERIAL=M\n\
+        "{boundary}*MATERIAL,NAME=M\n{material}*SOLID SECTION,ELSET=EALL,MATERIAL=M\n\
          *STEP\n*STATIC\n{step}*END STEP\n"
     )
     .unwrap();
@@ -82,7 +121,13 @@ pub fn assert_patch_reproduces_uniaxial_field(
     nset(&mut boundary, "YMIN", on_plane(1));
     nset(&mut boundary, "ZMIN", on_plane(2));
     boundary.push_str("*BOUNDARY\nXMIN,1\nYMIN,2\nZMIN,3\n");
-    let result = solve(&patch_deck(element_type, mesh, nu, &boundary, loads));
+    let result = solve(&patch_deck(
+        element_type,
+        mesh,
+        &isotropic(nu),
+        &boundary,
+        loads,
+    ));
 
     let strain = STRESS / E;
     for (&id, &[x, y, z]) in &mesh.nodes {
@@ -135,7 +180,7 @@ pub fn assert_patch_is_exact(
             writeln!(cards, "{id},{},{},{value:e}", dof + 1, dof + 1).unwrap();
         }
     }
-    let result = solve(&patch_deck(element_type, mesh, nu, &cards, ""));
+    let result = solve(&patch_deck(element_type, mesh, &isotropic(nu), &cards, ""));
 
     let scale = strain.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
     for (&id, &x) in &mesh.nodes {

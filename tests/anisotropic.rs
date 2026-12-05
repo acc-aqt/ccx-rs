@@ -8,6 +8,7 @@ mod common;
 use std::fmt::Write as _;
 
 use common::in_memory::{assert_same_results, solve_text, succeeded};
+use common::patch::{self, hex_cube_mesh, hex_node_id};
 
 /// Fully populated, positive definite (diagonally dominant), all constants distinct.
 const ANISO: [f64; 21] = [
@@ -79,53 +80,19 @@ fn orthotropic_constants_entered_as_aniso_give_identical_results() {
     }
 }
 
-fn node_id(i: usize, j: usize, k: usize) -> usize {
-    1 + i + 3 * (j + 3 * k)
-}
-
-/// 2x2x2 C3D8 mesh of the unit cube with the interior node moved off centre: the linear
-/// field `u = grad · x` is prescribed on the 26 outer nodes.
+/// The 2x2x2 C3D8 cube with its interior node moved off centre: the linear field
+/// `u = grad · x` is prescribed on the 26 outer nodes.
 fn patch_deck(element_type: &str, grad: &[[f64; 3]; 3], material: &str) -> String {
-    let mut nodes = String::from("*NODE,NSET=NALL\n");
-    let mut elements = format!("*ELEMENT,TYPE={element_type},ELSET=EALL\n");
+    let interior = hex_node_id(1, 1, 1);
+    let mesh = hex_cube_mesh(&[(interior, [0.55, 0.45, 0.6])].into());
     let mut boundary = String::from("*BOUNDARY\n");
-    for k in 0..3 {
-        for j in 0..3 {
-            for i in 0..3 {
-                let id = node_id(i, j, k);
-                let x = if id == node_id(1, 1, 1) {
-                    [0.55, 0.45, 0.6]
-                } else {
-                    [i as f64 * 0.5, j as f64 * 0.5, k as f64 * 0.5]
-                };
-                writeln!(nodes, "{id},{},{},{}", x[0], x[1], x[2]).unwrap();
-                if id != node_id(1, 1, 1) {
-                    for (dof, row) in grad.iter().enumerate() {
-                        let u: f64 = (0..3).map(|m| row[m] * x[m]).sum();
-                        writeln!(boundary, "{id},{},{},{u:e}", dof + 1, dof + 1).unwrap();
-                    }
-                }
-                if i < 2 && j < 2 && k < 2 {
-                    let corners = [
-                        node_id(i, j, k),
-                        node_id(i + 1, j, k),
-                        node_id(i + 1, j + 1, k),
-                        node_id(i, j + 1, k),
-                        node_id(i, j, k + 1),
-                        node_id(i + 1, j, k + 1),
-                        node_id(i + 1, j + 1, k + 1),
-                        node_id(i, j + 1, k + 1),
-                    ];
-                    let ids: Vec<String> = corners.iter().map(ToString::to_string).collect();
-                    writeln!(elements, "{},{}", 1 + i + 2 * (j + 2 * k), ids.join(",")).unwrap();
-                }
-            }
+    for (&id, x) in mesh.nodes.iter().filter(|&(&id, _)| id != interior) {
+        for (dof, row) in grad.iter().enumerate() {
+            let u: f64 = (0..3).map(|m| row[m] * x[m]).sum();
+            writeln!(boundary, "{id},{},{},{u:e}", dof + 1, dof + 1).unwrap();
         }
     }
-    format!(
-        "{nodes}{elements}{boundary}*MATERIAL,NAME=M\n{material}\
-         *SOLID SECTION,ELSET=EALL,MATERIAL=M\n*STEP\n*STATIC\n*END STEP\n"
-    )
+    patch::patch_deck(element_type, &mesh, material, &boundary, "")
 }
 
 #[test]

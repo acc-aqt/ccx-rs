@@ -7,49 +7,24 @@ mod common;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use common::patch::{PatchMesh, STRESS, assert_patch_reproduces_uniaxial_field};
-
-fn node_id(i: usize, j: usize, k: usize) -> usize {
-    1 + i + 3 * (j + 3 * k)
-}
+use common::patch::{
+    PatchMesh, STRESS, assert_patch_reproduces_uniaxial_field, hex_cube_mesh, hex_node_id,
+};
 
 /// Interior and in-plane boundary nodes are moved; the loaded face x=1 stays regular so the
 /// nodal loads below are the exact consistent loads of a unit traction.
 fn hex_mesh() -> PatchMesh {
     let moved: BTreeMap<usize, [f64; 3]> = [
-        (node_id(1, 1, 1), [0.55, 0.45, 0.6]),
-        (node_id(0, 1, 1), [0.0, 0.6, 0.42]),
-        (node_id(1, 0, 1), [0.4, 0.0, 0.58]),
-        (node_id(1, 1, 0), [0.57, 0.43, 0.0]),
-        (node_id(1, 2, 1), [0.45, 1.0, 0.55]),
-        (node_id(1, 1, 2), [0.42, 0.56, 1.0]),
-        (node_id(0, 0, 1), [0.0, 0.0, 0.47]),
+        (hex_node_id(1, 1, 1), [0.55, 0.45, 0.6]),
+        (hex_node_id(0, 1, 1), [0.0, 0.6, 0.42]),
+        (hex_node_id(1, 0, 1), [0.4, 0.0, 0.58]),
+        (hex_node_id(1, 1, 0), [0.57, 0.43, 0.0]),
+        (hex_node_id(1, 2, 1), [0.45, 1.0, 0.55]),
+        (hex_node_id(1, 1, 2), [0.42, 0.56, 1.0]),
+        (hex_node_id(0, 0, 1), [0.0, 0.0, 0.47]),
     ]
     .into();
-    let mut nodes = BTreeMap::new();
-    let mut elements = Vec::new();
-    for k in 0..3 {
-        for j in 0..3 {
-            for i in 0..3 {
-                let id = node_id(i, j, k);
-                let regular = [i as f64 * 0.5, j as f64 * 0.5, k as f64 * 0.5];
-                nodes.insert(id, *moved.get(&id).unwrap_or(&regular));
-                if i < 2 && j < 2 && k < 2 {
-                    elements.push(vec![
-                        node_id(i, j, k),
-                        node_id(i + 1, j, k),
-                        node_id(i + 1, j + 1, k),
-                        node_id(i, j + 1, k),
-                        node_id(i, j, k + 1),
-                        node_id(i + 1, j, k + 1),
-                        node_id(i + 1, j + 1, k + 1),
-                        node_id(i, j + 1, k + 1),
-                    ]);
-                }
-            }
-        }
-    }
-    PatchMesh { nodes, elements }
+    hex_cube_mesh(&moved)
 }
 
 /// Consistent nodal loads of a unit traction on the regular face x=1.
@@ -59,7 +34,7 @@ fn loads() -> String {
     for k in 0..3 {
         for j in 0..3 {
             let force = STRESS * edge_weight(j) * edge_weight(k);
-            writeln!(cards, "{},1,{force}", node_id(2, j, k)).unwrap();
+            writeln!(cards, "{},1,{force}", hex_node_id(2, j, k)).unwrap();
         }
     }
     cards
