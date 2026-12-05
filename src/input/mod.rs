@@ -22,8 +22,8 @@ use crate::model::{
 };
 use cards::{Card, DataLine};
 use history::{
-    CentrifugalLoad, Definitions, ElementFileLabel, Gravity, NetworkPressure, Op, Request,
-    StepHistory,
+    CentrifugalLoad, Definitions, DistributedLoads, ElementFileLabel, Gravity, NetworkPressure, Op,
+    Request, StepHistory,
 };
 use loads::Amplitude;
 pub use source::DeckSource;
@@ -1075,13 +1075,13 @@ impl DeckReader {
                 }
             }
         }
-        let definitions = Definitions::DistributedLoads {
+        let definitions = Definitions::DistributedLoads(DistributedLoads {
             pressures,
             network_pressures,
             gravity,
             centrifugal,
             volume_forces,
-        };
+        });
         self.history
             .apply(op, amplitude, definitions)
             .map_err(|message| card.error(message))
@@ -1108,13 +1108,10 @@ impl DeckReader {
                 .ok_or_else(|| data.error(format!("surface {surface} is not defined")))?;
             pressures.extend(faces.iter().map(|&key| (key, magnitude)));
         }
-        let definitions = Definitions::DistributedLoads {
+        let definitions = Definitions::DistributedLoads(DistributedLoads {
             pressures,
-            network_pressures: Vec::new(),
-            gravity: Vec::new(),
-            centrifugal: Vec::new(),
-            volume_forces: Vec::new(),
-        };
+            ..DistributedLoads::default()
+        });
         self.history
             .apply(op, amplitude, definitions)
             .map_err(|message| card.error(message))

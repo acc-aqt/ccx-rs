@@ -31,15 +31,19 @@ pub enum Definitions {
     },
     /// `*CLOAD`.
     ConcentratedLoads(Vec<((NodeId, Dof), f64)>),
-    /// `*DLOAD`: face pressures per (element, 1-based face), gravity and centrifugal loads,
-    /// and BX/BY/BZ per (element, 0-based direction).
-    DistributedLoads {
-        pressures: Vec<((ElementId, usize), f64)>,
-        network_pressures: Vec<NetworkPressure>,
-        gravity: Vec<Gravity>,
-        centrifugal: Vec<CentrifugalLoad>,
-        volume_forces: Vec<((ElementId, usize), f64)>,
-    },
+    /// `*DLOAD` and `*DSLOAD`.
+    DistributedLoads(DistributedLoads),
+}
+
+/// `*DLOAD`: face pressures per (element, 1-based face), gravity and centrifugal loads,
+/// and BX/BY/BZ per (element, 0-based direction).
+#[derive(Default)]
+pub struct DistributedLoads {
+    pub pressures: Vec<((ElementId, usize), f64)>,
+    pub network_pressures: Vec<NetworkPressure>,
+    pub gravity: Vec<Gravity>,
+    pub centrifugal: Vec<CentrifugalLoad>,
+    pub volume_forces: Vec<((ElementId, usize), f64)>,
 }
 
 /// One `*DLOAD CENTRIF` line.
@@ -140,7 +144,7 @@ impl Definitions {
         match self {
             Definitions::Boundaries { .. } => CardKind::Boundary,
             Definitions::ConcentratedLoads(_) => CardKind::ConcentratedLoad,
-            Definitions::DistributedLoads { .. } => CardKind::DistributedLoad,
+            Definitions::DistributedLoads(_) => CardKind::DistributedLoad,
         }
     }
 }
@@ -321,13 +325,13 @@ impl StepHistory {
                         .define(key, value, amplitude.clone())?;
                 }
             }
-            Definitions::DistributedLoads {
+            Definitions::DistributedLoads(DistributedLoads {
                 pressures,
                 network_pressures,
                 gravity,
                 centrifugal,
                 volume_forces,
-            } => {
+            }) => {
                 // OP=NEW on *DLOAD removes pressures and body loads, but not BX/BY/BZ
                 // (ccx 2.24 dloads.f zeroes only labels starting with P or I).
                 if clear {
