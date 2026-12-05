@@ -6,13 +6,13 @@ Releases run in a local session, an agent and a human together, on the maintaine
 
 ## Versions
 
-- **Minor (0.X.0):** one per finished epic of the roadmap (#71), numbered in the order epics finish, not in roadmap order. An epic is finished when all of its tickets are merged. Its deck estimate in the roadmap is not a gate.
+- **Minor (0.X.0):** one per finished epic of the roadmap (#71), numbered in the order epics finish, not in roadmap order. An epic is finished when all of its tickets are merged. The deck estimate in its epic issue is not a gate.
 - **Patch (0.X.Y):** fixes to features already released.
 - 1.0 is not defined yet.
 
 ## Gates
 
-- **Accuracy blocks.** If the accuracy or test-suite harness fails, there is no release. `bench/report.py --rerun` stops on a failing accuracy run; fix the failure in its own PR and start again.
+- **Accuracy blocks.** If the accuracy or test-suite harness fails, there is no release. `bench/report.py --rerun` stops on a failing accuracy run but not on failing suite decks, so step 2 checks both by hand. Fix a failure in its own PR and start again.
 - **Performance does not block.** A regression is reported in the changelog's Performance section and filed as an issue.
 
 ## Minor release
@@ -21,14 +21,18 @@ Releases run in a local session, an agent and a human together, on the maintaine
 2. Branch `release-vX.Y.Z` from an up-to-date `main` and re-measure everything (repo root, calculix-bench python):
 
    ```sh
-   caffeinate -i python3 bench/report.py --rerun all
+   python3 bench/report.py --rerun all
    ```
 
-   This builds the release binary, runs the accuracy, suite and perf harnesses (perf takes 1–2 h), rewrites `bench/results/*.csv` including `environment.csv`, and regenerates `bench/REPORT.md` and `bench/plots/`. Commit all of them.
+   This builds the release binary, runs the accuracy, suite and perf harnesses (perf takes 1–2 h), rewrites `bench/results/*.csv` including `environment.csv`, and regenerates `bench/REPORT.md` and `bench/plots/`. Commit all of them. The perf harness runs under `caffeinate`, but the machine must still be idle.
+
+   Before going on, check both accuracy gates; either failure blocks the release:
+   - the accuracy run passed: `bench/accuracy.py` printed no `FAIL` verdict (on one it exits non-zero and `report.py` stops);
+   - `bench/results/suite.csv` has no row whose `status` is other than `pass` (`fail` means the gate ratio is above 1, `error` means ccx-rs exited non-zero).
 3. Draft the release:
    - Add an entry at the top of `CHANGELOG.md` (format below).
    - Bump `version` in `Cargo.toml` to `X.Y.Z` and run `cargo build --release` so `Cargo.lock` follows.
-   - Run `scripts/check.sh`. Its changelog test checks that the newest entry's version matches the crate version and that its deck count matches the README.
+   - Run `scripts/check.sh`. Its changelog test checks that the newest entry's version matches the crate version and that its deck count matches the in-scope count of `tests/suite/classification.txt`, which is also what the README shows.
    - Open a PR titled `Release vX.Y.Z`.
 4. **Human:** review the draft and the numbers. If the PR has to be rebased and the rebase pulls in solver changes (anything under `src/`), go back to step 2: the tag and the numbers must describe the same code.
 5. **Human:** tag the PR's head commit (not the merge commit) and publish:
@@ -40,7 +44,7 @@ Releases run in a local session, an agent and a human together, on the maintaine
    ```
 
    A release is the tag plus the GitHub release, nothing more: no binaries, no crates.io.
-6. Merge the PR. Add `vX.Y.Z` to the "Released in" column of #71. Close the epic with a comment linking the GitHub release.
+6. Merge the PR. Fill in `vX.Y.Z` in the "Released in" column of #71's table (the first release adds that column). Close the epic with a comment linking the GitHub release.
 
 ## Patch release
 
@@ -57,7 +61,7 @@ Same steps, with these differences:
 ## [X.Y.Z] - YYYY-MM-DD - [Epic: <title>](https://github.com/acc-aqt/ccx-rs/issues/<n>)
 
 ### Coverage
-<old> → <new> of <total> CalculiX test decks in scope (roadmap estimate: <estimate>).
+<new> of <total> CalculiX test decks in scope (was <old>; epic estimate: +<n>).
 
 ### Performance
 ccx-rs/ccx wall-time ratio per size, at 1 and 10 threads, and the change since vX.Y.Z.
@@ -69,10 +73,12 @@ ccx-rs/ccx wall-time ratio per size, at 1 and 10 threads, and the change since v
 
 How to draft each section (`vPREV` is the previous release tag):
 
-- **Coverage:** the new count is the in-scope count in the README's migration-status section; the old count is the previous entry's. If the count falls short of the roadmap estimate, file a follow-up ticket on the epic.
+- **Coverage:** `<new>` is the in-scope count of `tests/suite/classification.txt` (also shown in the README's migration-status section) and must come first, before " of ": the changelog test reads it there. `<old>` is the previous entry's count. `<n>` is the epic's own estimate, the "only this N" from the `**Decks:**` line of the epic issue (not #71's counts, which are cumulative in roadmap order). If `<new> - <old>` falls short of it, file a follow-up ticket on the epic.
 - **Performance:** for each sweep size and thread count (1, 10), divide the ccx-rs `median_s` by the ccx `median_s` from `bench/results/perf.csv`. Both come from the same session, so ratios stay comparable across machines and loads; absolute times stay in `bench/REPORT.md`. Give each ratio's change since the previous entry. Any ratio that got worse is a regression: say so here and file an issue.
 - **Added:** keywords and element types that became Supported or Partial, from `git diff vPREV -- docs/ccx-inventory.toml`.
 - **Changed:** behaviour differences from ccx 2.24 that were added or removed, from `git diff vPREV -- docs/ccx-notes.toml`.
 - **Fixed:** merged PRs labelled or titled as fixes since `vPREV`, e.g. `gh pr list --state merged --search "merged:>YYYY-MM-DD fix"`.
 
 Keep every section; write "None." under one that is empty.
+
+The 0.1.0 baseline entry is the exception to the heading: it has no epic link because it ships no epic, and its Coverage line has no old count or estimate.

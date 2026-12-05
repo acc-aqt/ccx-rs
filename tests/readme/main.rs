@@ -283,13 +283,21 @@ fn agents_md_tracks_issues_on_the_renamed_repo() {
     );
 }
 
+fn newest_changelog_entry() -> String {
+    let changelog = read("CHANGELOG.md");
+    let mut entries = changelog.split("\n## [").skip(1);
+    let mut entry = entries.next();
+    if entry.is_some_and(|e| e.starts_with("Unreleased]")) {
+        entry = entries.next();
+    }
+    entry
+        .expect("CHANGELOG.md should have a release entry headed `## [X.Y.Z] - date`")
+        .to_string()
+}
+
 #[test]
 fn newest_changelog_entry_matches_the_crate_version_and_deck_count() {
-    let changelog = read("CHANGELOG.md");
-    let entry = changelog
-        .split("\n## [")
-        .nth(1)
-        .expect("CHANGELOG.md should have a release entry headed `## [X.Y.Z] - date`");
+    let entry = newest_changelog_entry();
     let version = &entry[..entry.find(']').unwrap()];
     let crate_version = env!("CARGO_PKG_VERSION");
     assert_eq!(
@@ -301,10 +309,14 @@ fn newest_changelog_entry_matches_the_crate_version_and_deck_count() {
         .split("\n### Coverage\n")
         .nth(1)
         .unwrap_or_else(|| panic!("CHANGELOG.md's {version} entry has no `### Coverage` section"));
-    let decks: usize = coverage
+    let before_of = &coverage[..coverage.find(" of ").unwrap_or(0)];
+    let decks: usize = before_of
         .split_whitespace()
-        .find_map(|word| word.trim_matches('*').parse().ok())
-        .unwrap_or_else(|| panic!("CHANGELOG.md's {version} Coverage section has no deck count"));
+        .last()
+        .and_then(|word| word.trim_matches('*').parse().ok())
+        .unwrap_or_else(|| {
+            panic!("CHANGELOG.md's {version} Coverage should start `<new> of <total>`")
+        });
     let in_scope = inputs().classification.in_scope;
     assert_eq!(
         decks, in_scope,
