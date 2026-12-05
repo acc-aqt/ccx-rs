@@ -42,7 +42,7 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**30 of 643 CalculiX test decks** (4.7%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
+**31 of 643 CalculiX test decks** (4.8%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
 
 Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keywords (17 of these items partially; 19 more keywords are accepted but have no effect).
 
@@ -65,7 +65,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | `*NO ANALYSIS` | Not supported |  | 1 | 1 |
 | `*ROBUST DESIGN` | Not supported |  | 1 | 0 |
 | `*SENSITIVITY` | Not supported |  | 27 | 0 |
-| `*STATIC` | Partial | Linear analysis only (no NLGEOM). SOLVER= SPOOLES, PARDISO or PASTIX (or none), all solved by ccx-rs's direct sparse Cholesky; the iterative solvers are rejected. Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START. | 355 | — |
+| `*STATIC` | Partial | Linear analysis only (no NLGEOM). Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START. | 355 | — |
 | `*STEADY STATE DYNAMICS` | Not supported |  | 19 | 0 |
 | `*SUBSTRUCTURE GENERATE` | Not supported |  | 4 | 0 |
 | `*UNCOUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 1 | 0 |
@@ -285,7 +285,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | `*SPECIFIC GAS CONSTANT` | Accepted (no effect) | Only used by gas network analyses, which ccx-rs does not support. | 67 | — |
 | `*SPECIFIC HEAT` | Accepted (no effect) | Heat-transfer material data: only used by thermal analyses, which ccx-rs does not support. | 34 | — |
 | `*SPRING` | Not supported |  | 17 | 0 |
-| `*STATIC` | Partial | Linear analysis only (no NLGEOM). SOLVER= SPOOLES, PARDISO or PASTIX (or none), all solved by ccx-rs's direct sparse Cholesky; the iterative solvers are rejected. Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START. | 355 | — |
+| `*STATIC` | Partial | Linear analysis only (no NLGEOM). Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START. | 355 | — |
 | `*STEADY STATE DYNAMICS` | Not supported |  | 19 | 0 |
 | `*STEP` | Partial | INC= and INCF= only, which have no effect in a linear step. No NLGEOM, PERTURBATION, AMPLITUDE=, SHOCK SMOOTHING or THERMAL NETWORK. | 642 | — |
 | `*SUBMODEL` | Not supported |  | 9 | 4 |
@@ -324,7 +324,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | \*BOUNDARY, FIXED limits | Accepts FIXED with AMPLITUDE= and on \*TRANSFORM-ed nodes. | Rejects both with a hard error. | On transformed nodes ccx applies the global component of the previous displacement to the local DOF. |
 | Empty sets with a section | Runs with section-less elements when an \*ELSET with no members is given a \*SOLID SECTION (test deck opt2). | Rejects the deck, as the CalculiX development source does. | Elements without a section are undefined behaviour in ccx 2.24. |
 | Input limits | Splits lines longer than 1319 characters and truncates fields longer than 132 characters. | Does neither. More than 16 fields on a data line is an error; \*INCLUDE nests up to 9 levels, as in ccx. | Splitting and truncation silently change the input. |
-| \*STATIC solver choice | Solves with the direct solver named by SOLVER= (SPOOLES, PARDISO, PASTIX) or with ITERATIVE SCALING / ITERATIVE CHOLESKY. | Accepts the direct solvers and solves all of them with its own sparse Cholesky. The iterative solvers and unknown values are hard errors. | The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance. So the test decks beampic and beampis are unsupported rather than compared. |
+| \*STATIC solver choice | Solves with the direct solver named by SOLVER= (SPOOLES, PARDISO, PASTIX) or with ITERATIVE SCALING / ITERATIVE CHOLESKY. | Accepts the direct and the iterative solvers and solves all of them with its own direct sparse Cholesky; for ITERATIVE SCALING / ITERATIVE CHOLESKY it prints a warning. Unknown values are hard errors. | The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance, so the warning says results differ from ccx within that tolerance. The test deck beampis is compared at a looser tolerance and beampic is excluded (see the tolerance decision and comparison note in bench/REPORT.md). |
 | Run stamps | Writes its version, local date and time, and compile time into the .frd header. | Writes VERSION "ccx-rs x.y.z", UTC date and time, and a blank COMPILETIME. | The output identifies the program that wrote it. Comparisons skip these lines. |
 
 The inventory comes from the manual (doc/CalculiX.tex) of the CalculiX development version (57a4e71), cross-checked against its keyword parser (src/calinput.f) and test decks. That version is newer than ccx 2.24, the baseline for ccx-rs's behaviour and accuracy. † marks items missing from the manual's lists: keywords found only in calinput.f or in the test decks, element types found only in the test decks, and Abaqus-style cards that ccx-rs skips. Decks using counts the CalculiX test decks that contain the keyword or element type; Blocked only by this counts those whose only Not supported keyword or element type it is. Both come from a static scan of keyword names and *ELEMENT TYPE= values, so parameter-level blockers (an unsupported parameter or option of a supported keyword) are not counted, and a deck counted as blocked only by an item may still need more work.
