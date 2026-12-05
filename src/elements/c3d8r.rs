@@ -109,7 +109,7 @@ pub fn pressure_forces(coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f
 /// carries V/8 of the force there.
 pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {
     let (_, volume) = mean_gradient(coords)?;
-    let force_per_volume = force.at(isoparametric::interpolate(&[1.0 / 8.0; NODES], coords));
+    let force_per_volume = force.at(centre(coords));
     Ok((0..SIZE)
         .map(|i| force_per_volume[i % 3] * volume / 8.0)
         .collect())
@@ -117,7 +117,11 @@ pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, S
 
 /// The single point at the centroid (ccx gauss3d1), where every N = 1/8.
 pub fn integration_point_coordinates(coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
-    vec![[0, 1, 2].map(|i| coords.iter().map(|x| x[i]).sum::<f64>() / 8.0)]
+    vec![centre(coords)]
+}
+
+fn centre(coords: &[[f64; 3]]) -> [f64; 3] {
+    isoparametric::interpolate(&[1.0 / 8.0; NODES], coords)
 }
 
 /// The single (mean) engineering strain.

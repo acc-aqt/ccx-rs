@@ -115,10 +115,7 @@ pub fn strains(
 /// Global coordinates `x = Σ N_a x_a` of the points of `rule`, in rule order.
 pub fn point_coordinates(shape: &impl Shape, rule: &[Point], coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
     rule.iter()
-        .map(|&(point, _)| {
-            let n = shape.values(point);
-            [0, 1, 2].map(|i| n.iter().zip(coords).map(|(n_a, x)| n_a * x[i]).sum())
-        })
+        .map(|&(point, _)| interpolate(&shape.values(point), coords))
         .collect()
 }
 

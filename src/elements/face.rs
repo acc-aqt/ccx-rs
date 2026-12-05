@@ -2,6 +2,7 @@
 //! shape4q.f). Face nodes are given in the element's face-table order, which makes
 //! `t_xi x t_eta` the outward normal scaled by the area Jacobian.
 
+use super::isoparametric::interpolate;
 use crate::material::cross;
 
 /// A face integration point: natural coordinates (xi, eta) and weight.
@@ -205,16 +206,10 @@ pub fn samples(shape: FaceShape, nodes: &[[f64; 3]], points: &[FacePoint]) -> Ve
         .iter()
         .map(|&([xi, eta], weight)| {
             let (shape, derivatives) = shape_functions(shape, xi, eta);
-            let mut position = [0.0; 3];
-            for (n_a, x) in shape.iter().zip(nodes) {
-                for j in 0..3 {
-                    position[j] += n_a * x[j];
-                }
-            }
             FaceSample {
                 normal: area_normal(nodes, &derivatives),
+                position: interpolate(&shape, nodes),
                 shape,
-                position,
                 weight,
             }
         })
