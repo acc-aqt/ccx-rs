@@ -955,11 +955,10 @@ impl DeckReader {
         match card.param("SOLVER") {
             None | Some("SPOOLES" | "PARDISO" | "PASTIX") => {}
             Some(solver @ ("ITERATIVESCALING" | "ITERATIVECHOLESKY")) => {
-                self.diagnostics.push(Diagnostic::Warning(format!(
-                    "*WARNING reading input, line {} of {}: *STATIC SOLVER={solver}: ccx 2.24 \
-                     solves the system iteratively; ccx-rs solves the system directly, so results \
-                     differ from ccx within its iterative solver's tolerance",
-                    card.line, card.file
+                self.diagnostics.push(card.warning(format_args!(
+                    "*STATIC SOLVER={solver}: ccx 2.24 solves the system iteratively; ccx-rs \
+                     solves the system directly, so results differ from ccx within its iterative \
+                     solver's tolerance"
                 )));
             }
             Some(other) => return Err(card.error(format!("unsupported *STATIC SOLVER={other}"))),

@@ -222,9 +222,20 @@ fn split_fields(line: &str) -> Vec<String> {
     fields
 }
 
+/// A reader warning in ccx's `*WARNING reading input` style, naming the line.
+fn input_warning(file: &str, line: usize, message: impl std::fmt::Display) -> Diagnostic {
+    Diagnostic::Warning(format!(
+        "*WARNING reading input, line {line} of {file}: {message}"
+    ))
+}
+
 impl Card {
     pub fn error(&self, message: impl Into<String>) -> Error {
         Error::input(&self.file, self.line, &self.text, message)
+    }
+
+    pub fn warning(&self, message: impl std::fmt::Display) -> Diagnostic {
+        input_warning(&self.file, self.line, message)
     }
 
     /// Fails on any parameter not in `allowed`.
@@ -268,6 +279,10 @@ impl DataLine {
         Error::input(&self.file, self.line, &self.fields.join(","), message)
     }
 
+    fn warning(&self, message: impl std::fmt::Display) -> Diagnostic {
+        input_warning(&self.file, self.line, message)
+    }
+
     pub fn field(&self, index: usize) -> &str {
         self.fields.get(index).map_or("", String::as_str)
     }
@@ -290,12 +305,9 @@ impl DataLine {
         let value = parse_fortran_real(text)
             .ok_or_else(|| self.error(format!("field {} is not a number: {text}", index + 1)))?;
         if text.len() > REAL_FIELD_WIDTH {
-            self.diagnostics.push(Diagnostic::Warning(format!(
-                "*WARNING reading input, line {} of {}: field {} ({text}) has more than \
-                     {REAL_FIELD_WIDTH} characters; ccx-rs reads it in full, ccx 2.24 would \
-                     truncate it to {}",
-                self.line,
-                self.file,
+            self.diagnostics.push(self.warning(format_args!(
+                "field {} ({text}) has more than {REAL_FIELD_WIDTH} characters; ccx-rs reads it \
+                 in full, ccx 2.24 would truncate it to {}",
                 index + 1,
                 &text[..REAL_FIELD_WIDTH]
             )));
