@@ -18,7 +18,7 @@ use c3d20::Integration;
 pub use face::FaceSample;
 use face::{FacePoint, FaceShape, QUAD_GAUSS_1, QUAD_GAUSS_2X2, TRI_GAUSS_1, TRI_GAUSS_3};
 
-use crate::material::ElasticityMatrix;
+use crate::material::{ElasticityMatrix, dot};
 use crate::model::ElementType;
 use tet::Tet;
 
@@ -115,7 +115,7 @@ impl BodyForce {
             return self.uniform;
         };
         let q: [f64; 3] = std::array::from_fn(|i| x[i] - rotation.point[i]);
-        let along: f64 = (0..3).map(|i| q[i] * rotation.axis[i]).sum();
+        let along = dot(q, rotation.axis);
         std::array::from_fn(|i| {
             self.uniform[i] + rotation.factor * (q[i] - along * rotation.axis[i])
         })

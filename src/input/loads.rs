@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::material::dot;
 use crate::model::{Centrifugal, Dof, ElementId, NodeId};
 
 /// `*AMPLITUDE`: piecewise linear in time, constant beyond the first and last points.
@@ -253,10 +254,6 @@ impl BodyLoadKind {
             _ => false,
         }
     }
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 impl BodyLoadSlots {
