@@ -15,12 +15,12 @@ use crate::constraints::Equations;
 use crate::error::{Error, Result};
 use crate::material;
 use crate::model::{
-    Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint, ElementType, EquationTerm,
-    IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint, Orientation, SectionPrint,
-    Step, Totals, Transform, TransformKind,
+    AnisotropicConstants, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint,
+    ElementType, EquationTerm, IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint,
+    Orientation, SectionPrint, Step, Totals, Transform, TransformKind,
 };
 use cards::{Card, DataLine};
-use history::{Definitions, ElementFileLabel, Gravity, Op, Request, StepHistory};
+use history::{Definitions, ElementFileLabel, Gravity, NetworkPressure, Op, Request, StepHistory};
 use loads::Amplitude;
 pub use source::DeckSource;
 
@@ -213,6 +213,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*STATIC", 100, DeckReader::read_static),
     Keyword::ordered("*CLOAD", 100, DeckReader::read_cload),
     Keyword::ordered("*DLOAD", 100, DeckReader::read_dload),
+    Keyword::ordered("*DSLOAD", 100, DeckReader::read_dsload),
     Keyword::ordered("*NODEPRINT", 100, DeckReader::read_node_print),
     Keyword::ordered("*ELPRINT", 100, DeckReader::read_element_print),
     Keyword::ordered("*NODEFILE", 100, DeckReader::read_node_file),
@@ -571,6 +572,9 @@ impl DeckReader {
             Some(kind) if kind.starts_with("ENGINEERINGCONSTANTS") => {
                 Elastic::Orthotropic(material::engineering_constants(read_nine_constants(card)?))
             }
+            Some(kind) if kind.starts_with("ANISO") => {
+                Elastic::Anisotropic(read_anisotropic_constants(card)?)
+            }
             Some(kind) => return Err(card.error(format!("unsupported *ELASTIC TYPE={kind}"))),
         };
         let material = self
@@ -879,38 +883,91 @@ impl DeckReader {
         let op = op_param(card)?;
         let amplitude = self.amplitude_param(card)?;
         let mut pressures = Vec::new();
+        let mut network_pressures = Vec::new();
         let mut gravity = Vec::new();
         for data in &card.data {
             let label = data.field(1);
-            let magnitude = data.real(2)?;
             if label == "GRAV" {
                 let direction = gravity_direction(data)?;
                 gravity.push(Gravity {
                     target: data.field(0).to_string(),
                     direction,
                     elements: self.target_elements(data)?,
-                    magnitude,
+                    magnitude: data.real(2)?,
                 });
                 continue;
             }
-            let face = label
+            // PnNP: field 3 is a node instead of a magnitude (ccx dloads.f).
+            let (face_label, network_node) = match label.strip_suffix("NP") {
+                Some(face_label) if face_label.len() == 2 => {
+                    (face_label, Some(self.network_pressure_node(data)?))
+                }
+                _ => (label, None),
+            };
+            let face = face_label
                 .strip_prefix('P')
                 .map(|digit| digit.parse::<usize>().ok());
-            match (face, self.dload_target(data)?) {
+            let faces = match (face, self.dload_target(data)?) {
                 (Some(Some(face)), DloadTarget::Elements(ids)) => {
-                    for id in ids {
+                    for &id in &ids {
                         self.check_face(data, id, face)?;
-                        pressures.push(((id, face), magnitude));
                     }
+                    ids.into_iter().map(|id| (id, face)).collect()
                 }
                 // On a surface the face comes from the surface; a digit after P is ignored (ccx dloads.f).
-                (Some(_), DloadTarget::Surface(faces)) => {
+                (Some(_), DloadTarget::Surface(faces)) => faces,
+                _ => return Err(data.error(format!("unsupported *DLOAD label {label}"))),
+            };
+            match network_node {
+                Some(node) => {
+                    network_pressures.extend(faces.into_iter().map(|face| NetworkPressure {
+                        face,
+                        label: label.to_string(),
+                        node,
+                    }))
+                }
+                None => {
+                    let magnitude = data.real(2)?;
                     pressures.extend(faces.into_iter().map(|key| (key, magnitude)));
                 }
-                _ => return Err(data.error(format!("unsupported *DLOAD label {label}"))),
             }
         }
-        let definitions = Definitions::DistributedLoads { pressures, gravity };
+        let definitions = Definitions::DistributedLoads {
+            pressures,
+            network_pressures,
+            gravity,
+        };
+        self.history
+            .apply(op, amplitude, definitions)
+            .map_err(|message| card.error(message))
+    }
+
+    /// `*DSLOAD`: ccx reads it with the `*DLOAD` routine (dloads.f); ccx-rs takes only a
+    /// uniform pressure P on a facial surface.
+    fn read_dsload(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["OP", "AMPLITUDE"])?;
+        let op = op_param(card)?;
+        let amplitude = self.amplitude_param(card)?;
+        let mut pressures = Vec::new();
+        for data in &card.data {
+            let label = data.field(1);
+            if label != "P" {
+                return Err(data.error(format!("unsupported *DSLOAD label {label}")));
+            }
+            let magnitude = data.real(2)?;
+            let surface = data.field(0);
+            let faces = self
+                .model
+                .surfaces
+                .get(surface)
+                .ok_or_else(|| data.error(format!("surface {surface} is not defined")))?;
+            pressures.extend(faces.iter().map(|&key| (key, magnitude)));
+        }
+        let definitions = Definitions::DistributedLoads {
+            pressures,
+            network_pressures: Vec::new(),
+            gravity: Vec::new(),
+        };
         self.history
             .apply(op, amplitude, definitions)
             .map_err(|message| card.error(message))
@@ -1075,6 +1132,15 @@ impl DeckReader {
             .ok_or_else(|| data.error(format!("node set {field} is not defined")))
     }
 
+    /// Field 3 of a *DLOAD PnNP line: the node whose DOF 2 gives the pressure.
+    fn network_pressure_node(&self, data: &DataLine) -> Result<NodeId> {
+        let id = data.int(2)?;
+        match usize::try_from(id) {
+            Ok(id) if self.model.node(id).is_some() => Ok(id),
+            _ => Err(data.error(format!("node {id} is not defined"))),
+        }
+    }
+
     fn check_face(&self, data: &DataLine, id: ElementId, face: usize) -> Result<()> {
         let kind = self.model.elements[self.model.element_index[&id]].kind;
         if !(1..=kind.face_count()).contains(&face) {
@@ -1188,6 +1254,35 @@ fn read_nine_constants(card: &Card) -> Result<[f64; 9]> {
         *value = first.real(index)?;
     }
     values[8] = second.real(0)?;
+    Ok(values)
+}
+
+/// `*ELASTIC, TYPE=ANISO` (ccx elastics.f): constants 1-8, 9-16 and 17-21 on three lines,
+/// an optional temperature after the 21st.
+fn read_anisotropic_constants(card: &Card) -> Result<AnisotropicConstants> {
+    let [first, second, third] = card.data.as_slice() else {
+        return Err(card.error(
+            "*ELASTIC, TYPE=ANISO needs exactly three data lines for 21 constants \
+             (temperature tables are unsupported)",
+        ));
+    };
+    let mut values = [0.0; 21];
+    for (line, range, fields) in [
+        (first, 0..8, 8..=8),
+        (second, 8..16, 2..=8),
+        (third, 16..21, 5..=6),
+    ] {
+        if !fields.contains(&line.fields.len()) {
+            return Err(line.error(format!(
+                "expected constants {}-{} of TYPE=ANISO on this line",
+                range.start + 1,
+                range.end
+            )));
+        }
+        for (index, value) in range.clone().enumerate() {
+            values[value] = line.real(index)?;
+        }
+    }
     Ok(values)
 }
 

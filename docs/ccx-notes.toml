@@ -33,7 +33,11 @@ note = "One constant value (used by GRAV loads). No temperature dependence."
 
 [items."*DLOAD"]
 partial = true
-note = "Uniform face pressure Pn (on elements, element sets or surfaces) and GRAV only, with OP= and AMPLITUDE=. No CENTRIF, NEWTON, BX/BY/BZ, non-uniform or edge loads."
+note = "Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a *BOUNDARY on DOF 2 of the node (no fluid network pressure), and GRAV only, with OP= and AMPLITUDE=. No CENTRIF, NEWTON, BX/BY/BZ, non-uniform or edge loads."
+
+[items."*DSLOAD"]
+partial = true
+note = "Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET."
 
 [items."*EL FILE"]
 partial = true
@@ -45,7 +49,7 @@ note = "Outputs S and E, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME P
 
 [items."*ELASTIC"]
 partial = true
-note = "TYPE=ISO, ORTHO and ENGINEERING CONSTANTS at one temperature. No TYPE=ANISO and no temperature tables."
+note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature. No temperature tables."
 
 [items."*ELEMENT"]
 partial = true
@@ -162,7 +166,7 @@ why = "A skipped card silently changes the model. The README's keyword table lis
 render = ["readme", "report"]
 what = "Exact keyword matching"
 ccx = "Matches keyword and parameter names as prefixes of the blank-stripped text: *STATICS is read as *STATIC, and Abaqus *ELEMENT OUTPUT as *ELEMENT."
-ccx_rs = "Matches names exactly and rejects the rest. Parameter values keep ccx's prefix rules where ccx documents them (TYPE=ISO*, ORTHO*, ENGINEERING CONSTANTS*)."
+ccx_rs = "Matches names exactly and rejects the rest. Parameter values keep ccx's prefix rules where ccx documents them (TYPE=ISO*, ORTHO*, ENGINEERING CONSTANTS*, ANISO*)."
 why = "Prefix matching turns typos and foreign keywords into a different card without a word."
 
 [[differences]]

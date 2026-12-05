@@ -311,7 +311,7 @@ fn hourglass_modulus(model: &Model, element: &Element, d: &ElasticityMatrix) -> 
         .expect("validated elastic")
     {
         Elastic::Isotropic(isotropic) => isotropic.youngs_modulus,
-        Elastic::Orthotropic(_) => d[0][0],
+        Elastic::Orthotropic(_) | Elastic::Anisotropic(_) => d[0][0],
     }
 }
 
