@@ -45,8 +45,8 @@ fn gate_tolerances() -> BTreeMap<String, f64> {
         .into_iter()
         .map(|(name, rest)| {
             let relative = rest.split_whitespace().next().and_then(|v| v.parse().ok());
-            let relative = relative
-                .unwrap_or_else(|| panic!("tolerances.txt: {name}: no relative tolerance"));
+            let relative =
+                relative.unwrap_or_else(|| panic!("tolerances.txt: {name}: no relative tolerance"));
             (name, relative)
         })
         .collect()
@@ -68,8 +68,7 @@ fn run_all(names: &[String]) -> BTreeMap<String, Result<(), String>> {
                         .get(name)
                         .copied()
                         .unwrap_or(common::GATE_RELATIVE);
-                    let result =
-                        common::compare_with_reference_at(&run, &reference_dir, relative);
+                    let result = common::compare_with_reference_at(&run, &reference_dir, relative);
                     results.lock().unwrap().insert(name.clone(), result);
                 }
             });

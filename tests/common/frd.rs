@@ -251,7 +251,8 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
             actual.node_header, reference.node_header
         ));
     }
-    compare_rows(&actual.nodes, &reference.nodes, relative).map_err(|e| format!("node block: {e}"))?;
+    compare_rows(&actual.nodes, &reference.nodes, relative)
+        .map_err(|e| format!("node block: {e}"))?;
     if actual.elements != reference.elements {
         return Err(format!(
             "element block differs:\n{}\n reference\n{}",
