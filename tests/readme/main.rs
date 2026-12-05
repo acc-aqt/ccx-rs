@@ -305,6 +305,11 @@ fn newest_changelog_entry_matches_the_crate_version_and_deck_count() {
         "CHANGELOG.md's newest entry is {version} but Cargo.toml's version is {crate_version}; \
          fix CHANGELOG.md or Cargo.toml"
     );
+    let heading = entry.lines().next().unwrap_or_default();
+    if heading.ends_with("- unreleased") {
+        // The deck count is written at release time; epic tickets change it before then.
+        return;
+    }
     let coverage = entry
         .split("\n### Coverage\n")
         .nth(1)
