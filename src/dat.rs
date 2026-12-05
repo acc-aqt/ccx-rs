@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use crate::analysis::{self, StepResult};
+use crate::analysis::{self, IntegrationPointResult, StepResult};
 use crate::material::{self, cross, dot};
 use crate::model::{
     ElementOutput, ElementPrint, Model, NodeOutput, NodePrint, PrintRequest, SectionPrint, Step,
@@ -30,16 +30,17 @@ pub fn write_step(
         1
     )
     .unwrap();
+    let mut sections = Vec::new();
     for request in &step.prints {
         match request {
             PrintRequest::Node(request) => write_node_print(out, model, request, time, result),
             PrintRequest::Element(request) => {
                 write_element_print(out, model, request, time, step, result);
             }
-            PrintRequest::Section(_) => {}
+            PrintRequest::Section(section) => sections.push(section),
         }
     }
-    write_section_prints(out, model, step, time, result);
+    write_section_prints(out, model, &sections, time, result);
 }
 
 /// printoutface.f: the section prints after all node and element prints, from the nodal
@@ -47,18 +48,10 @@ pub fn write_step(
 fn write_section_prints(
     out: &mut String,
     model: &Model,
-    step: &Step,
+    sections: &[&SectionPrint],
     time: f64,
     result: &StepResult,
 ) {
-    let sections: Vec<&SectionPrint> = step
-        .prints
-        .iter()
-        .filter_map(|request| match request {
-            PrintRequest::Section(section) => Some(section),
-            _ => None,
-        })
-        .collect();
     if sections.is_empty() {
         return;
     }
@@ -199,43 +192,43 @@ fn write_element_print(
         e14_7(time)
     )
     .unwrap();
-    for &id in &model.element_sets[&request.set] {
-        if request.output == ElementOutput::Centrifugal {
-            // printoutelem.f: the amplitude-scaled speed squared of the element's CENTRIF load.
-            let speed_squared = step.centrifugal.get(&id).map_or(0.0, |c| c.speed_squared);
-            writeln!(out, "{id:>10}{}", e13_6_columns(&[speed_squared])).unwrap();
-            continue;
+    let ids = &model.element_sets[&request.set];
+    match request.output {
+        ElementOutput::Stress => {
+            write_point_tensors(out, model, request, ids, result, |p| p.stress)
         }
+        ElementOutput::Strain => {
+            write_point_tensors(out, model, request, ids, result, |p| p.strain)
+        }
+        ElementOutput::Coordinates => write_point_coordinates(out, model, ids),
+        ElementOutput::Centrifugal => write_centrifugal_speeds(out, step, ids),
+    }
+}
+
+/// printoutint.f: one row per integration point, in the element's material axes unless
+/// GLOBAL=YES, then marked with the orientation name as Fortran `1x,a20`.
+fn write_point_tensors(
+    out: &mut String,
+    model: &Model,
+    request: &ElementPrint,
+    ids: &[usize],
+    result: &StepResult,
+    tensor: impl Fn(&IntegrationPointResult) -> [f64; 6],
+) {
+    for &id in ids {
         let element_index = model.element_index[&id];
-        let element = &model.elements[element_index];
-        if request.output == ElementOutput::Coordinates {
-            // printoutint.f: always global, never marked with an orientation name.
-            let coords = analysis::element_coords(model, element);
-            let points = elements::integration_point_coordinates(element.kind, &coords);
-            for (index, point) in points.iter().enumerate() {
-                writeln!(out, "{id:>10} {:>3}{}", index + 1, e13_6_columns(point)).unwrap();
-            }
-            continue;
-        }
-        let orientation = element
+        let orientation = model.elements[element_index]
             .orientation
             .filter(|_| !request.global)
             .map(|index| &model.orientations[index]);
         for (index, point) in result.integration_points[element_index].iter().enumerate() {
-            let global = match request.output {
-                ElementOutput::Stress => &point.stress,
-                ElementOutput::Strain => &point.strain,
-                ElementOutput::Coordinates | ElementOutput::Centrifugal => {
-                    unreachable!("written above")
-                }
-            };
+            let global = tensor(point);
             let (values, suffix) = match orientation {
-                // printoutint.f: material axes, then the name as Fortran `1x,a20`.
                 Some(o) => (
-                    material::tensor_to_local(global, &o.axes),
+                    material::tensor_to_local(&global, &o.axes),
                     format!(" {:<20.20}", o.name),
                 ),
-                None => (*global, String::new()),
+                None => (global, String::new()),
             };
             writeln!(
                 out,
@@ -245,6 +238,27 @@ fn write_element_print(
             )
             .unwrap();
         }
+    }
+}
+
+/// printoutint.f: integration point coordinates, always global and never marked with an
+/// orientation name.
+fn write_point_coordinates(out: &mut String, model: &Model, ids: &[usize]) {
+    for &id in ids {
+        let element = &model.elements[model.element_index[&id]];
+        let coords = analysis::element_coords(model, element);
+        let points = elements::integration_point_coordinates(element.kind, &coords);
+        for (index, point) in points.iter().enumerate() {
+            writeln!(out, "{id:>10} {:>3}{}", index + 1, e13_6_columns(point)).unwrap();
+        }
+    }
+}
+
+/// printoutelem.f: the amplitude-scaled speed squared of each element's CENTRIF load.
+fn write_centrifugal_speeds(out: &mut String, step: &Step, ids: &[usize]) {
+    for &id in ids {
+        let speed_squared = step.centrifugal.get(&id).map_or(0.0, |c| c.speed_squared);
+        writeln!(out, "{id:>10}{}", e13_6_columns(&[speed_squared])).unwrap();
     }
 }
 
