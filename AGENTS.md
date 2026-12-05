@@ -41,3 +41,7 @@ Labels start agents in GitHub Actions (`.github/workflows/agent-*.yml`). Each wo
 | `agent:implement-spec` | spec issue | Splits the spec into `agent:queued` tickets and builds them one at a time. |
 
 While a run works, the item carries `agent:in-progress`. A failed run adds `agent:blocked` and comments how to retry: re-add the trigger label. Agents commit through `scripts/git-hooks/pre-commit`. The workflows need the secrets `CLAUDE_CODE_OAUTH_TOKEN` and `FACTORY_PAT`.
+
+## Releases
+
+Each finished epic is a minor release, cut in a local session (not by the factory) following the checklist in `docs/releases.md`. Its steps marked **Human** are for the human only. The reasons are in `docs/adr/0001-releases-follow-epics.md`.
