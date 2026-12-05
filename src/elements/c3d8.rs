@@ -106,6 +106,10 @@ pub fn strains(coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> 
     isoparametric::strains(&Hex8, &integration_points(), coords, u)
 }
 
+pub fn integration_point_coordinates(coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
+    isoparametric::point_coordinates(&Hex8, &integration_points(), coords)
+}
+
 /// Integration-point tensors extrapolated to the nodes.
 pub fn extrapolate(at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     super::extrapolate_with(&EXTRAPOLATION, at_points)

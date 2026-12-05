@@ -42,9 +42,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**33 of 643 CalculiX test decks** (5.1%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
+**38 of 643 CalculiX test decks** (5.9%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
 
-Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keywords (17 of these items partially; 19 more keywords are accepted but have no effect).
+Supported: 1 of 20 analysis procedures, 8 of 68 element types and 27 of 155 keywords (19 of these items partially; 19 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -148,7 +148,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 25 of 155 supported</summary>
+<summary>Keywords: 27 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -197,14 +197,14 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | `*DFLUX` | Not supported |  | 6 | 0 |
 | `*DISTRIBUTING` | Not supported |  | 9 | 0 |
 | `*DISTRIBUTING COUPLING` | Not supported |  | 9 | 0 |
-| `*DISTRIBUTION` | Not supported |  | 2 | 2 |
+| `*DISTRIBUTION` | Partial | Rectangular element orientations for an \*ORIENTATION used by a \*SOLID SECTION, one per element or element set. No TABLE=, LOCATION=, cylindrical systems or per-integration-point orientations. | 2 | — |
 | `*DISTRIBUTIONTABLE` † | Not supported |  | 0 | 0 |
-| `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. No NEWTON, non-uniform (user subroutine) or edge loads. | 159 | — |
-| `*DSLOAD` | Not supported |  | 4 | 1 |
+| `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a \*BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. No NEWTON, non-uniform (user subroutine) or edge loads. | 159 | — |
+| `*DSLOAD` | Partial | Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET. | 4 | — |
 | `*DYNAMIC` | Not supported |  | 54 | 19 |
 | `*EL FILE` | Partial | Outputs S, E, ERR and NOE, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=. | 140 | — |
-| `*EL PRINT` | Partial | Outputs S and E, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS. | 183 | — |
-| `*ELASTIC` | Partial | TYPE=ISO, ORTHO and ENGINEERING CONSTANTS at one temperature. No TYPE=ANISO and no temperature tables. | 476 | — |
+| `*EL PRINT` | Partial | Outputs S, E and COORD, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS. | 183 | — |
+| `*ELASTIC` | Partial | All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature. No temperature tables. | 476 | — |
 | `*ELECTRICAL CONDUCTIVITY` | Accepted (no effect) | Only used by electromagnetic analyses, which ccx-rs does not support. | 3 | — |
 | `*ELECTROMAGNETICS` | Not supported |  | 3 | 0 |
 | `*ELEMENT` | Partial | TYPE= one of the supported element types, with ELSET=. No PARENT=. | 637 | — |
@@ -263,7 +263,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | `*NORMAL` | Not supported |  | 1 | 0 |
 | `*NSET` | Supported |  | 474 | — |
 | `*OBJECTIVE` | Not supported |  | 3 | 0 |
-| `*ORIENTATION` | Partial | Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation. No SYSTEM=C, other DEFINITION or distributions. | 21 | — |
+| `*ORIENTATION` | Partial | Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation, or by a \*DISTRIBUTION (without an extra rotation). No SYSTEM=C or other DEFINITION. | 21 | — |
 | `*OUTPUT` | Accepted (no effect) | Only sets FREQUENCY, the increments of a nonlinear step to store; a linear static step has one increment. | 1 | — |
 | `*PART` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 1 | — |
 | `*PHYSICAL CONSTANTS` | Accepted (no effect) | Absolute zero, Stefan-Boltzmann and gravitational constants: only used by thermal, radiation and NEWTON loads, which ccx-rs does not support. | 34 | — |
@@ -316,7 +316,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | --- | --- | --- | --- |
 | Singular models | Does not detect rigid-body modes from missing boundary conditions: exits 0 with displacements of about 1e11-1e12. | Stops with "the stiffness matrix is singular" and a non-zero exit code. | Such a model has no unique solution, and the large displacements look like a result. These decks are not compared with ccx. |
 | Unknown keywords and parameters | Warns and skips a card it cannot interpret. | Stops with a hard error naming the keyword (or parameter) and its line, except for the keywords marked Accepted (no effect). | A skipped card silently changes the model. The README's keyword table lists every skipped keyword as Accepted (no effect), with the reason it cannot change a linear static result. |
-| Exact keyword matching | Matches keyword and parameter names as prefixes of the blank-stripped text: \*STATICS is read as \*STATIC, and Abaqus \*ELEMENT OUTPUT as \*ELEMENT. | Matches names exactly and rejects the rest. Parameter values keep ccx's prefix rules where ccx documents them (TYPE=ISO\*, ORTHO\*, ENGINEERING CONSTANTS\*). | Prefix matching turns typos and foreign keywords into a different card without a word. |
+| Exact keyword matching | Matches keyword and parameter names as prefixes of the blank-stripped text: \*STATICS is read as \*STATIC, and Abaqus \*ELEMENT OUTPUT as \*ELEMENT. | Matches names exactly and rejects the rest. Parameter values keep ccx's prefix rules where ccx documents them (TYPE=ISO\*, ORTHO\*, ENGINEERING CONSTANTS\*, ANISO\*). | Prefix matching turns typos and foreign keywords into a different card without a word. |
 | Long real fields | Reads real numbers as 20 characters and silently truncates longer fields (-9.52380952380952e-05 becomes -9.52). | Reads the full field and warns, with file and line, that ccx would truncate it. | Silent truncation can change a value by orders of magnitude. The benchmark generators write at most 20 characters, so both solvers see the same model. |
 | \*EQUATION with a repeated DOF | A DOF that appears twice in one equation (and is not cascaded) gives unbalanced reactions. | Merges the terms and gives balanced reactions. | This is a ccx 2.24 defect. Such decks are not used in ccx comparisons. |
 | \*EQUATION cycles | Resolves mutually dependent equations by its cascade; a dependent coefficient that becomes zero gives a warning and is replaced by 1e-5 times the smallest coefficient. | Resolves them by Gauss-Jordan elimination like the cascade; a dependent coefficient that becomes zero is an error. | The substituted coefficient is arbitrary and makes the constraint meaningless. |

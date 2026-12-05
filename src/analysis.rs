@@ -311,7 +311,7 @@ fn scatter(forces: &mut [[f64; 3]], element: &Element, element_forces: &[f64]) {
     }
 }
 
-fn element_coords(model: &Model, element: &Element) -> Vec<[f64; 3]> {
+pub(crate) fn element_coords(model: &Model, element: &Element) -> Vec<[f64; 3]> {
     element
         .nodes
         .iter()
@@ -343,7 +343,7 @@ fn hourglass_modulus(model: &Model, element: &Element, d: &ElasticityMatrix) -> 
         .expect("validated elastic")
     {
         Elastic::Isotropic(isotropic) => isotropic.youngs_modulus,
-        Elastic::Orthotropic(_) => d[0][0],
+        Elastic::Orthotropic(_) | Elastic::Anisotropic(_) => d[0][0],
     }
 }
 

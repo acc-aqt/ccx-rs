@@ -104,11 +104,18 @@ pub struct IsotropicElastic {
 /// (material axes, engineering shear moduli for the last three).
 pub type OrthotropicConstants = [f64; 9];
 
+/// ccx elcon(1..21) order of the tensor components in material axes: D1111, D1122, D2222,
+/// D1133, D2233, D3333, D1112, D2212, D3312, D1212, D1113, D2213, D3313, D1213, D1313,
+/// D1123, D2223, D3323, D1223, D1323, D2323.
+pub type AnisotropicConstants = [f64; 21];
+
 #[derive(Debug, Clone, Copy)]
 pub enum Elastic {
     Isotropic(IsotropicElastic),
     /// `TYPE=ORTHO`; `TYPE=ENGINEERING CONSTANTS` is converted to this form when read.
     Orthotropic(OrthotropicConstants),
+    /// `TYPE=ANISO`.
+    Anisotropic(AnisotropicConstants),
 }
 
 #[derive(Debug, Clone)]
@@ -253,6 +260,8 @@ pub struct NodePrint {
 pub enum ElementOutput {
     Stress,
     Strain,
+    /// COORD: global coordinates of the integration points.
+    Coordinates,
 }
 
 #[derive(Debug, Clone)]

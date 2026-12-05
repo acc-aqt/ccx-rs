@@ -115,6 +115,11 @@ pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, S
         .collect())
 }
 
+/// The single point at the centroid (ccx gauss3d1), where every N = 1/8.
+pub fn integration_point_coordinates(coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
+    vec![[0, 1, 2].map(|i| coords.iter().map(|x| x[i]).sum::<f64>() / 8.0)]
+}
+
 /// The single (mean) engineering strain.
 pub fn strains(coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> {
     let (gradient, _) = mean_gradient(coords)?;

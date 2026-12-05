@@ -86,6 +86,187 @@ fn node_surfaces_are_rejected() {
     assert_fails_with(&run, &["TYPE=NODE", "line 21 of dload.inp"]);
 }
 
+/// A node in no element, whose DOF 2 carries the pressure of a PxNP load (ccx tempload.f).
+const PRESSURE_NODE: &str = "*NODE,NSET=NALL\n9,5,5,5\n*SURFACE,NAME=TOP\n1,S2\n";
+
+fn run_with_pressure_node(dload: &str, boundary: &str) -> common::JobRun {
+    let deck = format!(
+        "{MESH}{PRESSURE_NODE}*STEP\n*STATIC\n*DLOAD\n{dload}\n*BOUNDARY{boundary}\n\
+         *NODE PRINT,NSET=NALL\nU\n*EL PRINT,ELSET=EALL\nS\n*END STEP\n"
+    );
+    common::run_deck("dload", &deck)
+}
+
+fn assert_same_results(a: &common::JobRun, b: &common::JobRun) {
+    assert!(a.succeeded(), "{}", a.stderr);
+    assert!(b.succeeded(), "{}", b.stderr);
+    assert_eq!(a.dat_text(), b.dat_text());
+}
+
+#[test]
+fn network_pressure_equals_pressure_with_the_boundary_value_of_its_node() {
+    let by_value = run_with_pressure_node("EALL,P2,-3.", "\n9,2,2,-3.");
+    for dload in ["EALL,P2NP,9", "1,P2NP,9", "TOP,P5NP,9"] {
+        assert_same_results(&run_with_pressure_node(dload, "\n9,2,2,-3."), &by_value);
+    }
+}
+
+#[test]
+fn network_pressure_adds_to_a_pressure_on_the_same_face() {
+    assert_same_results(
+        &run_with_pressure_node("EALL,P2NP,9\nEALL,P2,1.", "\n9,2,2,-3."),
+        &run_with_pressure_node("EALL,P2,-2.", "\n9,2,2,-3."),
+    );
+}
+
+#[test]
+fn network_pressure_takes_the_boundary_value_at_the_end_of_the_step() {
+    let deck = format!(
+        "{MESH}{PRESSURE_NODE}*BOUNDARY\n9,2,2,7.\n*STEP\n*STATIC\n*DLOAD\nEALL,P2NP,9\n\
+         *BOUNDARY\n9,2,2,-3.\n*NODE PRINT,NSET=NALL\nU\n*EL PRINT,ELSET=EALL\nS\n*END STEP\n"
+    );
+    assert_same_results(
+        &common::run_deck("dload", &deck),
+        &run_with_pressure_node("EALL,P2,-3.", "\n9,2,2,-3."),
+    );
+}
+
+#[test]
+fn network_pressure_without_a_boundary_on_dof_2_is_an_error() {
+    let run = run_with_pressure_node("EALL,P2NP,9", "\n9,1,1,-3.");
+    assert_fails_with(
+        &run,
+        &["P2NP", "node 9", "degree of freedom 2", "fluid network"],
+    );
+}
+
+#[test]
+fn network_pressure_on_an_undefined_node_is_an_error() {
+    let run = run_with_pressure_node("EALL,P2NP,99", "\n9,2,2,-3.");
+    assert_fails_with(&run, &["node 99 is not defined", "line 28 of dload.inp"]);
+}
+
+#[test]
+fn network_pressure_node_must_be_an_integer() {
+    let run = run_with_pressure_node("EALL,P2NP,-3.", "\n9,2,2,-3.");
+    assert_fails_with(&run, &["not an integer", "line 28 of dload.inp"]);
+}
+
+#[test]
+fn network_pressure_with_a_fixed_boundary_is_an_error() {
+    let run = run_with_pressure_node("EALL,P2NP,9", ",FIXED\n9,2,2");
+    assert_fails_with(&run, &["P2NP", "node 9", "FIXED"]);
+}
+
+#[test]
+fn dsload_pressure_on_a_surface_equals_dload_pressure_by_element_face_label() {
+    let by_element = run_stored_deck("c3d8_pressure_elements");
+    let surface_deck = common::repo_path("tests/decks/c3d8_pressure_surface.inp");
+    let deck = std::fs::read_to_string(surface_deck)
+        .expect("read deck")
+        .replace("*DLOAD", "*DSLOAD");
+    let by_dsload = common::run_deck("c3d8_pressure_elements", &deck);
+    assert!(
+        by_dsload.succeeded(),
+        "*DSLOAD failed:\n{}",
+        by_dsload.stderr
+    );
+    assert_eq!(by_dsload.dat_text(), by_element.dat_text());
+}
+
+const SURFACE_S: &str = "*SURFACE,NAME=S\nEALL,S2\n";
+
+fn solve_steps(model_extra: &str, steps: &[&str]) -> ccx_rs::Result<ccx_rs::Analysis> {
+    let steps: String = steps
+        .iter()
+        .map(|loads| format!("*STEP\n*STATIC\n{loads}\n*NODE PRINT,NSET=NALL\nU\n*END STEP\n"))
+        .collect();
+    common::in_memory::solve_text("dsload.inp", &format!("{MESH}{model_extra}{steps}"))
+}
+
+#[test]
+fn dsload_op_new_replaces_the_dload_pressures_of_the_previous_step() {
+    let with_dsload = solve_steps(SURFACE_S, &["*DLOAD\n1,P2,1.", "*DSLOAD,OP=NEW\nS,P,2."]);
+    let with_dload = solve_steps("", &["*DLOAD\n1,P2,1.", "*DLOAD,OP=NEW\n1,P2,2."]);
+    common::in_memory::assert_same_results(
+        &common::in_memory::succeeded(with_dsload),
+        &common::in_memory::succeeded(with_dload),
+    );
+}
+
+#[test]
+fn dsload_amplitude_scales_the_pressure_like_dload() {
+    let amplitude = "*AMPLITUDE,NAME=A\n0.,0.,1.,0.5\n";
+    let with_dsload = solve_steps(
+        &format!("{amplitude}{SURFACE_S}"),
+        &["*DSLOAD,AMPLITUDE=A\nS,P,2."],
+    );
+    let with_dload = solve_steps(amplitude, &["*DLOAD,AMPLITUDE=A\n1,P2,2."]);
+    common::in_memory::assert_same_results(
+        &common::in_memory::succeeded(with_dsload),
+        &common::in_memory::succeeded(with_dload),
+    );
+}
+
+#[test]
+fn dsload_labels_other_than_p_are_unsupported() {
+    for label in ["P2", "P1NU", "PNU", "GRAV", "TRSHR"] {
+        let result = solve_steps(SURFACE_S, &[&format!("*DSLOAD\nS,{label},1.")]);
+        common::in_memory::assert_fails_with(
+            result,
+            &[
+                &format!("unsupported *DSLOAD label {label}"),
+                "line 26 of dsload.inp",
+            ],
+        );
+    }
+}
+
+#[test]
+fn dsload_needs_a_defined_surface() {
+    for target in ["NOPE", "EALL", "1"] {
+        let result = solve_steps(SURFACE_S, &[&format!("*DSLOAD\n{target},P,1.")]);
+        common::in_memory::assert_fails_with(
+            result,
+            &[
+                &format!("surface {target} is not defined"),
+                "line 26 of dsload.inp",
+            ],
+        );
+    }
+}
+
+#[test]
+fn dsload_parameters_other_than_op_and_amplitude_are_unsupported() {
+    for parameter in [
+        "TIME DELAY=1.",
+        "LOAD CASE=1",
+        "SECTOR=1",
+        "SUBMODEL",
+        "STEP=1",
+        "DATASET=1",
+    ] {
+        let name = parameter.split('=').next().unwrap().replace(' ', "");
+        let result = solve_steps(SURFACE_S, &[&format!("*DSLOAD,{parameter}\nS,P,1.")]);
+        common::in_memory::assert_fails_with(
+            result,
+            &[
+                &format!("unsupported parameter {name} on *DSLOAD"),
+                "line 25 of dsload.inp",
+            ],
+        );
+    }
+}
+
+#[test]
+fn dsload_with_an_undefined_amplitude_is_an_error() {
+    let result = solve_steps(SURFACE_S, &["*DSLOAD,AMPLITUDE=NOPE\nS,P,1."]);
+    common::in_memory::assert_fails_with(
+        result,
+        &["amplitude NOPE is not defined", "line 25 of dsload.inp"],
+    );
+}
+
 const DENSITY: &str = "*DENSITY\n7.85E-3\n";
 
 #[test]

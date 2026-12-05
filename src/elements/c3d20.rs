@@ -175,6 +175,13 @@ pub fn strains(
     isoparametric::strains(&Hex20, &integration_points(integration), coords, u)
 }
 
+pub fn integration_point_coordinates(
+    integration: Integration,
+    coords: &[[f64; 3]],
+) -> Vec<[f64; 3]> {
+    isoparametric::point_coordinates(&Hex20, &integration_points(integration), coords)
+}
+
 /// Corners of the edges of midside nodes 9..20, 0-based (extrapolate.f `nonei20`).
 pub const MIDSIDE_EDGES: [[usize; 2]; 12] = [
     [0, 1],
