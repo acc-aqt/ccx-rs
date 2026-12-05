@@ -85,3 +85,75 @@ fn node_surfaces_are_rejected() {
     let run = run_with("*SURFACE,NAME=S,TYPE=NODE\n5\n", "S,P,1.");
     assert_fails_with(&run, &["TYPE=NODE", "line 21 of dload.inp"]);
 }
+
+/// A node in no element, whose DOF 2 carries the pressure of a PxNP load (ccx tempload.f).
+const PRESSURE_NODE: &str = "*NODE,NSET=NALL\n9,5,5,5\n*SURFACE,NAME=TOP\n1,S2\n";
+
+fn run_with_pressure_node(dload: &str, boundary: &str) -> common::JobRun {
+    let deck = format!(
+        "{MESH}{PRESSURE_NODE}*STEP\n*STATIC\n*DLOAD\n{dload}\n*BOUNDARY{boundary}\n\
+         *NODE PRINT,NSET=NALL\nU\n*EL PRINT,ELSET=EALL\nS\n*END STEP\n"
+    );
+    common::run_deck("dload", &deck)
+}
+
+fn assert_same_results(a: &common::JobRun, b: &common::JobRun) {
+    assert!(a.succeeded(), "{}", a.stderr);
+    assert!(b.succeeded(), "{}", b.stderr);
+    assert_eq!(a.dat_text(), b.dat_text());
+}
+
+#[test]
+fn network_pressure_equals_pressure_with_the_boundary_value_of_its_node() {
+    let by_value = run_with_pressure_node("EALL,P2,-3.", "\n9,2,2,-3.");
+    for dload in ["EALL,P2NP,9", "1,P2NP,9", "TOP,P5NP,9"] {
+        assert_same_results(&run_with_pressure_node(dload, "\n9,2,2,-3."), &by_value);
+    }
+}
+
+#[test]
+fn network_pressure_adds_to_a_pressure_on_the_same_face() {
+    assert_same_results(
+        &run_with_pressure_node("EALL,P2NP,9\nEALL,P2,1.", "\n9,2,2,-3."),
+        &run_with_pressure_node("EALL,P2,-2.", "\n9,2,2,-3."),
+    );
+}
+
+#[test]
+fn network_pressure_takes_the_boundary_value_at_the_end_of_the_step() {
+    let deck = format!(
+        "{MESH}{PRESSURE_NODE}*BOUNDARY\n9,2,2,7.\n*STEP\n*STATIC\n*DLOAD\nEALL,P2NP,9\n\
+         *BOUNDARY\n9,2,2,-3.\n*NODE PRINT,NSET=NALL\nU\n*EL PRINT,ELSET=EALL\nS\n*END STEP\n"
+    );
+    assert_same_results(
+        &common::run_deck("dload", &deck),
+        &run_with_pressure_node("EALL,P2,-3.", "\n9,2,2,-3."),
+    );
+}
+
+#[test]
+fn network_pressure_without_a_boundary_on_dof_2_is_an_error() {
+    let run = run_with_pressure_node("EALL,P2NP,9", "\n9,1,1,-3.");
+    assert_fails_with(
+        &run,
+        &["P2NP", "node 9", "degree of freedom 2", "fluid network"],
+    );
+}
+
+#[test]
+fn network_pressure_on_an_undefined_node_is_an_error() {
+    let run = run_with_pressure_node("EALL,P2NP,99", "\n9,2,2,-3.");
+    assert_fails_with(&run, &["node 99 is not defined", "line 28 of dload.inp"]);
+}
+
+#[test]
+fn network_pressure_node_must_be_an_integer() {
+    let run = run_with_pressure_node("EALL,P2NP,-3.", "\n9,2,2,-3.");
+    assert_fails_with(&run, &["not an integer", "line 28 of dload.inp"]);
+}
+
+#[test]
+fn network_pressure_with_a_fixed_boundary_is_an_error() {
+    let run = run_with_pressure_node("EALL,P2NP,9", ",FIXED\n9,2,2");
+    assert_fails_with(&run, &["P2NP", "node 9", "FIXED"]);
+}

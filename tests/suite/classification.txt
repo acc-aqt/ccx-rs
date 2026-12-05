@@ -83,7 +83,7 @@ beamcr2	unsupported	unsupported keyword *USERMATERIAL
 beamcr3	unsupported	unsupported keyword *CREEP
 beamcr4	unsupported	unsupported keyword *CREEP
 beamd	in-scope
-beamd2	unsupported	unsupported *DLOAD label P2NP
+beamd2	in-scope
 beamd3	unsupported	unsupported keyword *DSLOAD
 beamdelay	unsupported	unsupported parameter NLGEOM on *STEP
 beamdy1	unsupported	unsupported keyword *FREQUENCY

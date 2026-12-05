@@ -34,8 +34,18 @@ pub enum Definitions {
     /// `*DLOAD`: face pressures per (element, 1-based face) and gravity loads.
     DistributedLoads {
         pressures: Vec<((ElementId, usize), f64)>,
+        network_pressures: Vec<NetworkPressure>,
         gravity: Vec<Gravity>,
     },
+}
+
+/// A `*DLOAD PnNP` face load: the face pressure is the value of DOF 2 of `node` (ccx
+/// tempload.f). Only a `*BOUNDARY` on that DOF is supported, not a fluid network pressure.
+pub struct NetworkPressure {
+    pub face: (ElementId, usize),
+    /// The label as written, e.g. `P2NP`.
+    pub label: String,
+    pub node: NodeId,
 }
 
 /// One `*DLOAD GRAV` line.
@@ -140,6 +150,8 @@ pub struct StepHistory {
     /// Loads and boundaries as currently defined.
     loads: LoadDatabase,
     body_load_slots: BodyLoadSlots,
+    /// `*DLOAD PnNP` loads currently defined, per (element, face).
+    network_pressures: BTreeMap<(ElementId, usize), NetworkPressure>,
     /// `*BOUNDARY,FIXED` DOFs currently defined, with the number of steps finished when they
     /// were defined: their value is the displacement at the end of that step (0: zero).
     fixed_boundaries: BTreeMap<(NodeId, Dof), usize>,
@@ -282,14 +294,24 @@ impl StepHistory {
                         .define(key, value, amplitude.clone())?;
                 }
             }
-            Definitions::DistributedLoads { pressures, gravity } => {
+            Definitions::DistributedLoads {
+                pressures,
+                network_pressures,
+                gravity,
+            } => {
                 // OP=NEW on *DLOAD removes pressures and body loads alike (ccx dloads.f).
                 if clear {
                     loads.pressures.clear();
+                    self.network_pressures.clear();
                     loads.gravity.clear();
                 }
                 for (key, value) in pressures {
                     loads.pressures.define(key, value, amplitude.clone())?;
+                }
+                // ccx loadaddp.f keeps the node of a repeated definition; the card's
+                // amplitude is not used, the boundary's own amplitude applies.
+                for load in network_pressures {
+                    self.network_pressures.entry(load.face).or_insert(load);
                 }
                 for g in gravity {
                     let slot = self
@@ -376,19 +398,25 @@ impl StepHistory {
         let end_time = self.total_time + step_time;
         let loads = &self.loads;
         let amplitudes = &self.amplitudes;
+        let prescribed_displacements = loads
+            .boundaries
+            .values_at_step_end(amplitudes, step_time, end_time);
+        let mut pressures = loads
+            .pressures
+            .values_at_step_end(amplitudes, step_time, end_time);
+        for load in self.network_pressures.values() {
+            let value = self.network_pressure(load, &prescribed_displacements)?;
+            *pressures.entry(load.face).or_insert(0.0) += value;
+        }
         let step = Step {
             procedure,
             time_period: step_time,
-            prescribed_displacements: loads
-                .boundaries
-                .values_at_step_end(amplitudes, step_time, end_time),
+            prescribed_displacements,
             fixed_displacements: self.fixed_boundaries.clone(),
             concentrated_loads: loads
                 .concentrated_loads
                 .values_at_step_end(amplitudes, step_time, end_time),
-            pressures: loads
-                .pressures
-                .values_at_step_end(amplitudes, step_time, end_time),
+            pressures,
             gravity: self.body_load_slots.accelerations(
                 &loads
                     .gravity
@@ -401,6 +429,28 @@ impl StepHistory {
         self.total_time = end_time;
         self.finished.push(step);
         Ok(())
+    }
+
+    /// The face pressure of a PnNP load: the value the `*BOUNDARY` on DOF 2 of its node
+    /// prescribes at the end of the step (ccx tempload.f).
+    fn network_pressure(
+        &self,
+        load: &NetworkPressure,
+        prescribed: &BTreeMap<(NodeId, Dof), f64>,
+    ) -> Result<f64, String> {
+        let (label, node) = (&load.label, load.node);
+        if self.fixed_boundaries.contains_key(&(node, 2)) {
+            return Err(format!(
+                "*DLOAD {label}: unsupported *BOUNDARY,FIXED on degree of freedom 2 of \
+                 node {node}"
+            ));
+        }
+        prescribed.get(&(node, 2)).copied().ok_or_else(|| {
+            format!(
+                "*DLOAD {label}: node {node} has no *BOUNDARY on degree of freedom 2 \
+                 (fluid network pressures are not supported)"
+            )
+        })
     }
 
     /// Records a card of `kind`; true if it is the first one since the last `*STEP`.
