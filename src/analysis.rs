@@ -302,7 +302,6 @@ fn body_force(model: &Model, step: &Step, element: &Element) -> BodyForce {
         .get(&element.id)
         .map(|c| Rotation {
             factor: density * c.speed_squared,
-            point: c.point,
             axis: c.axis,
         })
         .filter(|r| r.factor > 0.0);

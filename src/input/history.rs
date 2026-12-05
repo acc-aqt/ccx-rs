@@ -9,7 +9,7 @@ use super::loads::{Amplitude, Amplitudes, BodyLoadKind, BodyLoadSlots, LoadDatab
 use super::{Diagnostic, DiagnosticLog};
 use crate::model::{
     Dof, ElementId, ElementPrint, FileRequests, NodeId, NodeOutput, NodePrint, PrintRequest,
-    Procedure, SectionPrint, Step,
+    Procedure, RotationAxis, SectionPrint, Step,
 };
 
 /// `OP=` of a load or boundary card.
@@ -50,9 +50,7 @@ pub struct DistributedLoads {
 pub struct CentrifugalLoad {
     /// The target as written: element set name or element number.
     pub target: String,
-    pub point: [f64; 3],
-    /// Unit axis direction.
-    pub axis: [f64; 3],
+    pub axis: RotationAxis,
     pub elements: Vec<ElementId>,
     pub speed_squared: f64,
 }
@@ -356,10 +354,7 @@ impl StepHistory {
                     loads.gravity.define(slot, g.magnitude, amplitude.clone())?;
                 }
                 for c in centrifugal {
-                    let kind = BodyLoadKind::Centrifugal {
-                        point: c.point,
-                        axis: c.axis,
-                    };
+                    let kind = BodyLoadKind::Centrifugal(c.axis);
                     let slot = self.body_load_slots.slot(&c.target, kind, c.elements);
                     loads
                         .centrifugal

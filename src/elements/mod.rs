@@ -19,7 +19,7 @@ pub use face::FaceSample;
 use face::{FacePoint, FaceShape, QUAD_GAUSS_1, QUAD_GAUSS_2X2, TRI_GAUSS_1, TRI_GAUSS_3};
 
 use crate::material::{ElasticityMatrix, dot};
-use crate::model::ElementType;
+use crate::model::{ElementType, RotationAxis};
 use tet::Tet;
 
 /// Dense row-major element stiffness of size `3 * nodes`.
@@ -89,15 +89,13 @@ pub struct BodyForce {
     pub rotation: Option<Rotation>,
 }
 
-/// Centrifugal force per unit volume `factor * (q - (q . axis) axis)`, `q = x - point`.
+/// Centrifugal force per unit volume `factor * (q - (q . e) e)`, `q = x - point`, with
+/// `point` and unit direction `e` of the axis.
 #[derive(Debug, Clone, Copy)]
 pub struct Rotation {
     /// Density times the rotational speed squared.
     pub factor: f64,
-    /// A point on the rotation axis.
-    pub point: [f64; 3],
-    /// Unit direction of the rotation axis.
-    pub axis: [f64; 3],
+    pub axis: RotationAxis,
 }
 
 impl BodyForce {
@@ -114,11 +112,10 @@ impl BodyForce {
         let Some(rotation) = &self.rotation else {
             return self.uniform;
         };
-        let q: [f64; 3] = std::array::from_fn(|i| x[i] - rotation.point[i]);
-        let along = dot(q, rotation.axis);
-        std::array::from_fn(|i| {
-            self.uniform[i] + rotation.factor * (q[i] - along * rotation.axis[i])
-        })
+        let RotationAxis { point, direction } = rotation.axis;
+        let q: [f64; 3] = std::array::from_fn(|i| x[i] - point[i]);
+        let along = dot(q, direction);
+        std::array::from_fn(|i| self.uniform[i] + rotation.factor * (q[i] - along * direction[i]))
     }
 }
 

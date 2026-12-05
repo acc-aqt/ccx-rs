@@ -1,6 +1,6 @@
 use super::*;
 use crate::material::{cross, isotropic};
-use crate::model::IsotropicElastic;
+use crate::model::{IsotropicElastic, RotationAxis};
 
 const YOUNGS_MODULUS: f64 = 210_000.0;
 
@@ -158,8 +158,10 @@ fn centrifugal_forces_add_up_to_the_load_at_the_centroid_times_the_volume() {
         uniform: [0.5, 0.0, -0.25],
         rotation: Some(Rotation {
             factor,
-            point,
-            axis,
+            axis: RotationAxis {
+                point,
+                direction: axis,
+            },
         }),
     };
     for kind in ElementType::ALL {

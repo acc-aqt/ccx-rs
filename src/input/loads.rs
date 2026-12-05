@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::material::dot;
-use crate::model::{Centrifugal, Dof, ElementId, NodeId};
+use crate::model::{Centrifugal, Dof, ElementId, NodeId, RotationAxis};
 
 /// `*AMPLITUDE`: piecewise linear in time, constant beyond the first and last points.
 #[derive(Debug, Clone)]
@@ -227,8 +227,8 @@ struct BodyLoadSlot {
 pub enum BodyLoadKind {
     /// GRAV with its unit direction.
     Gravity { direction: [f64; 3] },
-    /// CENTRIF with a point on the axis and the unit axis direction.
-    Centrifugal { point: [f64; 3], axis: [f64; 3] },
+    /// CENTRIF with its rotation axis.
+    Centrifugal(RotationAxis),
 }
 
 impl BodyLoadKind {
@@ -239,17 +239,11 @@ impl BodyLoadKind {
             (BodyLoadKind::Gravity { direction }, BodyLoadKind::Gravity { direction: d }) => {
                 parallel(direction, d)
             }
-            (
-                BodyLoadKind::Centrifugal { point, axis },
-                BodyLoadKind::Centrifugal {
-                    point: old_point,
-                    axis: old_axis,
-                },
-            ) => {
-                let offset: [f64; 3] = std::array::from_fn(|i| old_point[i] - point[i]);
+            (BodyLoadKind::Centrifugal(axis), BodyLoadKind::Centrifugal(old)) => {
+                let offset: [f64; 3] = std::array::from_fn(|i| old.point[i] - axis.point[i]);
                 let distance = dot(offset, offset).sqrt();
-                parallel(axis, old_axis)
-                    && (distance <= 1e-10 || parallel(offset.map(|c| c / distance), old_axis))
+                parallel(axis.direction, old.direction)
+                    && (distance <= 1e-10 || parallel(offset.map(|c| c / distance), old.direction))
             }
             _ => false,
         }
@@ -314,12 +308,11 @@ impl BodyLoadSlots {
         let mut result = BTreeMap::new();
         for (&index, &speed_squared) in speeds_squared {
             let slot = &self.slots[index];
-            let BodyLoadKind::Centrifugal { point, axis } = slot.kind else {
+            let BodyLoadKind::Centrifugal(axis) = slot.kind else {
                 unreachable!("the centrifugal table holds CENTRIF slots only");
             };
             let load = Centrifugal {
                 speed_squared,
-                point,
                 axis,
             };
             for &id in &slot.elements {

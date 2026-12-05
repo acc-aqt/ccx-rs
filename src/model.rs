@@ -320,15 +320,21 @@ pub enum Procedure {
     NoAnalysis,
 }
 
+/// The rotation axis of a `*DLOAD CENTRIF` load.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RotationAxis {
+    /// A point on the axis.
+    pub point: [f64; 3],
+    /// Unit direction of the axis.
+    pub direction: [f64; 3],
+}
+
 /// The `*DLOAD CENTRIF` load of an element at the end of a step.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Centrifugal {
     /// Rotational speed squared (amplitude applied).
     pub speed_squared: f64,
-    /// A point on the rotation axis.
-    pub point: [f64; 3],
-    /// Unit direction of the rotation axis.
-    pub axis: [f64; 3],
+    pub axis: RotationAxis,
 }
 
 #[derive(Debug, Clone, Default)]

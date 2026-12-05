@@ -18,7 +18,7 @@ use crate::material::{self, Axes};
 use crate::model::{
     AnisotropicConstants, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint,
     ElementType, EquationTerm, IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint,
-    Orientation, SectionPrint, Step, Totals, Transform, TransformKind,
+    Orientation, RotationAxis, SectionPrint, Step, Totals, Transform, TransformKind,
 };
 use cards::{Card, DataLine};
 use history::{
@@ -1024,11 +1024,13 @@ impl DeckReader {
                 continue;
             }
             if label == "CENTRIF" {
-                let axis = unit_vector(data, 6, "CENTRIF needs a non-zero axis direction")?;
+                let direction = unit_vector(data, 6, "CENTRIF needs a non-zero axis direction")?;
                 centrifugal.push(CentrifugalLoad {
                     target: data.field(0).to_string(),
-                    point: [data.real(3)?, data.real(4)?, data.real(5)?],
-                    axis,
+                    axis: RotationAxis {
+                        point: [data.real(3)?, data.real(4)?, data.real(5)?],
+                        direction,
+                    },
                     elements: self.target_elements(data)?,
                     speed_squared: data.real(2)?,
                 });
