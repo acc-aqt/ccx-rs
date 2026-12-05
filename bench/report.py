@@ -183,13 +183,26 @@ def run_perf(results):
 def run_suite(results, suite_dir, ccx_rs):
     """Every stored in-scope deck through ccx-rs, gated against its ccx 2.24 reference."""
     rows = []
+    tolerances = read_tolerances(suite_dir / "tolerances.txt")
     for deck_dir in sorted(p for p in (suite_dir / "decks").iterdir() if p.is_dir()):
-        rows.append(run_suite_deck(deck_dir, suite_dir / "reference", ccx_rs))
+        rel = tolerances.get(deck_dir.name, outputs.REL)
+        rows.append(run_suite_deck(deck_dir, suite_dir / "reference", ccx_rs, rel))
         print(f"  {rows[-1]['deck']:16} {rows[-1]['status']:5} gate ratio {rows[-1]['gate_ratio']}")
     write_rows(results / "suite.csv", rows)
 
 
-def run_suite_deck(deck_dir, reference, ccx_rs):
+def read_tolerances(path):
+    """{deck: relative gate tolerance} from `name  relative  reason` lines (tolerance decisions)."""
+    tolerances = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            fields = line.split()
+            if fields and not fields[0].startswith("#"):
+                tolerances[fields[0]] = float(fields[1])
+    return tolerances
+
+
+def run_suite_deck(deck_dir, reference, ccx_rs, rel=outputs.REL):
     name = deck_dir.name
     with tempfile.TemporaryDirectory(prefix="ccx-rs-suite-") as tmp:
         work = Path(tmp) / name
@@ -206,10 +219,14 @@ def run_suite_deck(deck_dir, reference, ccx_rs):
             return {"deck": name, "status": "error", "gate_ratio": "", "seconds": f"{seconds:.3f}"}
         ratio = max(
             outputs.gate_ratio(
-                outputs.read_dat(work / f"{name}.dat"), outputs.read_dat(reference / f"{name}.dat")
+                outputs.read_dat(work / f"{name}.dat"),
+                outputs.read_dat(reference / f"{name}.dat"),
+                rel,
             ),
             outputs.gate_ratio(
-                outputs.read_frd(work / f"{name}.frd"), outputs.read_frd(reference / f"{name}.frd")
+                outputs.read_frd(work / f"{name}.frd"),
+                outputs.read_frd(reference / f"{name}.frd"),
+                rel,
             ),
         )
     return {

@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import perf
+import report
 
 BENCH = Path(__file__).resolve().parents[1]
 
@@ -345,3 +346,10 @@ def test_environment_metadata_is_recorded(tmp_path):
         "date",
     ):
         assert key in environment.lower(), key
+
+
+def test_suite_tolerances_are_read_per_deck(tmp_path):
+    path = tmp_path / "tolerances.txt"
+    path.write_text("# comment\nbeampis 1e-5 iterative solver\n\n")
+    assert report.read_tolerances(path) == {"beampis": 1e-5}
+    assert report.read_tolerances(tmp_path / "missing.txt") == {}

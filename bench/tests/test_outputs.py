@@ -29,6 +29,12 @@ def test_gate_ratio_takes_the_worst_block_and_exceeds_one_when_compare_fails():
     assert compare(actual, reference) is not None
 
 
+def test_a_tolerance_decision_loosens_the_relative_part_of_the_gate():
+    reference = [block("b", [[10.0]])]
+    actual = [block("b", [[10.00003]])]
+    assert math.isclose(gate_ratio(actual, reference, rel=1e-5), 0.3, rel_tol=1e-5)
+
+
 def test_identical_outputs_have_ratio_zero_and_structural_differences_infinity():
     reference = [block("a", [[1.0, 2.0]])]
     assert gate_ratio(reference, reference) == 0.0

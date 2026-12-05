@@ -5,9 +5,13 @@ pub mod frd;
 pub mod in_memory;
 pub mod patch;
 
-/// The spec's accuracy gate: a block passes if `max|a-b| <= gate_tolerance(max|b|)`.
-pub fn gate_tolerance(scale: f64) -> f64 {
-    1e-6 * scale + 1e-12
+/// The relative part of the spec's accuracy gate.
+pub const GATE_RELATIVE: f64 = 1e-6;
+
+/// The spec's accuracy gate: a block passes if `max|a-b| <= gate_tolerance(relative, max|b|)`,
+/// with `relative` = [`GATE_RELATIVE`] unless a tolerance decision loosens it for a deck.
+pub fn gate_tolerance(relative: f64, scale: f64) -> f64 {
+    relative * scale + 1e-12
 }
 
 /// ccx's `*INFO` notice for OP=NEW on a card that is not the first of its kind in a step.
@@ -160,6 +164,15 @@ pub fn assert_run_matches_ccx(name: &str, run: &JobRun) {
 /// Checks that `run` succeeded and that its .dat and .frd pass the accuracy gate against
 /// `<reference_dir>/<job>.{dat,frd}` (ccx 2.24 output).
 pub fn compare_with_reference(run: &JobRun, reference_dir: &Path) -> Result<(), String> {
+    compare_with_reference_at(run, reference_dir, GATE_RELATIVE)
+}
+
+/// [`compare_with_reference`] with the gate's relative part set to `relative`.
+pub fn compare_with_reference_at(
+    run: &JobRun,
+    reference_dir: &Path,
+    relative: f64,
+) -> Result<(), String> {
     if !run.succeeded() {
         let first = run.stderr.lines().next().unwrap_or("").to_string();
         return Err(format!("ccx-rs failed ({:?}): {first}", run.exit_code));
@@ -179,18 +192,23 @@ pub fn compare_with_reference(run: &JobRun, reference_dir: &Path) -> Result<(), 
     };
     let reference = dat::parse(&read("dat")?).map_err(|e| format!("reference .dat: {e}"))?;
     let actual = dat::parse(&read_output("dat")?).map_err(|e| format!("ccx-rs .dat: {e}"))?;
-    dat::compare(&actual, &reference)
+    dat::compare(&actual, &reference, relative)
         .map_err(|e| format!(".dat differs from ccx 2.24 reference: {e}"))?;
     let reference = frd::parse(&read("frd")?).map_err(|e| format!("reference .frd: {e}"))?;
     let actual = frd::parse(&read_output("frd")?).map_err(|e| format!("ccx-rs .frd: {e}"))?;
-    frd::compare(&actual, &reference)
+    frd::compare(&actual, &reference, relative)
         .map_err(|e| format!(".frd differs from ccx 2.24 reference: {e}"))
 }
 
 /// Runs the job dir `tests/suite/decks/<name>/` (deck plus include files, copied unmodified)
 /// in a temp dir.
 pub fn run_suite_deck(name: &str) -> JobRun {
+    run_job_dir(&format!("tests/suite/decks/{name}"), name)
+}
+
+/// Runs the job `name` of the job dir `relative` (to the repo root) in a temp dir.
+pub fn run_job_dir(relative: &str, name: &str) -> JobRun {
     let dir = tempfile::tempdir().expect("create temp dir");
-    copy_dir(&repo_path(&format!("tests/suite/decks/{name}")), dir.path());
+    copy_dir(&repo_path(relative), dir.path());
     run_in(dir, name, &[], &[])
 }

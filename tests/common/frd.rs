@@ -219,12 +219,13 @@ const VOLATILE_USER_KEYS: [&str; 4] = ["DATE", "TIME", "VERSION", "COMPILETIME"]
 
 /// Structural equality of every non-numeric line (byte for byte, except volatile `1U`
 /// values), same node ids per row, and the spec's accuracy gate per result block
-/// (field, step): `max|a-b| <= 1e-6 max|b| + 1e-12`.
+/// (field, step): `max|a-b| <= relative max|b| + 1e-12`, `relative` = 1e-6 unless a
+/// tolerance decision loosens it.
 ///
 /// `.frd` values are single precision printed with 6 significant digits, so a
 /// difference of one unit in the last printed digit is round-off of the printing, not
 /// of the result; it is allowed on top of the gate.
-pub fn compare(actual: &FrdFile, reference: &FrdFile) -> Result<(), String> {
+pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(), String> {
     let user_keys = |f: &FrdFile| -> Vec<String> {
         f.header
             .iter()
@@ -250,7 +251,7 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile) -> Result<(), String> {
             actual.node_header, reference.node_header
         ));
     }
-    compare_rows(&actual.nodes, &reference.nodes).map_err(|e| format!("node block: {e}"))?;
+    compare_rows(&actual.nodes, &reference.nodes, relative).map_err(|e| format!("node block: {e}"))?;
     if actual.elements != reference.elements {
         return Err(format!(
             "element block differs:\n{}\n reference\n{}",
@@ -278,12 +279,12 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile) -> Result<(), String> {
                 a.definition, b.definition
             ));
         }
-        compare_rows(&a.rows, &b.rows).map_err(|e| format!("{context}: {e}"))?;
+        compare_rows(&a.rows, &b.rows, relative).map_err(|e| format!("{context}: {e}"))?;
     }
     Ok(())
 }
 
-fn compare_rows(actual: &[FrdRow], reference: &[FrdRow]) -> Result<(), String> {
+fn compare_rows(actual: &[FrdRow], reference: &[FrdRow], relative: f64) -> Result<(), String> {
     let ids = |rows: &[FrdRow]| -> Vec<(usize, usize)> {
         rows.iter().map(|r| (r.node, r.values.len())).collect()
     };
@@ -298,7 +299,7 @@ fn compare_rows(actual: &[FrdRow], reference: &[FrdRow]) -> Result<(), String> {
         .iter()
         .flat_map(|r| &r.values)
         .fold(0.0_f64, |m, v| m.max(v.abs()));
-    let tolerance = gate_tolerance(max_ref);
+    let tolerance = gate_tolerance(relative, max_ref);
     for (ra, rb) in actual.iter().zip(reference) {
         for (va, vb) in ra.values.iter().zip(&rb.values) {
             let excess = (va - vb).abs() - last_digit_unit(*va).max(last_digit_unit(*vb));

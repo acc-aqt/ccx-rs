@@ -28,6 +28,7 @@ fn compare(actual: &str, reference: &str) -> Result<(), String> {
     dat::compare(
         &dat::parse(actual).unwrap(),
         &dat::parse(reference).unwrap(),
+        common::GATE_RELATIVE,
     )
 }
 
