@@ -108,6 +108,11 @@ fn engineering_constants_skew_and_isotropic_orientations_and_global_prints_match
 }
 
 #[test]
+fn distribution_orientations_and_integration_point_coordinates_match_ccx() {
+    common::assert_deck_matches_ccx("c3d8_ortho_distribution");
+}
+
+#[test]
 fn node_and_element_print_requests_persist_independently_across_steps_like_ccx() {
     common::assert_deck_matches_ccx("multistep_print_persistence");
 }

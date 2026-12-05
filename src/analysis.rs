@@ -279,7 +279,7 @@ fn scatter(forces: &mut [[f64; 3]], element: &Element, element_forces: &[f64]) {
     }
 }
 
-fn element_coords(model: &Model, element: &Element) -> Vec<[f64; 3]> {
+pub(crate) fn element_coords(model: &Model, element: &Element) -> Vec<[f64; 3]> {
     element
         .nodes
         .iter()

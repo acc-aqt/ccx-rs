@@ -132,6 +132,10 @@ pub fn strains(tet: Tet, coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>
     isoparametric::strains(&tet, tet.rule(), coords, u)
 }
 
+pub fn integration_point_coordinates(tet: Tet, coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
+    isoparametric::point_coordinates(&tet, tet.rule(), coords)
+}
+
 /// C3D10 midside nodes 5..10 as their edge corners (ccx extrapolate.f `nonei10`, 0-based).
 const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 

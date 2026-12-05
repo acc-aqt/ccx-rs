@@ -153,6 +153,21 @@ pub fn strains(
     }
 }
 
+/// Global coordinates of the integration points, in the order of `strains` (ccx
+/// printoutint.f COORD).
+pub fn integration_point_coordinates(kind: ElementType, coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
+    match kind {
+        ElementType::C3D8 => c3d8::integration_point_coordinates(coords),
+        ElementType::C3D8R => c3d8r::integration_point_coordinates(coords),
+        ElementType::C3D4 => tet::integration_point_coordinates(Tet::Linear, coords),
+        ElementType::C3D10 => tet::integration_point_coordinates(Tet::Quadratic, coords),
+        ElementType::C3D6 => c3d6::integration_point_coordinates(coords),
+        ElementType::C3D15 => c3d15::integration_point_coordinates(coords),
+        ElementType::C3D20 => c3d20::integration_point_coordinates(Integration::Full, coords),
+        ElementType::C3D20R => c3d20::integration_point_coordinates(Integration::Reduced, coords),
+    }
+}
+
 /// Tensors given at the integration points (ccx order) extrapolated to the element nodes
 /// exactly as ccx extrapolate.f does (before nodal averaging).
 pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {

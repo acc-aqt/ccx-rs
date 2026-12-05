@@ -31,6 +31,10 @@ note = "Forces on DOFs 1-3 with OP= and AMPLITUDE=. No USER, SUBMODEL, SECTOR, T
 partial = true
 note = "One constant value (used by GRAV loads). No temperature dependence."
 
+[items."*DISTRIBUTION"]
+partial = true
+note = "Rectangular element orientations for an *ORIENTATION used by a *SOLID SECTION, one per element or element set. No TABLE=, LOCATION=, cylindrical systems or per-integration-point orientations."
+
 [items."*DLOAD"]
 partial = true
 note = "Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a *BOUNDARY on DOF 2 of the node (no fluid network pressure), and GRAV only, with OP= and AMPLITUDE=. No CENTRIF, NEWTON, BX/BY/BZ, non-uniform or edge loads."
@@ -45,7 +49,7 @@ note = "Outputs S, E, ERR and NOE, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS
 
 [items."*EL PRINT"]
 partial = true
-note = "Outputs S and E, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS."
+note = "Outputs S, E and COORD, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS."
 
 [items."*ELASTIC"]
 partial = true
@@ -69,7 +73,7 @@ note = "Outputs U and RF, with NSET=, TOTALS= and GLOBAL=. No FREQUENCY or TIME 
 
 [items."*ORIENTATION"]
 partial = true
-note = "Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation. No SYSTEM=C, other DEFINITION or distributions."
+note = "Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation, or by a *DISTRIBUTION (without an extra rotation). No SYSTEM=C or other DEFINITION."
 
 [items."*SECTION PRINT"]
 partial = true

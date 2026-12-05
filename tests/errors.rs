@@ -317,3 +317,75 @@ fn degenerate_transforms_are_reported() {
         format!("{MESH}*TRANSFORM,NSET=NALL,TYPE=C\n1.,1.,0.,1.,1.,0.\n*BOUNDARY\n1,1,3\n{STEP}");
     assert_fails_with(solve_text("traxis.inp", &axis), &["must differ"]);
 }
+
+const DEFAULT_LINE: &str = ",1.,0.,0.,0.,1.,0.\n";
+
+#[test]
+fn distribution_parameters_other_than_name_are_unsupported() {
+    for parameter in ["TABLE=T1", "LOCATION=ELEMENT"] {
+        let deck = format!("{MESH}*DISTRIBUTION,NAME=DI,{parameter}\n{DEFAULT_LINE}{STEP}");
+        let name = parameter.split('=').next().unwrap();
+        assert_fails_with(
+            solve_text("distpar.inp", &deck),
+            &[name, "*DISTRIBUTION", "line 16"],
+        );
+    }
+}
+
+#[test]
+fn distribution_lines_naming_undefined_elements_or_sets_fail() {
+    for (entry, message) in [("9", "element 9"), ("NOPE", "element set NOPE")] {
+        let deck =
+            format!("{MESH}*DISTRIBUTION,NAME=DI\n{DEFAULT_LINE}{entry},0.,1.,0.,1.,0.,0.\n{STEP}");
+        assert_fails_with(solve_text("distel.inp", &deck), &[message, "line 18"]);
+    }
+}
+
+#[test]
+fn degenerate_distribution_axes_fail() {
+    let deck = format!("{MESH}*DISTRIBUTION,NAME=DI\n,1.,0.,0.,2.,0.,0.\n{STEP}");
+    assert_fails_with(
+        solve_text("distpar.inp", &deck),
+        &["not parallel", "line 17"],
+    );
+}
+
+#[test]
+fn orientation_naming_an_undefined_distribution_fails() {
+    let deck = format!("{MESH}*ORIENTATION,NAME=OR\nDI\n{STEP}");
+    assert_fails_with(
+        solve_text("nodist.inp", &deck),
+        &["distribution DI", "line 17"],
+    );
+}
+
+#[test]
+fn a_distribution_used_by_two_orientations_fails() {
+    let deck = format!(
+        "{MESH}*DISTRIBUTION,NAME=DI\n{DEFAULT_LINE}*ORIENTATION,NAME=OR1\nDI\n\
+         *ORIENTATION,NAME=OR2\nDI\n{STEP}"
+    );
+    assert_fails_with(
+        solve_text("twice.inp", &deck),
+        &["distribution DI", "already used", "line 21"],
+    );
+}
+
+#[test]
+fn extra_rotation_of_a_distribution_orientation_is_unsupported() {
+    let deck = format!(
+        "{MESH}*DISTRIBUTION,NAME=DI\n{DEFAULT_LINE}*ORIENTATION,NAME=OR\nDI\n3,20.\n{STEP}"
+    );
+    assert_fails_with(
+        solve_text("distrot.inp", &deck),
+        &["extra rotation", "distribution", "line 20"],
+    );
+}
+
+#[test]
+fn cylindrical_orientation_of_a_distribution_is_unsupported() {
+    let deck = format!(
+        "{MESH}*DISTRIBUTION,NAME=DI\n{DEFAULT_LINE}*ORIENTATION,NAME=OR,SYSTEM=C\nDI\n{STEP}"
+    );
+    assert_fails_with(solve_text("distcyl.inp", &deck), &["SYSTEM=C", "line 18"]);
+}

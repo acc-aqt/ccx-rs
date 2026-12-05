@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use crate::analysis::StepResult;
+use crate::analysis::{self, StepResult};
 use crate::material::{self, cross};
 use crate::model::{
     ElementOutput, ElementPrint, Model, NodeOutput, NodePrint, PrintRequest, SectionPrint, Step,
@@ -185,6 +185,7 @@ fn write_element_print(
     let title = match request.output {
         ElementOutput::Stress => "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
         ElementOutput::Strain => "strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)",
+        ElementOutput::Coordinates => "global coordinates (elem, integ.pnt.,x,y,z)",
     };
     writeln!(
         out,
@@ -195,7 +196,17 @@ fn write_element_print(
     .unwrap();
     for &id in &model.element_sets[&request.set] {
         let element_index = model.element_index[&id];
-        let orientation = model.elements[element_index]
+        let element = &model.elements[element_index];
+        if request.output == ElementOutput::Coordinates {
+            // printoutint.f: always global, never marked with an orientation name.
+            let coords = analysis::element_coords(model, element);
+            let points = elements::integration_point_coordinates(element.kind, &coords);
+            for (index, point) in points.iter().enumerate() {
+                writeln!(out, "{id:>10} {:>3}{}", index + 1, e13_6_columns(point)).unwrap();
+            }
+            continue;
+        }
+        let orientation = element
             .orientation
             .filter(|_| !request.global)
             .map(|index| &model.orientations[index]);
@@ -203,6 +214,7 @@ fn write_element_print(
             let global = match request.output {
                 ElementOutput::Stress => &point.stress,
                 ElementOutput::Strain => &point.strain,
+                ElementOutput::Coordinates => unreachable!("written above"),
             };
             let (values, suffix) = match orientation {
                 // printoutint.f: material axes, then the name as Fortran `1x,a20`.
