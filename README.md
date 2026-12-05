@@ -42,9 +42,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**30 of 643 CalculiX test decks** (4.7%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
+**31 of 643 CalculiX test decks** (4.8%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
 
-Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keywords (17 of these items partially; 19 more keywords are accepted but have no effect).
+Supported: 1 of 20 analysis procedures, 8 of 68 element types and 26 of 155 keywords (18 of these items partially; 19 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -60,7 +60,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | `*FEASIBLE DIRECTION` | Not supported |  | 3 | 0 |
 | `*FREQUENCY` | Not supported |  | 90 | 7 |
 | `*GREEN` | Not supported |  | 6 | 3 |
-| `*HEAT TRANSFER` | Not supported |  | 131 | 3 |
+| `*HEAT TRANSFER` | Not supported |  | 131 | 4 |
 | `*MODAL DYNAMIC` | Not supported |  | 19 | 0 |
 | `*NO ANALYSIS` | Not supported |  | 1 | 1 |
 | `*ROBUST DESIGN` | Not supported |  | 1 | 0 |
@@ -148,7 +148,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 25 of 155 supported</summary>
+<summary>Keywords: 26 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -231,7 +231,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | `*GREEN` | Not supported |  | 6 | 3 |
 | `*HCF` | Not supported |  | 2 | 0 |
 | `*HEADING` | Supported |  | 304 | — |
-| `*HEAT TRANSFER` | Not supported |  | 131 | 3 |
+| `*HEAT TRANSFER` | Not supported |  | 131 | 4 |
 | `*HYPERELASTIC` | Not supported |  | 2 | 2 |
 | `*HYPERFOAM` | Not supported |  | 1 | 1 |
 | `*INCLUDE` | Supported |  | 1 | — |
@@ -277,7 +277,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | `*RETAINED NODAL DOFS` | Not supported |  | 4 | 0 |
 | `*RIGID BODY` | Not supported |  | 4 | 3 |
 | `*ROBUST DESIGN` | Not supported |  | 1 | 0 |
-| `*SECTION PRINT` | Not supported |  | 15 | 1 |
+| `*SECTION PRINT` | Partial | SOF, SOM and SOAREA (all three print the same force and moment statistics) on an element-face surface. No DRAG or FLUX, FREQUENCYF or TIME POINTS. | 15 | — |
 | `*SELECT CYCLIC SYMMETRY MODES` | Not supported |  | 24 | 0 |
 | `*SENSITIVITY` | Not supported |  | 27 | 0 |
 | `*SHELL SECTION` | Not supported |  | 42 | 0 |
