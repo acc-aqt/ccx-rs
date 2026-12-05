@@ -215,6 +215,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
     Keyword::ordered("*STEP", 100, DeckReader::read_step),
     Keyword::ordered("*STATIC", 100, DeckReader::read_static),
+    Keyword::ordered("*NOANALYSIS", 100, DeckReader::read_no_analysis),
     Keyword::ordered("*CLOAD", 100, DeckReader::read_cload),
     Keyword::ordered("*DLOAD", 100, DeckReader::read_dload),
     Keyword::ordered("*DSLOAD", 100, DeckReader::read_dsload),
@@ -957,6 +958,14 @@ impl DeckReader {
         let period = card.data.first().map(|data| data.real(1)).transpose()?;
         self.history
             .static_procedure(period)
+            .map_err(|message| card.error(message))
+    }
+
+    fn read_no_analysis(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        card.expect_no_data()?;
+        self.history
+            .no_analysis_procedure()
             .map_err(|message| card.error(message))
     }
 

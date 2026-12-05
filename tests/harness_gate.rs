@@ -46,3 +46,21 @@ fn totals_that_differ_beyond_the_reaction_scale_still_fail() {
     let error = compare(&actual, &reference).unwrap_err();
     assert!(error.contains("total force"), "{error}");
 }
+
+/// What ccx writes for a `*NO ANALYSIS` step with print requests.
+const NO_ANALYSIS_STEP: &str = "\n                        S T E P       1\n\n";
+
+#[test]
+fn a_no_analysis_step_header_is_the_end_of_the_file() {
+    let file = dat::parse(NO_ANALYSIS_STEP).unwrap();
+    assert_eq!(file.steps.len(), 1);
+    assert_eq!(file.steps[0].increment, None);
+    assert!(file.steps[0].blocks.is_empty());
+}
+
+#[test]
+fn a_no_analysis_step_differs_from_a_solved_one() {
+    let solved = "\n                        S T E P       1\n\n\n                                INCREMENT     1\n\n";
+    let error = compare(solved, NO_ANALYSIS_STEP).unwrap_err();
+    assert!(error.contains("step/increment"), "{error}");
+}

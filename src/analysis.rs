@@ -8,7 +8,7 @@ use crate::elements::{self, ElementStiffness};
 use crate::error::{Error, Result};
 use crate::input::Deck;
 use crate::material::{self, ElasticityMatrix};
-use crate::model::{Dof, Elastic, Element, Model, NodeId, Step, to_global};
+use crate::model::{Dof, Elastic, Element, Model, NodeId, Procedure, Step, to_global};
 use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
 use crate::timing::{PhaseTimes, timed};
 
@@ -53,11 +53,15 @@ pub enum StepEvent<'a> {
     /// The step with this 1-based number is about to be solved.
     Started(usize),
     Finished(StepOutcome<'a>),
+    /// The step with this 1-based number is a `*NO ANALYSIS` step. Nothing is solved, and
+    /// like ccx (linstatic.c, stopwithout201.f) no later step is run.
+    NoAnalysis(usize, &'a Step),
 }
 
 /// Solves the deck's steps in order, reporting each step's start and outcome to
 /// `on_event`, and adding the time per solution phase to `times`. Stops at the first error,
-/// from a step or from `on_event`. The deck itself is not changed.
+/// from a step or from `on_event`, and after a `*NO ANALYSIS` step. The deck itself is not
+/// changed.
 pub fn run_steps(
     deck: &Deck,
     solver: &dyn LinearSolver,
@@ -68,6 +72,9 @@ pub fn run_steps(
     let mut total_time = 0.0;
     for (index, step) in deck.steps.iter().enumerate() {
         let number = index + 1;
+        if step.procedure == Procedure::NoAnalysis {
+            return on_event(StepEvent::NoAnalysis(number, step));
+        }
         on_event(StepEvent::Started(number))?;
         let resolved = fixed.resolve(step);
         let step = resolved.as_ref().unwrap_or(step);
