@@ -129,7 +129,10 @@ const LAME_UR_INNER: f64 = 1.3 / 210_000.0 * (0.4 * 100.0 / 3.0 + 400.0 / 3.0);
 
 /// Relative errors of (u_r, sr, st) averaged over the inner-surface nodes (r = 1).
 fn lame(name: &str) -> (f64, f64, f64) {
-    let out = run(name);
+    lame_errors(&run(name))
+}
+
+fn lame_errors(out: &Outcome) -> (f64, f64, f64) {
     let disp = out.frd.result(1, "DISP");
     let stress = out.frd.result(1, "STRESS");
     let value = |rows: &[common::frd::FrdRow], node: usize| -> Vec<f64> {
@@ -161,6 +164,36 @@ fn lame(name: &str) -> (f64, f64, f64) {
 #[test]
 fn c3d20_lame_cylinder_matches_the_closed_form_on_a_coarse_curved_mesh() {
     let (ur, sr, st) = lame("lame_c3d20_n4");
+    assert!(ur.abs() < 1e-4, "u_r error {ur}");
+    assert!(st.abs() < 0.015, "hoop stress error {st}");
+    assert!(sr.abs() < 0.06, "radial stress error {sr}");
+}
+
+#[test]
+fn c3d20_lame_cylinder_loaded_by_dsload_on_a_bore_surface_matches_the_closed_form() {
+    let deck = std::fs::read_to_string(common::repo_path("tests/decks/lame_c3d20_n4.inp"))
+        .expect("read deck");
+    let (before, after) = deck
+        .split_once("*STEP\n*STATIC\n*DLOAD\n")
+        .expect("one *DLOAD");
+    let (pressures, rest) = after
+        .split_once("*NODE PRINT")
+        .expect("*NODE PRINT after *DLOAD");
+    let bore_elements: Vec<&str> = pressures
+        .lines()
+        .map(|line| line.strip_suffix(",P6,100").expect("bore pressure line"))
+        .collect();
+    let deck = format!(
+        "{before}*ELSET,ELSET=BOREELEMENTS\n{}\n*SURFACE,NAME=BORESURFACE\nBOREELEMENTS,S6\n\
+         *STEP\n*STATIC\n*DSLOAD\nBORESURFACE,P,100\n*NODE PRINT{rest}",
+        bore_elements.join(",")
+    );
+    let run = common::run_deck("lame_dsload", &deck);
+    assert!(run.succeeded(), "ccx-rs failed:\n{}", run.stderr);
+    let (ur, sr, st) = lame_errors(&Outcome {
+        dat: run.dat(),
+        frd: run.frd(),
+    });
     assert!(ur.abs() < 1e-4, "u_r error {ur}");
     assert!(st.abs() < 0.015, "hoop stress error {st}");
     assert!(sr.abs() < 0.06, "radial stress error {sr}");

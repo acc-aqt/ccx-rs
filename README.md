@@ -42,9 +42,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**32 of 643 CalculiX test decks** (5.0%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
+**33 of 643 CalculiX test decks** (5.1%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
 
-Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keywords (17 of these items partially; 19 more keywords are accepted but have no effect).
+Supported: 1 of 20 analysis procedures, 8 of 68 element types and 26 of 155 keywords (18 of these items partially; 19 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -148,7 +148,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 25 of 155 supported</summary>
+<summary>Keywords: 26 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -200,7 +200,7 @@ Supported: 1 of 20 analysis procedures, 8 of 68 element types and 25 of 155 keyw
 | `*DISTRIBUTION` | Not supported |  | 2 | 2 |
 | `*DISTRIBUTIONTABLE` † | Not supported |  | 0 | 0 |
 | `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a \*BOUNDARY on DOF 2 of the node (no fluid network pressure), and GRAV only, with OP= and AMPLITUDE=. No CENTRIF, NEWTON, BX/BY/BZ, non-uniform or edge loads. | 159 | — |
-| `*DSLOAD` | Not supported |  | 4 | 1 |
+| `*DSLOAD` | Partial | Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET. | 4 | — |
 | `*DYNAMIC` | Not supported |  | 54 | 19 |
 | `*EL FILE` | Partial | Outputs S, E, ERR and NOE, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=. | 140 | — |
 | `*EL PRINT` | Partial | Outputs S and E, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS. | 183 | — |

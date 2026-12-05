@@ -35,6 +35,10 @@ note = "One constant value (used by GRAV loads). No temperature dependence."
 partial = true
 note = "Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a *BOUNDARY on DOF 2 of the node (no fluid network pressure), and GRAV only, with OP= and AMPLITUDE=. No CENTRIF, NEWTON, BX/BY/BZ, non-uniform or edge loads."
 
+[items."*DSLOAD"]
+partial = true
+note = "Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET."
+
 [items."*EL FILE"]
 partial = true
 note = "Outputs S, E, ERR and NOE, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=."
