@@ -1,0 +1,200 @@
+# ccx-rs
+
+ccx-rs reimplements the CalculiX solver ccx: it reads the same input decks and writes the same
+result files. Progress is measured by how many of CalculiX's own test decks it runs in agreement
+with ccx 2.24, and checked against known analytical and NAFEMS answers.
+
+## CalculiX input
+
+**Deck**:
+A CalculiX input file (`.inp`) together with the files it includes; one deck is one job.
+_Avoid_: input file, model file
+
+**Card**:
+One keyword line with its parameters, followed by its data lines.
+_Avoid_: block (for input), command
+
+**Keyword**:
+The name of a card, such as `*BOUNDARY` or `*STATIC`.
+_Avoid_: command
+
+**Data line**:
+A non-keyword line belonging to the card above it.
+
+**Step**:
+The cards between `*STEP` and `*END STEP`: one analysis procedure with its loads, boundaries
+and output requests.
+_Avoid_: load case
+
+**Step history**:
+What carries over from one step to the next: loads and boundaries (kept, modified or replaced),
+fixed displacements and output requests.
+
+**Check mode**:
+Running ccx-rs on a deck only to read it: it succeeds if every item the deck uses is supported,
+and nothing is solved.
+
+**Output block**:
+One table of results in a `.dat` or `.frd` file, such as the displacements of a set in a step.
+The unit the gate compares.
+_Avoid_: section, table
+
+**Reference output**:
+The `.dat` and `.frd` files ccx 2.24 writes for a deck, stored for comparison.
+_Avoid_: golden file, expected output
+
+## Coverage
+
+**Suite deck**:
+One of the 643 decks of CalculiX's own test suite.
+_Avoid_: test deck, ccx test suite (when you mean in scope)
+
+**Hand-written deck**:
+A deck written for ccx-rs to exercise one feature, compared against its reference output.
+_Avoid_: own deck, regression deck
+
+**Benchmark deck**:
+A deck generated for a series or a perf case.
+
+**In scope**:
+A suite deck that passes check mode and is compared against its reference output.
+_Avoid_: supported deck, in the suite
+
+**Unsupported deck**:
+A suite deck that uses at least one item that is Not supported, or an unsupported option of a
+supported item.
+
+**Excluded deck**:
+An in-scope deck that is ill-posed for a comparison with ccx and is therefore not compared.
+
+**Expected failure**:
+An in-scope deck known to fail the gate, listed until it is fixed.
+
+**Coverage**:
+The number of in-scope suite decks that pass the gate, out of 643: in-scope decks minus excluded
+decks minus expected failures.
+_Avoid_: decks covered, in-scope count, support rate
+
+**Estimated coverage**:
+A prediction of coverage counted from keyword and element names only: per epic, the decks only it
+blocks; on the roadmap, the running total once an epic and those above it are done.
+_Avoid_: decks covered, deck estimate
+
+**Bring into scope**:
+To make a suite deck in scope: support what it uses and store its reference output.
+_Avoid_: add to the test suite
+
+**Item**:
+An analysis procedure, element type or keyword of CalculiX.
+_Avoid_: feature (when you mean one inventory entry)
+
+**Supported**:
+The status of an item ccx-rs handles as ccx does.
+
+**Partial**:
+The status of a supported item of which only some parameters or options are handled; its note
+says what is missing.
+
+**Accepted (no effect)**:
+The status of a keyword ccx-rs reads and ignores, because it changes nothing in what ccx-rs
+computes.
+_Avoid_: ignored, skipped
+
+**Not supported**:
+The status of an item ccx-rs rejects with a hard error naming the card and its line.
+
+**Blocked only by**:
+The suite decks whose single remaining unsupported item is the given one.
+
+**Behaviour difference**:
+A deliberate, documented divergence of ccx-rs from what ccx 2.24 does.
+_Avoid_: deviation, known bug
+
+## Verification
+
+**Accuracy**:
+How close ccx-rs comes to the exact or target value of a benchmark.
+_Avoid_: agreement, correctness (when you mean matching ccx)
+
+**Agreement**:
+How close ccx-rs comes to ccx 2.24 on the same deck, judged by the gate.
+_Avoid_: accuracy
+
+**Gate**:
+The tolerance for agreement: in every output block, the largest difference from the reference
+output is at most 1e-6 of the reference's largest value plus 1e-12, with identical block
+structure, as refined by the tolerance decisions.
+_Avoid_: threshold, release gate
+
+**Tolerance decision**:
+A recorded, maintainer-approved refinement of the gate for outputs where the plain rule is
+unattainable, such as the last printed digit of a `.frd` value.
+_Avoid_: tolerance override, exception
+
+**Gate ratio**:
+The largest difference over all output blocks of a run divided by what the gate allows: at most 1
+passes, 0 is identical.
+
+**Benchmark**:
+A problem with a known answer: an analytical solution (cantilever, bar under self-weight, Lamé
+cylinder) or a NAFEMS target value (LE1, LE10).
+_Avoid_: benchmark (for timing runs)
+
+**Series**:
+One benchmark, element type and result quantity, solved on successively finer meshes.
+
+**Level**:
+One mesh of a series, named by its refinement number.
+
+**Observed rate**:
+The convergence order of the error with mesh size, measured from the two finest levels above
+the print-precision noise floor.
+
+**Waiver**:
+A documented element limitation that excuses a series from the accuracy criteria. A waiver never
+excuses a gate failure.
+_Avoid_: exception, skip
+
+## Performance
+
+**Perf case**:
+A mesh size of the sweep or a real deck that is timed with both solvers.
+_Avoid_: benchmark
+
+**Speed ratio**:
+The wall time of ccx-rs divided by that of ccx, for one perf case and thread count, measured in
+the same session. Below 1 means ccx-rs is faster.
+_Avoid_: speedup (which is per solver, over thread counts)
+
+**Soft goal**:
+A speed ratio of at most 1 at one thread for every perf case of at least 100k degrees of
+freedom.
+
+## Roadmap and releases
+
+**Roadmap**:
+The ordered list of epics that port the rest of ccx.
+
+**Epic**:
+A group of related items ported together, named by a letter (A, B, …).
+
+**Parked epic**:
+An epic on the roadmap that will not be worked on for now.
+
+**Epic done**:
+An epic all of whose tickets are merged, whatever its estimated coverage.
+
+**Release**:
+A tagged version of ccx-rs with a changelog entry and fresh measurements. A minor release ships
+one epic; a patch release fixes features already released.
+
+**Baseline**:
+The 0.1.0 release, against which later releases are compared.
+
+**Changelog entry**:
+The record of one release: its coverage, speed ratios and what was added, changed and fixed.
+
+**Release blocker**:
+A result that stops a release: a series that fails accuracy without a waiver, or any gate
+failure.
+_Avoid_: release gate

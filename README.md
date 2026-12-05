@@ -33,8 +33,10 @@ parameter or element type is a hard error that names the card and its line.
 
 ## Links
 
-- [Benchmark report](bench/REPORT.md): accuracy against analytical solutions, NAFEMS benchmarks
-  and ccx 2.24, and performance.
+- [Benchmark report](bench/REPORT.md): accuracy against analytical solutions and NAFEMS
+  benchmarks, agreement with ccx 2.24, and performance.
+- [Glossary](GLOSSARY.md): the terms used here, including how coverage, agreement and accuracy are
+  measured.
 - [License](LICENSE): GPL-2.0-or-later, like CalculiX.
 
 <!-- BEGIN GENERATED: migration status (tests/readme) -->

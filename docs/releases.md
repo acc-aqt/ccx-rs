@@ -6,13 +6,15 @@ Releases run in a local session, an agent and a human together, on the maintaine
 
 ## Versions
 
-- **Minor (0.X.0):** one per finished epic of the roadmap (#71), numbered in the order epics finish, not in roadmap order. An epic is finished when all of its tickets are merged. The deck estimate in its epic issue is not a gate.
+- **Minor (0.X.0):** one per finished epic of the roadmap (#71), numbered in the order epics finish, not in roadmap order. An epic is finished when all of its tickets are merged. The estimated coverage in its epic issue is not a release blocker.
 - **Patch (0.X.Y):** fixes to features already released.
 - 1.0 is not defined yet.
 
-## Gates
+## Release blockers
 
-- **Accuracy blocks.** If the accuracy or test-suite harness fails, there is no release. `bench/report.py --rerun` stops on a failing accuracy run but not on failing suite decks, so step 2 checks both by hand. Fix a failure in its own PR and start again.
+Terms as in [GLOSSARY.md](../GLOSSARY.md).
+
+- **Accuracy and agreement block.** If a series fails accuracy without a waiver, or any deck or benchmark level fails the gate against ccx 2.24, there is no release. `bench/report.py --rerun` stops on a failing accuracy run but not on failing suite decks, so step 2 checks both by hand. Fix a failure in its own PR and start again.
 - **Performance does not block.** A regression is reported in the changelog's Performance section and filed as an issue.
 
 ## Minor release
@@ -26,9 +28,9 @@ Releases run in a local session, an agent and a human together, on the maintaine
 
    This builds the release binary, runs the accuracy, suite and perf harnesses (perf takes 1–2 h), rewrites `bench/results/*.csv` including `environment.csv`, and regenerates `bench/REPORT.md` and `bench/plots/`. Commit all of them. The perf harness runs under `caffeinate`, but the machine must still be idle.
 
-   Before going on, check both accuracy gates; either failure blocks the release:
-   - the accuracy run passed: `bench/accuracy.py` printed no `FAIL` verdict (on one it exits non-zero and `report.py` stops);
-   - `bench/results/suite.csv` has no row whose `status` is other than `pass` (`fail` means the gate ratio is above 1, `error` means ccx-rs exited non-zero).
+   Before going on, check both release blockers; either failure blocks the release:
+   - accuracy and benchmark agreement: `bench/accuracy.py` printed no `FAIL` verdict (on one it exits non-zero and `report.py` stops);
+   - suite agreement: `bench/results/suite.csv` has no row whose `status` is other than `pass` (`fail` means the gate ratio is above 1, `error` means ccx-rs exited non-zero).
 3. Draft the release:
    - Add an entry at the top of `CHANGELOG.md` (format below).
    - Bump `version` in `Cargo.toml` to `X.Y.Z` and run `cargo build --release` so `Cargo.lock` follows.
