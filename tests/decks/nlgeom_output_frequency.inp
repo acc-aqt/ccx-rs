@@ -1,0 +1,72 @@
+** FREQUENCY on the print and file cards in NLGEOM steps. One frequency holds for the whole
+** job: the last FREQUENCY=n read sets it for the .dat and the .frd, and it carries into later
+** steps. A step writes every n-th converged increment (cutbacks are not counted) and always
+** its last one. FREQUENCY=0 drops the card's requests for the step and later steps.
+*NODE,NSET=NALL
+101,0.0,0.0,0.0
+103,0.0,0.0,1.0
+105,0.0,1.0,0.0
+107,0.0,1.0,1.0
+109,1.0,0.0,0.0
+111,1.1,0.0,1.0
+113,1.0,1.0,0.0
+115,1.0,1.0,1.0
+117,2.0,0.0,0.0
+119,2.0,0.0,1.0
+121,2.0,1.0,0.0
+123,2.1,1.05,0.95
+*ELEMENT,TYPE=C3D8,ELSET=E1
+20,109,117,121,113,111,119,123,115
+*ELEMENT,TYPE=C3D8,ELSET=E2
+5,101,109,113,105,103,111,115,107
+*NSET,NSET=FIX
+101,103,105,107
+*NSET,NSET=TIP
+117,119,121,123
+*BOUNDARY
+FIX,1,3
+*MATERIAL,NAME=SOFT
+*ELASTIC
+70000.,0.33
+*MATERIAL,NAME=STEEL
+*ELASTIC
+210000.,0.3
+*SOLID SECTION,ELSET=E1,MATERIAL=STEEL
+*SOLID SECTION,ELSET=E2,MATERIAL=SOFT
+** Step 1: 10 fixed increments; *NODE FILE's FREQUENCY=3 is read last, so increments 3, 6, 9
+** and 10 are written to both files.
+*STEP,NLGEOM
+*STATIC,DIRECT
+0.1,1.
+*CLOAD
+TIP,2,3000.
+*NODE PRINT,NSET=TIP,FREQUENCY=2
+U
+*EL PRINT,ELSET=E1
+S
+*NODE FILE,FREQUENCY=3
+U
+*EL FILE
+S
+*END STEP
+** Step 2: automatic increments with cutbacks; frequency 3 carries over, the prints carry
+** over and FREQUENCY=0 drops the node file request.
+*STEP
+*STATIC
+1.,1.
+*CLOAD
+TIP,2,3000.
+*BOUNDARY
+TIP,2,2,1.
+*NODE FILE,FREQUENCY=0
+U
+*END STEP
+** Step 3: FREQUENCY=2 on *EL FILE; FREQUENCY=0 drops the element prints.
+*STEP
+*STATIC,DIRECT
+0.2,1.
+*EL PRINT,ELSET=E1,FREQUENCY=0
+S
+*EL FILE,FREQUENCY=2
+S,E
+*END STEP

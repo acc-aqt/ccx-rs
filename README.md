@@ -3,9 +3,9 @@
 ccx-rs is a Rust reimplementation of [CalculiX CrunchiX](http://www.calculix.de/) (`ccx`), the
 finite element solver. ccx-rs is an independent project. It is not affiliated with or endorsed by
 the CalculiX authors (Guido Dhondt, Klaus Wittig). It reads the same input decks and writes the
-same `.dat` and `.frd` result files. It covers linear static analysis with solid elements. Its
-output is checked against ccx 2.24 on CalculiX's own test decks, on analytical solutions and on
-NAFEMS benchmarks.
+same `.dat` and `.frd` result files. It covers static analysis with solid elements, linear and
+geometrically nonlinear (NLGEOM). Its output is checked against ccx 2.24 on CalculiX's own test
+decks, on analytical solutions and on NAFEMS benchmarks.
 
 ccx-rs is also a demo project, developed by an AI-agent [software factory](AGENTS.md#software-factory).
 
@@ -42,9 +42,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**43 of 643 CalculiX test decks** (6.7%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
+**54 of 643 CalculiX test decks** (8.4%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
 
-Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keywords (20 of these items partially; 19 more keywords are accepted but have no effect).
+Supported: 2 of 20 analysis procedures, 8 of 68 element types and 31 of 155 keywords (22 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -65,7 +65,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*NO ANALYSIS` | Supported |  | 1 | — |
 | `*ROBUST DESIGN` | Not supported |  | 1 | 0 |
 | `*SENSITIVITY` | Not supported |  | 27 | 0 |
-| `*STATIC` | Partial | Linear analysis only (no NLGEOM). Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START. | 355 | — |
+| `*STATIC` | Partial | Initial increment and step time period, with ccx's defaults and checks, and DIRECT. In a nonlinear step: fixed (DIRECT) increments, or ccx's automatic incrementation (growth, cutbacks, a shortened last increment) bounded by the minimum and maximum increment, with ccx's defaults for blank or too small fields and an initial increment above the maximum reduced to it. Negative minimum or maximum increments are not supported. No TIME RESET or TOTAL TIME AT START. | 355 | — |
 | `*STEADY STATE DYNAMICS` | Not supported |  | 19 | 0 |
 | `*SUBSTRUCTURE GENERATE` | Not supported |  | 4 | 0 |
 | `*UNCOUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 1 | 0 |
@@ -148,11 +148,11 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 29 of 155 supported</summary>
+<summary>Keywords: 31 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
-| `*AMPLITUDE` | Partial | Tabular (time, amplitude) pairs (DEFINITION=TABULAR or none), with or without TIME=TOTAL TIME. No other DEFINITION, USER, SHIFTX, SHIFTY or VALUE=RELATIVE. | 69 | — |
+| `*AMPLITUDE` | Partial | Tabular (time, amplitude) pairs (DEFINITION=TABULAR or none), with or without TIME=TOTAL TIME. In a nonlinear step a \*BOUNDARY, \*CLOAD or pressure (\*DLOAD Pn, \*DSLOAD) value with an amplitude is the value times the amplitude at each increment's time, as in ccx; amplitudes on \*DLOAD body loads (GRAV, CENTRIF, BX/BY/BZ) are not supported in nonlinear steps. No other DEFINITION, USER, SHIFTX, SHIFTY or VALUE=RELATIVE. | 69 | — |
 | `*ASSEMBLY` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 0 | — |
 | `*BASE MOTION` | Not supported |  | 2 | 0 |
 | `*BEAM SECTION` | Not supported |  | 35 | 0 |
@@ -169,7 +169,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*CHANGE SOLID SECTION` | Not supported |  | 2 | 1 |
 | `*CHANGE SURFACE BEHAVIOR` | Not supported |  | 1 | 0 |
 | `*CLEARANCE` | Not supported |  | 1 | 0 |
-| `*CLOAD` | Partial | Forces on DOFs 1-3 with OP= and AMPLITUDE=. No USER, SUBMODEL, SECTOR, TIME DELAY, LOAD CASE or OMEGA0. | 239 | — |
+| `*CLOAD` | Partial | Forces on DOFs 1-3 with OP=, AMPLITUDE= and TIME DELAY= (the amplitude is read that much earlier, in linear and nonlinear steps). Loads on \*TRANSFORM nodes act in the local axes of the undeformed node, also under NLGEOM. No USER, SUBMODEL, SECTOR, LOAD CASE or OMEGA0. | 239 | — |
 | `*COMPLEX FREQUENCY` | Not supported |  | 2 | 0 |
 | `*CONDUCTIVITY` | Accepted (no effect) | Heat-transfer material data: only used by thermal analyses, which ccx-rs does not support. | 95 | — |
 | `*CONSTRAINT` | Not supported |  | 3 | 0 |
@@ -178,7 +178,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*CONTACT OUTPUT` | Not supported |  | 0 | 0 |
 | `*CONTACT PAIR` | Not supported |  | 74 | 0 |
 | `*CONTACT PRINT` | Not supported |  | 10 | 0 |
-| `*CONTROLS` | Accepted (no effect) | Controls the nonlinear iteration; a linear static step has none. | 15 | — |
+| `*CONTROLS` | Partial | PARAMETERS=TIME INCREMENTATION: the iteration and incrementation constants of a nonlinear step (i0 ir ip ic il ig ia, df dc dd; db, is, da, ds, dh and wg are read and act only in analyses ccx-rs does not support, db only with contact: as in ccx, an increment converging in more than il iterations leaves the next increment size unchanged). They hold from where the card appears (model or history data) until changed, as in ccx; a linear static step does not use them. RESET, FIELD, LINE SEARCH, other parameter sets and a card without PARAMETERS= act only in nonlinear steps in ccx: they are accepted with no effect in a deck without a nonlinear step and are errors in a deck with one. | 15 | — |
 | `*CORRELATION LENGTH` | Not supported |  | 1 | 0 |
 | `*COUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 9 | 0 |
 | `*COUPLING` | Not supported |  | 15 | 0 |
@@ -199,11 +199,11 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*DISTRIBUTING COUPLING` | Not supported |  | 9 | 0 |
 | `*DISTRIBUTION` | Partial | Rectangular element orientations for an \*ORIENTATION used by a \*SOLID SECTION, one per element or element set. No TABLE=, LOCATION=, cylindrical systems or per-integration-point orientations. | 2 | — |
 | `*DISTRIBUTIONTABLE` † | Not supported |  | 0 | 0 |
-| `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a \*BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. No NEWTON, non-uniform (user subroutine) or edge loads. | 159 | — |
-| `*DSLOAD` | Partial | Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET. | 4 | — |
+| `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a \*BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. Under NLGEOM a pressure Pn follows the deformed face as in ccx's static steps: it acts on the geometry of the previous iteration and adds nothing to the tangent stiffness. A nonlinear step takes no PnNP or CENTRIF loads (a CENTRIF load removed by OP=NEW ramps down over the step that removes it and stops counting after it) and no AMPLITUDE= on GRAV, CENTRIF or BX/BY/BZ (\*STEP, AMPLITUDE=STEP applies their full value from the first increment). No NEWTON, non-uniform (user subroutine) or edge loads. | 159 | — |
+| `*DSLOAD` | Partial | Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=; under NLGEOM it follows the deformed faces, as \*DLOAD Pn does. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET. | 4 | — |
 | `*DYNAMIC` | Not supported |  | 54 | 19 |
-| `*EL FILE` | Partial | Outputs S, E, ERR and NOE, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=. | 140 | — |
-| `*EL PRINT` | Partial | Outputs S, E, COORD and CENT, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS. | 183 | — |
+| `*EL FILE` | Partial | Outputs S, E, ERR and NOE, with GLOBAL= and FREQUENCY=. No NSET, TIME POINTS or OUTPUT=. | 140 | — |
+| `*EL PRINT` | Partial | Outputs S, E, COORD and CENT, with ELSET=, GLOBAL= and FREQUENCY=. No TOTALS or TIME POINTS. | 183 | — |
 | `*ELASTIC` | Partial | All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature; as in ccx, constants 11-16 missing from the second ANISO line read as 0. No temperature tables. | 476 | — |
 | `*ELECTRICAL CONDUCTIVITY` | Accepted (no effect) | Only used by electromagnetic analyses, which ccx-rs does not support. | 3 | — |
 | `*ELECTROMAGNETICS` | Not supported |  | 3 | 0 |
@@ -257,14 +257,14 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*NO ANALYSIS` | Supported |  | 1 | — |
 | `*NODAL THICKNESS` | Not supported |  | 12 | 0 |
 | `*NODE` | Supported |  | 638 | — |
-| `*NODE FILE` | Partial | Outputs U and RF, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=. | 174 | — |
+| `*NODE FILE` | Partial | Outputs U and RF, with GLOBAL= and FREQUENCY=. No NSET, TIME POINTS or OUTPUT=. | 174 | — |
 | `*NODE OUTPUT` | Not supported |  | 0 | 0 |
-| `*NODE PRINT` | Partial | Outputs U and RF, with NSET=, TOTALS= and GLOBAL=. No FREQUENCY or TIME POINTS. | 401 | — |
+| `*NODE PRINT` | Partial | Outputs U and RF, with NSET=, TOTALS=, GLOBAL= and FREQUENCY=. No TIME POINTS. | 401 | — |
 | `*NORMAL` | Not supported |  | 1 | 0 |
 | `*NSET` | Supported |  | 474 | — |
 | `*OBJECTIVE` | Not supported |  | 3 | 0 |
 | `*ORIENTATION` | Partial | Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation, or by a \*DISTRIBUTION (without an extra rotation). No SYSTEM=C or other DEFINITION. | 21 | — |
-| `*OUTPUT` | Accepted (no effect) | Only sets FREQUENCY, the increments of a nonlinear step to store; a linear static step has one increment. | 1 | — |
+| `*OUTPUT` | Partial | FREQUENCY=n sets which increments of a nonlinear step are written, from this step on, like FREQUENCY= on \*NODE PRINT, \*EL PRINT, \*NODE FILE and \*EL FILE (every n-th and the last; 0 and negative values change nothing); a linear static step has one increment. FIELD and HISTORY are accepted with no effect, as ccx ignores them. No FREQUENCYF= or other parameters. | 1 | — |
 | `*PART` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 1 | — |
 | `*PHYSICAL CONSTANTS` | Accepted (no effect) | Absolute zero, Stefan-Boltzmann and gravitational constants: only used by thermal, radiation and NEWTON loads, which ccx-rs does not support. | 34 | — |
 | `*PLASTIC` | Not supported |  | 23 | 7 |
@@ -285,9 +285,9 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*SPECIFIC GAS CONSTANT` | Accepted (no effect) | Only used by gas network analyses, which ccx-rs does not support. | 67 | — |
 | `*SPECIFIC HEAT` | Accepted (no effect) | Heat-transfer material data: only used by thermal analyses, which ccx-rs does not support. | 34 | — |
 | `*SPRING` | Not supported |  | 17 | 0 |
-| `*STATIC` | Partial | Linear analysis only (no NLGEOM). Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START. | 355 | — |
+| `*STATIC` | Partial | Initial increment and step time period, with ccx's defaults and checks, and DIRECT. In a nonlinear step: fixed (DIRECT) increments, or ccx's automatic incrementation (growth, cutbacks, a shortened last increment) bounded by the minimum and maximum increment, with ccx's defaults for blank or too small fields and an initial increment above the maximum reduced to it. Negative minimum or maximum increments are not supported. No TIME RESET or TOTAL TIME AT START. | 355 | — |
 | `*STEADY STATE DYNAMICS` | Not supported |  | 19 | 0 |
-| `*STEP` | Partial | INC= and INCF= only, which have no effect in a linear step. No NLGEOM, PERTURBATION, AMPLITUDE=, SHOCK SMOOTHING or THERMAL NETWORK. | 642 | — |
+| `*STEP` | Partial | NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. In a nonlinear step loads and prescribed displacements ramp linearly from their values at the end of the previous step, as in ccx (a newly prescribed DOF from where ccx starts it, also after OP=NEW and on transformed nodes). AMPLITUDE=STEP applies the full value of the step's load and boundary cards without an amplitude (body loads included) from the first increment; AMPLITUDE=RAMP is the default ramp. Pressures follow the deformed faces. A nonlinear step takes no PnNP or CENTRIF loads and no AMPLITUDE= on \*DLOAD body loads yet. No PERTURBATION, other AMPLITUDE= values, SHOCK SMOOTHING or THERMAL NETWORK. | 642 | — |
 | `*SUBMODEL` | Not supported |  | 9 | 4 |
 | `*SUBSTRUCTURE GENERATE` | Not supported |  | 4 | 0 |
 | `*SUBSTRUCTURE MATRIX OUTPUT` | Not supported |  | 4 | 0 |
@@ -314,7 +314,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 
 | What | ccx 2.24 | ccx-rs | Why |
 | --- | --- | --- | --- |
-| Singular models | Does not detect rigid-body modes from missing boundary conditions: exits 0 with displacements of about 1e11-1e12. | Stops with "the stiffness matrix is singular" and a non-zero exit code. | Such a model has no unique solution, and the large displacements look like a result. These decks are not compared with ccx. |
+| Singular models | Does not detect rigid-body modes from missing boundary conditions: exits 0 with displacements of about 1e11-1e12. | Stops with "the stiffness matrix is singular" and a non-zero exit code, keeping the .dat and .frd output written before it (as on any error once solving has begun). | Such a model has no unique solution, and the large displacements look like a result. These decks are not compared with ccx. |
 | Unknown keywords and parameters | Warns and skips a card it cannot interpret. | Stops with a hard error naming the keyword (or parameter) and its line, except for the keywords marked Accepted (no effect). | A skipped card silently changes the model. The README's keyword table lists every skipped keyword as Accepted (no effect), with the reason it cannot change a linear static result. |
 | Exact keyword matching | Matches keyword and parameter names as prefixes of the blank-stripped text: \*STATICS is read as \*STATIC, and Abaqus \*ELEMENT OUTPUT as \*ELEMENT. | Matches names exactly and rejects the rest. Parameter values keep ccx's prefix rules where ccx documents them (TYPE=ISO\*, ORTHO\*, ENGINEERING CONSTANTS\*, ANISO\*). | Prefix matching turns typos and foreign keywords into a different card without a word. |
 | Long real fields | Reads real numbers as 20 characters and silently truncates longer fields (-9.52380952380952e-05 becomes -9.52). | Reads the full field and warns, with file and line, that ccx would truncate it. | Silent truncation can change a value by orders of magnitude. The benchmark generators write at most 20 characters, so both solvers see the same model. |
@@ -325,7 +325,10 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | An element in two CENTRIF loads | Applies one of them, the last in the order of the set names (mafillsm.f), and prints the first as CENT (printoutelem.f). A repeated CENTRIF line on the same set counts as a second load if its axis differs, or if its point lies beyond the old point in the axis direction (bodyadd.f); a load removed by OP=NEW still counts. | Rejects the deck with a hard error naming the element. | Which load ccx applies depends on set-name order, and the force and the CENT output disagree. |
 | Empty sets with a section | Runs with section-less elements when an \*ELSET with no members is given a \*SOLID SECTION (test deck opt2). | Rejects the deck, as the CalculiX development source does. | Elements without a section are undefined behaviour in ccx 2.24. |
 | Input limits | Splits lines longer than 1319 characters and truncates fields longer than 132 characters. | Does neither. More than 16 fields on a data line is an error; \*INCLUDE nests up to 9 levels, as in ccx. | Splitting and truncation silently change the input. |
-| \*STATIC solver choice | Solves with the direct solver named by SOLVER= (SPOOLES, PARDISO, PASTIX) or with ITERATIVE SCALING / ITERATIVE CHOLESKY. | Accepts the direct and the iterative solvers and solves all of them with its own direct sparse Cholesky; for ITERATIVE SCALING / ITERATIVE CHOLESKY it prints a warning. Unknown values are hard errors. | The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance, so the warning says results differ from ccx within that tolerance. The test deck beampis is compared at a looser tolerance and beampic is excluded (see the tolerance decision and comparison note in bench/REPORT.md). |
+| \*STATIC solver choice | Solves with the direct solver named by SOLVER= (SPOOLES, PARDISO, PASTIX) or with ITERATIVE SCALING / ITERATIVE CHOLESKY. | Accepts the direct and the iterative solvers and solves all of them with its own direct sparse Cholesky (in Newton iterations, an indefinite tangent falls back to a pivoting LBLT factorization); for ITERATIVE SCALING / ITERATIVE CHOLESKY it prints a warning. Unknown values are hard errors. | The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance, so the warning says results differ from ccx within that tolerance. The test deck beampis is compared at a looser tolerance and beampic is excluded (see the tolerance decision and comparison note in bench/REPORT.md). |
+| Nonlinear increments that do not converge | Reattempts an increment with a smaller size after divergence or too slow convergence (not under DIRECT). It stops with exit status 201 after too many cutbacks or iterations, divergence under DIRECT, an increment below the minimum or INC= reached, keeping the output of the converged increments and adding the last iterate and its residual forces to the .frd. It prints no error message when an increment diverges under DIRECT. | Reattempts and stops at the same increments, with exit status 201 and the same .dat and .frd. Every stop prints an error naming the step, the increment and the reason, also for divergence under DIRECT. | A failed run should never look like a finished one. |
+| A face pressure added in a later nonlinear step | Keeps face pressures sorted by element and label (loadadd.f) but does not shift their end-of-step values of the previous step (xloadold) when a new pressure is inserted before existing ones, so in the next nonlinear step the pressures after the inserted one ramp from the previous value of their neighbour. | Ramps every face pressure from its own value at the end of the previous step (zero for a new one). | This is a ccx 2.24 defect. A pressure added after all existing ones in that order, or a step whose loaded faces were all loaded before, ramps the same in both. |
+| \*STEP, NLGEOM=NO after an NLGEOM step | Keeps its nonlinear procedure (Newton iterations) with small-strain elements. | Rejects the card with a hard error; before any NLGEOM step, NLGEOM=NO is a linear step as in ccx. | No suite deck needs the combination. |
 | Steps after \*NO ANALYSIS | Reads and runs the deck one step at a time and stops after a \*NO ANALYSIS step, so later steps are neither run nor read: an error in them goes unreported. | Reads and checks the whole deck first, then also stops after the \*NO ANALYSIS step and writes the same .dat and .frd as ccx. | ccx-rs checks all input before it solves anything, so an unsupported or wrong card is never silently skipped. |
 | Run stamps | Writes its version, local date and time, and compile time into the .frd header. | Writes VERSION "ccx-rs x.y.z", UTC date and time, and a blank COMPILETIME. | The output identifies the program that wrote it. Comparisons skip these lines. |
 

@@ -16,16 +16,16 @@ use crate::constraints::Equations;
 use crate::error::{Error, Result};
 use crate::material::{self, Axes};
 use crate::model::{
-    AnisotropicConstants, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint,
-    ElementType, EquationTerm, IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint,
-    Orientation, RotationAxis, SectionPrint, Step, Totals, Transform, TransformKind,
+    Amplitude, AnisotropicConstants, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint,
+    ElementType, EquationTerm, IsotropicElastic, LoadAmplitude, Material, Model, NodeId,
+    NodeOutput, NodePrint, Orientation, RotationAxis, SectionPrint, Step, Totals, Transform,
+    TransformKind,
 };
-use cards::{Card, DataLine};
+use cards::{Card, DataLine, parse_fortran_real};
 use history::{
     CentrifugalLoad, Definitions, DistributedLoads, ElementFileLabel, Gravity, NetworkPressure, Op,
-    Request, StepHistory,
+    Request, StaticFields, StepAmplitude, StepHistory,
 };
-use loads::Amplitude;
 pub use source::DeckSource;
 
 /// A parsed deck: the model, its equations and its steps, ready for analysis.
@@ -110,6 +110,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         distributions: Vec::new(),
         distributed_elements: HashMap::new(),
         diagnostics: log.clone(),
+        nonlinear_only: None,
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -229,6 +230,8 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*ELFILE", 100, DeckReader::read_element_file),
     Keyword::ordered("*SECTIONPRINT", 100, DeckReader::read_section_print),
     Keyword::ordered("*ENDSTEP", 100, DeckReader::read_end_step),
+    Keyword::ordered("*CONTROLS", 100, DeckReader::read_controls),
+    Keyword::ordered("*OUTPUT", 100, DeckReader::read_output),
     Keyword::before_ordering("*HEADING"),
     Keyword::before_ordering("*INCLUDE"),
     Keyword::skipped("*").hidden(),
@@ -239,7 +242,6 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::skipped("*INSTANCE"),
     Keyword::skipped("*ENDINSTANCE"),
     Keyword::skipped("*MEMBRANE"),
-    Keyword::skipped("*OUTPUT"),
     Keyword::skipped("*EXPANSION"),
     Keyword::skipped("*CONDUCTIVITY"),
     Keyword::skipped("*SPECIFICHEAT"),
@@ -249,7 +251,6 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::skipped("*SPECIFICGASCONSTANT"),
     Keyword::skipped("*ELECTRICALCONDUCTIVITY"),
     Keyword::skipped("*MAGNETICPERMEABILITY"),
-    Keyword::skipped("*CONTROLS"),
     Keyword::skipped_if("*RESTART", is_restart_write_only),
 ];
 
@@ -269,6 +270,22 @@ fn ordered_reader(card: &Card) -> Result<Option<(u8, Reader)>> {
     }
 }
 
+/// ccx reads at most eight fields of a `*CONTROLS` data line and ignores the rest.
+fn expect_at_most_eight_fields(line: &DataLine) -> Result<()> {
+    match line
+        .fields
+        .iter()
+        .skip(8)
+        .position(|field| !field.is_empty())
+    {
+        Some(index) => Err(line.error(format!(
+            "*CONTROLS: field {} is beyond the eight fields of the line",
+            index + 9
+        ))),
+        None => Ok(()),
+    }
+}
+
 fn is_restart_write_only(card: &Card) -> bool {
     card.params.iter().any(|p| p.name == "WRITE") && !card.params.iter().any(|p| p.name == "READ")
 }
@@ -283,6 +300,8 @@ struct DeckReader {
     /// Element index → (distribution, entry) of the line that listed it last (ccx
     /// distributions.f: a negative `ielorien`).
     distributed_elements: HashMap<usize, (usize, usize)>,
+    /// The error for the first card that is unsupported only in a deck with a nonlinear step.
+    nonlinear_only: Option<Error>,
 }
 
 /// `*DISTRIBUTION`: one set of rectangular axes per data line, the first being the default.
@@ -297,6 +316,11 @@ struct Distribution {
 impl DeckReader {
     fn finish(self) -> Result<Deck> {
         let steps = self.history.finish().map_err(Error::Model)?;
+        if let Some(error) = self.nonlinear_only
+            && steps.iter().any(|step| step.nonlinear_geometry)
+        {
+            return Err(error);
+        }
         for element in &self.model.elements {
             let material = element.material.ok_or_else(|| {
                 Error::Model(format!("element {} has no *SOLID SECTION", element.id))
@@ -941,15 +965,35 @@ impl DeckReader {
     }
 
     fn read_step(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["INC", "INCF"])?;
+        card.check_params(&["INC", "INCF", "NLGEOM", "AMPLITUDE"])?;
         card.expect_no_data()?;
+        // ccx steps.f: any NLGEOM value but NO turns geometric nonlinearity on.
+        let nlgeom = card
+            .params
+            .iter()
+            .find(|p| p.name == "NLGEOM")
+            .map(|p| p.value.as_deref() != Some("NO"));
+        let max_increments = card
+            .param("INC")
+            .map(|text| {
+                text.parse::<usize>()
+                    .map_err(|_| card.error(format!("INC={text} is not a nonnegative integer")))
+            })
+            .transpose()?;
+        let amplitude = match card.param("AMPLITUDE") {
+            None | Some("RAMP") => StepAmplitude::Ramp,
+            Some("STEP") => StepAmplitude::Step,
+            Some(other) => {
+                return Err(card.error(format!("unsupported AMPLITUDE={other} on *STEP")));
+            }
+        };
         self.history
-            .begin_step()
+            .begin_step(nlgeom, max_increments, amplitude)
             .map_err(|message| card.error(message))
     }
 
     fn read_static(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["SOLVER"])?;
+        card.check_params(&["SOLVER", "DIRECT"])?;
         // ccx's direct solvers all give the same results. Its iterative ones converge to the
         // same solution only within their tolerance, so ccx-rs solves directly and says so.
         match card.param("SOLVER") {
@@ -968,10 +1012,31 @@ impl DeckReader {
         self.history
             .check_in_step(&card.keyword)
             .map_err(|message| card.error(message))?;
-        let period = card.data.first().map(|data| data.real(1)).transpose()?;
-        self.history
-            .static_procedure(period)
-            .map_err(|message| card.error(message))
+        let data = card
+            .data
+            .first()
+            .map(|data| -> Result<[f64; 4]> {
+                Ok([data.real(0)?, data.real(1)?, data.real(2)?, data.real(3)?])
+            })
+            .transpose()?;
+        if data.is_none() && self.history.nonlinear_geometry() {
+            self.diagnostics.push(card.warning(
+                "*STATIC without a data line in a nonlinear step: one increment of 1 in a step \
+                 time period of 1 (ccx's defaults)",
+            ));
+        }
+        let direct = card
+            .params
+            .iter()
+            .any(|p| p.name == "DIRECT" && p.value.as_deref() != Some("NO"));
+        let warnings = self
+            .history
+            .static_procedure(StaticFields { data, direct })
+            .map_err(|message| card.error(message))?;
+        for warning in warnings {
+            self.diagnostics.push(card.warning(warning));
+        }
+        Ok(())
     }
 
     fn read_no_analysis(&mut self, card: &Card) -> Result<()> {
@@ -983,9 +1048,21 @@ impl DeckReader {
     }
 
     fn read_cload(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["OP", "AMPLITUDE"])?;
+        card.check_params(&["OP", "AMPLITUDE", "TIMEDELAY"])?;
         let op = op_param(card)?;
-        let amplitude = self.amplitude_param(card)?;
+        let mut amplitude = self.amplitude_param(card)?;
+        if card.params.iter().any(|p| p.name == "TIMEDELAY") {
+            let text = card
+                .param("TIMEDELAY")
+                .filter(|text| !text.is_empty())
+                .ok_or_else(|| card.error("TIME DELAY= needs a value"))?;
+            let delay = parse_fortran_real(text)
+                .ok_or_else(|| card.error(format!("TIME DELAY={text} is not a number")))?;
+            let amplitude = amplitude.as_mut().ok_or_else(|| {
+                card.error("TIME DELAY must be preceded by the AMPLITUDE parameter")
+            })?;
+            amplitude.delay = delay;
+        }
         let mut definitions = Vec::new();
         for data in &card.data {
             let nodes = self.target_nodes(data)?;
@@ -1120,7 +1197,7 @@ impl DeckReader {
     }
 
     fn read_node_print(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["NSET", "TOTALS", "GLOBAL"])?;
+        card.check_params(&["NSET", "TOTALS", "GLOBAL", "FREQUENCY"])?;
         let set = card.required_param("NSET")?.to_string();
         if !self.model.node_sets.contains_key(&set) {
             return Err(card.error(format!("node set {set} is not defined")));
@@ -1155,7 +1232,7 @@ impl DeckReader {
     }
 
     fn read_element_print(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["ELSET", "GLOBAL"])?;
+        card.check_params(&["ELSET", "GLOBAL", "FREQUENCY"])?;
         let set = card.required_param("ELSET")?.to_string();
         if !self.model.element_sets.contains_key(&set) {
             return Err(card.error(format!("element set {set} is not defined")));
@@ -1249,19 +1326,108 @@ impl DeckReader {
             .map_err(|message| card.error(message))
     }
 
+    /// `*CONTROLS`: only `PARAMETERS=TIME INCREMENTATION`, with up to two data lines of
+    /// eight fields; a blank field keeps the current value. Any other `*CONTROLS` card only
+    /// acts in a nonlinear step: it is an error if the deck has one (see `finish`).
+    fn read_controls(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["PARAMETERS", "RESET"])?;
+        let unsupported = if card.params.iter().any(|p| p.name == "RESET") {
+            Some("unsupported *CONTROLS RESET".to_string())
+        } else {
+            match card.param("PARAMETERS") {
+                Some("TIMEINCREMENTATION") => None,
+                Some(other) => Some(format!("unsupported *CONTROLS PARAMETERS={other}")),
+                None => Some("*CONTROLS without PARAMETERS=".to_string()),
+            }
+        };
+        if let Some(message) = unsupported {
+            let message = format!("{message} in a deck with a nonlinear step");
+            self.nonlinear_only.get_or_insert(card.error(message));
+            return Ok(());
+        }
+        if let Some(extra) = card.data.get(2) {
+            return Err(extra
+                .error("*CONTROLS, PARAMETERS=TIME INCREMENTATION takes at most two data lines"));
+        }
+        let mut integers = [None; 8];
+        let mut reals = [None; 8];
+        if let Some(line) = card.data.first() {
+            expect_at_most_eight_fields(line)?;
+            for (index, slot) in integers.iter_mut().enumerate() {
+                if !line.field(index).is_empty() {
+                    let value = line.int(index)?;
+                    *slot = Some(usize::try_from(value).map_err(|_| {
+                        line.error(format!("field {} must not be negative", index + 1))
+                    })?);
+                }
+            }
+        }
+        if let Some(line) = card.data.get(1) {
+            expect_at_most_eight_fields(line)?;
+            for (index, slot) in reals.iter_mut().enumerate() {
+                if !line.field(index).is_empty() {
+                    *slot = Some(line.real(index)?);
+                }
+            }
+        }
+        self.history.time_incrementation(integers, reals);
+        Ok(())
+    }
+
+    /// Adds a print or file card's requests, honouring its `FREQUENCY=` (ccx nodeprints.f,
+    /// elprints.f, noelfiles.f): n > 0 sets the output frequency of the job, 0 skips the
+    /// card's data lines, and a negative value is ignored.
     fn add_request(&mut self, card: &Card, request: Request) -> Result<()> {
+        let request = match self.read_frequency(card)? {
+            Some(0) => request.without_data(),
+            _ => request,
+        };
         self.history
             .add_request(request)
             .map_err(|message| card.error(message))
     }
 
-    /// `AMPLITUDE=` of a load/BC card; the amplitude must exist.
-    fn amplitude_param(&self, card: &Card) -> Result<Option<String>> {
-        match card.param("AMPLITUDE") {
-            None => Ok(None),
-            Some(name) if self.history.has_amplitude(name) => Ok(Some(name.to_string())),
-            Some(name) => Err(card.error(format!("amplitude {name} is not defined"))),
+    /// `*OUTPUT` (ccx outputs.f): `FREQUENCY=` as on the print and file cards. ccx ignores
+    /// FIELD and HISTORY with a warning.
+    fn read_output(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["FREQUENCY", "FIELD", "HISTORY"])?;
+        card.expect_no_data()?;
+        self.history
+            .check_in_step("*OUTPUT")
+            .map_err(|message| card.error(message))?;
+        self.read_frequency(card)?;
+        Ok(())
+    }
+
+    /// The card's `FREQUENCY=`: n > 0 sets the output frequency of the job; a negative value
+    /// is ignored.
+    fn read_frequency(&mut self, card: &Card) -> Result<Option<usize>> {
+        let Some(text) = card.param("FREQUENCY") else {
+            return Ok(None);
+        };
+        let frequency = text
+            .parse::<i64>()
+            .map_err(|_| card.error(format!("FREQUENCY={text} is not an integer")))?;
+        let frequency = usize::try_from(frequency).ok();
+        if let Some(n) = frequency.filter(|&n| n > 0) {
+            self.history.set_output_frequency(n);
         }
+        Ok(frequency)
+    }
+
+    /// `AMPLITUDE=` of a load/BC card; the amplitude must exist.
+    fn amplitude_param(&self, card: &Card) -> Result<Option<LoadAmplitude>> {
+        let Some(name) = card.param("AMPLITUDE") else {
+            return Ok(None);
+        };
+        let amplitude = self
+            .history
+            .amplitude(name)
+            .ok_or_else(|| card.error(format!("amplitude {name} is not defined")))?;
+        Ok(Some(LoadAmplitude {
+            amplitude,
+            delay: 0.0,
+        }))
     }
 
     /// Field 1 of a load/BC line: a node number, or else a node set name.
@@ -1482,7 +1648,7 @@ fn equation_term(data: &DataLine, first: usize, node: NodeId) -> Result<Equation
 /// Output labels of a `*NODE FILE` / `*EL FILE` card, each one of `supported`, and its
 /// `GLOBAL=` setting (default YES).
 fn file_labels(card: &Card, supported: &[&str]) -> Result<(Vec<String>, bool)> {
-    card.check_params(&["GLOBAL"])?;
+    card.check_params(&["GLOBAL", "FREQUENCY"])?;
     let global = global_param(card, true)?;
     let mut labels = Vec::new();
     for data in &card.data {

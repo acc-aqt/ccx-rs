@@ -1,5 +1,5 @@
 use super::*;
-use crate::material::{cross, isotropic};
+use crate::material::{LinearElastic, cross, isotropic};
 use crate::model::{IsotropicElastic, RotationAxis};
 
 const YOUNGS_MODULUS: f64 = 210_000.0;
@@ -211,6 +211,45 @@ fn pressure_on_every_face_balances_like_a_closed_surface() {
     }
 }
 
+/// Follower pressure under NLGEOM is the pressure on the current geometry (reference
+/// coordinates plus displacements): face 1 (corners 1-2-3-4) of a stretched and rotated hex
+/// takes pressure times its deformed area against its deformed outward normal.
+#[test]
+fn pressure_on_a_deformed_face_acts_on_the_deformed_area_along_the_deformed_normal() {
+    let pressure = 3.0;
+    let r = rotation([0.48, 0.6, 0.64], 50_f64.to_radians());
+    for kind in [
+        ElementType::C3D8,
+        ElementType::C3D8R,
+        ElementType::C3D20,
+        ElementType::C3D20R,
+    ] {
+        let coords = reference_element(kind);
+        let deformed: Vec<[f64; 3]> = coords
+            .iter()
+            .map(|&x| {
+                let stretched = affine(x);
+                std::array::from_fn(|i| (0..3).map(|j| r[i][j] * stretched[j]).sum::<f64>())
+            })
+            .collect();
+        let forces = pressure_forces(kind, &deformed, 1, pressure);
+        let total: [f64; 3] = std::array::from_fn(|i| forces.chunks(3).map(|f| f[i]).sum::<f64>());
+        let edge = |a: usize, b: usize| -> [f64; 3] {
+            std::array::from_fn(|i| deformed[b][i] - deformed[a][i])
+        };
+        // Corners 1-2-3-4 circle the face counterclockwise seen from inside the element.
+        let inward_area = cross(edge(0, 1), edge(0, 3));
+        for i in 0..3 {
+            let expected = pressure * inward_area[i];
+            assert!(
+                (total[i] - expected).abs() < 1e-12 * pressure * norm(&inward_area),
+                "{kind:?} component {i}: {}, expected {expected}",
+                total[i]
+            );
+        }
+    }
+}
+
 fn reference_element(kind: ElementType) -> Vec<[f64; 3]> {
     let (mut coords, _) = reference_corners(kind);
     for &[a, b] in midside_edges(kind) {
@@ -262,10 +301,261 @@ fn integration_point_coordinates_follow_the_isoparametric_mapping() {
         let got = integration_point_coordinates(kind, &coords);
         assert_points_eq(kind, &got, &mapped);
         let u = vec![0.0; 3 * coords.len()];
-        assert_eq!(
-            got.len(),
-            strains(kind, &coords, &u).unwrap().len(),
-            "{kind:?}"
+        assert_eq!(got.len(), large(kind, &coords, &u).points.len(), "{kind:?}");
+    }
+}
+
+fn large(kind: ElementType, coords: &[[f64; 3]], u: &[f64]) -> ElementState {
+    let law = LinearElastic(steel());
+    element_state(kind, Kinematics::Large, coords, u, &law, YOUNGS_MODULUS).unwrap()
+}
+
+fn max_abs(values: &[f64]) -> f64 {
+    values.iter().fold(0.0_f64, |m, v| m.max(v.abs()))
+}
+
+#[test]
+fn tangent_at_zero_displacement_is_the_linear_stiffness() {
+    for kind in ElementType::ALL {
+        let (coords, _) = element(kind, 0.15);
+        let linear = stiffness(kind, &coords, &steel(), YOUNGS_MODULUS).unwrap();
+        let u = vec![0.0; 3 * coords.len()];
+        let state = large(kind, &coords, &u);
+        assert_matrices_eq(kind, &state.tangent, &linear);
+        assert!(max_abs(&state.forces) == 0.0, "{kind:?}: forces at u = 0");
+    }
+}
+
+fn assert_matrices_eq(kind: ElementType, tangent: &ElementStiffness, linear: &ElementStiffness) {
+    let scale = max_abs(&linear.values);
+    for (index, (t, k)) in tangent.values.iter().zip(&linear.values).enumerate() {
+        assert!(
+            (t - k).abs() <= 1e-14 * scale,
+            "{kind:?} entry {index}: tangent {t}, linear {k}"
         );
+    }
+}
+
+/// Rotation by `angle` about the unit vector `axis` (Rodrigues).
+fn rotation(axis: [f64; 3], angle: f64) -> [[f64; 3]; 3] {
+    let (sin, cos) = angle.sin_cos();
+    std::array::from_fn(|i| {
+        std::array::from_fn(|j| {
+            let skew = match (i, j) {
+                (0, 1) => -axis[2],
+                (0, 2) => axis[1],
+                (1, 0) => axis[2],
+                (1, 2) => -axis[0],
+                (2, 0) => -axis[1],
+                (2, 1) => axis[0],
+                _ => 0.0,
+            };
+            cos * f64::from(i == j) + sin * skew + (1.0 - cos) * axis[i] * axis[j]
+        })
+    })
+}
+
+#[test]
+fn large_rigid_rotation_gives_no_strain_stress_or_forces() {
+    let r = rotation([0.48, 0.6, 0.64], 70_f64.to_radians());
+    let translation = [0.3, -1.2, 2.0];
+    for kind in ElementType::ALL {
+        let (coords, _) = element(kind, 0.15);
+        let u: Vec<f64> = coords
+            .iter()
+            .flat_map(|x| {
+                let rotated: [f64; 3] =
+                    std::array::from_fn(|i| (0..3).map(|j| r[i][j] * x[j]).sum::<f64>());
+                [0, 1, 2].map(|i| rotated[i] - x[i] + translation[i])
+            })
+            .collect();
+        let state = large(kind, &coords, &u);
+        for (index, point) in state.points.iter().enumerate() {
+            assert!(
+                max_abs(&point.strain) < 1e-13,
+                "{kind:?} point {index}: strain {:?}",
+                point.strain
+            );
+            for stress in [point.stress, point.cauchy] {
+                assert!(
+                    max_abs(&stress) < 1e-13 * YOUNGS_MODULUS,
+                    "{kind:?} point {index}: stress {stress:?}"
+                );
+            }
+        }
+        let scale = max_abs(&state.tangent.values) * max_abs(&u);
+        assert!(
+            max_abs(&state.forces) < 1e-13 * scale,
+            "{kind:?}: forces {:?}",
+            state.forces
+        );
+    }
+}
+
+/// The linear evaluation (ccx's linear first iteration of an NLGEOM increment): today's
+/// stiffness and forces K u.
+#[test]
+fn small_kinematics_give_the_linear_stiffness_and_forces() {
+    let d = anisotropic_elasticity();
+    for kind in ElementType::ALL {
+        let (coords, _) = element(kind, 0.15);
+        let u = deformed(&coords);
+        let state = small(kind, &coords, &u, &d);
+        let linear = stiffness(kind, &coords, &d, YOUNGS_MODULUS).unwrap();
+        assert_matrices_eq(kind, &state.tangent, &linear);
+        let expected_forces = linear.times(&u);
+        let scale = max_abs(&expected_forces);
+        for (got, want) in state.forces.iter().zip(&expected_forces) {
+            assert!(
+                (got - want).abs() < 1e-12 * scale,
+                "{kind:?}: {got} vs {want}"
+            );
+        }
+    }
+}
+
+fn small(kind: ElementType, coords: &[[f64; 3]], u: &[f64], d: &ElasticityMatrix) -> ElementState {
+    let law = LinearElastic(*d);
+    element_state(kind, Kinematics::Small, coords, u, &law, YOUNGS_MODULUS).unwrap()
+}
+
+/// A linear displacement field u = G x gives the engineering strain of sym(G) at every point,
+/// the stress D times it, and that stress as the Cauchy stress.
+#[test]
+fn small_kinematics_give_the_linear_strain_and_stress_of_a_homogeneous_field() {
+    let g = [
+        [0.002, 0.001, -0.003],
+        [0.004, -0.001, 0.0005],
+        [0.0, 0.002, 0.003],
+    ];
+    let strain = [
+        g[0][0],
+        g[1][1],
+        g[2][2],
+        g[0][1] + g[1][0],
+        g[0][2] + g[2][0],
+        g[1][2] + g[2][1],
+    ];
+    let d = anisotropic_elasticity();
+    let stress = d.map(|row| (0..6).map(|k| row[k] * strain[k]).sum::<f64>());
+    for kind in ElementType::ALL {
+        let (coords, _) = element(kind, 0.15);
+        let u: Vec<f64> = coords
+            .iter()
+            .flat_map(|x| [0, 1, 2].map(|i| (0..3).map(|j| g[i][j] * x[j]).sum::<f64>()))
+            .collect();
+        let state = small(kind, &coords, &u, &d);
+        for (index, point) in state.points.iter().enumerate() {
+            for k in 0..6 {
+                assert!(
+                    (point.strain[k] - strain[k]).abs() < 1e-14,
+                    "{kind:?} point {index}: strain {:?}",
+                    point.strain
+                );
+                assert!((point.stress[k] - stress[k]).abs() < 1e-11, "{kind:?}");
+                assert_eq!(point.cauchy[k], point.stress[k], "{kind:?}");
+            }
+        }
+    }
+}
+
+/// Uniaxial stress in x by a stretch `lambda` and the lateral stretch that makes
+/// E22 = E33 = -nu E11: St. Venant-Kirchhoff then gives S11 = E E11, E11 = (lambda^2 - 1) / 2,
+/// and the Cauchy stress lambda^2 S11 / J with J = lambda * lateral^2.
+#[test]
+fn uniaxial_stretch_gives_the_st_venant_kirchhoff_stress() {
+    let (lambda, nu): (f64, f64) = (1.25, 0.3);
+    let e11 = 0.5 * (lambda * lambda - 1.0);
+    let lateral = (1.0 - nu * 2.0 * e11).sqrt();
+    let stretch = [lambda, lateral, lateral];
+    let s11 = YOUNGS_MODULUS * e11;
+    let cauchy11 = lambda * lambda * s11 / (lambda * lateral * lateral);
+    let expected = [
+        ([e11, -nu * e11, -nu * e11, 0.0, 0.0, 0.0], 1.0),
+        ([s11, 0.0, 0.0, 0.0, 0.0, 0.0], s11),
+        ([cauchy11, 0.0, 0.0, 0.0, 0.0, 0.0], cauchy11),
+    ];
+    for kind in ElementType::ALL {
+        let (coords, _) = element(kind, 0.15);
+        let u: Vec<f64> = coords
+            .iter()
+            .flat_map(|x| [0, 1, 2].map(|i| (stretch[i] - 1.0) * (x[i] - SHIFT[i])))
+            .collect();
+        let state = large(kind, &coords, &u);
+        for (index, point) in state.points.iter().enumerate() {
+            let got = [point.strain, point.stress, point.cauchy];
+            for (value, (want, scale)) in got.iter().zip(&expected) {
+                for k in 0..6 {
+                    assert!(
+                        (value[k] - want[k]).abs() < 1e-12 * scale,
+                        "{kind:?} point {index}: {value:?}, expected {want:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A fully anisotropic elasticity (every coupling term nonzero), symmetric positive definite.
+fn anisotropic_elasticity() -> ElasticityMatrix {
+    let mut d = steel();
+    for (r, row) in d.iter_mut().enumerate() {
+        for (c, value) in row.iter_mut().enumerate() {
+            if r != c {
+                *value += 5_000.0 * (1.0 + (r + 2 * c).min(c + 2 * r) as f64);
+            }
+        }
+    }
+    d
+}
+
+/// A smooth, non-homogeneous deformation with strains of a few percent: an affine stretch and
+/// shear plus a bending-like quadratic part.
+fn deformed(coords: &[[f64; 3]]) -> Vec<f64> {
+    coords
+        .iter()
+        .flat_map(|x| {
+            let (a, b, c) = (x[0] - SHIFT[0], x[1] - SHIFT[1], x[2] - SHIFT[2]);
+            [
+                0.04 * a + 0.03 * b + 0.01 * b * c,
+                -0.02 * b + 0.05 * c + 0.01 * a * a,
+                0.03 * a - 0.01 * c + 0.008 * a * b,
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn tangent_is_the_derivative_of_the_internal_forces() {
+    let law = LinearElastic(anisotropic_elasticity());
+    let evaluate = |kind, coords: &[[f64; 3]], u: &[f64]| {
+        element_state(kind, Kinematics::Large, coords, u, &law, YOUNGS_MODULUS).unwrap()
+    };
+    for kind in ElementType::ALL {
+        let (coords, _) = element(kind, 0.15);
+        let u = deformed(&coords);
+        let state = evaluate(kind, &coords, &u);
+        assert!(
+            max_abs(&state.points[0].stress) > 1_000.0,
+            "{kind:?}: no stress"
+        );
+        let scale = max_abs(&state.tangent.values);
+        let h = 1e-6;
+        for col in 0..u.len() {
+            let mut plus = u.clone();
+            let mut minus = u.clone();
+            plus[col] += h;
+            minus[col] -= h;
+            let f_plus = evaluate(kind, &coords, &plus).forces;
+            let f_minus = evaluate(kind, &coords, &minus).forces;
+            for row in 0..u.len() {
+                let difference = (f_plus[row] - f_minus[row]) / (2.0 * h);
+                let tangent = state.tangent.get(row, col);
+                assert!(
+                    (difference - tangent).abs() < 1e-7 * scale,
+                    "{kind:?} [{row}][{col}]: tangent {tangent}, finite difference {difference}"
+                );
+            }
+        }
     }
 }

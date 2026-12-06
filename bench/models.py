@@ -57,6 +57,8 @@ MEDIA = {
 
 SKIPPED = {
     "cantilever_sections": "same model as cantilever (one extra print request)",
+    "elastica_cantilever": "NLGEOM: the deformation GIF scales a linear displacement field",
+    "inflated_cylinder": "NLGEOM: the deformation GIF scales a linear displacement field",
 }
 
 

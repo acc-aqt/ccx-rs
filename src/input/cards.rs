@@ -316,7 +316,7 @@ impl DataLine {
     }
 }
 
-fn parse_fortran_real(text: &str) -> Option<f64> {
+pub fn parse_fortran_real(text: &str) -> Option<f64> {
     if text.is_empty() {
         return Some(0.0);
     }

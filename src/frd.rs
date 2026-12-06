@@ -11,10 +11,16 @@ use crate::model::{ElementType, Model, Step, to_local};
 /// The `.frd` file being built: header and mesh first, then per-step result blocks.
 pub struct FrdWriter {
     out: String,
-    /// Nodes connected to at least one element (ccx `inum != 0`); only these are written.
+    /// Nodes connected to at least one element (ccx `inum != 0`); only these are written,
+    /// except by [`FrdWriter::write_unconverged`].
     used_nodes: Vec<usize>,
     /// Number of result blocks written so far (ccx `icounter`).
     blocks: usize,
+    /// Number of output events so far, over all steps (ccx `kode`), whether or not they wrote
+    /// a block.
+    kode: usize,
+    /// Increment number within its step of the current output event (ccx `iinc`).
+    increment: usize,
 }
 
 impl FrdWriter {
@@ -30,6 +36,8 @@ impl FrdWriter {
             out: String::new(),
             used_nodes,
             blocks: 0,
+            kode: 0,
+            increment: 0,
         };
         writer.write_header(model, heading);
         writer.write_nodes(model);
@@ -37,15 +45,18 @@ impl FrdWriter {
         writer
     }
 
-    /// Appends the result blocks of step `step_number` (ccx `kode`) at total time `time`.
-    pub fn write_step(
+    /// Appends the result blocks of one output event: increment `increment` of step
+    /// `step_number`, at total time `time`.
+    pub fn write_increment(
         &mut self,
         model: &Model,
-        step_number: usize,
+        (step_number, increment): (usize, usize),
         time: f64,
         step: &Step,
         result: &StepResult,
     ) {
+        self.kode += 1;
+        self.increment = increment;
         let files = step.files;
         if files.displacement {
             let values = output_axes(model, &result.displacements, files.displacement_local);
@@ -69,15 +80,47 @@ impl FrdWriter {
         }
     }
 
+    /// Appends ccx's output event for a run that stops without converging (storeresidual.f):
+    /// the last iterate (DISP) and its residual forces (FORC) of increment `increment` of step
+    /// `step_number`, at the total time the attempt aimed at, written for every defined node.
+    /// The file is then left as [`FrdWriter::stop`] leaves it.
+    pub fn write_unconverged(
+        &mut self,
+        model: &Model,
+        (step_number, increment): (usize, usize),
+        time: f64,
+        displacements: &[[f64; 3]],
+        residual: &[[f64; 3]],
+    ) {
+        self.kode += 1;
+        self.increment = increment;
+        self.used_nodes = (0..model.nodes.len())
+            .filter(|&node| model.node(node).is_some())
+            .collect();
+        self.write_vector_block(step_number, time, "DISP", 'D', displacements);
+        self.write_vector_block(step_number, time, "FORC", 'F', residual);
+    }
+
     pub fn finish(mut self) -> String {
         self.out.push_str(" 9999\n");
         self.out
     }
 
     /// The file as ccx leaves it when it stops after a `*NO ANALYSIS` step
-    /// (stopwithout201.f): without the closing ` 9999`.
+    /// (stopwithout201.f) or on an error: without the closing ` 9999`.
     pub fn stop(self) -> String {
         self.out
+    }
+
+    /// The file as ccx leaves it when a run stops on an error: like [`FrdWriter::stop`], or
+    /// empty before the first output event, since ccx writes the header and mesh with it
+    /// (frd.c).
+    pub fn abort(self) -> String {
+        if self.kode == 0 {
+            String::new()
+        } else {
+            self.stop()
+        }
     }
 
     /// `1C`, one `1U` line per `*HEADING` line, the `1U` metadata and `1UMAT` lines.
@@ -148,18 +191,18 @@ impl FrdWriter {
         writeln!(
             out,
             "    1PSTEP{:>14}{:>12}{:>12}{:>12}{:10}",
-            "", self.blocks, 1, step_number, ""
+            "", self.blocks, self.increment, step_number, ""
         )
         .unwrap();
         writeln!(
             out,
             "  100CL{:>5}{}{:>12}{:12}{:>10}{:>5}{:>12}",
-            100 + step_number,
+            100 + self.kode,
             frd_time(time),
             self.used_nodes.len(),
             "",
             0,
-            step_number,
+            self.kode,
             1
         )
         .unwrap();

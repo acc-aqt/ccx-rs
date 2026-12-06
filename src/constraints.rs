@@ -162,6 +162,42 @@ impl DofMap {
         &self.expansions[node][direction]
     }
 
+    /// The free unknowns taken from nodal displacements (by node id).
+    pub fn free_values(&self, displacements: &[[f64; 3]]) -> Vec<f64> {
+        let mut values = vec![0.0; self.count];
+        for (node, slots) in self.kinds.iter().enumerate() {
+            for (direction, slot) in slots.iter().enumerate() {
+                if let DofKind::Free(eq) = *slot {
+                    values[eq] = displacements[node][direction];
+                }
+            }
+        }
+        values
+    }
+
+    /// Values of the free unknowns placed at their DOFs, zero elsewhere (by node id): the
+    /// inverse of [`DofMap::free_values`].
+    pub fn at_free_dofs(&self, values: &[f64]) -> Vec<[f64; 3]> {
+        self.kinds
+            .iter()
+            .map(|slots| {
+                std::array::from_fn(|direction| match slots[direction] {
+                    DofKind::Free(eq) => values[eq],
+                    _ => 0.0,
+                })
+            })
+            .collect()
+    }
+
+    /// The displacements of the first `nodes` node ids for the free unknowns `solution`.
+    pub fn displacements(&self, solution: &[f64], nodes: usize) -> Vec<[f64; 3]> {
+        (0..nodes)
+            .map(|node| {
+                std::array::from_fn(|direction| self.displacement(node, direction, solution))
+            })
+            .collect()
+    }
+
     pub fn displacement(&self, node: NodeId, direction: usize, solution: &[f64]) -> f64 {
         let affine = self.expansion(node, direction);
         affine.offset

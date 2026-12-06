@@ -4,12 +4,14 @@
 //! Card readers parse fields and hand their definitions over; a Step comes out at its end.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use super::loads::{Amplitude, Amplitudes, BodyLoadKind, BodyLoadSlots, LoadDatabase};
+use super::loads::{Amplitudes, BodyLoadKind, BodyLoadSlots, LoadDatabase};
 use super::{Diagnostic, DiagnosticLog};
 use crate::model::{
-    Dof, ElementId, ElementPrint, FileRequests, NodeId, NodeOutput, NodePrint, PrintRequest,
-    Procedure, RotationAxis, SectionPrint, Step,
+    Amplitude, AmplitudeValues, Controls, Dof, ElementId, ElementPrint, FileRequests,
+    Incrementation, LoadAmplitude, NodeId, NodeOutput, NodePrint, PrintRequest, Procedure,
+    RotationAxis, SectionPrint, Step,
 };
 
 /// `OP=` of a load or boundary card.
@@ -148,6 +150,21 @@ impl Definitions {
 }
 
 impl Request {
+    /// The card with its data lines skipped, as ccx does for `FREQUENCY=0`: it stores no
+    /// request but still replaces the requests of its kind from earlier steps.
+    pub fn without_data(self) -> Request {
+        match self {
+            Request::NodePrint(_) => Request::NodePrint(Vec::new()),
+            Request::ElementPrint(_) => Request::ElementPrint(Vec::new()),
+            Request::NodeFile { local, .. } => Request::NodeFile {
+                labels: Vec::new(),
+                local,
+            },
+            Request::ElementFile(_) => Request::ElementFile(Vec::new()),
+            Request::SectionPrint(_) => Request::SectionPrint(Vec::new()),
+        }
+    }
+
     fn kind(&self) -> CardKind {
         match self {
             Request::NodePrint(_) => CardKind::NodePrint,
@@ -187,18 +204,46 @@ pub struct StepHistory {
     /// Print requests in input order (ccx keeps node and element requests in one list).
     prints: Vec<PrintRequest>,
     files: FileRequests,
+    /// The last `FREQUENCY=n` (n > 0) read on a print or file card; `None`: 1 (ccx jout,
+    /// never reset by a step).
+    output_frequency: Option<usize>,
     /// Sum of the periods of the finished steps.
     total_time: f64,
+    /// Set by the first `*STEP, NLGEOM` and kept for every later step (ccx steps.f).
+    nonlinear_geometry: bool,
     finished: Vec<Step>,
     /// The card kinds seen since the last `*STEP` (before the first one: in the model part).
     kinds_seen: Vec<CardKind>,
     open_step: Option<OpenStep>,
+    /// The constants of the automatic incrementation, as the last `*CONTROLS` left them.
+    controls: Controls,
     diagnostics: DiagnosticLog,
 }
 
 struct OpenStep {
     time_period: f64,
+    /// `*STEP, AMPLITUDE=STEP`: the amplitude of the step's load and boundary cards that name
+    /// none.
+    default_amplitude: Option<LoadAmplitude>,
     procedure: Option<Procedure>,
+    incrementation: Incrementation,
+}
+
+/// `*STEP, AMPLITUDE=`: how the step's load and boundary cards without an amplitude apply
+/// their values in a nonlinear step (ccx steps.f).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepAmplitude {
+    /// Linear from the value at the end of the previous step: the default.
+    Ramp,
+    /// The full value from the start of the step.
+    Step,
+}
+
+/// The fields of a `*STATIC` card: `None` without a data line, else the initial increment,
+/// time period, minimum and maximum increment as read (blank: 0).
+pub struct StaticFields {
+    pub data: Option<[f64; 4]>,
+    pub direct: bool,
 }
 
 impl StepHistory {
@@ -224,12 +269,12 @@ impl StepHistory {
         if self.amplitudes.contains_key(&name) {
             return Err(format!("amplitude {name} is defined twice"));
         }
-        self.amplitudes.insert(name, amplitude);
+        self.amplitudes.insert(name, Arc::new(amplitude));
         Ok(())
     }
 
-    pub fn has_amplitude(&self, name: &str) -> bool {
-        self.amplitudes.contains_key(name)
+    pub fn amplitude(&self, name: &str) -> Option<Arc<Amplitude>> {
+        self.amplitudes.get(name).cloned()
     }
 
     /// True from the first `*STEP` on.
@@ -245,30 +290,143 @@ impl StepHistory {
         }
     }
 
-    pub fn begin_step(&mut self) -> Result<(), String> {
+    /// `*STEP` with its NLGEOM parameter (`Some(false)`: `NLGEOM=NO`), `INC=` and
+    /// `AMPLITUDE=`.
+    pub fn begin_step(
+        &mut self,
+        nlgeom: Option<bool>,
+        max_increments: Option<usize>,
+        amplitude: StepAmplitude,
+    ) -> Result<(), String> {
         if self.open_step.is_some() {
             return Err("*STEP inside an open step (missing *END STEP)".into());
         }
+        match nlgeom {
+            Some(true) => self.nonlinear_geometry = true,
+            // ccx then still runs its nonlinear procedure, with small-strain elements.
+            Some(false) if self.nonlinear_geometry => {
+                return Err("unsupported NLGEOM=NO after a step with NLGEOM".into());
+            }
+            Some(false) | None => {}
+        }
         self.loads.begin_step();
         self.kinds_seen.clear();
+        let mut incrementation = Incrementation::default();
+        if let Some(max) = max_increments {
+            incrementation.max_increments = max;
+        }
+        // ccx steps.f: AMPLITUDE=STEP is the built-in amplitude that is 1 at all times;
+        // AMPLITUDE=RAMP applies values as if no amplitude were given (tempload.f).
+        let default_amplitude = (amplitude == StepAmplitude::Step).then(|| LoadAmplitude {
+            amplitude: Arc::new(Amplitude {
+                points: vec![(0.0, 1.0), (1e20, 1.0)],
+                total_time: false,
+            }),
+            delay: 0.0,
+        });
         self.open_step = Some(OpenStep {
             time_period: 1.0,
+            default_amplitude,
             procedure: None,
+            incrementation,
         });
         Ok(())
     }
 
-    /// `*STATIC` with its step time period (`None` or non-positive: the default 1).
-    pub fn static_procedure(&mut self, time_period: Option<f64>) -> Result<(), String> {
+    /// True once a step has had NLGEOM: the open step and every later one are nonlinear.
+    pub fn nonlinear_geometry(&self) -> bool {
+        self.nonlinear_geometry
+    }
+
+    /// `*STATIC` with ccx's defaults and checks (statics.f). Returns ccx's warnings.
+    pub fn static_procedure(&mut self, fields: StaticFields) -> Result<Vec<String>, String> {
         let open = self
             .open_step
             .as_mut()
             .ok_or_else(|| outside_step("*STATIC"))?;
-        if let Some(period) = time_period.filter(|&p| p > 0.0) {
-            open.time_period = period;
-        }
         open.procedure = Some(Procedure::Static);
-        Ok(())
+        open.incrementation.direct = fields.direct;
+        let Some([initial, period, minimum, maximum]) = fields.data else {
+            open.time_period = 1.0;
+            open.incrementation.initial = 1.0;
+            return Ok(Vec::new());
+        };
+        if period < 0.0 {
+            return Err("*STATIC: step size is negative".into());
+        }
+        let period = if period == 0.0 { 1.0 } else { period };
+        if initial < 0.0 {
+            return Err("*STATIC: initial increment size is negative".into());
+        }
+        let mut initial = if initial == 0.0 { period } else { initial };
+        if initial > period {
+            return Err("*STATIC: initial increment size exceeds step size".into());
+        }
+        let mut warnings = Vec::new();
+        let incrementation = &mut open.incrementation;
+        if fields.direct {
+            incrementation.minimum = minimum;
+            incrementation.maximum = maximum;
+        } else {
+            if minimum < 0.0 || maximum < 0.0 {
+                return Err("unsupported negative minimum or maximum increment on *STATIC".into());
+            }
+            incrementation.minimum = if minimum < 1e-6 * period {
+                let changed = initial.min(1e-6 * period);
+                if minimum != 0.0 {
+                    warnings.push(format!(
+                        "*STATIC: the minimum increment {minimum:e} is smaller than 1e-6 times \
+                         the step time; it is changed to {changed:e}"
+                    ));
+                }
+                changed
+            } else {
+                minimum
+            };
+            incrementation.maximum = if maximum < 1e-10 { 1e30 } else { maximum };
+            if initial > incrementation.maximum {
+                initial = incrementation.maximum;
+                warnings.push(format!(
+                    "*STATIC: the initial increment exceeds the maximum increment; it is reduced \
+                     to {initial:e}"
+                ));
+            }
+        }
+        open.time_period = period;
+        open.incrementation.initial = initial;
+        Ok(warnings)
+    }
+
+    /// `*CONTROLS, PARAMETERS=TIME INCREMENTATION` (controlss.f): `integers` are i0 ir ip ic
+    /// il ig is ia, `reals` df dc db da ds dh dd wg; a `None` keeps the current value. ccx's
+    /// is, da, ds, dh and wg do not act in a static mechanical step.
+    pub fn time_incrementation(&mut self, integers: [Option<usize>; 8], reals: [Option<f64>; 8]) {
+        let c = &mut self.controls;
+        let [i0, ir, ip, ic, il, ig, _is, ia] = integers;
+        let [df, dc, db, _da, _ds, _dh, dd, _wg] = reals;
+        for (value, field) in [
+            (i0, &mut c.i0),
+            (ir, &mut c.ir),
+            (ip, &mut c.ip),
+            (ic, &mut c.ic),
+            (il, &mut c.il),
+            (ig, &mut c.ig),
+            (ia, &mut c.ia),
+        ] {
+            if let Some(value) = value {
+                *field = value;
+            }
+        }
+        for (value, field) in [
+            (df, &mut c.df),
+            (dc, &mut c.dc),
+            (db, &mut c.db),
+            (dd, &mut c.dd),
+        ] {
+            if let Some(value) = value {
+                *field = value;
+            }
+        }
     }
 
     /// `*NO ANALYSIS`, which like ccx noanalysiss.f resets the step time period to 1.
@@ -286,13 +444,23 @@ impl StepHistory {
     pub fn apply(
         &mut self,
         op: Op,
-        amplitude: Option<String>,
+        amplitude: Option<LoadAmplitude>,
         definitions: Definitions,
     ) -> Result<(), String> {
         let kind = definitions.kind();
         if kind != CardKind::Boundary {
             self.check_in_step(kind.keyword())?;
         }
+        // A FIXED boundary holds its value from the start of the step either way.
+        let fixed = matches!(definitions, Definitions::Boundaries { fixed: true, .. });
+        let default = self
+            .open_step
+            .as_ref()
+            .and_then(|s| s.default_amplitude.clone());
+        let amplitude = match amplitude {
+            None if !fixed => default,
+            amplitude => amplitude,
+        };
         let clear = self.first_of_kind(kind) && op == Op::New;
         if op == Op::New && !clear {
             self.op_new_ignored(kind);
@@ -366,6 +534,12 @@ impl StepHistory {
             }
         }
         Ok(())
+    }
+
+    /// `FREQUENCY=n` with n > 0 on a print or file card: from now on the output of every
+    /// step is written every n-th increment.
+    pub fn set_output_frequency(&mut self, frequency: usize) {
+        self.output_frequency = Some(frequency);
     }
 
     /// Adds the requests of one print or file card. The first card of its kind in a step
@@ -457,47 +631,95 @@ impl StepHistory {
         let step_time = open.time_period;
         let end_time = self.total_time + step_time;
         let loads = &self.loads;
-        let amplitudes = &self.amplitudes;
-        let prescribed_displacements = loads
-            .boundaries
-            .values_at_step_end(amplitudes, step_time, end_time);
-        let mut pressures = loads
-            .pressures
-            .values_at_step_end(amplitudes, step_time, end_time);
+        let prescribed_displacements = loads.boundaries.values_at_step_end(step_time, end_time);
+        let mut pressures = loads.pressures.values_at_step_end(step_time, end_time);
         for load in self.network_pressures.values() {
             let value = self.network_pressure(load, &prescribed_displacements)?;
             *pressures.entry(load.face).or_insert(0.0) += value;
         }
+        let step_amplitude = open.default_amplitude.as_ref();
+        let (full_gravity, full_volume_forces) = match step_amplitude {
+            Some(amplitude) => (
+                loads
+                    .gravity
+                    .keys_following(amplitude)
+                    .flat_map(|slot| self.body_load_slots.elements(slot).iter().copied())
+                    .collect(),
+                loads
+                    .volume_forces
+                    .keys_following(amplitude)
+                    .map(|(element, _)| element)
+                    .collect(),
+            ),
+            None => Default::default(),
+        };
+        let amplitude_values = AmplitudeValues {
+            prescribed_displacements: loads
+                .boundaries
+                .amplitude_values()
+                .into_iter()
+                .filter(|(key, _)| !self.fixed_boundaries.contains_key(key))
+                .collect(),
+            concentrated_loads: loads.concentrated_loads.amplitude_values(),
+            pressures: loads.pressures.amplitude_values(),
+            full_gravity,
+            full_volume_forces,
+        };
         let step = Step {
             procedure,
             time_period: step_time,
+            nonlinear_geometry: self.nonlinear_geometry,
+            incrementation: Incrementation {
+                controls: self.controls,
+                ..open.incrementation
+            },
             prescribed_displacements,
             fixed_displacements: self.fixed_boundaries.clone(),
             concentrated_loads: loads
                 .concentrated_loads
-                .values_at_step_end(amplitudes, step_time, end_time),
+                .values_at_step_end(step_time, end_time),
+            amplitude_values,
             pressures,
-            gravity: self.body_load_slots.accelerations(
-                &loads
-                    .gravity
-                    .values_at_step_end(amplitudes, step_time, end_time),
-            ),
-            centrifugal: self.body_load_slots.centrifugal(
-                &loads
-                    .centrifugal
-                    .values_at_step_end(amplitudes, step_time, end_time),
-            )?,
-            volume_forces: per_element(
-                loads
-                    .volume_forces
-                    .values_at_step_end(amplitudes, step_time, end_time),
-            ),
+            gravity: self
+                .body_load_slots
+                .accelerations(&loads.gravity.values_at_step_end(step_time, end_time)),
+            centrifugal: self
+                .body_load_slots
+                .centrifugal(&loads.centrifugal.values_at_step_end(step_time, end_time))?,
+            volume_forces: per_element(loads.volume_forces.values_at_step_end(step_time, end_time)),
             prints: self.prints.clone(),
             files: self.files,
+            output_frequency: self.output_frequency.unwrap_or(1),
         };
-        self.loads.freeze_step_amplitudes(amplitudes, step_time);
+        if self.nonlinear_geometry {
+            self.check_nonlinear_loads(&step, step_amplitude)?;
+        }
+        self.loads.freeze_step_amplitudes(step_time);
         self.total_time = end_time;
         self.finished.push(step);
+        Ok(())
+    }
+
+    /// Fails on the loads the nonlinear procedure does not handle yet. Body loads may follow
+    /// the step's `step_amplitude` (AMPLITUDE=STEP), which keeps them at their full value.
+    fn check_nonlinear_loads(
+        &self,
+        step: &Step,
+        step_amplitude: Option<&LoadAmplitude>,
+    ) -> Result<(), String> {
+        let loads = &self.loads;
+        if !self.network_pressures.is_empty() {
+            return Err("unsupported pressure load (*DLOAD PnNP) in a nonlinear step".into());
+        }
+        // A CENTRIF load zeroed by OP=NEW keeps its slot; it acts only while it is nonzero,
+        // here or at the end of the previous step, from where it ramps down.
+        let spinning = |step: &Step| step.centrifugal.values().any(|c| c.speed_squared != 0.0);
+        if spinning(step) || self.finished.last().is_some_and(spinning) {
+            return Err("unsupported *DLOAD CENTRIF in a nonlinear step".into());
+        }
+        if loads.body_loads_use_amplitudes_other_than(step_amplitude) {
+            return Err("unsupported amplitude on a *DLOAD body load in a nonlinear step".into());
+        }
         Ok(())
     }
 

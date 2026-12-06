@@ -5,7 +5,8 @@ Runs the reference CalculiX binary on every tests/decks/*.inp (single-threaded, 
 temp dir) and stores <name>.dat and <name>.frd in tests/reference/, plus
 tests/reference/CCX_VERSION. A directory tests/decks/<name>/ (files for *INCLUDE) is copied
 next to the deck, so include paths are relative to the deck's directory, which is ccx's
-working directory.
+working directory. A deck whose name ends in `_fails` is a run ccx stops with exit 201; its
+output up to the failure is stored.
 
 Usage:  python3 scripts/regenerate_references.py [--ccx PATH]
 The ccx binary defaults to $CCX, else the calculix-bench micromamba env.
@@ -26,6 +27,7 @@ from ccx_binary import DEFAULT_CCX, ccx_version  # noqa: E402
 DECKS = REPO / "tests" / "decks"
 REFERENCE = REPO / "tests" / "reference"
 EXPECTED_VERSION = "2.24"
+FAILURE_EXIT_CODE = 201
 # .frd header lines that change on every ccx run (run stamps, not results).
 RUN_STAMP_PREFIXES = ("    1UDATE", "    1UTIME", "    1UCOMPILETIME", "    1UHOST")
 
@@ -55,7 +57,8 @@ def run_deck(ccx: str, deck: Path) -> None:
         result = subprocess.run(
             [ccx, "-i", deck.stem], cwd=tmp, env=env, capture_output=True, text=True
         )
-        if result.returncode != 0:
+        expected = FAILURE_EXIT_CODE if deck.stem.endswith("_fails") else 0
+        if result.returncode != expected:
             sys.exit(f"ccx failed on {deck.name} (exit {result.returncode}):\n{result.stdout}")
         for suffix in (".dat", ".frd"):
             store_reference(Path(tmp) / f"{deck.stem}{suffix}", REFERENCE / f"{deck.stem}{suffix}")

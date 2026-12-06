@@ -1,7 +1,8 @@
 //! Element kernels. Each element type provides, in global coordinates with DOFs ordered
-//! node-major (u1x, u1y, u1z, u2x, ...): its stiffness matrix, its strains at the
-//! integration points in ccx order, the extrapolation of integration-point values to the
-//! nodes, and the consistent nodal forces of a face pressure and of a body force.
+//! node-major (u1x, u1y, u1z, u2x, ...): its stiffness matrix, its internal forces, tangent and
+//! integration-point states (ccx order) at given displacements, the extrapolation of
+//! integration-point values to the nodes, and the consistent nodal forces of a face pressure
+//! and of a body force.
 
 mod c3d15;
 mod c3d20;
@@ -18,7 +19,7 @@ use c3d20::Integration;
 pub use face::FaceSample;
 use face::{FacePoint, FaceShape, QUAD_GAUSS_1, QUAD_GAUSS_2X2, TRI_GAUSS_1, TRI_GAUSS_3};
 
-use crate::material::{ElasticityMatrix, dot};
+use crate::material::{ElasticityMatrix, MaterialLaw, dot};
 use crate::model::{ElementType, RotationAxis};
 use tet::Tet;
 
@@ -33,6 +34,7 @@ impl ElementStiffness {
         self.values[row * self.size + col]
     }
 
+    #[cfg(test)]
     pub fn times(&self, u: &[f64]) -> Vec<f64> {
         (0..self.size)
             .map(|r| (0..self.size).map(|c| self.get(r, c) * u[c]).sum())
@@ -60,9 +62,72 @@ pub fn stiffness(
     }
 }
 
+/// An integration point's strain (engineering shear), the stress the material law returns for
+/// it and the Cauchy stress, global axes, order xx, yy, zz, xy, xz, yz. Under large
+/// deformation: Green-Lagrange strain and second Piola-Kirchhoff stress; under small
+/// deformation: linear strain, and the Cauchy stress equals the stress.
+pub struct PointState {
+    pub strain: [f64; 6],
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "a material law with state variables (epic D) needs the stress"
+        )
+    )]
+    pub stress: [f64; 6],
+    pub cauchy: [f64; 6],
+}
+
+/// An element at given displacements: internal forces (node-major), symmetric tangent
+/// (material part, the initial-stress part under large deformation, hourglass control for
+/// C3D8R) and the state of each integration point in ccx order.
+pub struct ElementState {
+    pub forces: Vec<f64>,
+    pub tangent: ElementStiffness,
+    pub points: Vec<PointState>,
+}
+
+/// The kinematics of an element evaluation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kinematics {
+    /// Linear strain and the linear stiffness (ccx without NLGEOM, and ccx's linear first
+    /// iteration of an NLGEOM increment whose prescribed displacements change).
+    Small,
+    /// Total Lagrangian (ccx NLGEOM): Green-Lagrange strain, second Piola-Kirchhoff stress.
+    Large,
+}
+
+/// Internal forces and tangent at the node-major displacements `u` from the reference
+/// coordinates `coords`; `law` gives the stress and its tangent from the strain. At `u = 0`
+/// both kinematics give `stiffness` with the law's tangent; with `Small` the forces are that
+/// stiffness times `u`.
+pub fn element_state(
+    kind: ElementType,
+    kinematics: Kinematics,
+    coords: &[[f64; 3]],
+    u: &[f64],
+    law: &dyn MaterialLaw,
+    hourglass_modulus: f64,
+) -> std::result::Result<ElementState, String> {
+    match kind {
+        ElementType::C3D8 => c3d8::element_state(kinematics, coords, u, law),
+        ElementType::C3D8R => c3d8r::element_state(kinematics, coords, u, law, hourglass_modulus),
+        ElementType::C3D4 => tet::element_state(Tet::Linear, kinematics, coords, u, law),
+        ElementType::C3D10 => tet::element_state(Tet::Quadratic, kinematics, coords, u, law),
+        ElementType::C3D6 => c3d6::element_state(kinematics, coords, u, law),
+        ElementType::C3D15 => c3d15::element_state(kinematics, coords, u, law),
+        ElementType::C3D20 => c3d20::element_state(Integration::Full, kinematics, coords, u, law),
+        ElementType::C3D20R => {
+            c3d20::element_state(Integration::Reduced, kinematics, coords, u, law)
+        }
+    }
+}
+
 /// Consistent nodal forces (node-major, `3 * nodes`) of a uniform `pressure` on `face`
 /// (1-based ccx face number, checked against `ElementType::face_count` by the reader).
-/// Positive pressure pushes into the element; undeformed geometry.
+/// Positive pressure pushes into the element; the face is where `coords` puts it (reference
+/// or current geometry).
 pub fn pressure_forces(
     kind: ElementType,
     coords: &[[f64; 3]],
@@ -172,26 +237,7 @@ pub fn body_forces(
     }
 }
 
-/// Engineering strains (xx, yy, zz, xy, xz, yz) at each integration point, in ccx order,
-/// for node-major element displacements `u`.
-pub fn strains(
-    kind: ElementType,
-    coords: &[[f64; 3]],
-    u: &[f64],
-) -> std::result::Result<Vec<[f64; 6]>, String> {
-    match kind {
-        ElementType::C3D8 => c3d8::strains(coords, u),
-        ElementType::C3D8R => c3d8r::strains(coords, u),
-        ElementType::C3D4 => tet::strains(Tet::Linear, coords, u),
-        ElementType::C3D10 => tet::strains(Tet::Quadratic, coords, u),
-        ElementType::C3D6 => c3d6::strains(coords, u),
-        ElementType::C3D15 => c3d15::strains(coords, u),
-        ElementType::C3D20 => c3d20::strains(Integration::Full, coords, u),
-        ElementType::C3D20R => c3d20::strains(Integration::Reduced, coords, u),
-    }
-}
-
-/// Global coordinates of the integration points, in the order of `strains` (ccx
+/// Global coordinates of the integration points, in the order of `ElementState::points` (ccx
 /// printoutint.f COORD).
 pub fn integration_point_coordinates(kind: ElementType, coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
     match kind {

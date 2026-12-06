@@ -1,4 +1,4 @@
-//! ccx-rs: a Rust reimplementation of CalculiX (linear static, solid elements).
+//! ccx-rs: a Rust reimplementation of CalculiX (static analysis, linear and NLGEOM, solid elements).
 //! Usage: `ccx-rs -i job [--timing]` reads `job.inp` and writes `job.dat` and `job.frd`;
 //! `--timing` prints wall-clock time per phase to stderr. The solver uses `OMP_NUM_THREADS` threads
 //! (default: all cores), like ccx.
@@ -15,6 +15,7 @@ mod frd;
 mod input;
 mod material;
 mod model;
+mod nonlinear;
 mod ordering;
 mod solver;
 mod timing;
@@ -61,19 +62,21 @@ pub fn run(args: Vec<String>) -> Result<()> {
     });
     let mut step_writing = Duration::ZERO;
     let mut stopped = false;
-    analysis::run_steps(&deck, &solver, &mut times, |event| {
+    let outcome = analysis::run_steps(&deck, &solver, &mut times, |event| {
         match event {
-            StepEvent::Started(number) => {
+            StepEvent::Started(number, step) => {
                 println!(" STEP {number:>12}\n\n Static analysis was selected\n");
+                dat::write_step_start(&mut dat, number, step);
             }
-            StepEvent::Finished(StepOutcome { step, solved }) => timed(&mut step_writing, || {
+            StepEvent::Increment(StepOutcome { step, solved }) => timed(&mut step_writing, || {
                 let SolvedStep {
                     number,
+                    increment,
                     total_time,
                     result,
                 } = solved;
-                dat::write_step(&mut dat, &deck.model, number, total_time, step, &result);
-                frd.write_step(&deck.model, number, total_time, step, &result);
+                dat::write_increment(&mut dat, &deck.model, increment, total_time, step, &result);
+                frd.write_increment(&deck.model, (number, increment), total_time, step, &result);
             }),
             StepEvent::NoAnalysis(number, step) => {
                 println!(
@@ -83,15 +86,33 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 dat::write_no_analysis_step(&mut dat, number, step);
                 stopped = true;
             }
+            StepEvent::Unconverged(number, best) => timed(&mut step_writing, || {
+                frd.write_unconverged(
+                    &deck.model,
+                    (number, best.number),
+                    best.total_time,
+                    &best.displacements,
+                    &best.residual,
+                );
+            }),
         }
         Ok(())
-    })?;
+    });
     times.write += step_writing;
+    // Like ccx, which writes its output as it goes, a run stopped by an error leaves the
+    // output written so far, without the closing ` 9999` of the .frd.
     timed(&mut times.write, || {
         write_file(&format!("{job}.dat"), &dat)?;
-        let frd = if stopped { frd.stop() } else { frd.finish() };
+        let frd = if outcome.is_err() {
+            frd.abort()
+        } else if stopped {
+            frd.stop()
+        } else {
+            frd.finish()
+        };
         write_file(&format!("{job}.frd"), &frd)
     })?;
+    outcome?;
     println!(" Job finished");
     if options.timing {
         eprint!("\n{}", times.report(threads, start.elapsed()));
@@ -104,7 +125,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
 pub struct Analysis {
     /// The reader's `*INFO` and `*WARNING` messages, in the order they arose.
     pub diagnostics: Vec<Diagnostic>,
-    /// The solved steps, in deck order.
+    /// The solved steps, in deck order: the last increment of each.
     pub steps: Vec<SolvedStep>,
 }
 
@@ -116,8 +137,14 @@ pub fn analyze(source: &DeckSource, main: &str) -> Result<Analysis> {
     let solver = FaerCholesky::new(solver_threads());
     let mut steps = Vec::new();
     analysis::run_steps(&deck, &solver, &mut PhaseTimes::default(), |event| {
-        if let StepEvent::Finished(outcome) = event {
-            steps.push(outcome.solved);
+        if let StepEvent::Increment(StepOutcome { solved, .. }) = event {
+            if steps
+                .last()
+                .is_some_and(|last: &SolvedStep| last.number == solved.number)
+            {
+                steps.pop();
+            }
+            steps.push(solved);
         }
         Ok(())
     })?;

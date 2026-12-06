@@ -111,6 +111,20 @@ fn c3d10_cantilever_with_one_cell_through_the_depth_is_within_one_percent() {
     assert!(root.abs() < 0.05, "root stress error {root}");
 }
 
+/// Elastica of a cantilever under a tip load of fixed direction with P L^2 / (E I) = 2
+/// (Bisshopp and Drucker 1945, tabulated by Mattiasson 1981): v/L = 0.49346, u/L = -0.16064.
+/// L = 10; the slender solid beam (L/H = 20) adds about 0.2% of shear and extension.
+#[test]
+fn nlgeom_cantilever_follows_the_elastica_under_a_large_tip_load() {
+    let out = run("elastica_cantilever_c3d20r_n2");
+    let tip = &out.dat.block(0, "displacements (vx,vy,vz)", "TIPLINE").rows;
+    let mean = |i: usize| tip.iter().map(|r| r.values[i]).sum::<f64>() / tip.len() as f64;
+    let deflection = relative_error(mean(1), 4.9346);
+    let shortening = relative_error(mean(0), -1.6064);
+    assert!(deflection.abs() < 0.01, "tip deflection error {deflection}");
+    assert!(shortening.abs() < 0.01, "tip shortening error {shortening}");
+}
+
 #[test]
 fn quadratic_elements_reproduce_the_self_weight_solution() {
     for name in ["gravity_bar_c3d20_n1", "gravity_bar_c3d15_n1"] {
@@ -244,14 +258,20 @@ const LAME_HOOP_INNER: f64 = 500.0 / 3.0;
 const LAME_RADIAL_INNER: f64 = -100.0;
 const LAME_UR_INNER: f64 = 1.3 / 210_000.0 * (0.4 * 100.0 / 3.0 + 400.0 / 3.0);
 
+const LAME: (f64, f64, f64) = (LAME_UR_INNER, LAME_RADIAL_INNER, LAME_HOOP_INNER);
+
 /// Relative errors of (u_r, sr, st) averaged over the inner-surface nodes (r = 1).
 fn lame(name: &str) -> (f64, f64, f64) {
-    lame_errors(&run(name))
+    lame_errors(&run(name), LAME)
 }
 
-fn lame_errors(out: &Outcome) -> (f64, f64, f64) {
-    let disp = out.frd.result(1, "DISP");
-    let stress = out.frd.result(1, "STRESS");
+/// Relative errors of the last .frd increment's (u_r, sr, st) at the bore against `exact`.
+fn lame_errors(out: &Outcome, exact: (f64, f64, f64)) -> (f64, f64, f64) {
+    let last = |name: &str| {
+        let mut results = out.frd.results.iter().rev();
+        results.find(|r| r.name() == name).expect("result block")
+    };
+    let (disp, stress) = (last("DISP"), last("STRESS"));
     let value = |rows: &[common::frd::FrdRow], node: usize| -> Vec<f64> {
         rows.iter().find(|r| r.node == node).unwrap().values.clone()
     };
@@ -272,9 +292,9 @@ fn lame_errors(out: &Outcome) -> (f64, f64, f64) {
     }
     assert!(count > 0.0, "no inner-surface node");
     (
-        relative_error(ur / count, LAME_UR_INNER),
-        relative_error(sr / count, LAME_RADIAL_INNER),
-        relative_error(st / count, LAME_HOOP_INNER),
+        relative_error(ur / count, exact.0),
+        relative_error(sr / count, exact.1),
+        relative_error(st / count, exact.2),
     )
 }
 
@@ -307,13 +327,31 @@ fn c3d20_lame_cylinder_loaded_by_dsload_on_a_bore_surface_matches_the_closed_for
     );
     let run = common::run_deck("lame_dsload", &deck);
     assert!(run.succeeded(), "ccx-rs failed:\n{}", run.stderr);
-    let (ur, sr, st) = lame_errors(&Outcome {
-        dat: run.dat(),
-        frd: run.frd(),
-    });
+    let (ur, sr, st) = lame_errors(
+        &Outcome {
+            dat: run.dat(),
+            frd: run.frd(),
+        },
+        LAME,
+    );
     assert!(ur.abs() < 1e-4, "u_r error {ur}");
     assert!(st.abs() < 0.015, "hoop stress error {st}");
     assert!(sr.abs() < 0.06, "radial stress error {sr}");
+}
+
+/// The Lame cylinder (E = 1000, nu = 0.3) inflated by a follower pressure p = 80 under
+/// NLGEOM: the plane-strain large-deformation St. Venant-Kirchhoff solution, integrated
+/// numerically (`inflated_cylinder` in bench/benchmarks.py), has u_r = 0.165146 and Cauchy
+/// st = 209.285 at the bore (linear theory: 0.15253 and 133.3), and sr = -p. The pressure
+/// lags one iteration as in ccx, which leaves u_r about 0.2% short on any mesh.
+const INFLATED: (f64, f64, f64) = (0.165_146_334_8, -80.0, 209.285_388_7);
+
+#[test]
+fn nlgeom_cylinder_inflated_by_a_follower_pressure_matches_the_large_deformation_solution() {
+    let (ur, sr, st) = lame_errors(&run("inflated_cylinder_c3d20_n4"), INFLATED);
+    assert!(ur.abs() < 0.005, "u_r error {ur}");
+    assert!(st.abs() < 0.015, "hoop stress error {st}");
+    assert!(sr.abs() < 0.1, "radial stress error {sr}");
 }
 
 #[test]

@@ -18,6 +18,12 @@ pub enum Error {
     /// Any other failure of the linear solver.
     SolverFailed(String),
     Model(String),
+    /// A nonlinear step stopped in this 1-based step and increment, for the reason given.
+    NoConvergence {
+        step: usize,
+        increment: usize,
+        message: String,
+    },
 }
 
 impl Error {
@@ -56,6 +62,11 @@ impl fmt::Display for Error {
                 write!(f, "*ERROR in solver: the linear solver failed: {message}")
             }
             Error::Model(message) => write!(f, "*ERROR in model: {message}"),
+            Error::NoConvergence {
+                step,
+                increment,
+                message,
+            } => write!(f, "*ERROR in step {step}, increment {increment}: {message}"),
         }
     }
 }

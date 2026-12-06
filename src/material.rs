@@ -9,6 +9,33 @@ pub type Axes = [[f64; 3]; 3];
 /// Voigt index pairs in component order xx, yy, zz, xy, xz, yz.
 const PAIRS: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)];
 
+/// Stress and tangent `dS/dE` of a material at an integration point.
+pub struct MaterialResponse {
+    pub stress: [f64; 6],
+    pub tangent: ElasticityMatrix,
+}
+
+/// A material law (ccx mechmodel.f): the strain state at an integration point in (strain order
+/// xx, yy, zz, xy, xz, yz with engineering shear), stress and tangent out.
+pub trait MaterialLaw {
+    fn evaluate(&self, strain: &[f64; 6]) -> MaterialResponse;
+}
+
+/// Linear elasticity with `D` in global axes (ccx linel.f): `stress = D · strain`. With the
+/// Green-Lagrange strain under NLGEOM this is the St. Venant-Kirchhoff material and the stress
+/// is the second Piola-Kirchhoff stress.
+pub struct LinearElastic(pub ElasticityMatrix);
+
+impl MaterialLaw for LinearElastic {
+    fn evaluate(&self, strain: &[f64; 6]) -> MaterialResponse {
+        let d = &self.0;
+        MaterialResponse {
+            stress: d.map(|row| row.iter().zip(strain).map(|(a, b)| a * b).sum()),
+            tangent: *d,
+        }
+    }
+}
+
 /// Elasticity matrix in the material axes.
 pub fn elasticity(elastic: &Elastic) -> ElasticityMatrix {
     match elastic {

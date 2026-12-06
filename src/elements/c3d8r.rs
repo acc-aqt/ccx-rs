@@ -4,8 +4,8 @@
 use super::c3d8::{self, Hex8, NODES};
 use super::face::QUAD_GAUSS_1;
 use super::isoparametric::{self, Shape};
-use super::{BodyForce, ElementStiffness};
-use crate::material::ElasticityMatrix;
+use super::{BodyForce, ElementState, ElementStiffness, Kinematics};
+use crate::material::{ElasticityMatrix, MaterialLaw};
 
 const SIZE: usize = 3 * NODES;
 
@@ -84,20 +84,69 @@ pub fn stiffness(
             k[r * SIZE + c] = (0..6).map(|i| b[i][r] * db[i][c]).sum::<f64>();
         }
     }
-    let (gamma, factor) = hourglass(coords, &gradient, volume);
-    for (a, gamma_a) in gamma.iter().enumerate() {
-        for (bn, gamma_b) in gamma.iter().enumerate() {
-            let value =
-                hourglass_modulus * factor * (0..4).map(|m| gamma_a[m] * gamma_b[m]).sum::<f64>();
+    let hourglass = hourglass_stiffness(coords, &gradient, volume, hourglass_modulus);
+    add_hourglass(&mut k, &hourglass);
+    Ok(ElementStiffness {
+        size: SIZE,
+        values: k,
+    })
+}
+
+/// Mean-gradient forces and tangent (ccx resultsmech.f, e_c3d.f) plus the
+/// hourglass stiffness and the hourglass forces of the total displacements (hgforce.f), both
+/// on the reference geometry.
+pub fn element_state(
+    kinematics: Kinematics,
+    coords: &[[f64; 3]],
+    u: &[f64],
+    law: &dyn MaterialLaw,
+    hourglass_modulus: f64,
+) -> Result<ElementState, String> {
+    let (gradient, volume) = mean_gradient(coords)?;
+    let mut state = ElementState {
+        forces: vec![0.0; SIZE],
+        tangent: ElementStiffness {
+            size: SIZE,
+            values: vec![0.0; SIZE * SIZE],
+        },
+        points: Vec::with_capacity(1),
+    };
+    isoparametric::add_point(&mut state, kinematics, &gradient, volume, 1.0, u, law);
+    isoparametric::mirror_upper_blocks(&mut state.tangent.values, SIZE);
+    let hourglass = hourglass_stiffness(coords, &gradient, volume, hourglass_modulus);
+    add_hourglass(&mut state.tangent.values, &hourglass);
+    for (a, row) in hourglass.iter().enumerate() {
+        for (bn, value) in row.iter().enumerate() {
+            for j in 0..3 {
+                state.forces[3 * a + j] += value * u[3 * bn + j];
+            }
+        }
+    }
+    Ok(state)
+}
+
+/// `modulus * 0.005 |b|^2 V * gamma_a . gamma_b` per node pair (ccx hgstiffness.f).
+fn hourglass_stiffness(
+    coords: &[[f64; 3]],
+    gradient: &[[f64; 3]; NODES],
+    volume: f64,
+    modulus: f64,
+) -> [[f64; NODES]; NODES] {
+    let (gamma, factor) = hourglass(coords, gradient, volume);
+    gamma.map(|gamma_a| {
+        gamma.map(|gamma_b| modulus * factor * (0..4).map(|m| gamma_a[m] * gamma_b[m]).sum::<f64>())
+    })
+}
+
+/// Adds the node-pair hourglass values on the diagonal of each 3x3 block.
+fn add_hourglass(k: &mut [f64], hourglass: &[[f64; NODES]; NODES]) {
+    for (a, row) in hourglass.iter().enumerate() {
+        for (bn, value) in row.iter().enumerate() {
             for j in 0..3 {
                 k[(3 * a + j) * SIZE + 3 * bn + j] += value;
             }
         }
     }
-    Ok(ElementStiffness {
-        size: SIZE,
-        values: k,
-    })
 }
 
 /// One-point face rule (ccx gauss2d1), unlike C3D8's 2x2.
@@ -122,13 +171,4 @@ pub fn integration_point_coordinates(coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
 
 fn centre(coords: &[[f64; 3]]) -> [f64; 3] {
     isoparametric::interpolate(&[1.0 / 8.0; NODES], coords)
-}
-
-/// The single (mean) engineering strain.
-pub fn strains(coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> {
-    let (gradient, _) = mean_gradient(coords)?;
-    let b = isoparametric::b_matrix(&gradient);
-    Ok(vec![b.map(|row| {
-        row.iter().zip(u).map(|(bi, ui)| bi * ui).sum()
-    })])
 }

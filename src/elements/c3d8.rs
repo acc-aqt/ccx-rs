@@ -3,8 +3,8 @@
 
 use super::face::{self, FacePoint, QUAD_GAUSS_2X2};
 use super::isoparametric::{self, Point, Shape};
-use super::{BodyForce, ElementStiffness};
-use crate::material::ElasticityMatrix;
+use super::{BodyForce, ElementState, ElementStiffness, Kinematics};
+use crate::material::{ElasticityMatrix, MaterialLaw};
 
 pub(super) const NODES: usize = 8;
 
@@ -80,6 +80,15 @@ pub fn stiffness(coords: &[[f64; 3]], d: &ElasticityMatrix) -> Result<ElementSti
     isoparametric::stiffness(&Hex8, &integration_points(), coords, d)
 }
 
+pub fn element_state(
+    kinematics: Kinematics,
+    coords: &[[f64; 3]],
+    u: &[f64],
+    law: &dyn MaterialLaw,
+) -> Result<ElementState, String> {
+    isoparametric::element_state(&Hex8, &integration_points(), kinematics, coords, u, law)
+}
+
 pub fn pressure_forces(coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f64> {
     quad_face_forces(coords, face, pressure, &QUAD_GAUSS_2X2)
 }
@@ -99,11 +108,6 @@ pub(super) fn quad_face_forces(
 
 pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {
     isoparametric::body_forces(&Hex8, &integration_points(), coords, force)
-}
-
-/// Engineering strains at the integration points, in gauss3d2 order.
-pub fn strains(coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> {
-    isoparametric::strains(&Hex8, &integration_points(), coords, u)
 }
 
 pub fn integration_point_coordinates(coords: &[[f64; 3]]) -> Vec<[f64; 3]> {

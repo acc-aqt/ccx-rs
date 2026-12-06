@@ -216,6 +216,70 @@ class CantileverSections(Cantilever):
         return {"cut_shear_force": shear, "cut_bending_moment": bending}
 
 
+class ElasticaCantilever(Benchmark):
+    """Large deflection (NLGEOM) of a cantilever under a tip load of fixed direction.
+
+    Beam x in [0, L], y and z in [-H/2, H/2] (square section), nu = 0, root face x = 0
+    clamped, the end face loaded by a uniform shear of resultant P along +y with
+    P L^2 / (E I) = 2, applied in one increment. Reference: the inextensible elastica of
+    Bisshopp and Drucker (Q. Appl. Math. 3, 1945), as tabulated by Mattiasson (Int. J. Numer.
+    Meth. Eng. 17, 1981): tip deflection v/L = 0.49346 and tip shortening -u/L = 0.16064.
+    Values = mean over the tip line (x = L, y = 0) of the .dat displacements. The beam is
+    slender (L/H = 20), so shear and extension change the 3D answer by about 0.2%; the
+    criterion is the finest mesh within 1%, the rate is only reported. Linear elements lock
+    in bending at this slenderness, so only quadratic elements run.
+    """
+
+    name = "elastica_cantilever"
+    quantities = {"tip_deflection": "displacement", "tip_shortening": "displacement"}
+    L, H = 10.0, 0.5
+    E = 210000.0
+    LOAD_PARAMETER = 2.0
+    finest_limit = 0.01
+    rate_criterion = False
+
+    def levels(self, kind):
+        if kind == "C3D20R":
+            return [2, 4]
+        return [1, 2, 4] if kind in meshing.QUADRATIC else []
+
+    @property
+    def load(self):
+        inertia = self.H**4 / 12
+        return self.LOAD_PARAMETER * self.E * inertia / self.L**2
+
+    def exact(self):
+        return {"tip_deflection": 0.49346 * self.L, "tip_shortening": -0.16064 * self.L}
+
+    def case(self, kind, level):
+        L, H = self.L, self.H
+        m = meshing.block(kind, (20 * level, level, level), (L, H, H), origin=(0.0, -H / 2, -H / 2))
+        root = m.nodes_where(lambda x, y, z: _close(x, 0))
+        tip_line = m.nodes_where(lambda x, y, z: _close(x, L) and _close(y, 0))
+        traction = self.load / (H * H)
+        loads = traction_forces(
+            m, m.faces_where(lambda x, y, z: _close(x, L)), lambda x, y, z: (0.0, traction, 0.0)
+        )
+        lines = [
+            f"** Elastica cantilever, {kind}, level {level}: clamped root, tip load "
+            f"P L^2/(E I) = {self.LOAD_PARAMETER:g} of fixed direction"
+        ]
+        lines += m.inp_lines()
+        lines += _nset("ROOT", root) + _nset("TIPLINE", tip_line)
+        lines += _material(self.E, 0.0)
+        lines += ["*BOUNDARY", "ROOT,1,3", "*STEP,NLGEOM", "*STATIC", "1.,1.", "*CLOAD"]
+        lines += [f"{n},2,{f[1]:.12g}" for n, f in sorted(loads.items()) if f[1] != 0.0]
+        lines += ["*NODE PRINT,NSET=TIPLINE", "U", "*END STEP", ""]
+        return Case(self.name, kind, level, H / level, m.dof, "\n".join(lines), {})
+
+    def extract(self, case, dat, frd):
+        tip = outputs.dat_block(dat, "displacements (vx,vy,vz) for set TIPLINE")
+        return {
+            "tip_deflection": sum(r[1] for r in tip.rows) / len(tip.rows),
+            "tip_shortening": sum(r[0] for r in tip.rows) / len(tip.rows),
+        }
+
+
 class GravityBar(Benchmark):
     """Prismatic bar under self-weight, hanging from its x = L face, gravity along -x.
 
@@ -394,6 +458,104 @@ class Lame(Benchmark):
             "bore_radial_stress": sr / count,
             "bore_hoop_stress": st / count,
         }
+
+
+def inflated_cylinder(a, b, E, nu, p, steps=2000):
+    """Plane-strain thick cylinder a <= R <= b of St. Venant-Kirchhoff material inflated by a
+    follower pressure p on its bore; returns (u_r(a), Cauchy sr(a), Cauchy st(a)).
+
+    Radial displacement u(R): stretches lr = 1 + u', lt = 1 + u/R, lz = 1; Green-Lagrange
+    strains (l^2 - 1)/2; PK2 stresses Sr, St from Lame's constants; first Piola-Kirchhoff
+    Pr = lr Sr, Pt = lt St with dPr/dR + (Pr - Pt)/R = 0. The pressure acts on the deformed
+    bore, Pr(a) = -p lt(a); the outer surface is free, Pr(b) = 0. Shooting on u(a) with RK4
+    in (u, Pr), lr from Pr by Newton; Cauchy sr = lr Sr / lt, st = lt St / lr.
+    """
+    lame = E * nu / ((1 + nu) * (1 - 2 * nu))
+    mu = E / (2 * (1 + nu))
+    stiff = lame + 2 * mu
+
+    def stresses(lr, lt):
+        er, et = (lr * lr - 1) / 2, (lt * lt - 1) / 2
+        return stiff * er + lame * et, lame * er + stiff * et
+
+    def radial_stretch(pr, lt):
+        lr = 1.0
+        for _ in range(100):
+            sr, _ = stresses(lr, lt)
+            step = (lr * sr - pr) / (stiff * (3 * lr * lr - 1) / 2 + lame * (lt * lt - 1) / 2)
+            lr -= step
+            if abs(step) < 1e-15:
+                break
+        return lr
+
+    def slope(r, y):
+        u, pr = y
+        lt = 1 + u / r
+        lr = radial_stretch(pr, lt)
+        return (lr - 1, -(pr - lt * stresses(lr, lt)[1]) / r)
+
+    def outer_traction(u0):
+        y = (u0, -p * (1 + u0 / a))
+        h = (b - a) / steps
+        for i in range(steps):
+            r = a + i * h
+            k1 = slope(r, y)
+            k2 = slope(r + h / 2, [y[j] + h / 2 * k1[j] for j in range(2)])
+            k3 = slope(r + h / 2, [y[j] + h / 2 * k2[j] for j in range(2)])
+            k4 = slope(r + h, [y[j] + h * k3[j] for j in range(2)])
+            y = [y[j] + h / 6 * (k1[j] + 2 * k2[j] + 2 * k3[j] + k4[j]) for j in range(2)]
+        return y[1]
+
+    linear = (1 + nu) / E * (p * a * a / (b * b - a * a)) * ((1 - 2 * nu) * a + b * b / a)
+    x0, x1 = linear, 1.1 * linear
+    f0, f1 = outer_traction(x0), outer_traction(x1)
+    while abs(x1 - x0) > 1e-14 * abs(x1):
+        x0, x1, f0 = x1, x1 - f1 * (x1 - x0) / (f1 - f0), f1
+        f1 = outer_traction(x1)
+    lt = 1 + x1 / a
+    lr = radial_stretch(-p * lt, lt)
+    sr, st = stresses(lr, lt)
+    return x1, lr * sr / lt, lt * st / lr
+
+
+class InflatedCylinder(Lame):
+    """The Lame cylinder under NLGEOM, inflated by a large follower pressure.
+
+    Mesh and supports as in `Lame`; E = 1000, nu = 0.3, p = 80 on the bore (*DLOAD Pn,
+    which follows the deformed bore under NLGEOM). The bore grows by 16.5% (the linear
+    answer is 15.3%). Reference: the one-dimensional large-deformation solution of
+    `inflated_cylinder` (St. Venant-Kirchhoff, as ccx treats *ELASTIC under NLGEOM),
+    integrated to about 1e-12. Quantity: the bore radial displacement (mean over the bore
+    nodes, which keep their angle). The pressure lags one Newton iteration as in ccx, so a
+    converged increment is in equilibrium only within ccx's residual tolerance: the error
+    levels off at about -0.2% (with tolerances of 1e-9 it falls below 1e-4 at n = 8). The
+    criterion is the finest mesh within 0.5%; the rate is only reported. The bore stresses
+    are left out: their nodal extrapolation converges too slowly for this series to resolve.
+    """
+
+    name = "inflated_cylinder"
+    quantities = {"bore_radial_displacement": "displacement"}
+    E, NU, P = 1000.0, 0.3, 80.0
+    finest_limit = 0.005
+    rate_criterion = False
+
+    def levels(self, kind):
+        return [2, 4, 8] if kind in meshing.QUADRATIC else [4, 8, 16, 32]
+
+    def exact(self):
+        ur, _, _ = inflated_cylinder(self.A_IN, self.B_OUT, self.E, self.NU, self.P)
+        return {"bore_radial_displacement": ur}
+
+    def case(self, kind, level):
+        case = super().case(kind, level)
+        deck = case.deck.replace("** Lame cylinder", "** Inflated cylinder under NLGEOM", 1)
+        case.deck = deck.replace("\n*STEP\n", "\n*STEP,NLGEOM\n", 1)
+        case.benchmark = self.name
+        return case
+
+    def extract(self, case, dat, frd):
+        ur = super().extract(case, dat, frd)["bore_radial_displacement"]
+        return {"bore_radial_displacement": ur}
 
 
 class RotatingBar(Benchmark):
@@ -745,7 +907,9 @@ BENCHMARKS = {
     for b in (
         Cantilever(),
         CantileverSections(),
+        ElasticaCantilever(),
         GravityBar(),
+        InflatedCylinder(),
         Lame(),
         NafemsLE1(),
         NafemsLE10(),

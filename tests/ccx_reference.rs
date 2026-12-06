@@ -293,6 +293,100 @@ fn benchmark_cantilever_c3d20r_n2_matches_ccx() {
 }
 
 #[test]
+fn nlgeom_direct_increments_inherited_by_a_later_step_match_ccx_per_increment() {
+    common::assert_deck_matches_ccx("nlgeom_direct_increments");
+}
+
+#[test]
+fn nlgeom_automatic_increments_grow_shorten_and_cut_back_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_automatic_increments");
+}
+
+#[test]
+fn nlgeom_automatic_increments_are_bounded_by_the_maximum_increment_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_maximum_increment");
+}
+
+#[test]
+fn nlgeom_cutback_below_the_minimum_increment_stops_like_ccx() {
+    common::assert_failing_deck_matches_ccx(
+        "nlgeom_minimum_increment_fails",
+        &["*ERROR in step 2, increment 1: increment size smaller than minimum"],
+    );
+}
+
+#[test]
+fn nlgeom_time_incrementation_controls_change_growth_and_cutbacks_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_time_incrementation_controls");
+}
+
+#[test]
+fn nlgeom_output_frequency_writes_every_nth_increment_and_the_last_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_output_frequency");
+}
+
+#[test]
+fn nlgeom_output_card_frequency_sets_the_output_frequency_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_output_card_frequency");
+}
+
+#[test]
+fn nlgeom_divergence_under_direct_stops_after_writing_the_last_iterate_and_residual_like_ccx() {
+    common::assert_failing_deck_matches_ccx(
+        "nlgeom_direct_divergence_fails",
+        &["*ERROR in step 2, increment 1: the increment diverged"],
+    );
+}
+
+#[test]
+fn nlgeom_increment_limit_stops_after_writing_the_converged_increments_like_ccx() {
+    common::assert_failing_deck_matches_ccx(
+        "nlgeom_increment_limit_fails",
+        &["*ERROR in step 2, increment 4: max. # of increments reached (INC=3)"],
+    );
+}
+
+#[test]
+fn nlgeom_loads_and_prescribed_displacements_ramp_from_the_previous_step_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_ramped_loads");
+}
+
+#[test]
+fn nlgeom_amplitudes_step_amplitude_and_time_delay_follow_the_increment_time_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_amplitudes");
+}
+
+#[test]
+fn nlgeom_increments_converging_slowly_keep_their_size_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_slow_increments_keep_their_size");
+}
+
+#[test]
+fn nlgeom_later_step_changing_a_prescribed_displacement_starts_linear_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_later_step_prescribed_change");
+}
+
+#[test]
+fn nlgeom_body_loads_under_step_amplitude_act_at_full_value_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_step_amplitude_body_loads");
+}
+
+#[test]
+fn nlgeom_pressures_follow_the_deformed_faces_and_ramp_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_follower_pressure");
+}
+
+#[test]
+fn nlgeom_op_new_and_spcs_on_transformed_nodes_ramp_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_boundary_op_new_transformed");
+}
+
+#[test]
+fn benchmark_elastica_cantilever_c3d20r_n2_nlgeom_matches_ccx() {
+    common::assert_deck_matches_ccx("elastica_cantilever_c3d20r_n2");
+}
+
+#[test]
 fn benchmark_cantilever_c3d10_n1_matches_ccx() {
     common::assert_deck_matches_ccx("cantilever_c3d10_n1");
 }
@@ -310,6 +404,11 @@ fn benchmark_gravity_bar_c3d15_n1_matches_ccx() {
 #[test]
 fn benchmark_lame_c3d20_n4_curved_mesh_with_bore_pressure_matches_ccx() {
     common::assert_deck_matches_ccx("lame_c3d20_n4");
+}
+
+#[test]
+fn benchmark_inflated_cylinder_c3d20_n4_follower_pressure_matches_ccx() {
+    common::assert_deck_matches_ccx("inflated_cylinder_c3d20_n4");
 }
 
 #[test]

@@ -153,6 +153,24 @@ fn tolerance_decisions_name_in_scope_decks() {
     }
 }
 
+/// Target decks (tests/suite/targets.txt) have their ccx 2.24 reference output stored ahead of
+/// scope; the gate's readers must accept it, every increment included.
+#[test]
+fn target_deck_references_are_stored_and_readable() {
+    let reference_dir = common::repo_path("tests/suite/reference");
+    for name in read_list("tests/suite/targets.txt").keys() {
+        let read = |suffix: &str| {
+            let path = reference_dir.join(format!("{name}.{suffix}"));
+            std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("target deck {name}: no reference .{suffix}: {e}"))
+        };
+        common::dat::parse(&read("dat"))
+            .unwrap_or_else(|e| panic!("target deck {name}: reference .dat: {e}"));
+        common::frd::parse(&read("frd"))
+            .unwrap_or_else(|e| panic!("target deck {name}: reference .frd: {e}"));
+    }
+}
+
 /// Excluded decks are ill-posed for a comparison with ccx but must still run.
 #[test]
 fn excluded_test_suite_decks_run() {

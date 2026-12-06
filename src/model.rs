@@ -1,6 +1,7 @@
 //! Typed model and step data produced by the input reader.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use crate::material::Axes;
 
@@ -337,11 +338,203 @@ pub struct Centrifugal {
     pub axis: RotationAxis,
 }
 
+/// `*AMPLITUDE`: piecewise linear in time, constant beyond the first and last points (ccx
+/// identamta.f).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Amplitude {
+    pub points: Vec<(f64, f64)>,
+    /// `TIME=TOTAL TIME`: evaluated at the total time instead of the step time.
+    pub total_time: bool,
+}
+
+impl Amplitude {
+    pub fn value_at(&self, time: f64) -> f64 {
+        let (first, last) = (self.points[0], self.points[self.points.len() - 1]);
+        if time <= first.0 {
+            return first.1;
+        }
+        if time >= last.0 {
+            return last.1;
+        }
+        let i = self
+            .points
+            .iter()
+            .position(|p| p.0 > time)
+            .expect("inside range");
+        let ((t0, a0), (t1, a1)) = (self.points[i - 1], self.points[i]);
+        a0 + (a1 - a0) * (time - t0) / (t1 - t0)
+    }
+}
+
+/// The amplitude a load or boundary card applies: `AMPLITUDE=` with its `TIME DELAY=`, or
+/// the step's `*STEP, AMPLITUDE=STEP`.
+#[derive(Debug, Clone)]
+pub struct LoadAmplitude {
+    pub amplitude: Arc<Amplitude>,
+    /// ccx reads the amplitude this much earlier (tempload.f).
+    pub delay: f64,
+}
+
+impl PartialEq for LoadAmplitude {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.amplitude, &other.amplitude) && self.delay == other.delay
+    }
+}
+
+impl LoadAmplitude {
+    /// The factor at `step_time` into a step ending, or being at, `total_time`.
+    pub fn factor(&self, step_time: f64, total_time: f64) -> f64 {
+        let time = if self.amplitude.total_time {
+            total_time
+        } else {
+            step_time
+        };
+        self.amplitude.value_at(time - self.delay)
+    }
+}
+
+/// A load or boundary value that follows its amplitude over a nonlinear step: ccx tempload.f
+/// applies `value` times the amplitude at the increment's time, without ramping from the
+/// value of the previous step.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AmplitudeValue {
+    /// The value as given, without the amplitude.
+    pub value: f64,
+    pub amplitude: LoadAmplitude,
+}
+
+impl AmplitudeValue {
+    pub fn at(&self, step_time: f64, total_time: f64) -> f64 {
+        self.value * self.amplitude.factor(step_time, total_time)
+    }
+}
+
+/// The values of a step that follow an amplitude, by load kind.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AmplitudeValues {
+    pub prescribed_displacements: BTreeMap<(NodeId, Dof), AmplitudeValue>,
+    pub concentrated_loads: BTreeMap<(NodeId, Dof), AmplitudeValue>,
+    /// Face pressures per (element, 1-based face).
+    pub pressures: BTreeMap<(ElementId, usize), AmplitudeValue>,
+    /// Elements whose GRAV or BX/BY/BZ load follows the step's `*STEP, AMPLITUDE=STEP`: it
+    /// acts at its end value from the start of the step instead of ramping.
+    pub full_gravity: BTreeSet<ElementId>,
+    pub full_volume_forces: BTreeSet<ElementId>,
+}
+
+/// How a nonlinear step is divided into increments (`*STATIC` and `*STEP INC=`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Incrementation {
+    /// The initial increment, in step time; with `direct`, the size of every increment.
+    pub initial: f64,
+    /// `*STATIC, DIRECT`: fixed increments, no automatic control.
+    pub direct: bool,
+    /// The smallest and largest automatic increment, in step time (ccx `tmin`, `tmax`).
+    pub minimum: f64,
+    pub maximum: f64,
+    /// `*STEP, INC=`: the most increments the step may take.
+    pub max_increments: usize,
+    /// The constants of the incrementation in effect for the step (`*CONTROLS`).
+    pub controls: Controls,
+}
+
+impl Default for Incrementation {
+    /// ccx's defaults: one increment of 1, at most 100 increments (steps.f), the bounds of
+    /// `*STATIC` without a data line (statics.f).
+    fn default() -> Self {
+        Incrementation {
+            initial: 1.0,
+            direct: false,
+            minimum: 1e-6,
+            maximum: 1e30,
+            max_increments: 100,
+            controls: Controls::default(),
+        }
+    }
+}
+
+/// The constants of the check and of the automatic incrementation (ccx `ctrl`, defaults of
+/// ini_cal.c; `*CONTROLS, PARAMETERS=TIME INCREMENTATION` sets i0 to ia and df to dd). Like
+/// ccx's they persist from step to step until changed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Controls {
+    /// From this iteration on, a rising residual is divergence (`i0`).
+    pub i0: usize,
+    /// From this iteration on, the number of iterations to convergence is estimated (`ir`).
+    pub ir: usize,
+    /// Up to this iteration the residual tolerance is `ran`, after it `rap` (`ip`).
+    pub ip: usize,
+    /// Most iterations of an increment (`ic`).
+    pub ic: usize,
+    /// An increment converging in more iterations leaves the size of the next one and the
+    /// count of easy increments as they are (`il`); ccx shrinks it by `db` only with contact.
+    pub il: usize,
+    /// Increments converging in at most this many iterations, twice in a row, make the next
+    /// one larger (`ig`).
+    pub ig: usize,
+    /// Most cutbacks of one increment (`ia`).
+    pub ia: usize,
+    /// Cutback factor after divergence (`df`).
+    pub df: f64,
+    /// Cutback factor after too slow convergence (`dc`).
+    pub dc: f64,
+    /// Size factor of the next increment after more than `il` iterations (`db`), used by ccx
+    /// only in contact analyses.
+    pub db: f64,
+    /// Size factor of the next increment after fast convergence (`dd`).
+    pub dd: f64,
+    /// Residual tolerance, a fraction of the time-averaged force (`ran`, `rap`).
+    pub ran: f64,
+    pub rap: f64,
+    /// Correction tolerance, a fraction of the largest correction (`can`).
+    pub can: f64,
+    /// Below this fraction of the time-averaged force, forces count as zero (`ea`); then the
+    /// correction tolerance is `cae`.
+    pub ea: f64,
+    pub cae: f64,
+    /// Residual tolerance of the alternative test (`ral`).
+    pub ral: f64,
+    /// Initial (`qa0`) or fixed (`qau`) time-averaged force, if positive.
+    pub qa0: f64,
+    pub qau: f64,
+}
+
+impl Default for Controls {
+    fn default() -> Self {
+        Controls {
+            i0: 4,
+            ir: 8,
+            ip: 9,
+            ic: 16,
+            il: 10,
+            ig: 4,
+            ia: 5,
+            df: 0.25,
+            dc: 0.5,
+            db: 0.75,
+            dd: 1.5,
+            ran: 0.005,
+            rap: 0.02,
+            can: 0.01,
+            ea: 1e-5,
+            cae: 1e-3,
+            ral: 1e-8,
+            qa0: 0.0,
+            qau: 0.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Step {
     pub procedure: Procedure,
     /// Step time period of `*STATIC` (output time).
     pub time_period: f64,
+    /// Solved by the nonlinear procedure (ccx nonlingeo): `*STEP, NLGEOM` on this step or an
+    /// earlier one.
+    pub nonlinear_geometry: bool,
+    /// Increments of a nonlinear step; unused by a linear one.
+    pub incrementation: Incrementation,
     /// SPCs active in the step with their end-of-step values (amplitudes applied).
     pub prescribed_displacements: BTreeMap<(NodeId, Dof), f64>,
     /// `*BOUNDARY,FIXED` DOFs (also in `prescribed_displacements` with value 0, resolved
@@ -350,6 +543,9 @@ pub struct Step {
     pub fixed_displacements: BTreeMap<(NodeId, Dof), usize>,
     /// Concentrated loads active in the step, end-of-step values (amplitudes applied).
     pub concentrated_loads: BTreeMap<(NodeId, Dof), f64>,
+    /// The prescribed displacements and concentrated loads above that follow an amplitude,
+    /// for the nonlinear procedure (not FIXED DOFs).
+    pub amplitude_values: AmplitudeValues,
     /// Uniform face pressure per (element, 1-based face); positive pushes into the element.
     pub pressures: BTreeMap<(ElementId, usize), f64>,
     /// Gravitational acceleration vector per element (`*DLOAD GRAV`, magnitude times unit direction).
@@ -360,4 +556,8 @@ pub struct Step {
     pub volume_forces: BTreeMap<ElementId, [f64; 3]>,
     pub prints: Vec<PrintRequest>,
     pub files: FileRequests,
+    /// The `.dat` and `.frd` output is written every this many converged increments, and
+    /// for the last increment of the step (ccx jout: one value for the job, set by the last
+    /// `FREQUENCY=n` on a print or file card read so far; default 1).
+    pub output_frequency: usize,
 }

@@ -177,6 +177,29 @@ pub fn compare_with_reference_at(
         let first = run.stderr.lines().next().unwrap_or("").to_string();
         return Err(format!("ccx-rs failed ({:?}): {first}", run.exit_code));
     }
+    compare_outputs(run, reference_dir, relative)
+}
+
+/// Runs `tests/decks/<name>.inp`, a deck ccx 2.24 stops with exit 201, and checks that ccx-rs
+/// stops the same way, with an error containing every needle, and leaves the same .dat and
+/// .frd as the stored reference.
+pub fn assert_failing_deck_matches_ccx(name: &str, needles: &[&str]) {
+    let run = run_stored_deck(name);
+    assert_eq!(run.exit_code, Some(201), "{name}: stderr:\n{}", run.stderr);
+    for needle in needles {
+        assert!(
+            run.stderr.contains(needle),
+            "{name}: stderr lacks {needle:?}:\n{}",
+            run.stderr
+        );
+    }
+    if let Err(e) = compare_outputs(&run, &repo_path("tests/reference"), GATE_RELATIVE) {
+        panic!("{name}: {e}");
+    }
+}
+
+/// The accuracy gate on the .dat and .frd of `run` against `<reference_dir>/<job>.{dat,frd}`.
+fn compare_outputs(run: &JobRun, reference_dir: &Path, relative: f64) -> Result<(), String> {
     let read = |suffix: &str| {
         let path = reference_dir.join(format!("{}.{suffix}", run.job));
         std::fs::read_to_string(&path).map_err(|e| {

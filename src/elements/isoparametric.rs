@@ -2,8 +2,8 @@
 //! an element supplies its integration rule and shape functions in natural coordinates.
 //! Strain order xx, yy, zz, xy, xz, yz with engineering shear; DOFs node-major.
 
-use super::{BodyForce, ElementStiffness};
-use crate::material::ElasticityMatrix;
+use super::{BodyForce, ElementState, ElementStiffness, Kinematics, PointState};
+use crate::material::{ElasticityMatrix, MaterialLaw, MaterialResponse};
 
 /// An integration point: natural coordinates and weight.
 pub type Point = ([f64; 3], f64);
@@ -20,40 +20,210 @@ pub fn stiffness(
     coords: &[[f64; 3]],
     d: &ElasticityMatrix,
 ) -> Result<ElementStiffness, String> {
-    let nodes = coords.len();
-    let size = 3 * nodes;
+    let size = 3 * coords.len();
     let mut k = vec![0.0; size * size];
     for &(point, weight) in rule {
         let (dn, det) = global_derivatives(coords, &shape.derivatives(point))?;
         let b: Vec<NodeB> = dn.iter().map(node_b).collect();
-        // (D·B_b)·det·w per node b; then the 3x3 block K_ab += B_aᵀ·(D·B_b), b >= a.
-        let db: Vec<NodeB> = b
-            .iter()
-            .map(|bb| {
-                std::array::from_fn(|i| {
-                    std::array::from_fn(|j| {
-                        (0..6).map(|m| d[i][m] * bb[m][j]).sum::<f64>() * det * weight
-                    })
+        add_material_part(&mut k, &b, d, det, weight);
+    }
+    mirror_upper_blocks(&mut k, size);
+    Ok(ElementStiffness { size, values: k })
+}
+
+/// Internal forces and tangent at the node-major displacements `u` (ccx resultsmech.f for
+/// the forces and point states, e_c3d.f for the tangent).
+pub fn element_state(
+    shape: &impl Shape,
+    rule: &[Point],
+    kinematics: Kinematics,
+    coords: &[[f64; 3]],
+    u: &[f64],
+    law: &dyn MaterialLaw,
+) -> Result<ElementState, String> {
+    let size = 3 * coords.len();
+    let mut state = ElementState {
+        forces: vec![0.0; size],
+        tangent: ElementStiffness {
+            size,
+            values: vec![0.0; size * size],
+        },
+        points: Vec::with_capacity(rule.len()),
+    };
+    for &(point, weight) in rule {
+        let (dn, det) = global_derivatives(coords, &shape.derivatives(point))?;
+        add_point(&mut state, kinematics, &dn, det, weight, u, law);
+    }
+    mirror_upper_blocks(&mut state.tangent.values, size);
+    Ok(state)
+}
+
+/// Adds one integration point with reference derivatives `dn` to the forces
+/// `f_a = B_a^T S det w` and to the upper block triangle of the tangent: material part
+/// `B^T C B`, and under large deformation `B = B(F)` plus the initial-stress part
+/// `dN_a S dN_b I`.
+pub(super) fn add_point(
+    state: &mut ElementState,
+    kinematics: Kinematics,
+    dn: &[[f64; 3]],
+    det: f64,
+    weight: f64,
+    u: &[f64],
+    law: &dyn MaterialLaw,
+) {
+    let (b, strain, f): (Vec<NodeB>, _, _) = match kinematics {
+        Kinematics::Small => {
+            let b: Vec<NodeB> = dn.iter().map(node_b).collect();
+            let strain = linear_strain(&b, u);
+            (b, strain, None)
+        }
+        Kinematics::Large => {
+            let f = deformation_gradient(dn, u);
+            let b = dn.iter().map(|g| deformed_node_b(&f, g)).collect();
+            (b, green_lagrange(&f), Some(f))
+        }
+    };
+    let MaterialResponse { stress, tangent } = law.evaluate(&strain);
+    add_material_part(&mut state.tangent.values, &b, &tangent, det, weight);
+    if f.is_some() {
+        add_initial_stress_part(&mut state.tangent.values, dn, &stress, det * weight);
+    }
+    for (a, ba) in b.iter().enumerate() {
+        for i in 0..3 {
+            state.forces[3 * a + i] +=
+                (0..6).map(|m| ba[m][i] * stress[m]).sum::<f64>() * det * weight;
+        }
+    }
+    state.points.push(PointState {
+        strain,
+        stress,
+        cauchy: f.map_or(stress, |f| cauchy(&f, &stress)),
+    });
+}
+
+/// `B u` from the per-node blocks of `B`.
+fn linear_strain(b: &[NodeB], u: &[f64]) -> [f64; 6] {
+    std::array::from_fn(|m| {
+        b.iter()
+            .enumerate()
+            .flat_map(|(a, ba)| (0..3).map(move |i| ba[m][i] * u[3 * a + i]))
+            .sum()
+    })
+}
+
+/// `K_ab += B_a^T (D B_b) det w` for node pairs `b >= a`.
+fn add_material_part(k: &mut [f64], b: &[NodeB], d: &ElasticityMatrix, det: f64, weight: f64) {
+    let size = 3 * b.len();
+    let db: Vec<NodeB> = b
+        .iter()
+        .map(|bb| {
+            std::array::from_fn(|i| {
+                std::array::from_fn(|j| {
+                    (0..6).map(|m| d[i][m] * bb[m][j]).sum::<f64>() * det * weight
                 })
             })
-            .collect();
-        for (a, ba) in b.iter().enumerate() {
-            for (bn, dbb) in db.iter().enumerate().skip(a) {
-                for r in 0..3 {
-                    for c in 0..3 {
-                        k[(3 * a + r) * size + 3 * bn + c] +=
-                            (0..6).map(|i| ba[i][r] * dbb[i][c]).sum::<f64>();
-                    }
+        })
+        .collect();
+    for (a, ba) in b.iter().enumerate() {
+        for (bn, dbb) in db.iter().enumerate().skip(a) {
+            for r in 0..3 {
+                for c in 0..3 {
+                    k[(3 * a + r) * size + 3 * bn + c] +=
+                        (0..6).map(|i| ba[i][r] * dbb[i][c]).sum::<f64>();
                 }
             }
         }
     }
+}
+
+/// `K_ab += (dN_a/dX_k S_kl dN_b/dX_l) volume` on the diagonal of each block, `b >= a`.
+fn add_initial_stress_part(k: &mut [f64], dn: &[[f64; 3]], stress: &[f64; 6], volume: f64) {
+    let size = 3 * dn.len();
+    let s = full_tensor(stress);
+    for (a, ga) in dn.iter().enumerate() {
+        for (bn, gb) in dn.iter().enumerate().skip(a) {
+            let value = (0..3)
+                .flat_map(|i| (0..3).map(move |j| (i, j)))
+                .map(|(i, j)| ga[i] * s[i][j] * gb[j])
+                .sum::<f64>()
+                * volume;
+            for i in 0..3 {
+                k[(3 * a + i) * size + 3 * bn + i] += value;
+            }
+        }
+    }
+}
+
+/// Copies the upper block triangle into the lower one.
+pub(super) fn mirror_upper_blocks(k: &mut [f64], size: usize) {
     for r in 0..size {
         for c in 0..r - r % 3 {
             k[r * size + c] = k[c * size + r];
         }
     }
-    Ok(ElementStiffness { size, values: k })
+}
+
+/// `F = I + du/dX`, `F[i][j] = delta_ij + sum_a u_ai dN_a/dX_j`.
+fn deformation_gradient(dn: &[[f64; 3]], u: &[f64]) -> [[f64; 3]; 3] {
+    let mut f = [[0.0; 3]; 3];
+    for (a, g) in dn.iter().enumerate() {
+        for i in 0..3 {
+            for j in 0..3 {
+                f[i][j] += u[3 * a + i] * g[j];
+            }
+        }
+    }
+    for (i, row) in f.iter_mut().enumerate() {
+        row[i] += 1.0;
+    }
+    f
+}
+
+/// Voigt index pairs in component order xx, yy, zz, xy, xz, yz.
+const PAIRS: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)];
+
+/// Green-Lagrange strain `(F^T F - I) / 2` with engineering shear (ccx calctotstrain.f).
+fn green_lagrange(f: &[[f64; 3]; 3]) -> [f64; 6] {
+    PAIRS.map(|(k, l)| {
+        let c: f64 = (0..3).map(|i| f[i][k] * f[i][l]).sum();
+        if k == l { 0.5 * (c - 1.0) } else { c }
+    })
+}
+
+/// Cauchy stress `F S F^T / det F` (ccx resultsmech.f) from the second Piola-Kirchhoff stress.
+fn cauchy(f: &[[f64; 3]; 3], stress: &[f64; 6]) -> [f64; 6] {
+    let s = full_tensor(stress);
+    let (_, volume_ratio) = adjugate3(f);
+    PAIRS.map(|(m, n)| {
+        (0..3)
+            .flat_map(|i| (0..3).map(move |j| (i, j)))
+            .map(|(i, j)| f[m][i] * s[i][j] * f[n][j])
+            .sum::<f64>()
+            / volume_ratio
+    })
+}
+
+fn full_tensor(voigt: &[f64; 6]) -> [[f64; 3]; 3] {
+    let mut full = [[0.0; 3]; 3];
+    for (value, &(i, j)) in voigt.iter().zip(&PAIRS) {
+        full[i][j] = *value;
+        full[j][i] = *value;
+    }
+    full
+}
+
+/// The 6x3 block of the strain-displacement matrix `dE/du_a` for one node at the
+/// deformation gradient `f`: row `kl` is `F_ik dN_a/dX_l + F_il dN_a/dX_k` (once for k = l).
+fn deformed_node_b(f: &[[f64; 3]; 3], g: &[f64; 3]) -> NodeB {
+    PAIRS.map(|(k, l)| {
+        std::array::from_fn(|i| {
+            if k == l {
+                f[i][k] * g[k]
+            } else {
+                f[i][k] * g[l] + f[i][l] * g[k]
+            }
+        })
+    })
 }
 
 /// The 6x3 block of the strain-displacement matrix for one node.
@@ -94,22 +264,6 @@ pub fn body_forces(
 /// `sum_a N_a x_a`: the global position of a point with shape function values `n`.
 pub fn interpolate(n: &[f64], coords: &[[f64; 3]]) -> [f64; 3] {
     std::array::from_fn(|j| n.iter().zip(coords).map(|(n_a, x)| n_a * x[j]).sum())
-}
-
-/// Engineering strains at the points of `rule`, in rule order.
-pub fn strains(
-    shape: &impl Shape,
-    rule: &[Point],
-    coords: &[[f64; 3]],
-    u: &[f64],
-) -> Result<Vec<[f64; 6]>, String> {
-    rule.iter()
-        .map(|&(point, _)| {
-            let (dn, _) = global_derivatives(coords, &shape.derivatives(point))?;
-            let b = b_matrix(&dn);
-            Ok(b.map(|row| row.iter().zip(u).map(|(bi, ui)| bi * ui).sum()))
-        })
-        .collect()
 }
 
 /// Global coordinates `x = Σ N_a x_a` of the points of `rule`, in rule order.
