@@ -45,11 +45,11 @@ note = "Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=. 
 
 [items."*EL FILE"]
 partial = true
-note = "Outputs S, E, ERR and NOE, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=."
+note = "Outputs S, E, ERR and NOE, with GLOBAL= and FREQUENCY=. No NSET, TIME POINTS or OUTPUT=."
 
 [items."*EL PRINT"]
 partial = true
-note = "Outputs S, E, COORD and CENT, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS."
+note = "Outputs S, E, COORD and CENT, with ELSET=, GLOBAL= and FREQUENCY=. No TOTALS or TIME POINTS."
 
 [items."*ELASTIC"]
 partial = true
@@ -65,11 +65,11 @@ note = "Translational DOFs 1-3, before the first *STEP only. No REMOVE or REMOVE
 
 [items."*NODE FILE"]
 partial = true
-note = "Outputs U and RF, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=."
+note = "Outputs U and RF, with GLOBAL= and FREQUENCY=. No NSET, TIME POINTS or OUTPUT=."
 
 [items."*NODE PRINT"]
 partial = true
-note = "Outputs U and RF, with NSET=, TOTALS= and GLOBAL=. No FREQUENCY or TIME POINTS."
+note = "Outputs U and RF, with NSET=, TOTALS=, GLOBAL= and FREQUENCY=. No TIME POINTS."
 
 [items."*ORIENTATION"]
 partial = true
@@ -133,7 +133,7 @@ note = "Only used by electromagnetic analyses, which ccx-rs does not support."
 note = "Not a CalculiX keyword (test deck c3d6 uses it); ccx skips it as unknown and ccx-rs skips it too."
 
 [items."*OUTPUT"]
-note = "Only sets FREQUENCY, the increments of a nonlinear step to store; a linear static step has one increment. Nonlinear steps write every increment."
+note = "Only sets FREQUENCY, the increments of a nonlinear step to store; a linear static step has one increment. ccx-rs ignores it: nonlinear steps write at the FREQUENCY of the print and file cards."
 
 [items."*PART"]
 note = "Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too."
