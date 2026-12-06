@@ -11,6 +11,7 @@ rho * omega^2 * r at each node, pointing away from the axis. Only C3D8 is suppor
 from dataclasses import dataclass, field
 
 import numpy as np
+from mesh import HEX_FACES
 
 SUPPORTED_ELEMENTS = ("C3D8",)
 HEX_NODES = 8
@@ -34,14 +35,8 @@ BC_COLOURS = {  # class -> (colour, legend text)
     "yz": ("#00b3b3", "constrained in y, z"),
 }
 BODY_LOAD_NAMES = {"GRAV": "gravity", "CENTRIF": "centrifugal"}
-PRESSURE_FACES = {  # C3D8 face label -> local corner indices (CalculiX face numbering)
-    "P1": (0, 1, 2, 3),
-    "P2": (4, 5, 6, 7),
-    "P3": (0, 1, 5, 4),
-    "P4": (1, 2, 6, 5),
-    "P5": (2, 3, 7, 6),
-    "P6": (3, 0, 4, 7),
-}
+# C3D8 face label -> local corners in cyclic order; _add_pressure orients the normal outward
+PRESSURE_FACES = {f"P{i}": face[:4] for i, face in enumerate(HEX_FACES, 1)}
 
 
 @dataclass
