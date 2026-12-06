@@ -148,6 +148,21 @@ impl Definitions {
 }
 
 impl Request {
+    /// The card with its data lines skipped, as ccx does for `FREQUENCY=0`: it stores no
+    /// request but still replaces the requests of its kind from earlier steps.
+    pub fn without_data(self) -> Request {
+        match self {
+            Request::NodePrint(_) => Request::NodePrint(Vec::new()),
+            Request::ElementPrint(_) => Request::ElementPrint(Vec::new()),
+            Request::NodeFile { local, .. } => Request::NodeFile {
+                labels: Vec::new(),
+                local,
+            },
+            Request::ElementFile(_) => Request::ElementFile(Vec::new()),
+            Request::SectionPrint(_) => Request::SectionPrint(Vec::new()),
+        }
+    }
+
     fn kind(&self) -> CardKind {
         match self {
             Request::NodePrint(_) => CardKind::NodePrint,
@@ -187,6 +202,9 @@ pub struct StepHistory {
     /// Print requests in input order (ccx keeps node and element requests in one list).
     prints: Vec<PrintRequest>,
     files: FileRequests,
+    /// The last `FREQUENCY=n` (n > 0) read on a print or file card; `None`: 1 (ccx jout,
+    /// never reset by a step).
+    output_frequency: Option<usize>,
     /// Sum of the periods of the finished steps.
     total_time: f64,
     /// Set by the first `*STEP, NLGEOM` and kept for every later step (ccx steps.f).
@@ -437,6 +455,12 @@ impl StepHistory {
         Ok(())
     }
 
+    /// `FREQUENCY=n` with n > 0 on a print or file card: from now on the output of every
+    /// step is written every n-th increment.
+    pub fn set_output_frequency(&mut self, frequency: usize) {
+        self.output_frequency = Some(frequency);
+    }
+
     /// Adds the requests of one print or file card. The first card of its kind in a step
     /// replaces the requests of that kind from earlier steps; otherwise they carry over.
     pub fn add_request(&mut self, request: Request) -> Result<(), String> {
@@ -568,6 +592,7 @@ impl StepHistory {
             ),
             prints: self.prints.clone(),
             files: self.files,
+            output_frequency: self.output_frequency.unwrap_or(1),
         };
         self.loads.freeze_step_amplitudes(amplitudes, step_time);
         self.total_time = end_time;

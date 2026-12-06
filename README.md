@@ -202,8 +202,8 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a \*BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. No NEWTON, non-uniform (user subroutine) or edge loads. | 159 | — |
 | `*DSLOAD` | Partial | Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET. | 4 | — |
 | `*DYNAMIC` | Not supported |  | 54 | 19 |
-| `*EL FILE` | Partial | Outputs S, E, ERR and NOE, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=. | 140 | — |
-| `*EL PRINT` | Partial | Outputs S, E, COORD and CENT, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS. | 183 | — |
+| `*EL FILE` | Partial | Outputs S, E, ERR and NOE, with GLOBAL= and FREQUENCY=. No NSET, TIME POINTS or OUTPUT=. | 140 | — |
+| `*EL PRINT` | Partial | Outputs S, E, COORD and CENT, with ELSET=, GLOBAL= and FREQUENCY=. No TOTALS or TIME POINTS. | 183 | — |
 | `*ELASTIC` | Partial | All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature; as in ccx, constants 11-16 missing from the second ANISO line read as 0. No temperature tables. | 476 | — |
 | `*ELECTRICAL CONDUCTIVITY` | Accepted (no effect) | Only used by electromagnetic analyses, which ccx-rs does not support. | 3 | — |
 | `*ELECTROMAGNETICS` | Not supported |  | 3 | 0 |
@@ -257,14 +257,14 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*NO ANALYSIS` | Supported |  | 1 | — |
 | `*NODAL THICKNESS` | Not supported |  | 12 | 0 |
 | `*NODE` | Supported |  | 638 | — |
-| `*NODE FILE` | Partial | Outputs U and RF, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS or OUTPUT=. | 174 | — |
+| `*NODE FILE` | Partial | Outputs U and RF, with GLOBAL= and FREQUENCY=. No NSET, TIME POINTS or OUTPUT=. | 174 | — |
 | `*NODE OUTPUT` | Not supported |  | 0 | 0 |
-| `*NODE PRINT` | Partial | Outputs U and RF, with NSET=, TOTALS= and GLOBAL=. No FREQUENCY or TIME POINTS. | 401 | — |
+| `*NODE PRINT` | Partial | Outputs U and RF, with NSET=, TOTALS=, GLOBAL= and FREQUENCY=. No TIME POINTS. | 401 | — |
 | `*NORMAL` | Not supported |  | 1 | 0 |
 | `*NSET` | Supported |  | 474 | — |
 | `*OBJECTIVE` | Not supported |  | 3 | 0 |
 | `*ORIENTATION` | Partial | Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation, or by a \*DISTRIBUTION (without an extra rotation). No SYSTEM=C or other DEFINITION. | 21 | — |
-| `*OUTPUT` | Accepted (no effect) | Only sets FREQUENCY, the increments of a nonlinear step to store; a linear static step has one increment. Nonlinear steps write every increment. | 1 | — |
+| `*OUTPUT` | Accepted (no effect) | Only sets FREQUENCY, the increments of a nonlinear step to store; a linear static step has one increment. ccx-rs ignores it: nonlinear steps write at the FREQUENCY of the print and file cards. | 1 | — |
 | `*PART` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 1 | — |
 | `*PHYSICAL CONSTANTS` | Accepted (no effect) | Absolute zero, Stefan-Boltzmann and gravitational constants: only used by thermal, radiation and NEWTON loads, which ccx-rs does not support. | 34 | — |
 | `*PLASTIC` | Not supported |  | 23 | 7 |

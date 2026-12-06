@@ -303,6 +303,11 @@ fn nlgeom_automatic_increments_grow_shorten_and_cut_back_like_ccx() {
 }
 
 #[test]
+fn nlgeom_output_frequency_writes_every_nth_increment_and_the_last_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_output_frequency");
+}
+
+#[test]
 fn nlgeom_divergence_under_direct_stops_after_writing_the_last_iterate_and_residual_like_ccx() {
     common::assert_failing_deck_matches_ccx(
         "nlgeom_direct_divergence_fails",

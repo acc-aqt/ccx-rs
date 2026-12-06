@@ -396,12 +396,20 @@ fn cylindrical_orientation_of_a_distribution_is_unsupported() {
 }
 
 #[test]
-fn el_print_totals_frequency_and_time_points_are_unsupported() {
-    for (parameter, name) in [
-        ("TOTALS=YES", "TOTALS"),
-        ("FREQUENCY=2", "FREQUENCY"),
-        ("TIME POINTS=T1", "TIMEPOINTS"),
-    ] {
+fn frequency_that_is_not_an_integer_is_an_error() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n\
+         *NODE FILE,FREQUENCY=2.5\nU\n*END STEP\n"
+    );
+    assert_fails_with(
+        solve_text("frequency.inp", &deck),
+        &["FREQUENCY=2.5 is not an integer", "line 23"],
+    );
+}
+
+#[test]
+fn el_print_totals_and_time_points_are_unsupported() {
+    for (parameter, name) in [("TOTALS=YES", "TOTALS"), ("TIME POINTS=T1", "TIMEPOINTS")] {
         let deck = format!(
             "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n\
              *EL PRINT,ELSET=EALL,{parameter}\nCENT\n*END STEP\n"
