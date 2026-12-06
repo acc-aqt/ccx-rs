@@ -344,16 +344,22 @@ pub struct Incrementation {
     pub initial: f64,
     /// `*STATIC, DIRECT`: fixed increments, no automatic control.
     pub direct: bool,
+    /// The smallest and largest automatic increment, in step time (ccx `tmin`, `tmax`).
+    pub minimum: f64,
+    pub maximum: f64,
     /// `*STEP, INC=`: the most increments the step may take.
     pub max_increments: usize,
 }
 
 impl Default for Incrementation {
-    /// ccx's defaults: one increment of 1, at most 100 increments (steps.f).
+    /// ccx's defaults: one increment of 1, at most 100 increments (steps.f), the bounds of
+    /// `*STATIC` without a data line (statics.f).
     fn default() -> Self {
         Incrementation {
             initial: 1.0,
             direct: false,
+            minimum: 1e-6,
+            maximum: 1e30,
             max_increments: 100,
         }
     }

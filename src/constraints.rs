@@ -175,6 +175,20 @@ impl DofMap {
         values
     }
 
+    /// Values of the free unknowns placed at their DOFs, zero elsewhere (by node id): the
+    /// inverse of [`DofMap::free_values`].
+    pub fn at_free_dofs(&self, values: &[f64]) -> Vec<[f64; 3]> {
+        self.kinds
+            .iter()
+            .map(|slots| {
+                std::array::from_fn(|direction| match slots[direction] {
+                    DofKind::Free(eq) => values[eq],
+                    _ => 0.0,
+                })
+            })
+            .collect()
+    }
+
     /// The displacements of the first `nodes` node ids for the free unknowns `solution`.
     pub fn displacements(&self, solution: &[f64], nodes: usize) -> Vec<[f64; 3]> {
         (0..nodes)

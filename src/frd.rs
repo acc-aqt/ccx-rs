@@ -11,7 +11,8 @@ use crate::model::{ElementType, Model, Step, to_local};
 /// The `.frd` file being built: header and mesh first, then per-step result blocks.
 pub struct FrdWriter {
     out: String,
-    /// Nodes connected to at least one element (ccx `inum != 0`); only these are written.
+    /// Nodes connected to at least one element (ccx `inum != 0`); only these are written,
+    /// except by [`FrdWriter::write_unconverged`].
     used_nodes: Vec<usize>,
     /// Number of result blocks written so far (ccx `icounter`).
     blocks: usize,
@@ -79,13 +80,34 @@ impl FrdWriter {
         }
     }
 
+    /// Appends ccx's output event for a run that stops without converging (storeresidual.f):
+    /// the last iterate (DISP) and its residual forces (FORC) of increment `increment` of step
+    /// `step_number`, at the total time the attempt aimed at, written for every defined node.
+    /// The file is then left as [`FrdWriter::stop`] leaves it.
+    pub fn write_unconverged(
+        &mut self,
+        model: &Model,
+        (step_number, increment): (usize, usize),
+        time: f64,
+        displacements: &[[f64; 3]],
+        residual: &[[f64; 3]],
+    ) {
+        self.kode += 1;
+        self.increment = increment;
+        self.used_nodes = (0..model.nodes.len())
+            .filter(|&node| model.node(node).is_some())
+            .collect();
+        self.write_vector_block(step_number, time, "DISP", 'D', displacements);
+        self.write_vector_block(step_number, time, "FORC", 'F', residual);
+    }
+
     pub fn finish(mut self) -> String {
         self.out.push_str(" 9999\n");
         self.out
     }
 
     /// The file as ccx leaves it when it stops after a `*NO ANALYSIS` step
-    /// (stopwithout201.f): without the closing ` 9999`.
+    /// (stopwithout201.f) or on an error: without the closing ` 9999`.
     pub fn stop(self) -> String {
         self.out
     }

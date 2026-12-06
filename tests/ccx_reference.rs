@@ -298,6 +298,27 @@ fn nlgeom_direct_increments_inherited_by_a_later_step_match_ccx_per_increment() 
 }
 
 #[test]
+fn nlgeom_automatic_increments_grow_shorten_and_cut_back_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_automatic_increments");
+}
+
+#[test]
+fn nlgeom_divergence_under_direct_stops_after_writing_the_last_iterate_and_residual_like_ccx() {
+    common::assert_failing_deck_matches_ccx(
+        "nlgeom_direct_divergence_fails",
+        &["*ERROR in step 2, increment 1: the increment diverged"],
+    );
+}
+
+#[test]
+fn nlgeom_increment_limit_stops_after_writing_the_converged_increments_like_ccx() {
+    common::assert_failing_deck_matches_ccx(
+        "nlgeom_increment_limit_fails",
+        &["*ERROR in step 2, increment 4: max. # of increments reached (INC=3)"],
+    );
+}
+
+#[test]
 fn benchmark_elastica_cantilever_c3d20r_n2_nlgeom_matches_ccx() {
     common::assert_deck_matches_ccx("elastica_cantilever_c3d20r_n2");
 }

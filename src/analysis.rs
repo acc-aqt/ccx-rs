@@ -62,6 +62,9 @@ pub enum StepEvent<'a> {
     Started(usize, &'a Step),
     /// An increment of the step converged and is to be written.
     Increment(StepOutcome<'a>),
+    /// The step with this 1-based number cannot converge: the best solution of the failing
+    /// increment, to be written before [`run_steps`] returns the error.
+    Unconverged(usize, nonlinear::Unconverged),
     /// The step with this 1-based number is a `*NO ANALYSIS` step. Nothing is solved, and
     /// like ccx (linstatic.c, stopwithout201.f) no later step is run.
     NoAnalysis(usize, &'a Step),
@@ -97,15 +100,30 @@ pub fn run_steps(
                 displacements: &fixed.previous,
                 previous: previous.as_ref(),
             };
-            nonlinear::solve_step(deck, step, start, solver, times, &mut carry, &mut |inc| {
-                let solved = SolvedStep {
-                    number,
-                    increment: inc.number,
-                    total_time: inc.total_time,
-                    result: inc.result,
-                };
-                on_event(StepEvent::Increment(StepOutcome { step, solved }))
-            })?
+            nonlinear::solve_step(
+                deck,
+                step,
+                start,
+                solver,
+                times,
+                &mut carry,
+                &mut |output| {
+                    on_event(match output {
+                        nonlinear::Output::Converged(inc) => {
+                            let solved = SolvedStep {
+                                number,
+                                increment: inc.number,
+                                total_time: inc.total_time,
+                                result: inc.result,
+                            };
+                            StepEvent::Increment(StepOutcome { step, solved })
+                        }
+                        nonlinear::Output::Unconverged(best) => {
+                            StepEvent::Unconverged(number, best)
+                        }
+                    })
+                },
+            )?
         } else {
             let result = solve_static_step(deck, step, solver, times)?;
             let displacements = result.displacements.clone();
@@ -185,10 +203,26 @@ pub(crate) fn solve(
     rhs: &[f64],
     times: &mut PhaseTimes,
 ) -> Result<Vec<f64>> {
-    solver.solve(matrix, rhs, times).map_err(|e| match e {
+    solver.solve(matrix, rhs, times).map_err(solver_error)
+}
+
+/// [`solve`] for a tangent stiffness, which may be indefinite.
+pub(crate) fn solve_tangent(
+    solver: &dyn LinearSolver,
+    matrix: SymmetricMatrix,
+    rhs: &[f64],
+    times: &mut PhaseTimes,
+) -> Result<Vec<f64>> {
+    solver
+        .solve_indefinite(matrix, rhs, times)
+        .map_err(solver_error)
+}
+
+fn solver_error(error: SolverError) -> Error {
+    match error {
         SolverError::Singular => Error::Singular,
         SolverError::Failed(message) => Error::SolverFailed(message),
-    })
+    }
 }
 
 /// The reduced system TᵀKT·u_free = Tᵀ(f − K·u_p).

@@ -1,3 +1,2 @@
 # In-scope CalculiX test-suite decks that currently fail the ccx comparison (ticket #20 drives
 # this list to empty). Format: <deck name> <short reason>. A listed deck that passes fails the test.
-beamp2rotate cutbacks of automatic incrementation (#93)

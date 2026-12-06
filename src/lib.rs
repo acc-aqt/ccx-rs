@@ -62,7 +62,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     });
     let mut step_writing = Duration::ZERO;
     let mut stopped = false;
-    analysis::run_steps(&deck, &solver, &mut times, |event| {
+    let outcome = analysis::run_steps(&deck, &solver, &mut times, |event| {
         match event {
             StepEvent::Started(number, step) => {
                 println!(" STEP {number:>12}\n\n Static analysis was selected\n");
@@ -86,15 +86,38 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 dat::write_no_analysis_step(&mut dat, number, step);
                 stopped = true;
             }
+            StepEvent::Unconverged(number, best) => timed(&mut step_writing, || {
+                frd.write_unconverged(
+                    &deck.model,
+                    (number, best.number),
+                    best.total_time,
+                    &best.displacements,
+                    &best.residual,
+                );
+            }),
         }
         Ok(())
-    })?;
+    });
+    // Like ccx, a run that cannot converge leaves the output written so far, without the
+    // closing ` 9999` of the .frd.
+    let failed = match outcome {
+        Ok(()) => None,
+        Err(error @ Error::NoConvergence { .. }) => Some(error),
+        Err(error) => return Err(error),
+    };
     times.write += step_writing;
     timed(&mut times.write, || {
         write_file(&format!("{job}.dat"), &dat)?;
-        let frd = if stopped { frd.stop() } else { frd.finish() };
+        let frd = if stopped || failed.is_some() {
+            frd.stop()
+        } else {
+            frd.finish()
+        };
         write_file(&format!("{job}.frd"), &frd)
     })?;
+    if let Some(error) = failed {
+        return Err(error);
+    }
     println!(" Job finished");
     if options.timing {
         eprint!("\n{}", times.report(threads, start.elapsed()));

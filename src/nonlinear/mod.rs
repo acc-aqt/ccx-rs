@@ -9,7 +9,7 @@ mod control;
 
 use std::collections::BTreeMap;
 
-use control::{Controls, Convergence, Verdict};
+use control::{Controls, Convergence, StepSize, Verdict};
 
 use crate::analysis::{self, StepResult};
 use crate::constraints::DofMap;
@@ -47,8 +47,26 @@ pub struct Increment {
     pub result: StepResult,
 }
 
-/// Solves a nonlinear step, handing every converged increment to `on_increment`. Returns
-/// the displacements at the end of the step.
+/// The best solution of an increment that ends the run without converging (ccx
+/// storeresidual.f): the last iterate and its residual forces at the free DOFs, by node id.
+pub struct Unconverged {
+    pub number: usize,
+    /// The total time the failed attempt was aiming at.
+    pub total_time: f64,
+    pub displacements: Vec<[f64; 3]>,
+    pub residual: Vec<[f64; 3]>,
+}
+
+/// What a nonlinear step hands out for writing.
+pub enum Output {
+    Converged(Increment),
+    /// Handed out just before the step fails with [`Error::NoConvergence`].
+    Unconverged(Unconverged),
+}
+
+/// Solves a nonlinear step, handing every converged increment to `on_output`, and when the
+/// step cannot converge, the best solution before the error. Returns the displacements at
+/// the end of the step.
 pub fn solve_step(
     deck: &Deck,
     step: &Step,
@@ -56,7 +74,7 @@ pub fn solve_step(
     solver: &dyn LinearSolver,
     times: &mut PhaseTimes,
     carry: &mut Carry,
-    on_increment: &mut dyn FnMut(Increment) -> Result<()>,
+    on_output: &mut dyn FnMut(Output) -> Result<()>,
 ) -> Result<Vec<[f64; 3]>> {
     let model = &deck.model;
     let mut u = start.displacements.to_vec();
@@ -64,34 +82,36 @@ pub fn solve_step(
     let ramp = Ramp::new(deck, step, start.previous, &u)?;
     let incrementation = step.incrementation;
     let period = step.time_period;
-    let mut convergence = Convergence::new(
-        Controls::default(),
+    let controls = Controls::default();
+    let mut convergence = Convergence::new(controls, incrementation.direct, carry.average_force);
+    let mut sizes = StepSize::new(
+        controls,
         incrementation.direct,
-        carry.average_force,
+        incrementation.initial / period,
+        incrementation.minimum / period,
+        incrementation.maximum / period,
     );
-    let fail = |increment: usize, message: String| Error::NoConvergence {
+    let fail = |increment: usize, message: &str| Error::NoConvergence {
         step: start.number,
         increment,
-        message,
+        message: message.to_string(),
     };
-    // ccx's fraction of the step done (theta) and increment size (dtheta).
-    let mut done = 0.0;
-    let increment_size = incrementation.initial / period;
-    let mut size = increment_size;
     let mut increment = 0;
     let mut velocity: Option<Vec<[f64; 3]>> = None;
-    while 1.0 - done > 1e-6 {
-        increment += 1;
-        if increment > incrementation.max_increments {
-            return Err(fail(
-                increment,
-                format!(
-                    "max. # of increments reached (INC={})",
-                    incrementation.max_increments
-                ),
-            ));
+    while !sizes.finished() {
+        if sizes.cutbacks == 0 {
+            increment += 1;
         }
-        let fraction = done + size;
+        if increment > incrementation.max_increments {
+            let message = format!(
+                "max. # of increments reached (INC={})",
+                incrementation.max_increments
+            );
+            return Err(fail(increment, &message));
+        }
+        let size = sizes.size;
+        let fraction = sizes.done + size;
+        let total_time = start.total_time + fraction * period;
         let increment_time = size * period;
         let prescribed = ramp.prescribed_at(fraction);
         let external = ramp.external_at(fraction);
@@ -127,11 +147,11 @@ pub fn solve_step(
             element_states(deck, Kinematics::Large, &trial)?
         };
         let mut iteration = 1;
-        loop {
+        let attempt = loop {
             let (matrix, rhs) = timed(&mut times.assemble, || {
                 analysis::assemble_states(model, &dofs, &states, &external)
             })?;
-            let correction = analysis::solve(solver, matrix, &rhs, times)?;
+            let correction = analysis::solve_tangent(solver, matrix, &rhs, times)?;
             for (x, dx) in unknowns.iter_mut().zip(&correction) {
                 *x += dx;
             }
@@ -142,32 +162,46 @@ pub fn solve_step(
             let residual = analysis::residual(model, &dofs, &states, &external);
             let average_force = average_force(&states);
             carry.average_force = average_force;
-            match convergence.check(
+            let verdict = convergence.check(
                 iteration,
                 max_abs(&residual),
                 max_abs(&correction),
                 average_force,
-            ) {
+            );
+            let failed = |message| Attempt::Failed(message, residual);
+            match verdict {
                 Verdict::Continue => iteration += 1,
                 Verdict::Converged => {
                     convergence.finish_increment(average_force);
-                    break;
+                    break match sizes.converged(iteration) {
+                        Ok(()) => Attempt::Converged,
+                        Err(message) => failed(message),
+                    };
                 }
-                Verdict::Stop(message) => return Err(fail(increment, message.to_string())),
-                Verdict::CutBack { reason, factor } => {
-                    return Err(fail(
-                        increment,
-                        format!(
-                            "{reason}; ccx would reattempt the increment with size {:e}, \
-                             which ccx-rs does not support yet",
-                            size * factor * period
-                        ),
-                    ));
+                Verdict::CutBack { factor, .. } => {
+                    convergence.cut_back();
+                    break match sizes.cut_back(factor) {
+                        Ok(()) => Attempt::CutBack,
+                        Err(message) => failed(message),
+                    };
                 }
+                Verdict::Stop(message) => break failed(message),
+            }
+        };
+        match attempt {
+            Attempt::Converged => {}
+            // The increment is reattempted from the same start, smaller.
+            Attempt::CutBack => continue,
+            Attempt::Failed(message, residual) => {
+                on_output(Output::Unconverged(Unconverged {
+                    number: increment,
+                    total_time,
+                    displacements: trial,
+                    residual: dofs.at_free_dofs(&residual),
+                }))?;
+                return Err(fail(increment, message));
             }
         }
-
-        done += size;
         velocity = Some(
             trial
                 .iter()
@@ -176,19 +210,21 @@ pub fn solve_step(
                 .collect(),
         );
         u.clone_from(&trial);
-        on_increment(Increment {
+        on_output(Output::Converged(Increment {
             number: increment,
-            total_time: start.total_time + fraction * period,
+            total_time,
             result: analysis::result_from_states(model, &dofs, trial, &states),
-        })?;
-        // DIRECT keeps the increment size; only the last increment is shortened to end the
-        // step (checkconvergence.c).
-        size = increment_size;
-        if size >= 1.0 - done {
-            size = 1.0 - done;
-        }
+        }))?;
     }
     Ok(u)
+}
+
+/// How an attempt of an increment ended.
+enum Attempt {
+    Converged,
+    CutBack,
+    /// The run stops with this message; the residual of the last iteration.
+    Failed(&'static str, Vec<f64>),
 }
 
 /// Loads and prescribed displacements over the step: linear from where they were at the end

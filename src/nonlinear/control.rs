@@ -1,35 +1,47 @@
 //! ccx's equilibrium check after each Newton iteration (checkconvergence.c, static
 //! mechanical path) and the step-level norms it keeps (nonlingeo.c).
 
-/// The constants of the check (ccx `ctrl`, defaults of ini_cal.c).
-#[derive(Debug, Clone, Copy)]
+/// The constants of the check and of the automatic incrementation (ccx `ctrl`, defaults of
+/// ini_cal.c; `*CONTROLS, PARAMETERS=TIME INCREMENTATION` sets i0 to ia and df to dd).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Controls {
     /// From this iteration on, a rising residual is divergence (`i0`).
-    i0: usize,
+    pub i0: usize,
     /// From this iteration on, the number of iterations to convergence is estimated (`ir`).
-    ir: usize,
+    pub ir: usize,
     /// Up to this iteration the residual tolerance is `ran`, after it `rap` (`ip`).
-    ip: usize,
+    pub ip: usize,
     /// Most iterations of an increment (`ic`).
-    ic: usize,
+    pub ic: usize,
+    /// An increment converging in more iterations makes the next one smaller (`il`).
+    pub il: usize,
+    /// Increments converging in at most this many iterations, twice in a row, make the next
+    /// one larger (`ig`).
+    pub ig: usize,
+    /// Most cutbacks of one increment (`ia`).
+    pub ia: usize,
     /// Cutback factor after divergence (`df`).
-    df: f64,
+    pub df: f64,
     /// Cutback factor after too slow convergence (`dc`).
-    dc: f64,
+    pub dc: f64,
+    /// Size factor of the next increment after slow convergence (`db`).
+    pub db: f64,
+    /// Size factor of the next increment after fast convergence (`dd`).
+    pub dd: f64,
     /// Residual tolerance, a fraction of the time-averaged force (`ran`, `rap`).
-    ran: f64,
-    rap: f64,
+    pub ran: f64,
+    pub rap: f64,
     /// Correction tolerance, a fraction of the largest correction (`can`).
-    can: f64,
+    pub can: f64,
     /// Below this fraction of the time-averaged force, forces count as zero (`ea`); then the
     /// correction tolerance is `cae`.
-    ea: f64,
-    cae: f64,
+    pub ea: f64,
+    pub cae: f64,
     /// Residual tolerance of the alternative test (`ral`).
-    ral: f64,
+    pub ral: f64,
     /// Initial (`qa0`) or fixed (`qau`) time-averaged force, if positive.
-    qa0: f64,
-    qau: f64,
+    pub qa0: f64,
+    pub qau: f64,
 }
 
 impl Default for Controls {
@@ -39,8 +51,13 @@ impl Default for Controls {
             ir: 8,
             ip: 9,
             ic: 16,
+            il: 10,
+            ig: 4,
+            ia: 5,
             df: 0.25,
             dc: 0.5,
+            db: 0.75,
+            dd: 1.5,
             ran: 0.005,
             rap: 0.02,
             can: 0.01,
@@ -101,6 +118,12 @@ impl Convergence {
             nonzero_increments: 0,
             largest_correction: 0.0,
         }
+    }
+
+    /// After an attempt that is cut back: the time-averaged force goes back to its value at
+    /// the start of the attempt (ccx `qam = qamold`).
+    pub fn cut_back(&mut self) {
+        self.averaged_force = self.averaged_force_at_attempt;
     }
 
     /// At the start of an attempt of an increment, with the largest predicted change of a
@@ -190,5 +213,102 @@ impl Convergence {
         if average_force > self.controls.ea * self.averaged_force {
             self.nonzero_increments += 1;
         }
+    }
+}
+
+/// Why the automatic incrementation stops the run.
+pub const BELOW_MINIMUM: &str = "increment size smaller than minimum";
+pub const TOO_MANY_CUTBACKS: &str = "too many cutbacks";
+
+/// ccx's increment sizes over a step (checkconvergence.c), as fractions of the step: the
+/// size grows after easy increments, shrinks after slow ones, is cut back when an attempt
+/// fails, and the last increment ends the step exactly. With DIRECT only the last increment
+/// is shortened.
+#[derive(Debug)]
+pub struct StepSize {
+    controls: Controls,
+    direct: bool,
+    minimum: f64,
+    maximum: f64,
+    /// The fraction of the step done (`theta`).
+    pub done: f64,
+    /// The size of the current attempt (`dtheta`).
+    pub size: f64,
+    /// The last size chosen by the control, the base of growth and reduction (`dthetaref`).
+    reference: f64,
+    /// The last increment converged easily (`istab`).
+    stable: bool,
+    /// Cutbacks of the current increment (`icutb`).
+    pub cutbacks: usize,
+}
+
+impl StepSize {
+    /// `initial`, `minimum` and `maximum` are fractions of the step.
+    pub fn new(controls: Controls, direct: bool, initial: f64, minimum: f64, maximum: f64) -> Self {
+        StepSize {
+            controls,
+            direct,
+            minimum,
+            maximum,
+            done: 0.0,
+            size: initial,
+            reference: initial,
+            stable: false,
+            cutbacks: 0,
+        }
+    }
+
+    /// ccx nonlingeo.c: the step is done once less than 1e-6 of it remains.
+    pub fn finished(&self) -> bool {
+        1.0 - self.done <= 1e-6
+    }
+
+    /// The attempt failed: the increment is reattempted with its size times `factor`.
+    pub fn cut_back(&mut self, factor: f64) -> Result<(), &'static str> {
+        self.size *= factor;
+        self.reference = self.size;
+        self.stable = false;
+        if self.size < self.minimum {
+            return Err(BELOW_MINIMUM);
+        }
+        self.cutbacks += 1;
+        if self.cutbacks > self.controls.ia {
+            return Err(TOO_MANY_CUTBACKS);
+        }
+        Ok(())
+    }
+
+    /// The attempt converged in `iterations` iterations: chooses the next size.
+    pub fn converged(&mut self, iterations: usize) -> Result<(), &'static str> {
+        let c = self.controls;
+        self.cutbacks = 0;
+        self.done += self.size;
+        if iterations > c.il && !self.direct {
+            self.size = self.reference * c.db;
+            self.reference = self.size;
+            if self.size < self.minimum {
+                return Err(BELOW_MINIMUM);
+            }
+        } else if iterations <= c.ig {
+            if self.stable && !self.direct {
+                self.size = self.reference * c.dd;
+                self.reference = self.size;
+            } else {
+                self.stable = true;
+                self.size = self.reference;
+            }
+        } else {
+            self.stable = false;
+            self.size = self.reference;
+        }
+        if self.size > self.maximum && !self.direct {
+            self.size = self.maximum;
+            self.reference = self.size;
+        }
+        if self.size >= 1.0 - self.done {
+            self.size = 1.0 - self.done;
+            self.reference = self.size;
+        }
+        Ok(())
     }
 }

@@ -366,12 +366,6 @@ fn nlgeom_step_options_that_are_not_supported_yet_are_errors() {
     for (step_parameters, static_card, step, message) in [
         (
             ",NLGEOM",
-            "*STATIC\n0.5,1.",
-            "",
-            "unsupported automatic incrementation in a nonlinear step",
-        ),
-        (
-            ",NLGEOM",
             "*STATIC\n1.,1.,0.1,1.",
             "",
             "unsupported minimum or maximum increment",

@@ -316,20 +316,24 @@ impl StepHistory {
         if initial > period {
             return Err("*STATIC: initial increment size exceeds step size".into());
         }
-        if nonlinear && !fields.direct {
-            if minimum != 0.0 || maximum != 0.0 {
-                return Err(
-                    "unsupported minimum or maximum increment on *STATIC in a nonlinear step"
-                        .into(),
-                );
-            }
-            if initial < period {
-                return Err(
-                    "unsupported automatic incrementation in a nonlinear step (*STATIC without \
-                     DIRECT and an initial increment smaller than the step time period)"
-                        .into(),
-                );
-            }
+        if nonlinear && !fields.direct && (minimum != 0.0 || maximum != 0.0) {
+            return Err(
+                "unsupported minimum or maximum increment on *STATIC in a nonlinear step".into(),
+            );
+        }
+        let incrementation = &mut open.incrementation;
+        if fields.direct {
+            incrementation.minimum = minimum;
+            incrementation.maximum = maximum;
+        } else {
+            // statics.f: a blank or too small minimum becomes min(tinc, 1e-6 tper), a blank
+            // maximum 1e30.
+            incrementation.minimum = if minimum.abs() < 1e-6 * period {
+                initial.min(1e-6 * period)
+            } else {
+                minimum
+            };
+            incrementation.maximum = if maximum.abs() < 1e-10 { 1e30 } else { maximum };
         }
         open.time_period = period;
         open.incrementation.initial = initial;

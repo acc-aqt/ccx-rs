@@ -169,7 +169,7 @@ beamnoan	in-scope
 beamog	unsupported	unsupported keyword *HYPERELASTIC
 beamp	in-scope
 beamp1rotate	in-scope
-beamp2	unsupported	unsupported automatic incrementation in a nonlinear step (*STATIC without DIRECT and an initial increment smaller than the step time period)
+beamp2	unsupported	unsupported parameter AMPLITUDE on *STEP
 beamp2rotate	in-scope
 beamp2stage	in-scope
 beamp3	unsupported	unsupported keyword *FLUIDSECTION
@@ -209,7 +209,7 @@ beamptied4	unsupported	unsupported keyword *CONTACTPAIR
 beamptied5	unsupported	unsupported keyword *CONTACTPAIR
 beamptied6	unsupported	unsupported keyword *CONTACTPAIR
 beamptied7	unsupported	unsupported keyword *TIE
-beamptrans	unsupported	unsupported automatic incrementation in a nonlinear step (*STATIC without DIRECT and an initial increment smaller than the step time period)
+beamptrans	unsupported	unsupported amplitude on a load or boundary in a nonlinear step
 beamrb	unsupported	unsupported keyword *RIGIDBODY
 beamrb2	unsupported	unsupported keyword *RIGIDBODY
 beamread	unsupported	unsupported keyword *RESTART

@@ -1,0 +1,56 @@
+** NLGEOM with ccx's automatic incrementation: step 1 starts at 0.1, keeps the size after the
+** first easy increment, grows it by 1.5 after each further easy one, keeps it after a slower
+** one and shortens the last increment to end the step. Step 2 (NLGEOM inherited) prescribes a
+** tip displacement: its first increment is cut back twice (divergence, then too slow
+** convergence), then the size grows again. Output of every increment.
+*NODE,NSET=NALL
+101,0.0,0.0,0.0
+103,0.0,0.0,1.0
+105,0.0,1.0,0.0
+107,0.0,1.0,1.0
+109,1.0,0.0,0.0
+111,1.1,0.0,1.0
+113,1.0,1.0,0.0
+115,1.0,1.0,1.0
+117,2.0,0.0,0.0
+119,2.0,0.0,1.0
+121,2.0,1.0,0.0
+123,2.1,1.05,0.95
+*ELEMENT,TYPE=C3D8,ELSET=E1
+20,109,117,121,113,111,119,123,115
+*ELEMENT,TYPE=C3D8,ELSET=E2
+5,101,109,113,105,103,111,115,107
+*NSET,NSET=FIX
+101,103,105,107
+*NSET,NSET=TIP
+117,119,121,123
+*BOUNDARY
+FIX,1,3
+*MATERIAL,NAME=SOFT
+*ELASTIC
+70000.,0.33
+*MATERIAL,NAME=STEEL
+*ELASTIC
+210000.,0.3
+*SOLID SECTION,ELSET=E1,MATERIAL=STEEL
+*SOLID SECTION,ELSET=E2,MATERIAL=SOFT
+*STEP,NLGEOM
+*STATIC
+0.1,1.
+*CLOAD
+TIP,2,3000.
+*NODE PRINT,NSET=TIP
+U
+*NODE FILE
+U
+*END STEP
+*STEP
+*STATIC
+1.,1.
+*CLOAD
+TIP,2,3000.
+*BOUNDARY
+TIP,2,2,1.
+*EL FILE
+S,E
+*END STEP
