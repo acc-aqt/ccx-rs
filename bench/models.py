@@ -6,13 +6,23 @@ folder. Every benchmark of the registry is either in MEDIA or in SKIPPED with a 
 Run through `python3 bench/report.py --rerun accuracy,models` (see the report script header).
 """
 
+import math
 import os
 import shutil
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
+
+import accuracy
+from benchmarks import BENCHMARKS
+from cgx import assemble_gif, fixed_range, run_batch
 
 CGX_GUIDE = "https://github.com/acc-aqt/calculix-models/blob/main/docs/cgx-macos/README.md"
 ISOMETRIC = ("rot y", "rot r 30", "rot u 25", "frame")
 TOP = ("rot z", "frame")
+CCX_RS = accuracy.REPO / "target/release/ccx-rs"
+DEFORM_FRAMES = 24
+DEFORM_PEAK = 0.1  # largest displacement at the peak frame, as a fraction of the model size
 
 
 @dataclass(frozen=True)
@@ -75,7 +85,69 @@ def render_model_picture(benchmark, plots):
 
 def render_deformation_gif(benchmark, plots, cgx):
     """deform_<benchmark>.gif: cgx frames of the growing deformed shape, von Mises."""
-    raise NotImplementedError("deformation GIF: issue #103")
+    media = MEDIA[benchmark]
+    case = BENCHMARKS[benchmark].case("C3D8", media.level)
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        _, frd = accuracy.run_solver(CCX_RS, case, work)
+        factors = deformation_factors(_max_displacement(frd), _model_size(case.deck))
+        script = deformation_script(media.cgx_camera, factors, _round_up(_max_von_mises(frd)))
+        run_batch(cgx, script, work)
+        plots.mkdir(parents=True, exist_ok=True)
+        assemble_gif(sorted(work.glob("frame_*.png")), plots / f"deform_{benchmark}.gif")
+
+
+def deformation_factors(max_displacement, model_size, frames=DEFORM_FRAMES):
+    """Displacement scale factors of one loop: 0 -> peak -> back towards 0, the peak scaling the largest
+    displacement to DEFORM_PEAK of the model size."""
+    peak = DEFORM_PEAK * model_size / max_displacement
+    return [peak * math.sin(math.pi * i / frames) if i else 0.0 for i in range(frames)]
+
+
+def deformation_script(camera, factors, mises_max):
+    """cgx batch script writing frame_<i>.png per displacement factor of the deformed shape,
+    coloured by von Mises (dataset 2 entity 7 of a ccx-rs job.frd) on a fixed range.
+    `anim tune` sets the factor absolutely; `scal d` multiplies the current one and treats 0
+    as a reset to 1."""
+    lines = ["read job.frd", "view elem", *camera, "ds 2 e 7", *fixed_range(mises_max)]
+    lines.append("view disp")
+    for i, factor in enumerate(factors):
+        lines += [f"anim tune {factor:.6g}", f"hcpy png frame_{i:02d}"]
+    return "\n".join(lines + ["quit"]) + "\n"
+
+
+def _model_size(deck):
+    """Largest bounding-box extent of the deck's *NODE coordinates."""
+    coordinates, in_nodes = [], False
+    for line in deck.splitlines():
+        if line.startswith("*"):
+            in_nodes = line.split(",")[0].strip().upper() == "*NODE"
+        elif in_nodes and line.strip():
+            coordinates.append([float(v) for v in line.split(",")[1:4]])
+    return max(max(c) - min(c) for c in zip(*coordinates, strict=True))
+
+
+def _rows(frd, field):
+    return next(b.rows for b in frd if b.title.endswith(f" {field}"))
+
+
+def _max_displacement(frd):
+    return max(math.hypot(*row[:3]) for row in _rows(frd, "DISP"))
+
+
+def _max_von_mises(frd):
+    return max(
+        math.sqrt(
+            0.5 * ((xx - yy) ** 2 + (yy - zz) ** 2 + (zz - xx) ** 2) + 3 * (xy**2 + yz**2 + zx**2)
+        )
+        for xx, yy, zz, xy, yz, zx in _rows(frd, "STRESS")
+    )
+
+
+def _round_up(value):
+    """value rounded up to two significant digits, for readable colour-bar labels."""
+    step = 10 ** (math.floor(math.log10(value)) - 1)
+    return math.ceil(value / step) * step
 
 
 def render_refinement_gif(benchmark, plots, accuracy_rows, cgx):
