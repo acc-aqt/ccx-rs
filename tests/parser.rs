@@ -408,21 +408,39 @@ fn a_centrif_load_removed_by_op_new_does_not_stop_a_later_nlgeom_step() {
 }
 
 #[test]
-fn controls_other_than_time_incrementation_are_errors() {
+fn controls_other_than_time_incrementation_are_errors_in_a_deck_with_a_nonlinear_step() {
     for (card, message) in [
         (
             "*CONTROLS,PARAMETERS=FIELD\n0.005,0.01\n",
-            "unsupported *CONTROLS PARAMETERS=FIELD",
+            "unsupported *CONTROLS PARAMETERS=FIELD in a deck with a nonlinear step",
         ),
         (
             "*CONTROLS,PARAMETERS=LINE SEARCH\n",
-            "unsupported *CONTROLS PARAMETERS=LINESEARCH",
+            "unsupported *CONTROLS PARAMETERS=LINESEARCH in a deck with a nonlinear step",
         ),
         (
             "*CONTROLS,RESET\n",
-            "unsupported parameter RESET on *CONTROLS",
+            "unsupported *CONTROLS RESET in a deck with a nonlinear step",
         ),
-        ("*CONTROLS\n", "*CONTROLS requires PARAMETERS="),
+        (
+            "*CONTROLS\n",
+            "*CONTROLS without PARAMETERS= in a deck with a nonlinear step",
+        ),
+    ] {
+        let linear = succeeded(solve_text("linear.inp", &deck("", "")));
+        let analysis = succeeded(solve_text("controls.inp", &deck(card, "")));
+        assert_same_results(&analysis, &linear);
+        let text = nlgeom_deck(",NLGEOM", "*STATIC", "").replace("*STEP", &format!("{card}*STEP"));
+        assert_fails_with(
+            solve_text("controls.inp", &text),
+            &[message, "line 20 of controls.inp"],
+        );
+    }
+}
+
+#[test]
+fn time_incrementation_controls_are_checked_as_ccx_checks_them() {
+    for (card, message) in [
         (
             "*CONTROLS,PARAMETERS=TIME INCREMENTATION\n4,8,-9\n",
             "field 3 must not be negative",

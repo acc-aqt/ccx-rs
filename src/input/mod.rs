@@ -110,6 +110,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         distributions: Vec::new(),
         distributed_elements: HashMap::new(),
         diagnostics: log.clone(),
+        nonlinear_only: None,
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -299,6 +300,8 @@ struct DeckReader {
     /// Element index → (distribution, entry) of the line that listed it last (ccx
     /// distributions.f: a negative `ielorien`).
     distributed_elements: HashMap<usize, (usize, usize)>,
+    /// The error for the first card that is unsupported only in a deck with a nonlinear step.
+    nonlinear_only: Option<Error>,
 }
 
 /// `*DISTRIBUTION`: one set of rectangular axes per data line, the first being the default.
@@ -313,6 +316,11 @@ struct Distribution {
 impl DeckReader {
     fn finish(self) -> Result<Deck> {
         let steps = self.history.finish().map_err(Error::Model)?;
+        if let Some(error) = self.nonlinear_only
+            && steps.iter().any(|step| step.nonlinear_geometry)
+        {
+            return Err(error);
+        }
         for element in &self.model.elements {
             let material = element.material.ok_or_else(|| {
                 Error::Model(format!("element {} has no *SOLID SECTION", element.id))
@@ -1319,15 +1327,23 @@ impl DeckReader {
     }
 
     /// `*CONTROLS`: only `PARAMETERS=TIME INCREMENTATION`, with up to two data lines of
-    /// eight fields; a blank field keeps the current value.
+    /// eight fields; a blank field keeps the current value. Any other `*CONTROLS` card only
+    /// acts in a nonlinear step: it is an error if the deck has one (see `finish`).
     fn read_controls(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["PARAMETERS"])?;
-        match card.param("PARAMETERS") {
-            Some("TIMEINCREMENTATION") => {}
-            Some(other) => {
-                return Err(card.error(format!("unsupported *CONTROLS PARAMETERS={other}")));
+        card.check_params(&["PARAMETERS", "RESET"])?;
+        let unsupported = if card.params.iter().any(|p| p.name == "RESET") {
+            Some("unsupported *CONTROLS RESET".to_string())
+        } else {
+            match card.param("PARAMETERS") {
+                Some("TIMEINCREMENTATION") => None,
+                Some(other) => Some(format!("unsupported *CONTROLS PARAMETERS={other}")),
+                None => Some("*CONTROLS without PARAMETERS=".to_string()),
             }
-            None => return Err(card.error("*CONTROLS requires PARAMETERS=")),
+        };
+        if let Some(message) = unsupported {
+            let message = format!("{message} in a deck with a nonlinear step");
+            self.nonlinear_only.get_or_insert(card.error(message));
+            return Ok(());
         }
         if let Some(extra) = card.data.get(2) {
             return Err(extra
