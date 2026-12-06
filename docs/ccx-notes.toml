@@ -85,7 +85,7 @@ note = "Initial increment and step time period, with ccx's defaults and checks, 
 
 [items."*STEP"]
 partial = true
-note = "NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. A nonlinear step takes no amplitudes, pressure or CENTRIF loads yet. No PERTURBATION, AMPLITUDE=, SHOCK SMOOTHING or THERMAL NETWORK."
+note = "NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. In a nonlinear step loads and prescribed displacements ramp linearly from their values at the end of the previous step, as in ccx (a newly prescribed DOF from where ccx starts it, also after OP=NEW and on transformed nodes). A nonlinear step takes no amplitudes, pressure or CENTRIF loads yet. No PERTURBATION, AMPLITUDE=, SHOCK SMOOTHING or THERMAL NETWORK."
 
 [items."*SURFACE"]
 partial = true

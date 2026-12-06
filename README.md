@@ -287,7 +287,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*SPRING` | Not supported |  | 17 | 0 |
 | `*STATIC` | Partial | Initial increment and step time period, with ccx's defaults and checks, and DIRECT. In a nonlinear step: fixed (DIRECT) increments or one increment; no automatic incrementation, minimum or maximum increment. No TIME RESET or TOTAL TIME AT START. | 355 | — |
 | `*STEADY STATE DYNAMICS` | Not supported |  | 19 | 0 |
-| `*STEP` | Partial | NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. A nonlinear step takes no amplitudes, pressure or CENTRIF loads yet. No PERTURBATION, AMPLITUDE=, SHOCK SMOOTHING or THERMAL NETWORK. | 642 | — |
+| `*STEP` | Partial | NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. In a nonlinear step loads and prescribed displacements ramp linearly from their values at the end of the previous step, as in ccx (a newly prescribed DOF from where ccx starts it, also after OP=NEW and on transformed nodes). A nonlinear step takes no amplitudes, pressure or CENTRIF loads yet. No PERTURBATION, AMPLITUDE=, SHOCK SMOOTHING or THERMAL NETWORK. | 642 | — |
 | `*SUBMODEL` | Not supported |  | 9 | 4 |
 | `*SUBSTRUCTURE GENERATE` | Not supported |  | 4 | 0 |
 | `*SUBSTRUCTURE MATRIX OUTPUT` | Not supported |  | 4 | 0 |
