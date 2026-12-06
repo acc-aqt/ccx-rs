@@ -9,6 +9,7 @@ Run through `python3 bench/report.py --rerun accuracy,models` (see the report sc
 import math
 import os
 import shutil
+import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,8 @@ CCX_RS = accuracy.REPO / "target/release/ccx-rs"
 DEFORM_FRAMES = 24
 DEFORM_PEAK = 0.1  # largest displacement at the peak frame, as a fraction of the model size
 EDGE_LIMIT = 20000  # refinement frames draw element edges up to this many elements
+REFINE_SECONDS = 1.0  # per refinement frame
+LABEL_FONT = "/System/Library/Fonts/Geneva.ttf"  # ImageMagick finds no font by name on macOS
 
 
 @dataclass(frozen=True)
@@ -134,6 +137,17 @@ def _model_size(deck):
     return max(max(c) - min(c) for c in zip(*coordinates, strict=True))
 
 
+def _element_count(deck):
+    """Number of element lines in the deck's *ELEMENT blocks."""
+    count, in_elements = 0, False
+    for line in deck.splitlines():
+        if line.startswith("*"):
+            in_elements = line.split(",")[0].strip().upper() == "*ELEMENT"
+        elif in_elements and line.strip():
+            count += 1
+    return count
+
+
 def _rows(frd, field):
     return next(b.rows for b in frd if b.title.endswith(f" {field}"))
 
@@ -158,8 +172,36 @@ def _round_up(value):
 
 
 def render_refinement_gif(benchmark, plots, accuracy_rows, cgx):
-    """refine_<benchmark>.gif: one labelled cgx frame per level of the C3D8 series."""
-    raise NotImplementedError("refinement GIF: issue #104")
+    """refine_<benchmark>.gif: one labelled cgx frame per level of the C3D8 series, about
+    REFINE_SECONDS each."""
+    labels = refinement_labels(benchmark, accuracy_rows)
+    camera = MEDIA[benchmark].cgx_camera
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        solved = {}
+        for level in labels:
+            case = BENCHMARKS[benchmark].case("C3D8", level)
+            _, frd = accuracy.run_solver(CCX_RS, case, work / f"level_{level}")
+            solved[level] = SolvedLevel(_element_count(case.deck), _max_von_mises(frd))
+        frames = []
+        for i, (level, script) in enumerate(refinement_scripts(camera, solved).items()):
+            run_batch(cgx, script, work / f"level_{level}", timeout=900)
+            frames.append(work / f"frame_{i:02d}.png")
+            _label_frame(work / f"level_{level}" / "frame.png", labels[level], frames[-1])
+        plots.mkdir(parents=True, exist_ok=True)
+        gif = plots / f"refine_{benchmark}.gif"
+        assemble_gif(frames, gif, seconds=REFINE_SECONDS * len(frames))
+
+
+def _label_frame(png, label, out):
+    """Writes png with label in a white strip added below the cgx window."""
+    subprocess.run(
+        ["magick", str(png), "-background", "white", "-gravity", "south", "-splice", "0x40"]
+        + ["-font", LABEL_FONT, "-pointsize", "26", "-fill", "black"]
+        + ["-annotate", "+0+6", label, str(out)],
+        check=True,
+        capture_output=True,
+    )
 
 
 def refinement_labels(benchmark, accuracy_rows):
