@@ -19,6 +19,9 @@ BC_LABELS = {
     frozenset({1}): "x",
     frozenset({2}): "y",
     frozenset({3}): "z",
+    frozenset({1, 2}): "xy",
+    frozenset({1, 3}): "xz",
+    frozenset({2, 3}): "yz",
     frozenset({1, 2, 3}): "xyz",
 }
 BC_COLOURS = {  # class -> (colour, legend text)
@@ -26,7 +29,9 @@ BC_COLOURS = {  # class -> (colour, legend text)
     "y": ("green", "constrained in y"),
     "z": ("blue", "constrained in z"),
     "xyz": ("magenta", "constrained in x, y, z"),
-    "other": ("#ff9900", "constrained in two directions"),
+    "xy": ("#e6b800", "constrained in x, y"),
+    "xz": ("#ff9900", "constrained in x, z"),
+    "yz": ("#00b3b3", "constrained in y, z"),
 }
 BODY_LOAD_NAMES = {"GRAV": "gravity", "CENTRIF": "centrifugal"}
 PRESSURE_FACES = {  # C3D8 face label -> local corner indices (CalculiX face numbering)
@@ -237,11 +242,10 @@ def _add_pressure(deck, loads, element, face, pressure):
 
 
 def bc_classes(deck):
-    """{BC colour class: [node ids]}; constrained DOF combinations other than x, y, z or all
-    three fall into "other"."""
+    """{BC colour class: [node ids]}, one class per combination of constrained DOFs."""
     classes = {}
     for n, dofs in sorted(deck.boundary.items()):
-        label = BC_LABELS.get(frozenset(dofs), "other")
+        label = BC_LABELS[frozenset(dofs)]
         classes.setdefault(label, []).append(n)
     return classes
 

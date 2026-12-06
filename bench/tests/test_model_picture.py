@@ -67,7 +67,7 @@ def test_bc_classes_follow_the_constrained_dofs():
     # nafems_le1 level 2: 3 x 5 x 2 nodes; ux = 0 on x = 0, uy = 0 on y = 0, uz = 0 on z = 0
     plan = plan_of("nafems_le1")
     counts = {label: len(nodes) for label, nodes in plan.bc_classes.items()}
-    assert counts == {"x": 3, "y": 3, "z": 9, "other": 6}
+    assert counts == {"x": 3, "y": 3, "z": 9, "xz": 3, "yz": 3}
     assert all(plan.points[n][0] < 1e-9 for n in plan.bc_classes["x"])
     assert all(plan.points[n][1] == 0 for n in plan.bc_classes["y"])
 
@@ -82,8 +82,13 @@ def test_cantilever_root_is_fully_clamped():
 def test_lame_boundary_sets_expand_to_their_nodes():
     # one element layer: every x = 0 or y = 0 node also lies on a z face
     plan = plan_of("lame")
-    assert set(plan.bc_classes) == {"z", "other"}
-    assert len(plan.bc_classes["other"]) == 2 * (3 + 3)
+    assert {label: len(nodes) for label, nodes in plan.bc_classes.items()} == {
+        "z": len(plan.bc_classes["z"]),
+        "xz": 2 * 3,
+        "yz": 2 * 3,
+    }
+    assert all(plan.points[n][0] < 1e-9 for n in plan.bc_classes["xz"])
+    assert all(abs(plan.points[n][1]) < 1e-9 for n in plan.bc_classes["yz"])
 
 
 def test_caption_names_the_mesh_and_the_body_loads_in_words():
