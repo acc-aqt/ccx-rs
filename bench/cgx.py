@@ -10,6 +10,13 @@ import subprocess
 
 SCRIPT = "script.fbd"
 CAPTION_ROWS = 56  # cgx prints the script name below the plot frame
+GIF_WIDTH = 600  # px
+GIF_COLOURS = 128
+
+
+def display():
+    """The X display cgx draws into: $DISPLAY, or :0 (XQuartz) when it is unset."""
+    return os.environ.get("DISPLAY", ":0")
 
 
 def fixed_range(maximum):
@@ -22,12 +29,10 @@ def run_batch(cgx, script, workdir, timeout=300):
     """Runs the cgx batch script text in workdir; the frames it writes land there, with the
     script-name caption below the plot frame cropped off."""
     (workdir / SCRIPT).write_text(script)
-    env = dict(os.environ)
-    env.setdefault("DISPLAY", ":0")
     result = subprocess.run(
         [str(cgx), "-b", SCRIPT],
         cwd=workdir,
-        env=env,
+        env=dict(os.environ, DISPLAY=display()),
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -44,13 +49,13 @@ def run_batch(cgx, script, workdir, timeout=300):
         )
 
 
-def assemble_gif(frames, gif, width=600, seconds=2.0, colors=128):
-    """Writes the PNG frames as one looping GIF of the given width and loop duration, with a
-    shared palette and frame differencing to keep the file small."""
+def assemble_gif(frames, gif, seconds=2.0):
+    """Writes the PNG frames as one looping GIF, GIF_WIDTH wide, of the given loop duration,
+    with a shared palette of GIF_COLOURS and frame differencing to keep the file small."""
     delay = max(1, round(100 * seconds / len(frames)))  # in 1/100 s
     subprocess.run(
         ["magick", "-delay", str(delay), "-loop", "0", *map(str, frames)]
-        + ["-resize", f"{width}x", "+dither", "-colors", str(colors)]
+        + ["-resize", f"{GIF_WIDTH}x", "+dither", "-colors", str(GIF_COLOURS)]
         + ["-layers", "OptimizePlus", str(gif)],
         check=True,
         capture_output=True,

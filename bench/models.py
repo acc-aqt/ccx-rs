@@ -18,7 +18,7 @@ import accuracy
 import model_picture
 from benchmarks import BENCHMARKS
 from ccx_binary import CCX_RS
-from cgx import assemble_gif, fixed_range, run_batch
+from cgx import assemble_gif, display, fixed_range, run_batch
 from outputs import frd_field
 
 CGX_GUIDE = "https://github.com/acc-aqt/calculix-models/blob/main/docs/cgx-macos/README.md"
@@ -69,13 +69,11 @@ def media_files(benchmark):
 
 
 def missing_tools(cgx):
-    """What the media need but cannot find: cgx, a display for its window, ImageMagick.
-    DISPLAY defaults to :0 (XQuartz)."""
-    os.environ.setdefault("DISPLAY", ":0")
+    """What the media need but cannot find: cgx, a display for its window, ImageMagick."""
     missing = []
     if not (os.path.isfile(cgx) and os.access(cgx, os.X_OK)):
         missing.append(f"cgx ({cgx}; set --cgx)")
-    if not os.environ["DISPLAY"]:
+    if not display():
         missing.append("a display (DISPLAY is empty; start XQuartz: open -a XQuartz)")
     if not shutil.which("magick"):
         missing.append("ImageMagick (magick)")
