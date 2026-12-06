@@ -111,6 +111,20 @@ fn c3d10_cantilever_with_one_cell_through_the_depth_is_within_one_percent() {
     assert!(root.abs() < 0.05, "root stress error {root}");
 }
 
+/// Elastica of a cantilever under a tip load of fixed direction with P L^2 / (E I) = 2
+/// (Bisshopp and Drucker 1945, tabulated by Mattiasson 1981): v/L = 0.49346, u/L = -0.16064.
+/// L = 10; the slender solid beam (L/H = 20) adds about 0.2% of shear and extension.
+#[test]
+fn nlgeom_cantilever_follows_the_elastica_under_a_large_tip_load() {
+    let out = run("elastica_cantilever_c3d20r_n2");
+    let tip = &out.dat.block(0, "displacements (vx,vy,vz)", "TIPLINE").rows;
+    let mean = |i: usize| tip.iter().map(|r| r.values[i]).sum::<f64>() / tip.len() as f64;
+    let deflection = relative_error(mean(1), 4.9346);
+    let shortening = relative_error(mean(0), -1.6064);
+    assert!(deflection.abs() < 0.01, "tip deflection error {deflection}");
+    assert!(shortening.abs() < 0.01, "tip shortening error {shortening}");
+}
+
 #[test]
 fn quadratic_elements_reproduce_the_self_weight_solution() {
     for name in ["gravity_bar_c3d20_n1", "gravity_bar_c3d15_n1"] {

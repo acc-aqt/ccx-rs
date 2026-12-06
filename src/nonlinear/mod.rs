@@ -86,7 +86,7 @@ pub fn solve_step(
             return Err(fail(
                 increment,
                 format!(
-                    "more than INC={} increments needed",
+                    "max. # of increments reached (INC={})",
                     incrementation.max_increments
                 ),
             ));

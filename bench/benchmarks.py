@@ -216,6 +216,70 @@ class CantileverSections(Cantilever):
         return {"cut_shear_force": shear, "cut_bending_moment": bending}
 
 
+class ElasticaCantilever(Benchmark):
+    """Large deflection (NLGEOM) of a cantilever under a tip load of fixed direction.
+
+    Beam x in [0, L], y and z in [-H/2, H/2] (square section), nu = 0, root face x = 0
+    clamped, the end face loaded by a uniform shear of resultant P along +y with
+    P L^2 / (E I) = 2, applied in one increment. Reference: the inextensible elastica of
+    Bisshopp and Drucker (Q. Appl. Math. 3, 1945), as tabulated by Mattiasson (Int. J. Numer.
+    Meth. Eng. 17, 1981): tip deflection v/L = 0.49346 and tip shortening -u/L = 0.16064.
+    Values = mean over the tip line (x = L, y = 0) of the .dat displacements. The beam is
+    slender (L/H = 20), so shear and extension change the 3D answer by about 0.2%; the
+    criterion is the finest mesh within 1%, the rate is only reported. Linear elements lock
+    in bending at this slenderness, so only quadratic elements run.
+    """
+
+    name = "elastica_cantilever"
+    quantities = {"tip_deflection": "displacement", "tip_shortening": "displacement"}
+    L, H = 10.0, 0.5
+    E = 210000.0
+    LOAD_PARAMETER = 2.0
+    finest_limit = 0.01
+    rate_criterion = False
+
+    def levels(self, kind):
+        if kind == "C3D20R":
+            return [2, 4]
+        return [1, 2, 4] if kind in meshing.QUADRATIC else []
+
+    @property
+    def load(self):
+        inertia = self.H**4 / 12
+        return self.LOAD_PARAMETER * self.E * inertia / self.L**2
+
+    def exact(self):
+        return {"tip_deflection": 0.49346 * self.L, "tip_shortening": -0.16064 * self.L}
+
+    def case(self, kind, level):
+        L, H = self.L, self.H
+        m = meshing.block(kind, (20 * level, level, level), (L, H, H), origin=(0.0, -H / 2, -H / 2))
+        root = m.nodes_where(lambda x, y, z: _close(x, 0))
+        tip_line = m.nodes_where(lambda x, y, z: _close(x, L) and _close(y, 0))
+        traction = self.load / (H * H)
+        loads = traction_forces(
+            m, m.faces_where(lambda x, y, z: _close(x, L)), lambda x, y, z: (0.0, traction, 0.0)
+        )
+        lines = [
+            f"** Elastica cantilever, {kind}, level {level}: clamped root, tip load "
+            f"P L^2/(E I) = {self.LOAD_PARAMETER:g} of fixed direction"
+        ]
+        lines += m.inp_lines()
+        lines += _nset("ROOT", root) + _nset("TIPLINE", tip_line)
+        lines += _material(self.E, 0.0)
+        lines += ["*BOUNDARY", "ROOT,1,3", "*STEP,NLGEOM", "*STATIC", "1.,1.", "*CLOAD"]
+        lines += [f"{n},2,{f[1]:.12g}" for n, f in sorted(loads.items()) if f[1] != 0.0]
+        lines += ["*NODE PRINT,NSET=TIPLINE", "U", "*END STEP", ""]
+        return Case(self.name, kind, level, H / level, m.dof, "\n".join(lines), {})
+
+    def extract(self, case, dat, frd):
+        tip = outputs.dat_block(dat, "displacements (vx,vy,vz) for set TIPLINE")
+        return {
+            "tip_deflection": sum(r[1] for r in tip.rows) / len(tip.rows),
+            "tip_shortening": sum(r[0] for r in tip.rows) / len(tip.rows),
+        }
+
+
 class GravityBar(Benchmark):
     """Prismatic bar under self-weight, hanging from its x = L face, gravity along -x.
 
@@ -745,6 +809,7 @@ BENCHMARKS = {
     for b in (
         Cantilever(),
         CantileverSections(),
+        ElasticaCantilever(),
         GravityBar(),
         Lame(),
         NafemsLE1(),

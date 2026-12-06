@@ -293,6 +293,16 @@ fn benchmark_cantilever_c3d20r_n2_matches_ccx() {
 }
 
 #[test]
+fn nlgeom_direct_increments_inherited_by_a_later_step_match_ccx_per_increment() {
+    common::assert_deck_matches_ccx("nlgeom_direct_increments");
+}
+
+#[test]
+fn benchmark_elastica_cantilever_c3d20r_n2_nlgeom_matches_ccx() {
+    common::assert_deck_matches_ccx("elastica_cantilever_c3d20r_n2");
+}
+
+#[test]
 fn benchmark_cantilever_c3d10_n1_matches_ccx() {
     common::assert_deck_matches_ccx("cantilever_c3d10_n1");
 }
