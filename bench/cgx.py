@@ -9,7 +9,7 @@ import os
 import subprocess
 
 SCRIPT = "script.fbd"
-CAPTION_ROWS = 35  # cgx prints the script name below the plot frame
+CAPTION_ROWS = 56  # cgx prints the script name below the plot frame
 
 
 def fixed_range(maximum):
