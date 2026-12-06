@@ -47,6 +47,19 @@ impl FrdResult {
     pub fn step(&self) -> usize {
         self.step_line[48..60].trim().parse().expect("step number")
     }
+
+    /// Increment number within the step from the `1PSTEP` line.
+    pub fn increment(&self) -> usize {
+        self.step_line[36..48]
+            .trim()
+            .parse()
+            .expect("increment number")
+    }
+
+    /// Step time from the `100CL` line.
+    pub fn time(&self) -> f64 {
+        self.cl_line[12..24].trim().parse().expect("time value")
+    }
 }
 
 impl FrdFile {
@@ -267,6 +280,7 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
             reference.elements.join("\n")
         ));
     }
+    compare_increments(actual, reference)?;
     if actual.result_names() != reference.result_names() {
         return Err(format!(
             "result blocks {:?}\n reference {:?}",
@@ -281,7 +295,12 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
         ));
     }
     for (a, b) in actual.results.iter().zip(&reference.results) {
-        let context = format!("step {} {} block", b.step(), b.name());
+        let context = format!(
+            "step {}, increment {}, {} block",
+            b.step(),
+            b.increment(),
+            b.name()
+        );
         for (la, lb) in [(&a.step_line, &b.step_line), (&a.cl_line, &b.cl_line)] {
             if la != lb {
                 return Err(format!("{context}: {la:?} vs reference {lb:?}"));
@@ -294,6 +313,39 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
             ));
         }
         compare_rows(&a.rows, &b.rows, relative).map_err(|e| format!("{context}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Same written increments (step, increment number) in the same order, with the same times.
+fn compare_increments(actual: &FrdFile, reference: &FrdFile) -> Result<(), String> {
+    let increments = |f: &FrdFile| {
+        let mut list: Vec<(usize, usize, f64)> = Vec::new();
+        for r in &f.results {
+            let increment = (r.step(), r.increment(), r.time());
+            if list.last() != Some(&increment) {
+                list.push(increment);
+            }
+        }
+        list
+    };
+    let (actual, reference) = (increments(actual), increments(reference));
+    let numbers = |list: &[(usize, usize, f64)]| -> Vec<(usize, usize)> {
+        list.iter().map(|&(s, i, _)| (s, i)).collect()
+    };
+    if numbers(&actual) != numbers(&reference) {
+        return Err(format!(
+            "increments (step, increment) {:?}\n reference {:?}",
+            numbers(&actual),
+            numbers(&reference)
+        ));
+    }
+    for (&(step, increment, a), &(_, _, b)) in actual.iter().zip(&reference) {
+        if a != b {
+            return Err(format!(
+                "step {step}, increment {increment}: time {a} vs reference {b}"
+            ));
+        }
     }
     Ok(())
 }
