@@ -9,7 +9,7 @@ mod control;
 
 use std::collections::BTreeMap;
 
-use control::{Controls, Convergence, StepSize, Verdict};
+use control::{Convergence, StepSize, Verdict};
 
 use crate::analysis::{self, StepResult};
 use crate::constraints::DofMap;
@@ -105,7 +105,7 @@ pub fn solve_step(
     let ramp = Ramp::new(deck, step, start.previous, &u, &carry.extra_nodes)?;
     let incrementation = step.incrementation;
     let period = step.time_period;
-    let controls = Controls::default();
+    let controls = incrementation.controls;
     let mut convergence = Convergence::new(controls, incrementation.direct, carry.average_force);
     let mut sizes = StepSize::new(
         controls,

@@ -366,12 +366,6 @@ fn nlgeom_step_options_that_are_not_supported_yet_are_errors() {
     for (step_parameters, static_card, step, message) in [
         (
             ",NLGEOM",
-            "*STATIC\n1.,1.,0.1,1.",
-            "",
-            "unsupported minimum or maximum increment",
-        ),
-        (
-            ",NLGEOM",
             "*STATIC",
             pressure,
             "unsupported pressure load (*DLOAD Pn) in a nonlinear step",
@@ -392,6 +386,72 @@ fn nlgeom_step_options_that_are_not_supported_yet_are_errors() {
         let text = nlgeom_deck(step_parameters, static_card, step)
             .replace("*STEP", "*AMPLITUDE,NAME=A1\n0.,0.,1.,1.\n*STEP");
         assert_fails_with(solve_text("nlgeom.inp", &text), &[message, "nlgeom.inp"]);
+    }
+}
+
+#[test]
+fn controls_other_than_time_incrementation_are_errors() {
+    for (card, message) in [
+        (
+            "*CONTROLS,PARAMETERS=FIELD\n0.005,0.01\n",
+            "unsupported *CONTROLS PARAMETERS=FIELD",
+        ),
+        (
+            "*CONTROLS,PARAMETERS=LINE SEARCH\n",
+            "unsupported *CONTROLS PARAMETERS=LINESEARCH",
+        ),
+        (
+            "*CONTROLS,RESET\n",
+            "unsupported parameter RESET on *CONTROLS",
+        ),
+        ("*CONTROLS\n", "*CONTROLS requires PARAMETERS="),
+        (
+            "*CONTROLS,PARAMETERS=TIME INCREMENTATION\n4,8,-9\n",
+            "field 3 must not be negative",
+        ),
+        (
+            "*CONTROLS,PARAMETERS=TIME INCREMENTATION\n4,8,9,16,10,4,0,5,7\n",
+            "field 9 is beyond the eight fields",
+        ),
+        (
+            "*CONTROLS,PARAMETERS=TIME INCREMENTATION\n4\n0.25\n1\n",
+            "takes at most two data lines",
+        ),
+    ] {
+        assert_fails_with(
+            solve_text("controls.inp", &deck(card, "")),
+            &[message, "controls.inp"],
+        );
+    }
+}
+
+#[test]
+fn time_incrementation_controls_leave_a_linear_step_unchanged() {
+    let linear = succeeded(solve_text("linear.inp", &deck("", "")));
+    let controls = "*CONTROLS,PARAMETERS=TIME INCREMENTATION\n,,,,,3\n0.5,,,,,,2.\n";
+    let analysis = succeeded(solve_text("controls.inp", &deck(controls, "")));
+    assert_same_results(&analysis, &linear);
+}
+
+#[test]
+fn minimum_and_maximum_increments_are_checked_as_ccx_checks_them() {
+    let text = nlgeom_deck(",NLGEOM", "*STATIC\n0.5,1.,,0.25", "");
+    let analysis = succeeded(solve_text("maximum.inp", &text));
+    assert_eq!(analysis.steps[0].increment, 4);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d, Diagnostic::Warning(w) if w.contains("initial increment exceeds the maximum"))),
+        "{:?}",
+        analysis.diagnostics
+    );
+    for data in ["0.5,1.,-0.1", "0.5,1.,,-1."] {
+        let text = nlgeom_deck(",NLGEOM", &format!("*STATIC\n{data}"), "");
+        assert_fails_with(
+            solve_text("negative.inp", &text),
+            &["unsupported negative minimum or maximum increment"],
+        );
     }
 }
 

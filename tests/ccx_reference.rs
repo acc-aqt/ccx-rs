@@ -303,6 +303,24 @@ fn nlgeom_automatic_increments_grow_shorten_and_cut_back_like_ccx() {
 }
 
 #[test]
+fn nlgeom_automatic_increments_are_bounded_by_the_maximum_increment_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_maximum_increment");
+}
+
+#[test]
+fn nlgeom_cutback_below_the_minimum_increment_stops_like_ccx() {
+    common::assert_failing_deck_matches_ccx(
+        "nlgeom_minimum_increment_fails",
+        &["*ERROR in step 2, increment 1: increment size smaller than minimum"],
+    );
+}
+
+#[test]
+fn nlgeom_time_incrementation_controls_change_growth_and_cutbacks_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_time_incrementation_controls");
+}
+
+#[test]
 fn nlgeom_divergence_under_direct_stops_after_writing_the_last_iterate_and_residual_like_ccx() {
     common::assert_failing_deck_matches_ccx(
         "nlgeom_direct_divergence_fails",

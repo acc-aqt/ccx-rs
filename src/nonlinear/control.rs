@@ -1,74 +1,7 @@
 //! ccx's equilibrium check after each Newton iteration (checkconvergence.c, static
 //! mechanical path) and the step-level norms it keeps (nonlingeo.c).
 
-/// The constants of the check and of the automatic incrementation (ccx `ctrl`, defaults of
-/// ini_cal.c; `*CONTROLS, PARAMETERS=TIME INCREMENTATION` sets i0 to ia and df to dd).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Controls {
-    /// From this iteration on, a rising residual is divergence (`i0`).
-    pub i0: usize,
-    /// From this iteration on, the number of iterations to convergence is estimated (`ir`).
-    pub ir: usize,
-    /// Up to this iteration the residual tolerance is `ran`, after it `rap` (`ip`).
-    pub ip: usize,
-    /// Most iterations of an increment (`ic`).
-    pub ic: usize,
-    /// An increment converging in more iterations makes the next one smaller (`il`).
-    pub il: usize,
-    /// Increments converging in at most this many iterations, twice in a row, make the next
-    /// one larger (`ig`).
-    pub ig: usize,
-    /// Most cutbacks of one increment (`ia`).
-    pub ia: usize,
-    /// Cutback factor after divergence (`df`).
-    pub df: f64,
-    /// Cutback factor after too slow convergence (`dc`).
-    pub dc: f64,
-    /// Size factor of the next increment after slow convergence (`db`).
-    pub db: f64,
-    /// Size factor of the next increment after fast convergence (`dd`).
-    pub dd: f64,
-    /// Residual tolerance, a fraction of the time-averaged force (`ran`, `rap`).
-    pub ran: f64,
-    pub rap: f64,
-    /// Correction tolerance, a fraction of the largest correction (`can`).
-    pub can: f64,
-    /// Below this fraction of the time-averaged force, forces count as zero (`ea`); then the
-    /// correction tolerance is `cae`.
-    pub ea: f64,
-    pub cae: f64,
-    /// Residual tolerance of the alternative test (`ral`).
-    pub ral: f64,
-    /// Initial (`qa0`) or fixed (`qau`) time-averaged force, if positive.
-    pub qa0: f64,
-    pub qau: f64,
-}
-
-impl Default for Controls {
-    fn default() -> Self {
-        Controls {
-            i0: 4,
-            ir: 8,
-            ip: 9,
-            ic: 16,
-            il: 10,
-            ig: 4,
-            ia: 5,
-            df: 0.25,
-            dc: 0.5,
-            db: 0.75,
-            dd: 1.5,
-            ran: 0.005,
-            rap: 0.02,
-            can: 0.01,
-            ea: 1e-5,
-            cae: 1e-3,
-            ral: 1e-8,
-            qa0: 0.0,
-            qau: 0.0,
-        }
-    }
-}
+use crate::model::Controls;
 
 /// What the check decides after an iteration.
 #[derive(Debug, Clone, PartialEq)]

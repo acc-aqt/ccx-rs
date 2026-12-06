@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use super::loads::{Amplitude, Amplitudes, BodyLoadKind, BodyLoadSlots, LoadDatabase};
 use super::{Diagnostic, DiagnosticLog};
 use crate::model::{
-    Dof, ElementId, ElementPrint, FileRequests, Incrementation, NodeId, NodeOutput, NodePrint,
-    PrintRequest, Procedure, RotationAxis, SectionPrint, Step,
+    Controls, Dof, ElementId, ElementPrint, FileRequests, Incrementation, NodeId, NodeOutput,
+    NodePrint, PrintRequest, Procedure, RotationAxis, SectionPrint, Step,
 };
 
 /// `OP=` of a load or boundary card.
@@ -195,6 +195,8 @@ pub struct StepHistory {
     /// The card kinds seen since the last `*STEP` (before the first one: in the model part).
     kinds_seen: Vec<CardKind>,
     open_step: Option<OpenStep>,
+    /// The constants of the automatic incrementation, as the last `*CONTROLS` left them.
+    controls: Controls,
     diagnostics: DiagnosticLog,
 }
 
@@ -291,9 +293,8 @@ impl StepHistory {
         self.nonlinear_geometry
     }
 
-    /// `*STATIC` with ccx's defaults and checks (statics.f).
-    pub fn static_procedure(&mut self, fields: StaticFields) -> Result<(), String> {
-        let nonlinear = self.nonlinear_geometry;
+    /// `*STATIC` with ccx's defaults and checks (statics.f). Returns ccx's warnings.
+    pub fn static_procedure(&mut self, fields: StaticFields) -> Result<Vec<String>, String> {
         let open = self
             .open_step
             .as_mut()
@@ -303,7 +304,7 @@ impl StepHistory {
         let Some([initial, period, minimum, maximum]) = fields.data else {
             open.time_period = 1.0;
             open.incrementation.initial = 1.0;
-            return Ok(());
+            return Ok(Vec::new());
         };
         if period < 0.0 {
             return Err("*STATIC: step size is negative".into());
@@ -312,32 +313,75 @@ impl StepHistory {
         if initial < 0.0 {
             return Err("*STATIC: initial increment size is negative".into());
         }
-        let initial = if initial == 0.0 { period } else { initial };
+        let mut initial = if initial == 0.0 { period } else { initial };
         if initial > period {
             return Err("*STATIC: initial increment size exceeds step size".into());
         }
-        if nonlinear && !fields.direct && (minimum != 0.0 || maximum != 0.0) {
-            return Err(
-                "unsupported minimum or maximum increment on *STATIC in a nonlinear step".into(),
-            );
-        }
+        let mut warnings = Vec::new();
         let incrementation = &mut open.incrementation;
         if fields.direct {
             incrementation.minimum = minimum;
             incrementation.maximum = maximum;
         } else {
-            // statics.f: a blank or too small minimum becomes min(tinc, 1e-6 tper), a blank
-            // maximum 1e30.
-            incrementation.minimum = if minimum.abs() < 1e-6 * period {
-                initial.min(1e-6 * period)
+            if minimum < 0.0 || maximum < 0.0 {
+                return Err("unsupported negative minimum or maximum increment on *STATIC".into());
+            }
+            incrementation.minimum = if minimum < 1e-6 * period {
+                let changed = initial.min(1e-6 * period);
+                if minimum != 0.0 {
+                    warnings.push(format!(
+                        "*STATIC: the minimum increment {minimum:e} is smaller than 1e-6 times \
+                         the step time; it is changed to {changed:e}"
+                    ));
+                }
+                changed
             } else {
                 minimum
             };
-            incrementation.maximum = if maximum.abs() < 1e-10 { 1e30 } else { maximum };
+            incrementation.maximum = if maximum < 1e-10 { 1e30 } else { maximum };
+            if initial > incrementation.maximum {
+                initial = incrementation.maximum;
+                warnings.push(format!(
+                    "*STATIC: the initial increment exceeds the maximum increment; it is reduced \
+                     to {initial:e}"
+                ));
+            }
         }
         open.time_period = period;
         open.incrementation.initial = initial;
-        Ok(())
+        Ok(warnings)
+    }
+
+    /// `*CONTROLS, PARAMETERS=TIME INCREMENTATION` (controlss.f): `integers` are i0 ir ip ic
+    /// il ig is ia, `reals` df dc db da ds dh dd wg; a `None` keeps the current value. ccx's
+    /// is, da, ds, dh and wg do not act in a static mechanical step.
+    pub fn time_incrementation(&mut self, integers: [Option<usize>; 8], reals: [Option<f64>; 8]) {
+        let c = &mut self.controls;
+        let [i0, ir, ip, ic, il, ig, _is, ia] = integers;
+        let [df, dc, db, _da, _ds, _dh, dd, _wg] = reals;
+        for (value, field) in [
+            (i0, &mut c.i0),
+            (ir, &mut c.ir),
+            (ip, &mut c.ip),
+            (ic, &mut c.ic),
+            (il, &mut c.il),
+            (ig, &mut c.ig),
+            (ia, &mut c.ia),
+        ] {
+            if let Some(value) = value {
+                *field = value;
+            }
+        }
+        for (value, field) in [
+            (df, &mut c.df),
+            (dc, &mut c.dc),
+            (db, &mut c.db),
+            (dd, &mut c.dd),
+        ] {
+            if let Some(value) = value {
+                *field = value;
+            }
+        }
     }
 
     /// `*NO ANALYSIS`, which like ccx noanalysiss.f resets the step time period to 1.
@@ -544,7 +588,10 @@ impl StepHistory {
             procedure,
             time_period: step_time,
             nonlinear_geometry: self.nonlinear_geometry,
-            incrementation: open.incrementation,
+            incrementation: Incrementation {
+                controls: self.controls,
+                ..open.incrementation
+            },
             prescribed_displacements,
             fixed_displacements: self.fixed_boundaries.clone(),
             concentrated_loads: loads

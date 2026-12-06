@@ -44,7 +44,7 @@ parameter or element type is a hard error that names the card and its line.
 
 **49 of 643 CalculiX test decks** (7.6%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
 
-Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keywords (20 of these items partially; 19 more keywords are accepted but have no effect).
+Supported: 2 of 20 analysis procedures, 8 of 68 element types and 30 of 155 keywords (21 of these items partially; 18 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -65,7 +65,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*NO ANALYSIS` | Supported |  | 1 | — |
 | `*ROBUST DESIGN` | Not supported |  | 1 | 0 |
 | `*SENSITIVITY` | Not supported |  | 27 | 0 |
-| `*STATIC` | Partial | Initial increment and step time period, with ccx's defaults and checks, and DIRECT. In a nonlinear step: fixed (DIRECT) increments, or ccx's automatic incrementation with its default constants (growth, cutbacks, a shortened last increment); no minimum or maximum increment. No TIME RESET or TOTAL TIME AT START. | 355 | — |
+| `*STATIC` | Partial | Initial increment and step time period, with ccx's defaults and checks, and DIRECT. In a nonlinear step: fixed (DIRECT) increments, or ccx's automatic incrementation (growth, cutbacks, a shortened last increment) bounded by the minimum and maximum increment, with ccx's defaults for blank or too small fields and an initial increment above the maximum reduced to it. Negative minimum or maximum increments are not supported. No TIME RESET or TOTAL TIME AT START. | 355 | — |
 | `*STEADY STATE DYNAMICS` | Not supported |  | 19 | 0 |
 | `*SUBSTRUCTURE GENERATE` | Not supported |  | 4 | 0 |
 | `*UNCOUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 1 | 0 |
@@ -148,7 +148,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 29 of 155 supported</summary>
+<summary>Keywords: 30 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -178,7 +178,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*CONTACT OUTPUT` | Not supported |  | 0 | 0 |
 | `*CONTACT PAIR` | Not supported |  | 74 | 0 |
 | `*CONTACT PRINT` | Not supported |  | 10 | 0 |
-| `*CONTROLS` | Accepted (no effect) | Controls the nonlinear iteration; a linear static step has none. Nonlinear steps use ccx's default controls. | 15 | — |
+| `*CONTROLS` | Partial | PARAMETERS=TIME INCREMENTATION: the iteration and incrementation constants of a nonlinear step (i0 ir ip ic il ig ia, df dc db dd; is, da, ds, dh and wg are read and act only in analyses ccx-rs does not support). They hold from where the card appears (model or history data) until changed, as in ccx; a linear static step does not use them. No RESET, FIELD, LINE SEARCH or other parameter sets. | 15 | — |
 | `*CORRELATION LENGTH` | Not supported |  | 1 | 0 |
 | `*COUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 9 | 0 |
 | `*COUPLING` | Not supported |  | 15 | 0 |
@@ -285,7 +285,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*SPECIFIC GAS CONSTANT` | Accepted (no effect) | Only used by gas network analyses, which ccx-rs does not support. | 67 | — |
 | `*SPECIFIC HEAT` | Accepted (no effect) | Heat-transfer material data: only used by thermal analyses, which ccx-rs does not support. | 34 | — |
 | `*SPRING` | Not supported |  | 17 | 0 |
-| `*STATIC` | Partial | Initial increment and step time period, with ccx's defaults and checks, and DIRECT. In a nonlinear step: fixed (DIRECT) increments, or ccx's automatic incrementation with its default constants (growth, cutbacks, a shortened last increment); no minimum or maximum increment. No TIME RESET or TOTAL TIME AT START. | 355 | — |
+| `*STATIC` | Partial | Initial increment and step time period, with ccx's defaults and checks, and DIRECT. In a nonlinear step: fixed (DIRECT) increments, or ccx's automatic incrementation (growth, cutbacks, a shortened last increment) bounded by the minimum and maximum increment, with ccx's defaults for blank or too small fields and an initial increment above the maximum reduced to it. Negative minimum or maximum increments are not supported. No TIME RESET or TOTAL TIME AT START. | 355 | — |
 | `*STEADY STATE DYNAMICS` | Not supported |  | 19 | 0 |
 | `*STEP` | Partial | NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. In a nonlinear step loads and prescribed displacements ramp linearly from their values at the end of the previous step, as in ccx (a newly prescribed DOF from where ccx starts it, also after OP=NEW and on transformed nodes). A nonlinear step takes no amplitudes, pressure or CENTRIF loads yet. No PERTURBATION, AMPLITUDE=, SHOCK SMOOTHING or THERMAL NETWORK. | 642 | — |
 | `*SUBMODEL` | Not supported |  | 9 | 4 |

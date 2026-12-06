@@ -229,6 +229,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*ELFILE", 100, DeckReader::read_element_file),
     Keyword::ordered("*SECTIONPRINT", 100, DeckReader::read_section_print),
     Keyword::ordered("*ENDSTEP", 100, DeckReader::read_end_step),
+    Keyword::ordered("*CONTROLS", 100, DeckReader::read_controls),
     Keyword::before_ordering("*HEADING"),
     Keyword::before_ordering("*INCLUDE"),
     Keyword::skipped("*").hidden(),
@@ -249,7 +250,6 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::skipped("*SPECIFICGASCONSTANT"),
     Keyword::skipped("*ELECTRICALCONDUCTIVITY"),
     Keyword::skipped("*MAGNETICPERMEABILITY"),
-    Keyword::skipped("*CONTROLS"),
     Keyword::skipped_if("*RESTART", is_restart_write_only),
 ];
 
@@ -266,6 +266,22 @@ fn ordered_reader(card: &Card) -> Result<Option<(u8, Reader)>> {
         Handling::Ordered { order, read } => Ok(Some((order, read))),
         Handling::SkippedIf(SkipCondition(skip)) if !skip(card) => Err(unsupported()),
         Handling::SkippedIf(_) | Handling::Skipped | Handling::BeforeOrdering => Ok(None),
+    }
+}
+
+/// ccx reads at most eight fields of a `*CONTROLS` data line and ignores the rest.
+fn expect_at_most_eight_fields(line: &DataLine) -> Result<()> {
+    match line
+        .fields
+        .iter()
+        .skip(8)
+        .position(|field| !field.is_empty())
+    {
+        Some(index) => Err(line.error(format!(
+            "*CONTROLS: field {} is beyond the eight fields of the line",
+            index + 9
+        ))),
+        None => Ok(()),
     }
 }
 
@@ -998,9 +1014,14 @@ impl DeckReader {
             .params
             .iter()
             .any(|p| p.name == "DIRECT" && p.value.as_deref() != Some("NO"));
-        self.history
+        let warnings = self
+            .history
             .static_procedure(StaticFields { data, direct })
-            .map_err(|message| card.error(message))
+            .map_err(|message| card.error(message))?;
+        for warning in warnings {
+            self.diagnostics.push(card.warning(warning));
+        }
+        Ok(())
     }
 
     fn read_no_analysis(&mut self, card: &Card) -> Result<()> {
@@ -1276,6 +1297,46 @@ impl DeckReader {
         self.history
             .end_step()
             .map_err(|message| card.error(message))
+    }
+
+    /// `*CONTROLS`: only `PARAMETERS=TIME INCREMENTATION`, with up to two data lines of
+    /// eight fields; a blank field keeps the current value.
+    fn read_controls(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["PARAMETERS"])?;
+        match card.param("PARAMETERS") {
+            Some("TIMEINCREMENTATION") => {}
+            Some(other) => {
+                return Err(card.error(format!("unsupported *CONTROLS PARAMETERS={other}")));
+            }
+            None => return Err(card.error("*CONTROLS requires PARAMETERS=")),
+        }
+        if let Some(extra) = card.data.get(2) {
+            return Err(extra
+                .error("*CONTROLS, PARAMETERS=TIME INCREMENTATION takes at most two data lines"));
+        }
+        let mut integers = [None; 8];
+        let mut reals = [None; 8];
+        if let Some(line) = card.data.first() {
+            expect_at_most_eight_fields(line)?;
+            for (index, slot) in integers.iter_mut().enumerate() {
+                if !line.field(index).is_empty() {
+                    let value = line.int(index)?;
+                    *slot = Some(usize::try_from(value).map_err(|_| {
+                        line.error(format!("field {} must not be negative", index + 1))
+                    })?);
+                }
+            }
+        }
+        if let Some(line) = card.data.get(1) {
+            expect_at_most_eight_fields(line)?;
+            for (index, slot) in reals.iter_mut().enumerate() {
+                if !line.field(index).is_empty() {
+                    *slot = Some(line.real(index)?);
+                }
+            }
+        }
+        self.history.time_incrementation(integers, reals);
+        Ok(())
     }
 
     fn add_request(&mut self, card: &Card, request: Request) -> Result<()> {
