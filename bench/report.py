@@ -7,13 +7,21 @@ docs/ccx-notes.toml (shared with the README), and writes the Markdown
 report with PNG plots in <report dir>/plots. By default the existing CSVs are reused;
 --rerun measures again first (release build, then the named harnesses):
   accuracy  bench/accuracy.py (analytical benchmarks, ccx-rs and ccx 2.24)      ~1 min
+  models    bench/models.py (model picture and GIFs per benchmark, after accuracy)
   suite     every in-scope test-suite deck vs its stored ccx 2.24 reference    ~10 s
   perf      bench/perf.py under caffeinate (full sweep, 1 and 10 threads)      ~1-2 h
 Re-measuring also rewrites <results>/environment.csv (machine, commit, ccx version).
 
+The models step writes model_<benchmark>.png, deform_<benchmark>.gif and refine_<benchmark>.gif
+into the plots folder; they are committed, and a plain run only links the ones that exist. It
+needs cgx 2.24 (default ~/src/cgx/CalculiX/cgx_2.24/src/cgx, override with --cgx), an X display
+for the cgx window (`open -a XQuartz`; DISPLAY defaults to :0) and ImageMagick (`magick`).
+cgx build guide: https://github.com/acc-aqt/calculix-models/blob/main/docs/cgx-macos/README.md
+
 Usage (repo root, calculix-bench python):
   python3 bench/report.py                       # reuse CSVs, regenerate report + plots
   python3 bench/report.py --rerun accuracy,suite  # or --rerun all
+  python3 bench/report.py --rerun accuracy,models # refresh the benchmark media
 """
 
 import argparse
