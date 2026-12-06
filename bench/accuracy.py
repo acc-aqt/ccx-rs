@@ -26,7 +26,7 @@ from pathlib import Path
 import mesh as meshing
 import outputs
 from benchmarks import BENCHMARKS
-from ccx_binary import DEFAULT_CCX
+from ccx_binary import CCX_RS, DEFAULT_CCX
 
 REPO = Path(__file__).resolve().parent.parent
 RATE_SLACK = 0.3
@@ -225,7 +225,7 @@ def main():
     )
     parser.add_argument("--jobs", type=int, default=os.cpu_count())
     parser.add_argument("--ccx", default=os.environ.get("CCX", str(DEFAULT_CCX)))
-    parser.add_argument("--ccx-rs", default=str(REPO / "target/release/ccx-rs"))
+    parser.add_argument("--ccx-rs", default=str(CCX_RS))
     parser.add_argument("--out", default=str(REPO / "bench/results"))
     parser.add_argument("--work", default=None, help="scratch directory (default: a temp dir)")
     args = parser.parse_args()

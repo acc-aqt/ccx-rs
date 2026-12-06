@@ -1,10 +1,13 @@
-"""The reference CalculiX binary, shared by the bench harnesses and scripts/."""
+"""The solver binaries (reference ccx and cgx, the ccx-rs release build), shared by the bench
+harnesses and scripts/."""
 
 import re
 import subprocess
 from pathlib import Path
 
 DEFAULT_CCX = Path.home() / "micromamba/envs/calculix-bench/bin/ccx"
+DEFAULT_CGX = Path.home() / "src/cgx/CalculiX/cgx_2.24/src/cgx"
+CCX_RS = Path(__file__).resolve().parent.parent / "target/release/ccx-rs"
 
 
 def ccx_version(ccx):

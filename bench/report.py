@@ -7,13 +7,21 @@ docs/ccx-notes.toml (shared with the README), and writes the Markdown
 report with PNG plots in <report dir>/plots. By default the existing CSVs are reused;
 --rerun measures again first (release build, then the named harnesses):
   accuracy  bench/accuracy.py (analytical benchmarks, ccx-rs and ccx 2.24)      ~1 min
+  models    bench/models.py (model picture and GIFs per benchmark, after accuracy)
   suite     every in-scope test-suite deck vs its stored ccx 2.24 reference    ~10 s
   perf      bench/perf.py under caffeinate (full sweep, 1 and 10 threads)      ~1-2 h
 Re-measuring also rewrites <results>/environment.csv (machine, commit, ccx version).
 
+The models step writes model_<benchmark>.png, deform_<benchmark>.gif and refine_<benchmark>.gif
+into the plots folder; they are committed, and a plain run only links the ones that exist. It
+needs cgx 2.24 (default ~/src/cgx/CalculiX/cgx_2.24/src/cgx, override with --cgx), an X display
+for the cgx window (`open -a XQuartz`; DISPLAY defaults to :0) and ImageMagick (`magick`).
+cgx build guide: https://github.com/acc-aqt/calculix-models/blob/main/docs/cgx-macos/README.md
+
 Usage (repo root, calculix-bench python):
   python3 bench/report.py                       # reuse CSVs, regenerate report + plots
   python3 bench/report.py --rerun accuracy,suite  # or --rerun all
+  python3 bench/report.py --rerun accuracy,models # refresh the benchmark media
 """
 
 import argparse
@@ -34,15 +42,17 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import model_picture
+import models
 import outputs
-from ccx_binary import DEFAULT_CCX, ccx_version
+from ccx_binary import CCX_RS, DEFAULT_CCX, DEFAULT_CGX, ccx_version
 from matplotlib.ticker import NullFormatter
 
 REPO = Path(__file__).resolve().parent.parent
 PYTHON = sys.executable
 PHASES = ["parse", "assemble", "order", "factorize", "solve", "recovery", "write"]
 SOFT_GOAL_DOFS = 100_000
-HARNESSES = ("accuracy", "suite", "perf")
+HARNESSES = ("accuracy", "models", "suite", "perf")
 NOTES = REPO / "docs/ccx-notes.toml"
 
 # Light-mode chart system (dataviz reference palette, validated per subset in use).
@@ -636,9 +646,24 @@ def accuracy_section(rows, summary, plots):
         ]
     out += ["", "### Convergence plots", ""]
     for benchmark in dict.fromkeys(r["benchmark"] for r in rows):
+        out += media_row(benchmark, plots)
         name = f"convergence_{benchmark}.png"
         plot_convergence(benchmark, [r for r in rows if r["benchmark"] == benchmark], plots / name)
         out += [figure_link(plots, name, f"convergence of {benchmark}"), ""]
+    return out
+
+
+def media_row(benchmark, plots):
+    """One line linking the benchmark's media that exist, or nothing; the model picture adds
+    a caption line."""
+    links = [
+        figure_link(plots, name, caption)
+        for name, caption in models.media_files(benchmark).items()
+        if (plots / name).exists()
+    ]
+    out = [" ".join(links), ""] if links else []
+    if (plots / f"model_{benchmark}.png").exists() and benchmark in models.MEDIA:
+        out += [f"*Model: {model_picture.caption(models.media_case(benchmark))}.*", ""]
     return out
 
 
@@ -1109,25 +1134,36 @@ def build_report(results, suite_dir, report, environment, notes):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--rerun", default="", help="comma list of accuracy,suite,perf, or all")
+    parser.add_argument(
+        "--rerun", default="", help="comma list of accuracy,models,suite,perf, or all"
+    )
     parser.add_argument("--results", type=Path, default=REPO / "bench/results")
     parser.add_argument("--suite-dir", type=Path, default=REPO / "tests/suite")
     parser.add_argument("--report", type=Path, default=REPO / "bench/REPORT.md")
     parser.add_argument("--notes", type=Path, default=NOTES)
     parser.add_argument("--ccx", type=Path, default=Path(os.environ.get("CCX", DEFAULT_CCX)))
+    parser.add_argument("--cgx", type=Path, default=DEFAULT_CGX)
     args = parser.parse_args()
     rerun = set(HARNESSES) if args.rerun == "all" else {h for h in args.rerun.split(",") if h}
     unknown = rerun - set(HARNESSES)
     if unknown:
         sys.exit(f"unknown harness(es): {', '.join(sorted(unknown))}")
+    if "models" in rerun and (missing := models.missing_tools(args.cgx)):
+        sys.exit(
+            f"--rerun models needs {', '.join(missing)}; see the cgx build guide {models.CGX_GUIDE}"
+        )
     environment_file = args.results / "environment.csv"
     if rerun:
         build_release()
         write_environment(environment_file, collect_environment(args.ccx))
     if "accuracy" in rerun:
         run_accuracy(args.results)
+    if "models" in rerun:
+        plots = args.report.parent / "plots"
+        models.render_all(plots, read_csv(args.results / "accuracy.csv"), args.cgx)
+        print("\n".join(models.size_lines(plots)))
     if "suite" in rerun:
-        run_suite(args.results, args.suite_dir, REPO / "target/release/ccx-rs")
+        run_suite(args.results, args.suite_dir, CCX_RS)
     if "perf" in rerun:
         run_perf(args.results)
     environment = read_environment(environment_file) or collect_environment(args.ccx)
