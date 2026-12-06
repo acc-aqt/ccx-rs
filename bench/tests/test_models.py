@@ -28,7 +28,7 @@ def test_deformation_factors_grow_from_zero_to_a_tenth_of_the_model_size_and_bac
     assert factors[12:] == sorted(factors[12:], reverse=True)
 
 
-def test_deformation_script_frames_the_von_mises_plot_with_the_family_camera_and_quits():
+def test_deformation_script_frames_the_von_mises_plot_with_the_benchmark_camera_and_quits():
     camera = models.MEDIA["lame"].cgx_camera
     script = models.deformation_script(camera, [0.0, 250.0, 500.0], mises_max=3000.0)
     lines = script.splitlines()
@@ -112,7 +112,7 @@ def test_refinement_scripts_fix_the_colour_range_from_the_finest_level_and_quit(
         assert lines[-2:] == ["hcpy png frame", "quit"]
 
 
-def test_refinement_labels_of_a_family_without_accuracy_rows_name_it_and_the_rerun():
+def test_refinement_labels_of_a_benchmark_without_accuracy_rows_name_it_and_the_rerun():
     with pytest.raises(ValueError, match=r"rotating_disk.*--rerun accuracy"):
         models.refinement_labels("rotating_disk", CANTILEVER_ROWS)
 

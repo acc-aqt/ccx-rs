@@ -146,7 +146,7 @@ def _model_size(deck):
 
 
 def _element_count(deck):
-    """Number of element lines in the deck's *ELEMENT blocks."""
+    """Number of element lines in the deck's *ELEMENT cards."""
     count, in_elements = 0, False
     for line in deck.splitlines():
         if line.startswith("*"):
@@ -214,7 +214,7 @@ def _label_frame(png, label, out):
 
 def refinement_labels(benchmark, accuracy_rows):
     """{level: frame label} of the benchmark's C3D8 series from the accuracy.csv rows (ccx-rs
-    error). A family with several quantities is labelled with the first one of its
+    error). A benchmark with several quantities is labelled with the first one of its
     `quantities` dict. Raises ValueError when a level of the series has no row."""
     quantity = next(iter(BENCHMARKS[benchmark].quantities))
     rows = {
