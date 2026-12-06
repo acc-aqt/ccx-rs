@@ -390,6 +390,24 @@ fn nlgeom_step_options_that_are_not_supported_yet_are_errors() {
 }
 
 #[test]
+fn output_cards_take_only_frequency_inside_a_step() {
+    for (model, step, message) in [
+        (
+            "",
+            "*OUTPUT,FREQUENCYF=2\n",
+            "unsupported parameter FREQUENCYF on *OUTPUT",
+        ),
+        ("", "*OUTPUT,FREQUENCY=x\n", "FREQUENCY=X is not an integer"),
+        ("*OUTPUT,FREQUENCY=2\n", "", "*OUTPUT"),
+    ] {
+        assert_fails_with(
+            solve_text("output.inp", &deck(model, step)),
+            &[message, "output.inp"],
+        );
+    }
+}
+
+#[test]
 fn a_centrif_load_removed_by_op_new_does_not_stop_a_later_nlgeom_step() {
     let first = deck("", "*DLOAD\nEALL,CENTRIF,1e6,0.,0.,0.,0.,0.,1.\n")
         .replace("210000.,0.3\n", "210000.,0.3\n*DENSITY\n7.8e-9\n");

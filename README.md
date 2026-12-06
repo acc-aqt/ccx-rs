@@ -44,7 +44,7 @@ parameter or element type is a hard error that names the card and its line.
 
 **54 of 643 CalculiX test decks** (8.4%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
 
-Supported: 2 of 20 analysis procedures, 8 of 68 element types and 30 of 155 keywords (21 of these items partially; 18 more keywords are accepted but have no effect).
+Supported: 2 of 20 analysis procedures, 8 of 68 element types and 31 of 155 keywords (22 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -148,7 +148,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 30 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 30 of 155 supported</summary>
+<summary>Keywords: 31 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -264,7 +264,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 30 of 155 keyw
 | `*NSET` | Supported |  | 474 | — |
 | `*OBJECTIVE` | Not supported |  | 3 | 0 |
 | `*ORIENTATION` | Partial | Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation, or by a \*DISTRIBUTION (without an extra rotation). No SYSTEM=C or other DEFINITION. | 21 | — |
-| `*OUTPUT` | Accepted (no effect) | Only sets FREQUENCY, the increments of a nonlinear step to store; a linear static step has one increment. ccx-rs ignores it: nonlinear steps write at the FREQUENCY of the print and file cards. | 1 | — |
+| `*OUTPUT` | Partial | FREQUENCY=n sets which increments of a nonlinear step are written, from this step on, like FREQUENCY= on \*NODE PRINT, \*EL PRINT, \*NODE FILE and \*EL FILE (every n-th and the last; 0 and negative values change nothing); a linear static step has one increment. FIELD and HISTORY are accepted with no effect, as ccx ignores them. No FREQUENCYF= or other parameters. | 1 | — |
 | `*PART` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 1 | — |
 | `*PHYSICAL CONSTANTS` | Accepted (no effect) | Absolute zero, Stefan-Boltzmann and gravitational constants: only used by thermal, radiation and NEWTON loads, which ccx-rs does not support. | 34 | — |
 | `*PLASTIC` | Not supported |  | 23 | 7 |

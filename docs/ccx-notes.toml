@@ -134,7 +134,8 @@ note = "Only used by electromagnetic analyses, which ccx-rs does not support."
 note = "Not a CalculiX keyword (test deck c3d6 uses it); ccx skips it as unknown and ccx-rs skips it too."
 
 [items."*OUTPUT"]
-note = "Only sets FREQUENCY, the increments of a nonlinear step to store; a linear static step has one increment. ccx-rs ignores it: nonlinear steps write at the FREQUENCY of the print and file cards."
+partial = true
+note = "FREQUENCY=n sets which increments of a nonlinear step are written, from this step on, like FREQUENCY= on *NODE PRINT, *EL PRINT, *NODE FILE and *EL FILE (every n-th and the last; 0 and negative values change nothing); a linear static step has one increment. FIELD and HISTORY are accepted with no effect, as ccx ignores them. No FREQUENCYF= or other parameters."
 
 [items."*PART"]
 note = "Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too."

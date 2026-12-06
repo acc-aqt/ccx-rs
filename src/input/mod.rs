@@ -231,6 +231,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*SECTIONPRINT", 100, DeckReader::read_section_print),
     Keyword::ordered("*ENDSTEP", 100, DeckReader::read_end_step),
     Keyword::ordered("*CONTROLS", 100, DeckReader::read_controls),
+    Keyword::ordered("*OUTPUT", 100, DeckReader::read_output),
     Keyword::before_ordering("*HEADING"),
     Keyword::before_ordering("*INCLUDE"),
     Keyword::skipped("*").hidden(),
@@ -241,7 +242,6 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::skipped("*INSTANCE"),
     Keyword::skipped("*ENDINSTANCE"),
     Keyword::skipped("*MEMBRANE"),
-    Keyword::skipped("*OUTPUT"),
     Keyword::skipped("*EXPANSION"),
     Keyword::skipped("*CONDUCTIVITY"),
     Keyword::skipped("*SPECIFICHEAT"),
@@ -1378,24 +1378,41 @@ impl DeckReader {
     /// elprints.f, noelfiles.f): n > 0 sets the output frequency of the job, 0 skips the
     /// card's data lines, and a negative value is ignored.
     fn add_request(&mut self, card: &Card, request: Request) -> Result<()> {
-        let frequency = card
-            .param("FREQUENCY")
-            .map(|text| {
-                text.parse::<i64>()
-                    .map_err(|_| card.error(format!("FREQUENCY={text} is not an integer")))
-            })
-            .transpose()?;
-        let request = match frequency.map(usize::try_from) {
-            Some(Ok(0)) => request.without_data(),
-            Some(Ok(frequency)) => {
-                self.history.set_output_frequency(frequency);
-                request
-            }
-            Some(Err(_)) | None => request,
+        let request = match self.read_frequency(card)? {
+            Some(0) => request.without_data(),
+            _ => request,
         };
         self.history
             .add_request(request)
             .map_err(|message| card.error(message))
+    }
+
+    /// `*OUTPUT` (ccx outputs.f): `FREQUENCY=` as on the print and file cards. ccx ignores
+    /// FIELD and HISTORY with a warning.
+    fn read_output(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["FREQUENCY", "FIELD", "HISTORY"])?;
+        card.expect_no_data()?;
+        self.history
+            .check_in_step("*OUTPUT")
+            .map_err(|message| card.error(message))?;
+        self.read_frequency(card)?;
+        Ok(())
+    }
+
+    /// The card's `FREQUENCY=`: n > 0 sets the output frequency of the job; a negative value
+    /// is ignored.
+    fn read_frequency(&mut self, card: &Card) -> Result<Option<usize>> {
+        let Some(text) = card.param("FREQUENCY") else {
+            return Ok(None);
+        };
+        let frequency = text
+            .parse::<i64>()
+            .map_err(|_| card.error(format!("FREQUENCY={text} is not an integer")))?;
+        let frequency = usize::try_from(frequency).ok();
+        if let Some(n) = frequency.filter(|&n| n > 0) {
+            self.history.set_output_frequency(n);
+        }
+        Ok(frequency)
     }
 
     /// `AMPLITUDE=` of a load/BC card; the amplitude must exist.
