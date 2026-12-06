@@ -4,7 +4,7 @@ parsed from the benchmark decks, checked without rendering."""
 import numpy as np
 import pytest
 from benchmarks import BENCHMARKS
-from model_picture import BC_COLOURS, caption, render_plan
+from model_picture import BC_COLOURS, caption, model_size, parse_deck, render_plan
 
 
 def plan_of(benchmark, level=2):
@@ -116,3 +116,8 @@ def test_bc_colours_follow_the_direction_scheme():
         "blue",
         "magenta",
     ]
+
+
+def test_model_size_is_the_largest_bounding_box_extent_of_the_deck_nodes():
+    deck = parse_deck(BENCHMARKS["cantilever"].case("C3D8", 2).deck)  # 5 x 1 x 1 beam
+    assert model_size(deck.nodes) == pytest.approx(5.0)

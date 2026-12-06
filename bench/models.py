@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import accuracy
+import model_picture
 from benchmarks import BENCHMARKS
 from cgx import assemble_gif, fixed_range, run_batch
 
@@ -91,9 +92,6 @@ def render_all(plots, accuracy_rows, cgx):
 def render_model_picture(benchmark, plots):
     """model_<benchmark>.png: PyVista mesh with BC markers and load arrows. Returns the caption
     (element type, level, nodes, elements, DOF, body loads)."""
-    import model_picture
-    from benchmarks import BENCHMARKS
-
     media = MEDIA[benchmark]
     case = BENCHMARKS[benchmark].case("C3D8", media.level)
     return model_picture.render_case(
@@ -108,7 +106,8 @@ def render_deformation_gif(benchmark, plots, cgx):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         _, frd = accuracy.run_solver(CCX_RS, case, work)
-        factors = deformation_factors(_max_displacement(frd), _model_size(case.deck))
+        size = model_picture.model_size(model_picture.parse_deck(case.deck).nodes)
+        factors = deformation_factors(_max_displacement(frd), size)
         script = deformation_script(media.cgx_camera, factors, _round_up(_max_von_mises(frd)))
         run_batch(cgx, script, work)
         plots.mkdir(parents=True, exist_ok=True)
@@ -132,28 +131,6 @@ def deformation_script(camera, factors, mises_max):
     for i, factor in enumerate(factors):
         lines += [f"anim tune {factor:.6g}", f"hcpy png frame_{i:02d}"]
     return "\n".join(lines + ["quit"]) + "\n"
-
-
-def _model_size(deck):
-    """Largest bounding-box extent of the deck's *NODE coordinates."""
-    coordinates, in_nodes = [], False
-    for line in deck.splitlines():
-        if line.startswith("*"):
-            in_nodes = line.split(",")[0].strip().upper() == "*NODE"
-        elif in_nodes and line.strip():
-            coordinates.append([float(v) for v in line.split(",")[1:4]])
-    return max(max(c) - min(c) for c in zip(*coordinates, strict=True))
-
-
-def _element_count(deck):
-    """Number of element lines in the deck's *ELEMENT cards."""
-    count, in_elements = 0, False
-    for line in deck.splitlines():
-        if line.startswith("*"):
-            in_elements = line.split(",")[0].strip().upper() == "*ELEMENT"
-        elif in_elements and line.strip():
-            count += 1
-    return count
 
 
 def _rows(frd, field):
@@ -190,7 +167,8 @@ def render_refinement_gif(benchmark, plots, accuracy_rows, cgx):
         for level in labels:
             case = BENCHMARKS[benchmark].case("C3D8", level)
             _, frd = accuracy.run_solver(CCX_RS, case, work / f"level_{level}")
-            solved[level] = SolvedLevel(_element_count(case.deck), _max_von_mises(frd))
+            elements = len(model_picture.parse_deck(case.deck).elements)
+            solved[level] = SolvedLevel(elements, _max_von_mises(frd))
         frames = []
         for i, (level, script) in enumerate(refinement_scripts(camera, solved).items()):
             run_batch(cgx, script, work / f"level_{level}", timeout=900)

@@ -82,6 +82,11 @@ def _cards(text):
     return cards
 
 
+def model_size(points):
+    """Largest bounding-box extent of the points ({node id: np.array(x, y, z)})."""
+    return float(np.ptp(np.array(list(points.values())), axis=0).max())
+
+
 def _parameter(keyword_line, name):
     for part in keyword_line.split(",")[1:]:
         key, _, value = part.partition("=")
@@ -324,8 +329,6 @@ def render(plan, view, path, size=(1200, 800)):
     grid = pv.UnstructuredGrid(
         cells.ravel(), np.full(len(cells), pv.CellType.HEXAHEDRON, dtype=np.uint8), points
     )
-    model_size = np.ptp(points, axis=0).max()
-
     plotter = pv.Plotter(off_screen=True, window_size=size)
     plotter.set_background("white")
     surface = grid.extract_surface(algorithm="dataset_surface")
@@ -340,7 +343,7 @@ def render(plan, view, path, size=(1200, 800)):
             render_points_as_spheres=True,
             label=text,
         )
-    tails, vectors = _arrows(plan, grid, model_size)
+    tails, vectors = _arrows(plan, grid, model_size(plan.points))
     if len(vectors):
         plotter.add_arrows(tails, vectors, color="#222222", label=plan.load_label)
     height = 0.05 * (len(plan.bc_classes) + (1 if len(vectors) else 0))
@@ -363,7 +366,7 @@ def render(plan, view, path, size=(1200, 800)):
     plotter.close()
 
 
-def _arrows(plan, grid, model_size):
+def _arrows(plan, grid, size):
     """Arrow tails and vectors, the longest 15% of the model size. Body load arrows start at
     their node; a surface load arrow that would point into the model ends at its node instead,
     so it stays visible."""
@@ -371,10 +374,10 @@ def _arrows(plan, grid, model_size):
     if not nodes:
         return np.empty((0, 3)), np.empty((0, 3))
     forces = np.array([plan.loads[n] for n in nodes])
-    vectors = forces * (ARROW_FRACTION * model_size / np.linalg.norm(forces, axis=1).max())
+    vectors = forces * (ARROW_FRACTION * size / np.linalg.norm(forces, axis=1).max())
     at_nodes = np.array([plan.points[n] for n in nodes])
     if plan.body_loads:
         return at_nodes, vectors
-    probes = at_nodes + 0.01 * model_size * vectors / np.linalg.norm(vectors, axis=1)[:, None]
+    probes = at_nodes + 0.01 * size * vectors / np.linalg.norm(vectors, axis=1)[:, None]
     inward = grid.find_containing_cell(probes) >= 0
     return np.where(inward[:, None], at_nodes - vectors, at_nodes), vectors
