@@ -47,3 +47,76 @@ def test_deformation_script_frames_the_von_mises_plot_with_the_family_camera_and
     ]
     assert lines[-1] == "quit"
     assert "movi" not in script
+
+
+def _accuracy_row(benchmark, level, dof, quantity, error, element="C3D8"):
+    """One row of accuracy.csv as report.py reads it (csv.DictReader: every value a string)."""
+    return {
+        "benchmark": benchmark,
+        "element": element,
+        "level": str(level),
+        "dof": str(dof),
+        "quantity": quantity,
+        "error_ccx_rs": repr(error),
+    }
+
+
+CANTILEVER_ROWS = [
+    _accuracy_row("cantilever", 2, 297, "root_stress", 0.15557666666666667),
+    _accuracy_row("cantilever", 2, 297, "tip_deflection", -0.11050439453125004),
+    _accuracy_row("cantilever", 4, 1575, "tip_deflection", 0.030217949218749932),
+    _accuracy_row("cantilever", 8, 9963, "tip_deflection", -0.007737695312500003),
+    _accuracy_row("cantilever", 16, 70227, "tip_deflection", -0.0019462890625001304),
+    _accuracy_row("cantilever", 2, 297, "tip_deflection", 0.5, element="C3D20"),
+    _accuracy_row("gravity_bar", 2, 243, "tip_displacement", -0.0027),
+]
+
+
+def test_refinement_labels_carry_level_dof_and_the_first_quantity_error_per_c3d8_level():
+    labels = models.refinement_labels("cantilever", CANTILEVER_ROWS)
+    assert labels == {
+        2: "level 2 · 297 DOF · tip_deflection error -11.1%",
+        4: "level 4 · 1575 DOF · tip_deflection error +3.02%",
+        8: "level 8 · 9963 DOF · tip_deflection error -0.774%",
+        16: "level 16 · 70227 DOF · tip_deflection error -0.195%",
+    }
+
+
+def test_refinement_scripts_draw_element_edges_up_to_about_20k_elements():
+    solved = {
+        4: models.SolvedLevel(elements=320, mises_max=2834.0),
+        16: models.SolvedLevel(elements=20000, mises_max=2975.0),
+        32: models.SolvedLevel(elements=20001, mises_max=2990.0),
+    }
+    scripts = models.refinement_scripts(models.ISOMETRIC, solved)
+    assert {level: "view elem" in s.splitlines() for level, s in scripts.items()} == {
+        4: True,
+        16: True,
+        32: False,
+    }
+
+
+def test_refinement_scripts_fix_the_colour_range_from_the_finest_level_and_quit():
+    # the coarse level peaks higher; every frame still uses the finest level's 2975 -> 3000
+    solved = {
+        2: models.SolvedLevel(elements=40, mises_max=3400.0),
+        8: models.SolvedLevel(elements=2560, mises_max=2975.0),
+    }
+    for script in models.refinement_scripts(models.TOP, solved).values():
+        lines = script.splitlines()
+        assert lines[0] == "read job.frd"
+        assert "ds 2 e 7" in lines
+        assert ["rot z", "frame"] == lines[lines.index("rot z") : lines.index("rot z") + 2]
+        assert "min 0 i l" in lines and "max 3000 i l" in lines
+        assert "view disp" not in lines  # undeformed
+        assert lines[-2:] == ["hcpy png frame", "quit"]
+
+
+def test_refinement_labels_of_a_family_without_accuracy_rows_name_it_and_the_rerun():
+    with pytest.raises(ValueError, match=r"rotating_disk.*--rerun accuracy"):
+        models.refinement_labels("rotating_disk", CANTILEVER_ROWS)
+
+
+def test_refinement_labels_of_an_incomplete_series_name_the_missing_levels():
+    with pytest.raises(ValueError, match=r"gravity_bar.*\[4, 8, 16\].*--rerun accuracy"):
+        models.refinement_labels("gravity_bar", CANTILEVER_ROWS)

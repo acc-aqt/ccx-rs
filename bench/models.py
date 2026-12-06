@@ -23,6 +23,7 @@ TOP = ("rot z", "frame")
 CCX_RS = accuracy.REPO / "target/release/ccx-rs"
 DEFORM_FRAMES = 24
 DEFORM_PEAK = 0.1  # largest displacement at the peak frame, as a fraction of the model size
+EDGE_LIMIT = 20000  # refinement frames draw element edges up to this many elements
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,12 @@ class Media:
     level: int  # the C3D8 level of the model picture and deformation GIF (second-coarsest)
     view: str  # PyVista view direction: "isometric" or "xy" (looking along z)
     cgx_camera: tuple  # cgx camera lines (rot / frame / zoom)
+
+
+@dataclass(frozen=True)
+class SolvedLevel:
+    elements: int
+    mises_max: float  # largest nodal von Mises stress of the level's ccx-rs solution
 
 
 MEDIA = {
@@ -153,3 +160,39 @@ def _round_up(value):
 def render_refinement_gif(benchmark, plots, accuracy_rows, cgx):
     """refine_<benchmark>.gif: one labelled cgx frame per level of the C3D8 series."""
     raise NotImplementedError("refinement GIF: issue #104")
+
+
+def refinement_labels(benchmark, accuracy_rows):
+    """{level: frame label} of the benchmark's C3D8 series from the accuracy.csv rows (ccx-rs
+    error). A family with several quantities is labelled with the first one of its
+    `quantities` dict. Raises ValueError when a level of the series has no row."""
+    quantity = next(iter(BENCHMARKS[benchmark].quantities))
+    rows = {
+        int(row["level"]): row
+        for row in accuracy_rows
+        if (row["benchmark"], row["element"], row["quantity"]) == (benchmark, "C3D8", quantity)
+    }
+    levels = sorted(BENCHMARKS[benchmark].levels("C3D8"))
+    if missing := [level for level in levels if level not in rows]:
+        raise ValueError(
+            f"refine_{benchmark}.gif: no C3D8 {quantity} accuracy rows for {benchmark} "
+            f"levels {missing}; run report.py with --rerun accuracy first"
+        )
+    return {
+        level: f"level {level} · {rows[level]['dof']} DOF · {quantity} error "
+        f"{100 * float(rows[level]['error_ccx_rs']):+.3g}%"
+        for level in levels
+    }
+
+
+def refinement_scripts(camera, solved):
+    """{level: cgx batch script} writing frame.png of the undeformed level coloured by von Mises,
+    the range fixed from the finest level so the colours compare across frames. Element
+    edges are drawn up to EDGE_LIMIT elements; above that they hide the colours."""
+    mises_max = _round_up(solved[max(solved)].mises_max)
+    scripts = {}
+    for level, result in solved.items():
+        edges = ["view elem"] if result.elements <= EDGE_LIMIT else []
+        lines = ["read job.frd", *edges, *camera, "ds 2 e 7", *fixed_range(mises_max)]
+        scripts[level] = "\n".join(lines + ["hcpy png frame", "quit"]) + "\n"
+    return scripts
