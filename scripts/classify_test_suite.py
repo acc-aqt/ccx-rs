@@ -122,15 +122,14 @@ def run_ccx(ccx: str, job_dir: Path, name: str) -> str | None:
     return None
 
 
-def store_target_reference(ccx: str, suite: Path, deck: Path) -> None:
-    """Stores the references of an unsupported target deck, staged in a temp job dir."""
+def store_target_reference(ccx: str, suite: Path, deck: Path) -> str | None:
+    """Stores the references of an unsupported target deck, staged in a temp job dir;
+    returns an error or None."""
     with tempfile.TemporaryDirectory() as tmp:
         job_dir = Path(tmp) / deck.stem
         job_dir.mkdir()
         stage(suite, deck, job_dir)
-        failure = run_ccx(ccx, job_dir, deck.stem)
-    if failure:
-        sys.exit(f"target deck {deck.stem}: {failure}")
+        return run_ccx(ccx, job_dir, deck.stem)
 
 
 def build_ccx_rs() -> str:
@@ -160,13 +159,17 @@ def main() -> None:
     shutil.rmtree(EXCLUDED_DECKS, ignore_errors=True)
     REFERENCE.mkdir(parents=True, exist_ok=True)
     rows = []
+    # A failing target deck is reported after the loop, so the rebuild still completes.
+    target_failures = []
     for deck in decks:
         name = deck.stem
         reason = check(ccx_rs, suite, deck)
         if reason is not None:
             rows.append((name, "unsupported", reason))
             if name in targets:
-                store_target_reference(args.ccx, suite, deck)
+                failure = store_target_reference(args.ccx, suite, deck)
+                if failure:
+                    target_failures.append(f"target deck {name}: {failure}")
         elif name in excluded:
             job_dir = EXCLUDED_DECKS / name
             job_dir.mkdir(parents=True)
@@ -194,6 +197,8 @@ def main() -> None:
         print(f"WARNING: targets.txt names decks not in the suite: {sorted(unknown_targets)}")
     if set(targets) & in_scope:
         print(f"targets.txt names in-scope decks (remove them): {sorted(set(targets) & in_scope)}")
+    if target_failures:
+        sys.exit("\n".join(target_failures))
 
 
 def write_classification(rows, unknown_exclusions) -> None:
