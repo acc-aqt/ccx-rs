@@ -17,13 +17,13 @@ from pathlib import Path
 import accuracy
 import model_picture
 from benchmarks import BENCHMARKS
+from ccx_binary import CCX_RS
 from cgx import assemble_gif, fixed_range, run_batch
 from outputs import frd_field
 
 CGX_GUIDE = "https://github.com/acc-aqt/calculix-models/blob/main/docs/cgx-macos/README.md"
 ISOMETRIC = ("rot y", "rot r 30", "rot u 25", "frame")
 TOP = ("rot z", "frame")
-CCX_RS = accuracy.REPO / "target/release/ccx-rs"
 DEFORM_FRAMES = 24
 DEFORM_PEAK = 0.1  # largest displacement at the peak frame, as a fraction of the model size
 EDGE_LIMIT = 20000  # refinement frames draw element edges up to this many elements

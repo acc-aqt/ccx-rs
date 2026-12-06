@@ -46,7 +46,7 @@ import model_picture
 import models
 import outputs
 from benchmarks import BENCHMARKS
-from ccx_binary import DEFAULT_CCX, DEFAULT_CGX, ccx_version
+from ccx_binary import CCX_RS, DEFAULT_CCX, DEFAULT_CGX, ccx_version
 from matplotlib.ticker import NullFormatter
 
 REPO = Path(__file__).resolve().parent.parent
@@ -1165,7 +1165,7 @@ def main():
             args.report.parent / "plots", read_csv(args.results / "accuracy.csv"), args.cgx
         )
     if "suite" in rerun:
-        run_suite(args.results, args.suite_dir, REPO / "target/release/ccx-rs")
+        run_suite(args.results, args.suite_dir, CCX_RS)
     if "perf" in rerun:
         run_perf(args.results)
     environment = read_environment(environment_file) or collect_environment(args.ccx)
