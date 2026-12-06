@@ -1159,9 +1159,9 @@ def main():
     if "accuracy" in rerun:
         run_accuracy(args.results)
     if "models" in rerun:
-        models.render_all(
-            args.report.parent / "plots", read_csv(args.results / "accuracy.csv"), args.cgx
-        )
+        plots = args.report.parent / "plots"
+        models.render_all(plots, read_csv(args.results / "accuracy.csv"), args.cgx)
+        print("\n".join(models.size_lines(plots)))
     if "suite" in rerun:
         run_suite(args.results, args.suite_dir, CCX_RS)
     if "perf" in rerun:

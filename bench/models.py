@@ -28,6 +28,7 @@ DEFORM_FRAMES = 24
 DEFORM_PEAK = 0.1  # largest displacement at the peak frame, as a fraction of the model size
 EDGE_LIMIT = 20000  # refinement frames draw element edges up to this many elements
 REFINE_SECONDS = 1.0  # per refinement frame
+GIF_LIMIT = 1_000_000  # bytes; larger GIFs bloat the repository
 LABEL_FONT = "/System/Library/Fonts/Geneva.ttf"  # ImageMagick finds no font by name on macOS
 
 
@@ -66,6 +67,22 @@ def media_files(benchmark):
         f"deform_{benchmark}.gif": f"deformation of {benchmark}",
         f"refine_{benchmark}.gif": f"mesh refinement of {benchmark}",
     }
+
+
+def size_lines(plots, benchmarks=MEDIA):
+    """One line per existing media file in plots with its size, warning when a GIF exceeds
+    GIF_LIMIT."""
+    lines = []
+    for benchmark in benchmarks:
+        for name in media_files(benchmark):
+            if not (path := plots / name).exists():
+                continue
+            size = path.stat().st_size
+            warning = (
+                "  warning: GIF over 1 MB" if name.endswith(".gif") and size > GIF_LIMIT else ""
+            )
+            lines.append(f"{name}  {round(size / 1000)} kB{warning}")
+    return lines
 
 
 def missing_tools(cgx):

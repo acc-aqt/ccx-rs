@@ -205,3 +205,15 @@ def test_missing_tools_without_xdpyinfo_only_checks_that_display_is_set(x_tools,
     assert display_entries(models.missing_tools(cgx)) == []
     monkeypatch.setenv("DISPLAY", "")
     assert "DISPLAY is empty" in display_entries(models.missing_tools(cgx))[0]
+
+
+def test_size_lines_list_each_media_file_and_warn_about_gifs_over_1_mb(tmp_path):
+    (tmp_path / "model_cantilever.png").write_bytes(b"x" * 250_000)
+    (tmp_path / "deform_cantilever.gif").write_bytes(b"x" * 1_500_000)
+    (tmp_path / "refine_cantilever.gif").write_bytes(b"x" * 800_000)
+    lines = models.size_lines(tmp_path, ["cantilever"])
+    assert lines == [
+        "model_cantilever.png  250 kB",
+        "deform_cantilever.gif  1500 kB  warning: GIF over 1 MB",
+        "refine_cantilever.gif  800 kB",
+    ]
