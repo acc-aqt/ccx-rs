@@ -42,8 +42,10 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import model_picture
 import models
 import outputs
+from benchmarks import BENCHMARKS
 from ccx_binary import DEFAULT_CCX, DEFAULT_CGX, ccx_version
 from matplotlib.ticker import NullFormatter
 
@@ -653,13 +655,18 @@ def accuracy_section(rows, summary, plots):
 
 
 def media_row(benchmark, plots):
-    """One line linking the benchmark's media that exist, or nothing."""
+    """One line linking the benchmark's media that exist, or nothing; the model picture adds
+    a caption line."""
     links = [
         figure_link(plots, name, caption)
         for name, caption in models.media_files(benchmark).items()
         if (plots / name).exists()
     ]
-    return [" ".join(links), ""] if links else []
+    out = [" ".join(links), ""] if links else []
+    if (plots / f"model_{benchmark}.png").exists() and benchmark in models.MEDIA:
+        case = BENCHMARKS[benchmark].case("C3D8", models.MEDIA[benchmark].level)
+        out += [f"*Model: {model_picture.caption(case)}.*", ""]
+    return out
 
 
 def agreement_section(rows, summary, suite, plots, notes):

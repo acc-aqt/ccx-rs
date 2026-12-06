@@ -296,6 +296,14 @@ def test_only_media_that_exist_are_linked(tmp_path):
     assert "deform_cantilever.gif" not in text and "refine_cantilever.gif" not in text
 
 
+def test_the_model_picture_gets_a_caption_line_under_the_media_row(tmp_path):
+    text, _ = generate(tmp_path, media=["model_cantilever.png"])
+    lines = text.splitlines()
+    row = next(i for i, line in enumerate(lines) if "plots/model_cantilever.png" in line)
+    caption = "*Model: C3D8, level 4, 525 nodes, 320 elements, 1575 DOF.*"
+    assert lines[row + 1 : row + 3] == ["", caption]
+
+
 def test_a_benchmark_without_media_gets_no_media_links(tmp_path):
     text, _ = generate(tmp_path)
     for prefix in ("model_", "deform_", "refine_"):
