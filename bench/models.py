@@ -18,6 +18,7 @@ import accuracy
 import model_picture
 from benchmarks import BENCHMARKS
 from cgx import assemble_gif, fixed_range, run_batch
+from outputs import frd_field
 
 CGX_GUIDE = "https://github.com/acc-aqt/calculix-models/blob/main/docs/cgx-macos/README.md"
 ISOMETRIC = ("rot y", "rot r 30", "rot u 25", "frame")
@@ -133,12 +134,8 @@ def deformation_script(camera, factors, mises_max):
     return "\n".join(lines + ["quit"]) + "\n"
 
 
-def _rows(frd, field):
-    return next(b.rows for b in frd if b.title.endswith(f" {field}"))
-
-
 def _max_displacement(frd):
-    return max(math.hypot(*row[:3]) for row in _rows(frd, "DISP"))
+    return max(math.hypot(*row[:3]) for row in frd_field(frd, "DISP").values())
 
 
 def _max_von_mises(frd):
@@ -146,7 +143,7 @@ def _max_von_mises(frd):
         math.sqrt(
             0.5 * ((xx - yy) ** 2 + (yy - zz) ** 2 + (zz - xx) ** 2) + 3 * (xy**2 + yz**2 + zx**2)
         )
-        for xx, yy, zz, xy, yz, zx in _rows(frd, "STRESS")
+        for xx, yy, zz, xy, yz, zx in frd_field(frd, "STRESS").values()
     )
 
 
