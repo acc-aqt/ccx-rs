@@ -4,7 +4,7 @@
 
 use super::face::{self, FacePoint, QUAD_GAUSS_2X2, QUAD_GAUSS_3X3};
 use super::isoparametric::{self, Point, Shape};
-use super::{ElementStiffness, c3d8};
+use super::{BodyForce, ElementStiffness, c3d8};
 use crate::material::ElasticityMatrix;
 
 const NODES: usize = 20;
@@ -41,7 +41,7 @@ const NATURAL: [[f64; 3]; NODES] = [
 ];
 
 /// Face node tables (ccx e_c3d.f `ifaceq`, 0-based): corners, then midsides; outward normal.
-const FACES: [[usize; 8]; 6] = [
+pub(super) const FACES: [[usize; 8]; 6] = [
     [3, 2, 1, 0, 10, 9, 8, 11],
     [4, 5, 6, 7, 12, 13, 14, 15],
     [0, 1, 5, 4, 8, 17, 12, 16],
@@ -81,7 +81,7 @@ fn integration_points(integration: Integration) -> Vec<Point> {
     points
 }
 
-fn face_points(integration: Integration) -> &'static [FacePoint] {
+pub(super) fn face_points(integration: Integration) -> &'static [FacePoint] {
     match integration {
         Integration::Full => &QUAD_GAUSS_3X3,
         Integration::Reduced => &QUAD_GAUSS_2X2,
@@ -162,14 +162,9 @@ pub fn pressure_forces(
 pub fn body_forces(
     integration: Integration,
     coords: &[[f64; 3]],
-    force_per_volume: [f64; 3],
+    force: &BodyForce,
 ) -> Result<Vec<f64>, String> {
-    isoparametric::body_forces(
-        &Hex20,
-        &integration_points(integration),
-        coords,
-        force_per_volume,
-    )
+    isoparametric::body_forces(&Hex20, &integration_points(integration), coords, force)
 }
 
 pub fn strains(
@@ -178,6 +173,13 @@ pub fn strains(
     u: &[f64],
 ) -> Result<Vec<[f64; 6]>, String> {
     isoparametric::strains(&Hex20, &integration_points(integration), coords, u)
+}
+
+pub fn integration_point_coordinates(
+    integration: Integration,
+    coords: &[[f64; 3]],
+) -> Vec<[f64; 3]> {
+    isoparametric::point_coordinates(&Hex20, &integration_points(integration), coords)
 }
 
 /// Corners of the edges of midside nodes 9..20, 0-based (extrapolate.f `nonei20`).

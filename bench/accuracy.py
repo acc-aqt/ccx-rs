@@ -60,6 +60,20 @@ EXCEPTIONS = {
     ): "one integration point at the element centre and ccx copies it to all 8 nodes, so the "
     "nodal stress at the root top fibre is the stress at (h/2, H/2-h/2): a first-order "
     "offset of about h/H (6.6% at n=16; rate 1 as expected)",
+    **{
+        (
+            "cantilever_sections",
+            kind,
+            "cut_bending_moment",
+        ): f"{why}: the section moment integrates the extrapolated nodal sxx over the cut; "
+        f"the error falls by 4 per level (rate 2) to {finest} at n=16 (70k DOF, the finest "
+        f"linear level), 1% needs n of about {needed}. The shear force meets both criteria"
+        for kind, why, finest, needed in (
+            ("C3D8R", "one integration point copied to all 8 nodes", "1.24%", 18),
+            ("C3D4", "linear tetrahedra lock in bending (shear locking)", "2.32%", 25),
+            ("C3D6", "linear wedges lock in bending (shear locking)", "2.46%", 26),
+        )
+    },
     (
         "gravity_bar",
         "C3D8",

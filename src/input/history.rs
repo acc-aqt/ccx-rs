@@ -5,10 +5,11 @@
 
 use std::collections::BTreeMap;
 
-use super::loads::{Amplitude, Amplitudes, BodyLoadSlots, LoadDatabase};
+use super::loads::{Amplitude, Amplitudes, BodyLoadKind, BodyLoadSlots, LoadDatabase};
 use super::{Diagnostic, DiagnosticLog};
 use crate::model::{
-    Dof, ElementId, ElementPrint, FileRequests, NodeId, NodeOutput, NodePrint, PrintRequest, Step,
+    Dof, ElementId, ElementPrint, FileRequests, NodeId, NodeOutput, NodePrint, PrintRequest,
+    Procedure, RotationAxis, SectionPrint, Step,
 };
 
 /// `OP=` of a load or boundary card.
@@ -30,11 +31,37 @@ pub enum Definitions {
     },
     /// `*CLOAD`.
     ConcentratedLoads(Vec<((NodeId, Dof), f64)>),
-    /// `*DLOAD`: face pressures per (element, 1-based face) and gravity loads.
-    DistributedLoads {
-        pressures: Vec<((ElementId, usize), f64)>,
-        gravity: Vec<Gravity>,
-    },
+    /// `*DLOAD` and `*DSLOAD`.
+    DistributedLoads(DistributedLoads),
+}
+
+/// `*DLOAD`: face pressures per (element, 1-based face), gravity and centrifugal loads,
+/// and BX/BY/BZ per (element, 0-based direction).
+#[derive(Default)]
+pub struct DistributedLoads {
+    pub pressures: Vec<((ElementId, usize), f64)>,
+    pub network_pressures: Vec<NetworkPressure>,
+    pub gravity: Vec<Gravity>,
+    pub centrifugal: Vec<CentrifugalLoad>,
+    pub volume_forces: Vec<((ElementId, usize), f64)>,
+}
+
+/// One `*DLOAD CENTRIF` line.
+pub struct CentrifugalLoad {
+    /// The target as written: element set name or element number.
+    pub target: String,
+    pub axis: RotationAxis,
+    pub elements: Vec<ElementId>,
+    pub speed_squared: f64,
+}
+
+/// A `*DLOAD PnNP` face load: the face pressure is the value of DOF 2 of `node` (ccx
+/// tempload.f). Only a `*BOUNDARY` on that DOF is supported, not a fluid network pressure.
+pub struct NetworkPressure {
+    pub face: (ElementId, usize),
+    /// The label as written, e.g. `P2NP`.
+    pub label: String,
+    pub node: NodeId,
 }
 
 /// One `*DLOAD GRAV` line.
@@ -56,6 +83,7 @@ pub enum Request {
         local: bool,
     },
     ElementFile(Vec<ElementFileLabel>),
+    SectionPrint(Vec<SectionPrint>),
 }
 
 /// A `*EL FILE` label.
@@ -82,6 +110,7 @@ enum CardKind {
     ElementPrint,
     NodeFile,
     ElementFile,
+    SectionPrint,
 }
 
 impl CardKind {
@@ -95,6 +124,7 @@ impl CardKind {
             CardKind::ElementPrint => "*ELPRINT",
             CardKind::NodeFile => "*NODEFILE",
             CardKind::ElementFile => "*ELFILE",
+            CardKind::SectionPrint => "*SECTIONPRINT",
         }
     }
 
@@ -112,7 +142,7 @@ impl Definitions {
         match self {
             Definitions::Boundaries { .. } => CardKind::Boundary,
             Definitions::ConcentratedLoads(_) => CardKind::ConcentratedLoad,
-            Definitions::DistributedLoads { .. } => CardKind::DistributedLoad,
+            Definitions::DistributedLoads(_) => CardKind::DistributedLoad,
         }
     }
 }
@@ -124,8 +154,18 @@ impl Request {
             Request::ElementPrint(_) => CardKind::ElementPrint,
             Request::NodeFile { .. } => CardKind::NodeFile,
             Request::ElementFile(_) => CardKind::ElementFile,
+            Request::SectionPrint(_) => CardKind::SectionPrint,
         }
     }
+}
+
+/// Per-direction values keyed by (element, 0-based direction) as one vector per element.
+fn per_element(values: BTreeMap<(ElementId, usize), f64>) -> BTreeMap<ElementId, [f64; 3]> {
+    let mut result = BTreeMap::new();
+    for ((id, direction), value) in values {
+        result.entry(id).or_insert([0.0; 3])[direction] += value;
+    }
+    result
 }
 
 /// The message for a card that is only allowed inside a step.
@@ -139,6 +179,8 @@ pub struct StepHistory {
     /// Loads and boundaries as currently defined.
     loads: LoadDatabase,
     body_load_slots: BodyLoadSlots,
+    /// `*DLOAD PnNP` loads currently defined, per (element, face).
+    network_pressures: BTreeMap<(ElementId, usize), NetworkPressure>,
     /// `*BOUNDARY,FIXED` DOFs currently defined, with the number of steps finished when they
     /// were defined: their value is the displacement at the end of that step (0: zero).
     fixed_boundaries: BTreeMap<(NodeId, Dof), usize>,
@@ -156,7 +198,7 @@ pub struct StepHistory {
 
 struct OpenStep {
     time_period: f64,
-    has_procedure: bool,
+    procedure: Option<Procedure>,
 }
 
 impl StepHistory {
@@ -211,7 +253,7 @@ impl StepHistory {
         self.kinds_seen.clear();
         self.open_step = Some(OpenStep {
             time_period: 1.0,
-            has_procedure: false,
+            procedure: None,
         });
         Ok(())
     }
@@ -225,7 +267,18 @@ impl StepHistory {
         if let Some(period) = time_period.filter(|&p| p > 0.0) {
             open.time_period = period;
         }
-        open.has_procedure = true;
+        open.procedure = Some(Procedure::Static);
+        Ok(())
+    }
+
+    /// `*NO ANALYSIS`, which like ccx noanalysiss.f resets the step time period to 1.
+    pub fn no_analysis_procedure(&mut self) -> Result<(), String> {
+        let open = self
+            .open_step
+            .as_mut()
+            .ok_or_else(|| outside_step("*NO ANALYSIS"))?;
+        open.time_period = 1.0;
+        open.procedure = Some(Procedure::NoAnalysis);
         Ok(())
     }
 
@@ -270,20 +323,45 @@ impl StepHistory {
                         .define(key, value, amplitude.clone())?;
                 }
             }
-            Definitions::DistributedLoads { pressures, gravity } => {
-                // OP=NEW on *DLOAD removes pressures and body loads alike (ccx dloads.f).
+            Definitions::DistributedLoads(DistributedLoads {
+                pressures,
+                network_pressures,
+                gravity,
+                centrifugal,
+                volume_forces,
+            }) => {
+                // OP=NEW on *DLOAD removes pressures and body loads, but not BX/BY/BZ
+                // (ccx 2.24 dloads.f zeroes only labels starting with P or I).
                 if clear {
                     loads.pressures.clear();
+                    self.network_pressures.clear();
                     loads.gravity.clear();
+                    loads.centrifugal.zero();
                 }
                 for (key, value) in pressures {
                     loads.pressures.define(key, value, amplitude.clone())?;
                 }
+                // ccx loadaddp.f keeps the node of a repeated definition; the card's
+                // amplitude is not used, the boundary's own amplitude applies.
+                for load in network_pressures {
+                    self.network_pressures.entry(load.face).or_insert(load);
+                }
                 for g in gravity {
-                    let slot = self
-                        .body_load_slots
-                        .slot(&g.target, g.direction, g.elements);
+                    let kind = BodyLoadKind::Gravity {
+                        direction: g.direction,
+                    };
+                    let slot = self.body_load_slots.slot(&g.target, kind, g.elements);
                     loads.gravity.define(slot, g.magnitude, amplitude.clone())?;
+                }
+                for c in centrifugal {
+                    let kind = BodyLoadKind::Centrifugal(c.axis);
+                    let slot = self.body_load_slots.slot(&c.target, kind, c.elements);
+                    loads
+                        .centrifugal
+                        .define(slot, c.speed_squared, amplitude.clone())?;
+                }
+                for (key, value) in volume_forces {
+                    loads.volume_forces.define(key, value, amplitude.clone())?;
                 }
             }
         }
@@ -311,6 +389,22 @@ impl StepHistory {
                 }
                 self.prints
                     .extend(prints.into_iter().map(PrintRequest::Element));
+            }
+            Request::SectionPrint(prints) => {
+                if replace {
+                    self.prints
+                        .retain(|p| !matches!(p, PrintRequest::Section(_)));
+                }
+                // ccx sectionprints.f keeps one request per surface (SOM is stored as SOF).
+                for print in prints {
+                    if !self
+                        .prints
+                        .iter()
+                        .any(|p| matches!(p, PrintRequest::Section(known) if *known == print))
+                    {
+                        self.prints.push(PrintRequest::Section(print));
+                    }
+                }
             }
             Request::NodeFile { labels, local } => {
                 if replace {
@@ -357,28 +451,45 @@ impl StepHistory {
     /// Closes the open step, with every load and boundary at its end-of-step value.
     pub fn end_step(&mut self) -> Result<(), String> {
         let open = self.open_step.take().ok_or("*END STEP without *STEP")?;
-        if !open.has_procedure {
-            return Err("step has no procedure (only *STATIC is supported)".into());
-        }
+        let procedure = open
+            .procedure
+            .ok_or("step has no procedure (only *STATIC and *NO ANALYSIS are supported)")?;
         let step_time = open.time_period;
         let end_time = self.total_time + step_time;
         let loads = &self.loads;
         let amplitudes = &self.amplitudes;
+        let prescribed_displacements = loads
+            .boundaries
+            .values_at_step_end(amplitudes, step_time, end_time);
+        let mut pressures = loads
+            .pressures
+            .values_at_step_end(amplitudes, step_time, end_time);
+        for load in self.network_pressures.values() {
+            let value = self.network_pressure(load, &prescribed_displacements)?;
+            *pressures.entry(load.face).or_insert(0.0) += value;
+        }
         let step = Step {
+            procedure,
             time_period: step_time,
-            prescribed_displacements: loads
-                .boundaries
-                .values_at_step_end(amplitudes, step_time, end_time),
+            prescribed_displacements,
             fixed_displacements: self.fixed_boundaries.clone(),
             concentrated_loads: loads
                 .concentrated_loads
                 .values_at_step_end(amplitudes, step_time, end_time),
-            pressures: loads
-                .pressures
-                .values_at_step_end(amplitudes, step_time, end_time),
+            pressures,
             gravity: self.body_load_slots.accelerations(
                 &loads
                     .gravity
+                    .values_at_step_end(amplitudes, step_time, end_time),
+            ),
+            centrifugal: self.body_load_slots.centrifugal(
+                &loads
+                    .centrifugal
+                    .values_at_step_end(amplitudes, step_time, end_time),
+            )?,
+            volume_forces: per_element(
+                loads
+                    .volume_forces
                     .values_at_step_end(amplitudes, step_time, end_time),
             ),
             prints: self.prints.clone(),
@@ -388,6 +499,28 @@ impl StepHistory {
         self.total_time = end_time;
         self.finished.push(step);
         Ok(())
+    }
+
+    /// The face pressure of a PnNP load: the value the `*BOUNDARY` on DOF 2 of its node
+    /// prescribes at the end of the step (ccx tempload.f).
+    fn network_pressure(
+        &self,
+        load: &NetworkPressure,
+        prescribed: &BTreeMap<(NodeId, Dof), f64>,
+    ) -> Result<f64, String> {
+        let (label, node) = (&load.label, load.node);
+        if self.fixed_boundaries.contains_key(&(node, 2)) {
+            return Err(format!(
+                "*DLOAD {label}: unsupported *BOUNDARY,FIXED on degree of freedom 2 of \
+                 node {node}"
+            ));
+        }
+        prescribed.get(&(node, 2)).copied().ok_or_else(|| {
+            format!(
+                "*DLOAD {label}: node {node} has no *BOUNDARY on degree of freedom 2 \
+                 (fluid network pressures are not supported)"
+            )
+        })
     }
 
     /// Records a card of `kind`; true if it is the first one since the last `*STEP`.

@@ -15,7 +15,9 @@ pub struct DatFile {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DatStep {
     pub step: u32,
-    pub increment: u32,
+    /// `None` for the last step of a job ccx stopped after a `*NO ANALYSIS` step: its header
+    /// is the end of the file.
+    pub increment: Option<u32>,
     pub blocks: Vec<DatBlock>,
 }
 
@@ -58,11 +60,26 @@ pub fn parse(text: &str) -> Result<DatFile, String> {
     let mut steps: Vec<DatStep> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
+        if is_section_statistics(&lines, i) {
+            let step = steps
+                .last_mut()
+                .ok_or("section statistics before first S T E P header")?;
+            i = parse_section_statistics(&lines, i, &mut step.blocks)?;
+            continue;
+        }
         expect_blank(&lines, i)?;
         i += 1;
         let line = get(&lines, i)?;
         if let Some(step) = parse_step_header(line) {
             expect_blank(&lines, i + 1)?;
+            if i + 2 == lines.len() {
+                steps.push(DatStep {
+                    step,
+                    increment: None,
+                    blocks: Vec::new(),
+                });
+                break;
+            }
             expect_blank(&lines, i + 2)?;
             let increment = parse_increment(get(&lines, i + 3)?).ok_or_else(|| {
                 format!(
@@ -74,7 +91,7 @@ pub fn parse(text: &str) -> Result<DatFile, String> {
             expect_blank(&lines, i + 4)?;
             steps.push(DatStep {
                 step,
-                increment,
+                increment: Some(increment),
                 blocks: Vec::new(),
             });
             i += 5;
@@ -100,6 +117,60 @@ pub fn parse(text: &str) -> Result<DatFile, String> {
         });
     }
     Ok(DatFile { steps })
+}
+
+const STATISTICS_HEADER: &str = " statistics for surface set ";
+
+/// The subheadings of a `*SECTION PRINT` statistics section (printoutface.f), in order.
+const STATISTICS_PARTS: [&str; 4] = [
+    "   total surface force (fx,fy,fz) and moment about the origin(mx,my,mz)",
+    "   center of gravity and mean normal",
+    "   moment about the center of gravity(mx,my,mz)",
+    "   area, normal force (+ = tension), shear force (size), torque and bending moment (size)",
+];
+
+/// Three blank lines, then a statistics header.
+fn is_section_statistics(lines: &[&str], i: usize) -> bool {
+    lines.get(i..i + 4).is_some_and(|l| {
+        l[..3].iter().all(|line| line.is_empty()) && l[3].starts_with(STATISTICS_HEADER)
+    })
+}
+
+/// One statistics section starting at line `i`: each part becomes a one-row block named
+/// `statistics: <part>` for the surface. Returns the line after the section.
+fn parse_section_statistics(
+    lines: &[&str],
+    i: usize,
+    blocks: &mut Vec<DatBlock>,
+) -> Result<usize, String> {
+    let header = lines[i + 3];
+    let (set, time) = header[STATISTICS_HEADER.len()..]
+        .split_once(" and time ")
+        .ok_or_else(|| format!("line {}: no time in header: {header:?}", i + 4))?;
+    let time = parse_fortran_real(time.trim())
+        .filter(|_| time.len() == 14)
+        .ok_or_else(|| format!("line {}: bad time {time:?}", i + 4))?;
+    let mut i = i + 4;
+    for part in STATISTICS_PARTS {
+        expect_blank(lines, i)?;
+        if get(lines, i + 1)? != part {
+            return Err(format!(
+                "line {}: expected {part:?}, got {:?}",
+                i + 2,
+                lines[i + 1]
+            ));
+        }
+        expect_blank(lines, i + 2)?;
+        let row = parse_row(get(lines, i + 3)?).map_err(|e| format!("line {}: {e}", i + 4))?;
+        blocks.push(DatBlock {
+            kind: format!("statistics: {}", part.trim()),
+            set: set.to_string(),
+            time,
+            rows: vec![row],
+        });
+        i += 4;
+    }
+    Ok(i)
 }
 
 fn get<'a>(lines: &[&'a str], i: usize) -> Result<&'a str, String> {
@@ -231,12 +302,13 @@ fn find_values_end(line: &str, tokens: &[&str]) -> Result<usize, String> {
     Ok(pos)
 }
 
-/// Spec accuracy gate per block (field, set, step): `max|a-b| <= 1e-6 max|b| + 1e-12`,
+/// Spec accuracy gate per block (field, set, step): `max|a-b| <= relative max|b| + 1e-12`
+/// (`relative` = 1e-6 unless a tolerance decision loosens it),
 /// plus structural equality of steps, block headers, row ids, layout and suffixes.
 /// A `total force` block is gated against the larger of its own magnitude and the reference
 /// `forces` (RF) of the same set in the step: on a set mixing free and fixed nodes the total
 /// cancels to round-off noise, whose size follows the reactions, not the total.
-pub fn compare(actual: &DatFile, reference: &DatFile) -> Result<(), String> {
+pub fn compare(actual: &DatFile, reference: &DatFile, relative: f64) -> Result<(), String> {
     if actual.steps.len() != reference.steps.len() {
         return Err(format!(
             "{} steps, reference has {}",
@@ -267,7 +339,7 @@ pub fn compare(actual: &DatFile, reference: &DatFile) -> Result<(), String> {
             ));
         }
         for (ba, bb) in a.blocks.iter().zip(&b.blocks) {
-            compare_block(ba, bb, reaction_scale(b, bb))
+            compare_block(ba, bb, reaction_scale(b, bb), relative)
                 .map_err(|e| format!("step {}, '{}' for set {}: {e}", a.step, bb.kind, bb.set))?;
         }
     }
@@ -286,8 +358,13 @@ fn reaction_scale(step: &DatStep, block: &DatBlock) -> f64 {
         .fold(0.0, |max, v| max.max(v.abs()))
 }
 
-fn compare_block(a: &DatBlock, b: &DatBlock, scale_floor: f64) -> Result<(), String> {
-    if (a.time - b.time).abs() > gate_tolerance(b.time.abs()) {
+fn compare_block(
+    a: &DatBlock,
+    b: &DatBlock,
+    scale_floor: f64,
+    relative: f64,
+) -> Result<(), String> {
+    if (a.time - b.time).abs() > gate_tolerance(relative, b.time.abs()) {
         return Err(format!("time {} vs reference {}", a.time, b.time));
     }
     if a.rows.len() != b.rows.len() {
@@ -312,7 +389,7 @@ fn compare_block(a: &DatBlock, b: &DatBlock, scale_floor: f64) -> Result<(), Str
             max_diff = max_diff.max((va - vb).abs());
         }
     }
-    let tolerance = gate_tolerance(max_ref.max(scale_floor));
+    let tolerance = gate_tolerance(relative, max_ref.max(scale_floor));
     if max_diff > tolerance {
         return Err(format!("max|a-b| = {max_diff:e} exceeds {tolerance:e}"));
     }

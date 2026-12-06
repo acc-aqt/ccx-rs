@@ -108,6 +108,11 @@ fn engineering_constants_skew_and_isotropic_orientations_and_global_prints_match
 }
 
 #[test]
+fn distribution_orientations_and_integration_point_coordinates_match_ccx() {
+    common::assert_deck_matches_ccx("c3d8_ortho_distribution");
+}
+
+#[test]
 fn node_and_element_print_requests_persist_independently_across_steps_like_ccx() {
     common::assert_deck_matches_ccx("multistep_print_persistence");
 }
@@ -315,4 +320,59 @@ fn benchmark_lame_c3d8_n4_matches_ccx() {
 #[test]
 fn benchmark_lame_c3d8_n8_matches_ccx() {
     common::assert_deck_matches_ccx("lame_c3d8_n8");
+}
+
+#[test]
+fn boundary_fixed_on_transformed_nodes_keeps_the_local_component_like_ccx() {
+    common::assert_deck_matches_ccx("boundary_fixed_transformed");
+}
+
+#[test]
+fn volume_forces_with_repeats_amplitude_and_op_new_match_ccx() {
+    common::assert_deck_matches_ccx("c3d8r_mixed_volume_forces");
+}
+
+#[test]
+fn centrifugal_loads_with_gravity_repeats_amplitude_and_op_new_match_ccx() {
+    common::assert_deck_matches_ccx("c3d8r_mixed_centrifugal");
+}
+
+#[test]
+fn benchmark_rotating_bar_c3d20_n2_matches_ccx() {
+    common::assert_deck_matches_ccx("rotating_bar_c3d20_n2");
+}
+
+#[test]
+fn benchmark_rotating_disk_c3d20_n4_curved_mesh_matches_ccx() {
+    common::assert_deck_matches_ccx("rotating_disk_c3d20_n4");
+}
+
+#[test]
+fn benchmark_rotating_disk_c3d8_n4_matches_ccx() {
+    common::assert_deck_matches_ccx("rotating_disk_c3d8_n4");
+}
+
+#[test]
+fn benchmark_rotating_disk_c3d8_n8_matches_ccx() {
+    common::assert_deck_matches_ccx("rotating_disk_c3d8_n8");
+}
+
+#[test]
+fn benchmark_rotating_disk_c3d10_n2_matches_ccx() {
+    common::assert_deck_matches_ccx("rotating_disk_c3d10_n2");
+}
+
+#[test]
+fn benchmark_cantilever_sections_c3d8_n4_section_print_matches_ccx() {
+    common::assert_deck_matches_ccx("cantilever_sections_c3d8_n4");
+}
+
+#[test]
+fn benchmark_cantilever_sections_c3d20r_n2_section_print_matches_ccx() {
+    common::assert_deck_matches_ccx("cantilever_sections_c3d20r_n2");
+}
+
+#[test]
+fn section_print_bar_c3d10_matches_ccx() {
+    common::assert_deck_matches_ccx("section_print_bar_c3d10");
 }

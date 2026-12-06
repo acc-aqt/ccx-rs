@@ -5,7 +5,8 @@ Every <suite>/*.inp is copied (with its *INCLUDE files) into a temp dir and chec
 `ccx-rs --check -i <deck>`, so "in scope" is whatever ccx-rs itself accepts: coverage grows
 when a feature lands and this script is re-run. A deck that fails the check is unsupported,
 with ccx-rs's first error message as the reason. Decks listed in tests/suite/excluded.txt are
-in scope but ill-posed for a ccx comparison and are skipped (the file gives the reasons).
+in scope but ill-posed for a ccx comparison (the file gives the reasons): their job dirs are
+copied to tests/suite/excluded/<deck>/ so tests run them, but no reference is stored.
 
 For every remaining in-scope deck this writes
   tests/suite/decks/<deck>/      the unmodified deck and its include files (the job dir)
@@ -43,6 +44,7 @@ SUITE_DIR = REPO / "tests" / "suite"
 DECKS = SUITE_DIR / "decks"
 REFERENCE = SUITE_DIR / "reference"
 EXCLUDED = SUITE_DIR / "excluded.txt"
+EXCLUDED_DECKS = SUITE_DIR / "excluded"
 CLASSIFICATION = SUITE_DIR / "classification.txt"
 DEFAULT_SUITE = Path.home() / "SoftwareProjects/calculix/test"
 INCLUDE = re.compile(r"^\s*\*\s*INCLUDE\s*,(.*)$", re.IGNORECASE)
@@ -139,6 +141,7 @@ def main() -> None:
     excluded = read_list(EXCLUDED)
 
     shutil.rmtree(DECKS, ignore_errors=True)
+    shutil.rmtree(EXCLUDED_DECKS, ignore_errors=True)
     REFERENCE.mkdir(parents=True, exist_ok=True)
     rows = []
     for deck in decks:
@@ -147,6 +150,9 @@ def main() -> None:
         if reason is not None:
             rows.append((name, "unsupported", reason))
         elif name in excluded:
+            job_dir = EXCLUDED_DECKS / name
+            job_dir.mkdir(parents=True)
+            stage(suite, deck, job_dir)
             rows.append((name, "excluded", excluded[name]))
         else:
             job_dir = DECKS / name

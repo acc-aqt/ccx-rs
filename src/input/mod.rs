@@ -9,18 +9,22 @@ mod loads;
 mod source;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::constraints::Equations;
 use crate::error::{Error, Result};
-use crate::material;
+use crate::material::{self, Axes};
 use crate::model::{
-    Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint, ElementType, EquationTerm,
-    IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint, Orientation, Step, Totals,
-    Transform, TransformKind,
+    AnisotropicConstants, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint,
+    ElementType, EquationTerm, IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint,
+    Orientation, RotationAxis, SectionPrint, Step, Totals, Transform, TransformKind,
 };
 use cards::{Card, DataLine};
-use history::{Definitions, ElementFileLabel, Gravity, Op, Request, StepHistory};
+use history::{
+    CentrifugalLoad, Definitions, DistributedLoads, ElementFileLabel, Gravity, NetworkPressure, Op,
+    Request, StepHistory,
+};
 use loads::Amplitude;
 pub use source::DeckSource;
 
@@ -103,6 +107,9 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         model: Model::default(),
         equations: Equations::default(),
         history: StepHistory::new(log.clone()),
+        distributions: Vec::new(),
+        distributed_elements: HashMap::new(),
+        diagnostics: log.clone(),
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -204,6 +211,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*MATERIAL", 60, DeckReader::read_material),
     Keyword::ordered("*ELASTIC", 60, DeckReader::read_elastic),
     Keyword::ordered("*DENSITY", 60, DeckReader::read_density),
+    Keyword::ordered("*DISTRIBUTION", 65, DeckReader::read_distribution),
     Keyword::ordered("*ORIENTATION", 70, DeckReader::read_orientation),
     Keyword::ordered("*AMPLITUDE", 80, DeckReader::read_amplitude),
     Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),
@@ -211,12 +219,15 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
     Keyword::ordered("*STEP", 100, DeckReader::read_step),
     Keyword::ordered("*STATIC", 100, DeckReader::read_static),
+    Keyword::ordered("*NOANALYSIS", 100, DeckReader::read_no_analysis),
     Keyword::ordered("*CLOAD", 100, DeckReader::read_cload),
     Keyword::ordered("*DLOAD", 100, DeckReader::read_dload),
+    Keyword::ordered("*DSLOAD", 100, DeckReader::read_dsload),
     Keyword::ordered("*NODEPRINT", 100, DeckReader::read_node_print),
     Keyword::ordered("*ELPRINT", 100, DeckReader::read_element_print),
     Keyword::ordered("*NODEFILE", 100, DeckReader::read_node_file),
     Keyword::ordered("*ELFILE", 100, DeckReader::read_element_file),
+    Keyword::ordered("*SECTIONPRINT", 100, DeckReader::read_section_print),
     Keyword::ordered("*ENDSTEP", 100, DeckReader::read_end_step),
     Keyword::before_ordering("*HEADING"),
     Keyword::before_ordering("*INCLUDE"),
@@ -267,6 +278,20 @@ struct DeckReader {
     equations: Equations,
     /// What carries over from step to step, and the finished steps.
     history: StepHistory,
+    diagnostics: DiagnosticLog,
+    distributions: Vec<Distribution>,
+    /// Element index → (distribution, entry) of the line that listed it last (ccx
+    /// distributions.f: a negative `ielorien`).
+    distributed_elements: HashMap<usize, (usize, usize)>,
+}
+
+/// `*DISTRIBUTION`: one set of rectangular axes per data line, the first being the default.
+struct Distribution {
+    name: String,
+    entries: Vec<Axes>,
+    /// Index in `Model::orientations` of the first entry, once an `*ORIENTATION` uses the
+    /// distribution (the entries are then orientations named after it, in entry order).
+    first_orientation: Option<usize>,
 }
 
 impl DeckReader {
@@ -281,12 +306,16 @@ impl DeckReader {
                 return Err(Error::Model(format!("material {name} has no *ELASTIC")));
             }
         }
-        for id in steps.iter().flat_map(|step| step.gravity.keys()) {
+        let density_loads = steps.iter().flat_map(|step| {
+            let gravity = step.gravity.keys().map(|id| (id, "GRAV"));
+            gravity.chain(step.centrifugal.keys().map(|id| (id, "CENTRIF")))
+        });
+        for (id, label) in density_loads {
             let element = &self.model.elements[self.model.element_index[id]];
             let material = self.model.material_of(element);
             if material.density.is_none() {
                 return Err(Error::Model(format!(
-                    "element {id} has a GRAV load but material {} has no *DENSITY",
+                    "element {id} has a {label} load but material {} has no *DENSITY",
                     material.name
                 )));
             }
@@ -570,6 +599,9 @@ impl DeckReader {
             Some(kind) if kind.starts_with("ENGINEERINGCONSTANTS") => {
                 Elastic::Orthotropic(material::engineering_constants(read_nine_constants(card)?))
             }
+            Some(kind) if kind.starts_with("ANISO") => {
+                Elastic::Anisotropic(read_anisotropic_constants(card)?)
+            }
             Some(kind) => return Err(card.error(format!("unsupported *ELASTIC TYPE={kind}"))),
         };
         let material = self
@@ -600,8 +632,63 @@ impl DeckReader {
         Ok(())
     }
 
-    /// `*ORIENTATION, NAME=, SYSTEM=R`: points a and b on local axes 1 and 2, then an
-    /// optional line `axis, angle` for an extra rotation about that local axis.
+    /// `*DISTRIBUTION, NAME=`: lines `element or element set, a, b` (ccx distributions.f);
+    /// the first line, with an empty element field, is the default. A later line overrides an
+    /// earlier one for the elements it lists.
+    fn read_distribution(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["NAME"])?;
+        let name = card.required_param("NAME")?.to_string();
+        if self.distributions.iter().any(|d| d.name == name) {
+            return Err(card.error(format!("distribution {name} is defined twice")));
+        }
+        if card.data.is_empty() {
+            return Err(card.error("*DISTRIBUTION needs at least one data line"));
+        }
+        let index = self.distributions.len();
+        let mut entries = Vec::with_capacity(card.data.len());
+        for data in &card.data {
+            for element in self.distribution_elements(data)? {
+                self.distributed_elements
+                    .insert(element, (index, entries.len()));
+            }
+            entries.push(rectangular_axes_from(data, 1)?);
+        }
+        self.distributions.push(Distribution {
+            name,
+            entries,
+            first_orientation: None,
+        });
+        Ok(())
+    }
+
+    /// Element indices of a distribution line: none for an empty field or 0, else the
+    /// element with that number or the elements of that set.
+    fn distribution_elements(&self, data: &DataLine) -> Result<Vec<usize>> {
+        let field = data.field(0);
+        if field.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let Ok(id) = field.parse::<i64>() {
+            if id <= 0 {
+                return Ok(Vec::new());
+            }
+            let index = usize::try_from(id)
+                .ok()
+                .and_then(|id| self.model.element_index.get(&id))
+                .ok_or_else(|| data.error(format!("element {id} is not defined")))?;
+            return Ok(vec![*index]);
+        }
+        let ids = self
+            .model
+            .element_sets
+            .get(field)
+            .ok_or_else(|| data.error(format!("element set {field} is not defined")))?;
+        Ok(ids.iter().map(|id| self.model.element_index[id]).collect())
+    }
+
+    /// `*ORIENTATION, NAME=, SYSTEM=R`: points a and b on local axes 1 and 2, or the name of a
+    /// `*DISTRIBUTION` whose entries become orientations of this name; then an optional line
+    /// `axis, angle` for an extra rotation about that local axis.
     fn read_orientation(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["NAME", "SYSTEM", "DEFINITION"])?;
         let name = card.required_param("NAME")?.to_string();
@@ -621,11 +708,33 @@ impl DeckReader {
             [points, rotation] => (points, Some(rotation)),
             _ => return Err(card.error("*ORIENTATION needs one or two data lines")),
         };
-        let a = [points.real(0)?, points.real(1)?, points.real(2)?];
-        let b = [points.real(3)?, points.real(4)?, points.real(5)?];
-        let mut axes = material::rectangular_axes(a, b).ok_or_else(|| {
-            points.error("orientation points a and b must be non-zero and not parallel")
-        })?;
+        // orientations.f: a first field that is not a number names a distribution.
+        let field = points.field(0);
+        if !field.is_empty() && points.real(0).is_err() {
+            if let Some(line) = rotation {
+                // ccx 2.24 converts the angle to radians again for every entry.
+                return Err(line.error(
+                    "an extra rotation of an *ORIENTATION using a distribution is not supported",
+                ));
+            }
+            let distribution = self
+                .distributions
+                .iter_mut()
+                .find(|d| d.name == field)
+                .ok_or_else(|| points.error(format!("distribution {field} is not defined")))?;
+            if distribution.first_orientation.is_some() {
+                return Err(points.error(format!(
+                    "distribution {field} is already used by another *ORIENTATION"
+                )));
+            }
+            distribution.first_orientation = Some(self.model.orientations.len());
+            for &axes in &distribution.entries {
+                let name = name.clone();
+                self.model.orientations.push(Orientation { name, axes });
+            }
+            return Ok(());
+        }
+        let mut axes = rectangular_axes_from(points, 0)?;
         if let Some(line) = rotation {
             let axis = line.int(0)?;
             if !(1..=3).contains(&axis) {
@@ -664,9 +773,18 @@ impl DeckReader {
             .get(set)
             .ok_or_else(|| card.error(format!("element set {set} is not defined")))?;
         for id in ids {
-            let element = &mut self.model.elements[self.model.element_index[id]];
+            let index = self.model.element_index[id];
+            // solidsections.f: an element listed in the distribution of the section's
+            // orientation gets its own entry; every other element the first (default) one.
+            let own = orientation.and_then(|default| {
+                let &(distribution, entry) = self.distributed_elements.get(&index)?;
+                let own = self.distributions[distribution].first_orientation? + entry;
+                let orientations = &self.model.orientations;
+                (orientations[own].name == orientations[default].name).then_some(own)
+            });
+            let element = &mut self.model.elements[index];
             element.material = Some(material);
-            element.orientation = orientation;
+            element.orientation = own.or(orientation);
         }
         Ok(())
     }
@@ -731,11 +849,6 @@ impl DeckReader {
             }
             let value = if fixed { 0.0 } else { data.real(3)? };
             for node in nodes {
-                if fixed && self.model.node_transforms.contains_key(&node) {
-                    return Err(data.error(format!(
-                        "FIXED on node {node} with a *TRANSFORM is not supported"
-                    )));
-                }
                 for dof in first..=last {
                     definitions.push(((node, dof as Dof), value));
                 }
@@ -837,9 +950,17 @@ impl DeckReader {
 
     fn read_static(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["SOLVER"])?;
-        // ccx's direct solvers all give the same results; its iterative ones do not.
+        // ccx's direct solvers all give the same results. Its iterative ones converge to the
+        // same solution only within their tolerance, so ccx-rs solves directly and says so.
         match card.param("SOLVER") {
             None | Some("SPOOLES" | "PARDISO" | "PASTIX") => {}
+            Some(solver @ ("ITERATIVESCALING" | "ITERATIVECHOLESKY")) => {
+                self.diagnostics.push(card.warning(format_args!(
+                    "*STATIC SOLVER={solver}: ccx 2.24 solves the system iteratively; ccx-rs \
+                     solves the system directly, so results differ from ccx within its iterative \
+                     solver's tolerance"
+                )));
+            }
             Some(other) => return Err(card.error(format!("unsupported *STATIC SOLVER={other}"))),
         }
         // Checked before the time period is read, so a misplaced *STATIC is reported before
@@ -850,6 +971,14 @@ impl DeckReader {
         let period = card.data.first().map(|data| data.real(1)).transpose()?;
         self.history
             .static_procedure(period)
+            .map_err(|message| card.error(message))
+    }
+
+    fn read_no_analysis(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        card.expect_no_data()?;
+        self.history
+            .no_analysis_procedure()
             .map_err(|message| card.error(message))
     }
 
@@ -878,38 +1007,113 @@ impl DeckReader {
         let op = op_param(card)?;
         let amplitude = self.amplitude_param(card)?;
         let mut pressures = Vec::new();
+        let mut network_pressures = Vec::new();
         let mut gravity = Vec::new();
+        let mut centrifugal = Vec::new();
+        let mut volume_forces = Vec::new();
         for data in &card.data {
             let label = data.field(1);
-            let magnitude = data.real(2)?;
             if label == "GRAV" {
                 let direction = gravity_direction(data)?;
                 gravity.push(Gravity {
                     target: data.field(0).to_string(),
                     direction,
                     elements: self.target_elements(data)?,
-                    magnitude,
+                    magnitude: data.real(2)?,
                 });
                 continue;
             }
-            let face = label
+            if label == "CENTRIF" {
+                let direction = unit_vector(data, 6, "CENTRIF needs a non-zero axis direction")?;
+                centrifugal.push(CentrifugalLoad {
+                    target: data.field(0).to_string(),
+                    axis: RotationAxis {
+                        point: [data.real(3)?, data.real(4)?, data.real(5)?],
+                        direction,
+                    },
+                    elements: self.target_elements(data)?,
+                    speed_squared: data.real(2)?,
+                });
+                continue;
+            }
+            if let Some(direction) = ["BX", "BY", "BZ"].iter().position(|&l| l == label) {
+                let magnitude = data.real(2)?;
+                let elements = self.target_elements(data)?;
+                volume_forces.extend(elements.into_iter().map(|id| ((id, direction), magnitude)));
+                continue;
+            }
+            // PnNP: field 3 is a node instead of a magnitude (ccx dloads.f).
+            let (face_label, network_node) = match label.strip_suffix("NP") {
+                Some(face_label) if face_label.len() == 2 => {
+                    (face_label, Some(self.network_pressure_node(data)?))
+                }
+                _ => (label, None),
+            };
+            let face = face_label
                 .strip_prefix('P')
                 .map(|digit| digit.parse::<usize>().ok());
-            match (face, self.dload_target(data)?) {
+            let faces = match (face, self.dload_target(data)?) {
                 (Some(Some(face)), DloadTarget::Elements(ids)) => {
-                    for id in ids {
+                    for &id in &ids {
                         self.check_face(data, id, face)?;
-                        pressures.push(((id, face), magnitude));
                     }
+                    ids.into_iter().map(|id| (id, face)).collect()
                 }
                 // On a surface the face comes from the surface; a digit after P is ignored (ccx dloads.f).
-                (Some(_), DloadTarget::Surface(faces)) => {
+                (Some(_), DloadTarget::Surface(faces)) => faces,
+                _ => return Err(data.error(format!("unsupported *DLOAD label {label}"))),
+            };
+            match network_node {
+                Some(node) => {
+                    network_pressures.extend(faces.into_iter().map(|face| NetworkPressure {
+                        face,
+                        label: label.to_string(),
+                        node,
+                    }))
+                }
+                None => {
+                    let magnitude = data.real(2)?;
                     pressures.extend(faces.into_iter().map(|key| (key, magnitude)));
                 }
-                _ => return Err(data.error(format!("unsupported *DLOAD label {label}"))),
             }
         }
-        let definitions = Definitions::DistributedLoads { pressures, gravity };
+        let definitions = Definitions::DistributedLoads(DistributedLoads {
+            pressures,
+            network_pressures,
+            gravity,
+            centrifugal,
+            volume_forces,
+        });
+        self.history
+            .apply(op, amplitude, definitions)
+            .map_err(|message| card.error(message))
+    }
+
+    /// `*DSLOAD`: ccx reads it with the `*DLOAD` routine (dloads.f); ccx-rs takes only a
+    /// uniform pressure P on a facial surface.
+    fn read_dsload(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["OP", "AMPLITUDE"])?;
+        let op = op_param(card)?;
+        let amplitude = self.amplitude_param(card)?;
+        let mut pressures = Vec::new();
+        for data in &card.data {
+            let label = data.field(1);
+            if label != "P" {
+                return Err(data.error(format!("unsupported *DSLOAD label {label}")));
+            }
+            let magnitude = data.real(2)?;
+            let surface = data.field(0);
+            let faces = self
+                .model
+                .surfaces
+                .get(surface)
+                .ok_or_else(|| data.error(format!("surface {surface} is not defined")))?;
+            pressures.extend(faces.iter().map(|&key| (key, magnitude)));
+        }
+        let definitions = Definitions::DistributedLoads(DistributedLoads {
+            pressures,
+            ..DistributedLoads::default()
+        });
         self.history
             .apply(op, amplitude, definitions)
             .map_err(|message| card.error(message))
@@ -964,6 +1168,8 @@ impl DeckReader {
                 let output = match label.as_str() {
                     "S" => ElementOutput::Stress,
                     "E" => ElementOutput::Strain,
+                    "COORD" => ElementOutput::Coordinates,
+                    "CENT" => ElementOutput::Centrifugal,
                     other => {
                         return Err(data.error(format!("unsupported *EL PRINT output {other}")));
                     }
@@ -976,6 +1182,32 @@ impl DeckReader {
             }
         }
         self.add_request(card, Request::ElementPrint(prints))
+    }
+
+    /// `*SECTION PRINT` (ccx sectionprints.f): SOF and SOM, and SOAREA, which ccx stores as
+    /// SOF, all print the same statistics of the surface.
+    fn read_section_print(&mut self, card: &Card) -> Result<()> {
+        self.history
+            .check_in_step(&card.keyword)
+            .map_err(|message| card.error(message))?;
+        card.check_params(&["SURFACE", "NAME"])?;
+        let surface = card.required_param("SURFACE")?.to_string();
+        card.required_param("NAME")?;
+        if !self.model.surfaces.contains_key(&surface) {
+            return Err(card.error(format!("surface {surface} is not defined")));
+        }
+        let mut prints = Vec::new();
+        for data in &card.data {
+            for label in data.fields.iter().filter(|f| !f.is_empty()) {
+                if !matches!(label.as_str(), "SOF" | "SOM" | "SOAREA") {
+                    return Err(data.error(format!("unsupported *SECTION PRINT output {label}")));
+                }
+                prints.push(SectionPrint {
+                    surface: surface.clone(),
+                });
+            }
+        }
+        self.add_request(card, Request::SectionPrint(prints))
     }
 
     fn read_node_file(&mut self, card: &Card) -> Result<()> {
@@ -1048,6 +1280,15 @@ impl DeckReader {
             .ok_or_else(|| data.error(format!("node set {field} is not defined")))
     }
 
+    /// Field 3 of a *DLOAD PnNP line: the node whose DOF 2 gives the pressure.
+    fn network_pressure_node(&self, data: &DataLine) -> Result<NodeId> {
+        let id = data.int(2)?;
+        match usize::try_from(id) {
+            Ok(id) if self.model.node(id).is_some() => Ok(id),
+            _ => Err(data.error(format!("node {id} is not defined"))),
+        }
+    }
+
     fn check_face(&self, data: &DataLine, id: ElementId, face: usize) -> Result<()> {
         let kind = self.model.elements[self.model.element_index[&id]].kind;
         if !(1..=kind.face_count()).contains(&face) {
@@ -1116,12 +1357,22 @@ enum DloadTarget {
 
 /// Unit gravity direction from fields 4-6 of a GRAV line (ccx bodyadd.f normalises it).
 fn gravity_direction(data: &DataLine) -> Result<[f64; 3]> {
-    let direction = [data.real(3)?, data.real(4)?, data.real(5)?];
-    let length = direction.iter().map(|c| c * c).sum::<f64>().sqrt();
+    unit_vector(data, 3, "GRAV needs a non-zero direction")
+}
+
+/// The vector in the three fields from 0-based `first` on, normalised (ccx dloads.f,
+/// bodyadd.f); fails with `message` if it is zero.
+fn unit_vector(data: &DataLine, first: usize, message: &str) -> Result<[f64; 3]> {
+    let vector = [
+        data.real(first)?,
+        data.real(first + 1)?,
+        data.real(first + 2)?,
+    ];
+    let length = vector.iter().map(|c| c * c).sum::<f64>().sqrt();
     if length == 0.0 {
-        return Err(data.error("GRAV needs a non-zero direction"));
+        return Err(data.error(message));
     }
-    Ok(direction.map(|c| c / length))
+    Ok(vector.map(|c| c / length))
 }
 
 /// `*ELASTIC` (TYPE=ISO): one line `E, nu[, T]`.
@@ -1144,6 +1395,19 @@ fn read_isotropic(card: &Card) -> Result<Elastic> {
     Ok(Elastic::Isotropic(elastic))
 }
 
+/// Rectangular axes from points a and b in the six fields starting at `first`.
+fn rectangular_axes_from(data: &DataLine, first: usize) -> Result<Axes> {
+    let point = |offset: usize| -> Result<[f64; 3]> {
+        Ok([
+            data.real(first + offset)?,
+            data.real(first + offset + 1)?,
+            data.real(first + offset + 2)?,
+        ])
+    };
+    material::rectangular_axes(point(0)?, point(3)?)
+        .ok_or_else(|| data.error("orientation points a and b must be non-zero and not parallel"))
+}
+
 /// `*ELASTIC, TYPE=ORTHO | ENGINEERING CONSTANTS` (ccx elastics.f): eight constants on the
 /// first line, the ninth and an optional temperature on the second.
 fn read_nine_constants(card: &Card) -> Result<[f64; 9]> {
@@ -1161,6 +1425,35 @@ fn read_nine_constants(card: &Card) -> Result<[f64; 9]> {
         *value = first.real(index)?;
     }
     values[8] = second.real(0)?;
+    Ok(values)
+}
+
+/// `*ELASTIC, TYPE=ANISO` (ccx elastics.f): constants 1-8, 9-16 and 17-21 on three lines,
+/// an optional temperature after the 21st.
+fn read_anisotropic_constants(card: &Card) -> Result<AnisotropicConstants> {
+    let [first, second, third] = card.data.as_slice() else {
+        return Err(card.error(
+            "*ELASTIC, TYPE=ANISO needs exactly three data lines for 21 constants \
+             (temperature tables are unsupported)",
+        ));
+    };
+    let mut values = [0.0; 21];
+    for (line, range, fields) in [
+        (first, 0..8, 8..=8),
+        (second, 8..16, 2..=8),
+        (third, 16..21, 5..=6),
+    ] {
+        if !fields.contains(&line.fields.len()) {
+            return Err(line.error(format!(
+                "expected constants {}-{} of TYPE=ANISO on this line",
+                range.start + 1,
+                range.end
+            )));
+        }
+        for (index, value) in range.clone().enumerate() {
+            values[value] = line.real(index)?;
+        }
+    }
     Ok(values)
 }
 

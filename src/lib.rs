@@ -60,6 +60,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         frd::FrdWriter::new(&deck.model, &deck.heading)
     });
     let mut step_writing = Duration::ZERO;
+    let mut stopped = false;
     analysis::run_steps(&deck, &solver, &mut times, |event| {
         match event {
             StepEvent::Started(number) => {
@@ -74,13 +75,22 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 dat::write_step(&mut dat, &deck.model, number, total_time, step, &result);
                 frd.write_step(&deck.model, number, total_time, step, &result);
             }),
+            StepEvent::NoAnalysis(number, step) => {
+                println!(
+                    " STEP {number:>12}\n\n *WARNING: no analysis option was chosen\n \
+                     No analysis was selected\n"
+                );
+                dat::write_no_analysis_step(&mut dat, number, step);
+                stopped = true;
+            }
         }
         Ok(())
     })?;
     times.write += step_writing;
     timed(&mut times.write, || {
         write_file(&format!("{job}.dat"), &dat)?;
-        write_file(&format!("{job}.frd"), &frd.finish())
+        let frd = if stopped { frd.stop() } else { frd.finish() };
+        write_file(&format!("{job}.frd"), &frd)
     })?;
     println!(" Job finished");
     if options.timing {

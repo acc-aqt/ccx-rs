@@ -74,6 +74,12 @@ impl FrdWriter {
         self.out
     }
 
+    /// The file as ccx leaves it when it stops after a `*NO ANALYSIS` step
+    /// (stopwithout201.f): without the closing ` 9999`.
+    pub fn stop(self) -> String {
+        self.out
+    }
+
     /// `1C`, one `1U` line per `*HEADING` line, the `1U` metadata and `1UMAT` lines.
     fn write_header(&mut self, model: &Model, heading: &[String]) {
         let (date, clock) = date_and_time();
@@ -262,7 +268,7 @@ fn output_axes(model: &Model, values: &[[f64; 3]], local: bool) -> Vec<[f64; 3]>
 
 /// ccx extrapolate.f: each element extrapolates its integration-point values to its nodes;
 /// a node gets the plain mean over the elements containing it. Indexed by node id.
-fn nodal_average(
+pub(crate) fn nodal_average(
     model: &Model,
     result: &StepResult,
     pick: impl Fn(&IntegrationPointResult) -> [f64; 6],

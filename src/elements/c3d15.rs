@@ -2,9 +2,9 @@
 //! Corners as C3D6; midsides 7(1-2) 8(2-3) 9(3-1) 10(4-5) 11(5-6) 12(6-4) 13(1-4)
 //! 14(2-5) 15(3-6).
 
-use super::ElementStiffness;
 use super::face::{self, QUAD_GAUSS_2X2, TRI_GAUSS_3};
 use super::isoparametric::{self, Point, Shape};
+use super::{BodyForce, ElementStiffness};
 use crate::material::ElasticityMatrix;
 
 /// ccx gauss3d8 / weight3d8 literals: 3-point triangle rule (fastest) times 3-point Gauss
@@ -107,8 +107,8 @@ fn shape_functions([xi, et, ze]: [f64; 3]) -> (Vec<f64>, Vec<[f64; 3]>) {
 
 /// Face node tables (ccx e_c3d.f `ifacew`, 0-based), corners then midsides, ordered for an
 /// outward normal. Faces 1-2 are triangles, 3-5 quads.
-const TRIANGLES: [[usize; 6]; 2] = [[0, 2, 1, 8, 7, 6], [3, 4, 5, 9, 10, 11]];
-const QUADS: [[usize; 8]; 3] = [
+pub(super) const TRIANGLES: [[usize; 6]; 2] = [[0, 2, 1, 8, 7, 6], [3, 4, 5, 9, 10, 11]];
+pub(super) const QUADS: [[usize; 8]; 3] = [
     [0, 1, 4, 3, 6, 13, 9, 12],
     [1, 2, 5, 4, 7, 14, 10, 13],
     [3, 5, 2, 0, 11, 14, 8, 12],
@@ -118,13 +118,17 @@ pub fn stiffness(coords: &[[f64; 3]], d: &ElasticityMatrix) -> Result<ElementSti
     isoparametric::stiffness(&Wedge15, &RULE, coords, d)
 }
 
-pub fn body_forces(coords: &[[f64; 3]], force_per_volume: [f64; 3]) -> Result<Vec<f64>, String> {
-    isoparametric::body_forces(&Wedge15, &RULE, coords, force_per_volume)
+pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {
+    isoparametric::body_forces(&Wedge15, &RULE, coords, force)
 }
 
 /// Engineering strains at the nine integration points, in gauss3d8 order.
 pub fn strains(coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> {
     isoparametric::strains(&Wedge15, &RULE, coords, u)
+}
+
+pub fn integration_point_coordinates(coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
+    isoparametric::point_coordinates(&Wedge15, &RULE, coords)
 }
 
 /// Triangular faces use the 3-point gauss2d5 rule, quad faces 2x2 gauss2d2.

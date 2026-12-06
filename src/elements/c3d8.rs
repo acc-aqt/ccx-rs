@@ -1,9 +1,9 @@
 //! C3D8: 8-node trilinear hexahedron, full 2x2x2 Gauss integration (ccx shape8h.f,
 //! gauss3d2, e_c3d.f). Strain order xx, yy, zz, xy, xz, yz with engineering shear.
 
-use super::ElementStiffness;
 use super::face::{self, FacePoint, QUAD_GAUSS_2X2};
 use super::isoparametric::{self, Point, Shape};
+use super::{BodyForce, ElementStiffness};
 use crate::material::ElasticityMatrix;
 
 pub(super) const NODES: usize = 8;
@@ -21,7 +21,7 @@ const CORNERS: [[f64; 3]; NODES] = [
 ];
 
 /// Face node tables (ccx e_c3d.f `ifaceq`, 0-based), ordered for an outward normal.
-const FACES: [[usize; 4]; 6] = [
+pub(super) const FACES: [[usize; 4]; 6] = [
     [3, 2, 1, 0],
     [4, 5, 6, 7],
     [0, 1, 5, 4],
@@ -97,13 +97,17 @@ pub(super) fn quad_face_forces(
     face::scatter(coords.len(), &nodes, &face_forces)
 }
 
-pub fn body_forces(coords: &[[f64; 3]], force_per_volume: [f64; 3]) -> Result<Vec<f64>, String> {
-    isoparametric::body_forces(&Hex8, &integration_points(), coords, force_per_volume)
+pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {
+    isoparametric::body_forces(&Hex8, &integration_points(), coords, force)
 }
 
 /// Engineering strains at the integration points, in gauss3d2 order.
 pub fn strains(coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> {
     isoparametric::strains(&Hex8, &integration_points(), coords, u)
+}
+
+pub fn integration_point_coordinates(coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
+    isoparametric::point_coordinates(&Hex8, &integration_points(), coords)
 }
 
 /// Integration-point tensors extrapolated to the nodes.

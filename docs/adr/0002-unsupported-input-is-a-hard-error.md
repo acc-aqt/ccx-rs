@@ -7,3 +7,11 @@ parameter names exactly (`*STATICXYZ` is an error, not `*STATIC`). A run therefo
 what the deck asks for or fails, and check mode can decide from the input alone whether a suite
 deck is in scope, which is what coverage is counted from. Keywords that change nothing in what
 ccx-rs computes are listed explicitly as Accepted (no effect) rather than skipped by a general rule.
+
+## Amendment: iterative solvers
+
+`*STATIC, SOLVER=ITERATIVE SCALING` and `SOLVER=ITERATIVE CHOLESKY` are the one exception: as
+decided in spec #54, ccx-rs accepts them and solves with its direct Cholesky, with a warning that
+results differ from ccx within ccx's iterative tolerance. The parameter changes only how exactly
+the same system is solved, not what is computed, so a warning is enough. Unknown `SOLVER=` values
+are still hard errors.

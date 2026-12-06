@@ -34,7 +34,7 @@ Terms as in [GLOSSARY.md](../GLOSSARY.md).
 3. Draft the release:
    - Add an entry at the top of `CHANGELOG.md` (format below).
    - Bump `version` in `Cargo.toml` to `X.Y.Z` and run `cargo build --release` so `Cargo.lock` follows.
-   - Run `scripts/check.sh`. Its changelog test checks that the newest entry's version matches the crate version and that its deck count matches the in-scope count of `tests/suite/classification.txt`, which is also what the README shows.
+   - Run `scripts/check.sh`. Its changelog test checks that the newest entry's version matches the crate version and that its deck count matches the in-scope count of `tests/suite/classification.txt`, which is also what the README shows. The deck count is checked only once the entry is dated: while it says `unreleased`, epic tickets change the count.
    - Open a PR titled `Release vX.Y.Z`.
 4. **Human:** review the draft and the numbers. If the PR has to be rebased and the rebase pulls in solver changes (anything under `src/`), go back to step 2: the tag and the numbers must describe the same code.
 5. **Human:** tag the PR's head commit (not the merge commit) and publish:

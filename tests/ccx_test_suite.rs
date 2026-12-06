@@ -2,8 +2,11 @@
 //! scripts/classify_test_suite.py via `ccx-rs --check`) compared against stored ccx 2.24 output.
 //!
 //! Decks in tests/suite/expected_failures.txt may fail; any other failure, and any listed deck
-//! that now passes (remove it from the list), fails the test. Run with `-- --nocapture` for the
-//! per-deck listing and the coverage summary.
+//! that now passes (remove it from the list), fails the test. Decks in
+//! tests/suite/tolerances.txt are compared with the relative gate tolerance given there (each a
+//! `[[tolerance_decisions]]` entry of docs/ccx-notes.toml). Excluded decks
+//! (tests/suite/excluded.txt, job dirs in tests/suite/excluded) are run but not compared. Run
+//! with `-- --nocapture` for the per-deck listing and the coverage summary.
 
 mod common;
 
@@ -36,8 +39,22 @@ fn read_list(relative: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Relative gate tolerance per deck from tests/suite/tolerances.txt (`name  relative  reason`).
+fn gate_tolerances() -> BTreeMap<String, f64> {
+    read_list("tests/suite/tolerances.txt")
+        .into_iter()
+        .map(|(name, rest)| {
+            let relative = rest.split_whitespace().next().and_then(|v| v.parse().ok());
+            let relative =
+                relative.unwrap_or_else(|| panic!("tolerances.txt: {name}: no relative tolerance"));
+            (name, relative)
+        })
+        .collect()
+}
+
 /// Runs every deck on all cores; returns the comparison result per deck.
 fn run_all(names: &[String]) -> BTreeMap<String, Result<(), String>> {
+    let tolerances = gate_tolerances();
     let next = AtomicUsize::new(0);
     let results = Mutex::new(BTreeMap::new());
     let reference_dir = common::repo_path("tests/suite/reference");
@@ -47,7 +64,11 @@ fn run_all(names: &[String]) -> BTreeMap<String, Result<(), String>> {
             scope.spawn(|| {
                 while let Some(name) = names.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let run = common::run_suite_deck(name);
-                    let result = common::compare_with_reference(&run, &reference_dir);
+                    let relative = tolerances
+                        .get(name)
+                        .copied()
+                        .unwrap_or(common::GATE_RELATIVE);
+                    let result = common::compare_with_reference_at(&run, &reference_dir, relative);
                     results.lock().unwrap().insert(name.clone(), result);
                 }
             });
@@ -115,4 +136,34 @@ fn in_scope_test_suite_decks_match_ccx() {
         "test-suite regressions:\n{}",
         unexpected.join("\n")
     );
+}
+
+#[test]
+fn tolerance_decisions_name_in_scope_decks() {
+    let names = suite_decks();
+    for (name, relative) in gate_tolerances() {
+        assert!(
+            names.contains(&name),
+            "tolerances.txt names {name}, which is not in tests/suite/decks"
+        );
+        assert!(
+            relative > common::GATE_RELATIVE,
+            "tolerances.txt: {name} must loosen the gate"
+        );
+    }
+}
+
+/// Excluded decks are ill-posed for a comparison with ccx but must still run.
+#[test]
+fn excluded_test_suite_decks_run() {
+    let excluded = read_list("tests/suite/excluded.txt");
+    for name in excluded.keys() {
+        let run = common::run_job_dir(&format!("tests/suite/excluded/{name}"), name);
+        assert!(
+            run.succeeded(),
+            "excluded deck {name} fails ({:?}):\n{}",
+            run.exit_code,
+            run.stderr
+        );
+    }
 }

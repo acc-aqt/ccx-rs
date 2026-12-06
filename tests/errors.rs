@@ -189,9 +189,63 @@ fn cylindrical_orientation_is_rejected_as_unsupported() {
 }
 
 #[test]
-fn anisotropic_elastic_is_rejected_as_unsupported() {
-    let deck = MESH.replace("*ELASTIC\n", "*ELASTIC,TYPE=ANISO\n") + "*STEP\n*STATIC\n*END STEP\n";
-    assert_fails_with(solve_text("aniso.inp", &deck), &["TYPE=ANISO", "line 13"]);
+fn unknown_elastic_type_is_rejected() {
+    let deck = MESH.replace("*ELASTIC\n", "*ELASTIC,TYPE=HYPER\n") + "*STEP\n*STATIC\n*END STEP\n";
+    assert_fails_with(solve_text("hyper.inp", &deck), &["TYPE=HYPER", "line 13"]);
+}
+
+const ANISO_LINES: [&str; 3] = [
+    "1.,2.,3.,4.,5.,6.,7.,8.",
+    "9.,10.,11.,12.,13.,14.,15.,16.",
+    "17.,18.,19.,20.,21.",
+];
+
+fn aniso_deck(lines: &[&str]) -> String {
+    let elastic = format!("*ELASTIC,TYPE=ANISO\n{}\n", lines.join("\n"));
+    MESH.replace("*ELASTIC\n210000.,0.3\n", &elastic) + "*STEP\n*STATIC\n*END STEP\n"
+}
+
+#[test]
+fn incomplete_aniso_definition_is_reported() {
+    assert_fails_with(
+        solve_text("aniso.inp", &aniso_deck(&ANISO_LINES[..2])),
+        &["*ELASTIC", "TYPE=ANISO", "three data lines", "line 13"],
+    );
+}
+
+#[test]
+fn aniso_line_with_too_few_constants_is_reported() {
+    let short_first = ["1.,2.,3.,4.,5.,6.,7.", ANISO_LINES[1], ANISO_LINES[2]];
+    assert_fails_with(
+        solve_text("aniso.inp", &aniso_deck(&short_first)),
+        &["constants", "line 14"],
+    );
+    let short_second = [ANISO_LINES[0], "9.", ANISO_LINES[2]];
+    assert_fails_with(
+        solve_text("aniso.inp", &aniso_deck(&short_second)),
+        &["constants", "line 15"],
+    );
+    let short_last = [ANISO_LINES[0], ANISO_LINES[1], "17.,18.,19.,20."];
+    assert_fails_with(
+        solve_text("aniso.inp", &aniso_deck(&short_last)),
+        &["constants", "line 16"],
+    );
+}
+
+#[test]
+fn aniso_temperature_table_is_unsupported() {
+    let two_temperatures = [
+        ANISO_LINES[0],
+        ANISO_LINES[1],
+        "17.,18.,19.,20.,21.,0.",
+        ANISO_LINES[0],
+        ANISO_LINES[1],
+        "17.,18.,19.,20.,21.,100.",
+    ];
+    assert_fails_with(
+        solve_text("aniso.inp", &aniso_deck(&two_temperatures)),
+        &["temperature tables are unsupported", "line 13"],
+    );
 }
 
 #[test]
@@ -267,4 +321,97 @@ fn degenerate_transforms_are_reported() {
     let axis =
         format!("{MESH}*TRANSFORM,NSET=NALL,TYPE=C\n1.,1.,0.,1.,1.,0.\n*BOUNDARY\n1,1,3\n{STEP}");
     assert_fails_with(solve_text("traxis.inp", &axis), &["must differ"]);
+}
+
+const DEFAULT_LINE: &str = ",1.,0.,0.,0.,1.,0.\n";
+
+#[test]
+fn distribution_parameters_other_than_name_are_unsupported() {
+    for parameter in ["TABLE=T1", "LOCATION=ELEMENT"] {
+        let deck = format!("{MESH}*DISTRIBUTION,NAME=DI,{parameter}\n{DEFAULT_LINE}{STEP}");
+        let name = parameter.split('=').next().unwrap();
+        assert_fails_with(
+            solve_text("distpar.inp", &deck),
+            &[name, "*DISTRIBUTION", "line 16"],
+        );
+    }
+}
+
+#[test]
+fn distribution_lines_naming_undefined_elements_or_sets_fail() {
+    for (entry, message) in [("9", "element 9"), ("NOPE", "element set NOPE")] {
+        let deck =
+            format!("{MESH}*DISTRIBUTION,NAME=DI\n{DEFAULT_LINE}{entry},0.,1.,0.,1.,0.,0.\n{STEP}");
+        assert_fails_with(solve_text("distel.inp", &deck), &[message, "line 18"]);
+    }
+}
+
+#[test]
+fn degenerate_distribution_axes_fail() {
+    let deck = format!("{MESH}*DISTRIBUTION,NAME=DI\n,1.,0.,0.,2.,0.,0.\n{STEP}");
+    assert_fails_with(
+        solve_text("distpar.inp", &deck),
+        &["not parallel", "line 17"],
+    );
+}
+
+#[test]
+fn orientation_naming_an_undefined_distribution_fails() {
+    let deck = format!("{MESH}*ORIENTATION,NAME=OR\nDI\n{STEP}");
+    assert_fails_with(
+        solve_text("nodist.inp", &deck),
+        &["distribution DI", "line 17"],
+    );
+}
+
+#[test]
+fn a_distribution_used_by_two_orientations_fails() {
+    let deck = format!(
+        "{MESH}*DISTRIBUTION,NAME=DI\n{DEFAULT_LINE}*ORIENTATION,NAME=OR1\nDI\n\
+         *ORIENTATION,NAME=OR2\nDI\n{STEP}"
+    );
+    assert_fails_with(
+        solve_text("twice.inp", &deck),
+        &["distribution DI", "already used", "line 21"],
+    );
+}
+
+#[test]
+fn extra_rotation_of_a_distribution_orientation_is_unsupported() {
+    let deck = format!(
+        "{MESH}*DISTRIBUTION,NAME=DI\n{DEFAULT_LINE}*ORIENTATION,NAME=OR\nDI\n3,20.\n{STEP}"
+    );
+    assert_fails_with(
+        solve_text("distrot.inp", &deck),
+        &["extra rotation", "distribution", "line 20"],
+    );
+}
+
+#[test]
+fn cylindrical_orientation_of_a_distribution_is_unsupported() {
+    let deck = format!(
+        "{MESH}*DISTRIBUTION,NAME=DI\n{DEFAULT_LINE}*ORIENTATION,NAME=OR,SYSTEM=C\nDI\n{STEP}"
+    );
+    assert_fails_with(solve_text("distcyl.inp", &deck), &["SYSTEM=C", "line 18"]);
+}
+
+#[test]
+fn el_print_totals_frequency_and_time_points_are_unsupported() {
+    for (parameter, name) in [
+        ("TOTALS=YES", "TOTALS"),
+        ("FREQUENCY=2", "FREQUENCY"),
+        ("TIME POINTS=T1", "TIMEPOINTS"),
+    ] {
+        let deck = format!(
+            "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n\
+             *EL PRINT,ELSET=EALL,{parameter}\nCENT\n*END STEP\n"
+        );
+        assert_fails_with(
+            solve_text("elprint.inp", &deck),
+            &[
+                &format!("unsupported parameter {name} on *ELPRINT"),
+                "line 23",
+            ],
+        );
+    }
 }

@@ -3,9 +3,9 @@
 //! nodes 2, 3, 4 on the xi, eta, zeta axes; C3D10 midside nodes 5 (1-2), 6 (2-3),
 //! 7 (3-1), 8 (1-4), 9 (2-4), 10 (3-4).
 
-use super::ElementStiffness;
 use super::face::{self, TRI_GAUSS_1, TRI_GAUSS_3};
 use super::isoparametric::{self, Point, Shape};
+use super::{BodyForce, ElementStiffness};
 use crate::material::ElasticityMatrix;
 
 #[derive(Debug, Clone, Copy)]
@@ -16,7 +16,7 @@ pub enum Tet {
 
 /// Face node tables (ccx e_c3d.f `ifacet`, 0-based): corners, then midside nodes,
 /// ordered for an outward normal.
-const FACES: [[usize; 6]; 4] = [
+pub(super) const FACES: [[usize; 6]; 4] = [
     [0, 2, 1, 6, 5, 4],
     [0, 1, 3, 4, 8, 7],
     [1, 2, 3, 5, 9, 8],
@@ -119,17 +119,17 @@ pub fn pressure_forces(tet: Tet, coords: &[[f64; 3]], face: usize, pressure: f64
     }
 }
 
-pub fn body_forces(
-    tet: Tet,
-    coords: &[[f64; 3]],
-    force_per_volume: [f64; 3],
-) -> Result<Vec<f64>, String> {
-    isoparametric::body_forces(&tet, tet.rule(), coords, force_per_volume)
+pub fn body_forces(tet: Tet, coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {
+    isoparametric::body_forces(&tet, tet.rule(), coords, force)
 }
 
 /// Engineering strains at the integration points, in gauss3d4 / gauss3d5 order.
 pub fn strains(tet: Tet, coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> {
     isoparametric::strains(&tet, tet.rule(), coords, u)
+}
+
+pub fn integration_point_coordinates(tet: Tet, coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
+    isoparametric::point_coordinates(&tet, tet.rule(), coords)
 }
 
 /// C3D10 midside nodes 5..10 as their edge corners (ccx extrapolate.f `nonei10`, 0-based).

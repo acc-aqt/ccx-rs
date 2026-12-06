@@ -2,9 +2,9 @@
 //! Triangle (xi, eta) with node 1 at (0,0), 2 at (1,0), 3 at (0,1); zeta = -1 for
 //! nodes 1-3 and +1 for nodes 4-6.
 
-use super::ElementStiffness;
 use super::face::{self, QUAD_GAUSS_1, TRI_GAUSS_1};
 use super::isoparametric::{self, Point, Shape};
+use super::{BodyForce, ElementStiffness};
 use crate::material::ElasticityMatrix;
 
 /// ccx gauss3d7 / weight3d7 literals: triangle centroid at zeta = -+1/sqrt(3).
@@ -16,8 +16,8 @@ const RULE: [Point; 2] = {
 
 /// Face node tables (ccx e_c3d.f `ifacew`, 0-based), ordered for an outward normal.
 /// Faces 1-2 are triangles, 3-5 quads.
-const TRIANGLES: [[usize; 3]; 2] = [[0, 2, 1], [3, 4, 5]];
-const QUADS: [[usize; 4]; 3] = [[0, 1, 4, 3], [1, 2, 5, 4], [3, 5, 2, 0]];
+pub(super) const TRIANGLES: [[usize; 3]; 2] = [[0, 2, 1], [3, 4, 5]];
+pub(super) const QUADS: [[usize; 4]; 3] = [[0, 1, 4, 3], [1, 2, 5, 4], [3, 5, 2, 0]];
 
 /// ccx extrapolate.f `a2` literals (rows = nodes, columns = integration points). ccx maps
 /// the upper point to nodes 2, 4 and 6; reproduced as is so the .frd matches ccx.
@@ -57,13 +57,17 @@ pub fn stiffness(coords: &[[f64; 3]], d: &ElasticityMatrix) -> Result<ElementSti
     isoparametric::stiffness(&Wedge6, &RULE, coords, d)
 }
 
-pub fn body_forces(coords: &[[f64; 3]], force_per_volume: [f64; 3]) -> Result<Vec<f64>, String> {
-    isoparametric::body_forces(&Wedge6, &RULE, coords, force_per_volume)
+pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {
+    isoparametric::body_forces(&Wedge6, &RULE, coords, force)
 }
 
 /// Engineering strains at the two integration points, in gauss3d7 order.
 pub fn strains(coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> {
     isoparametric::strains(&Wedge6, &RULE, coords, u)
+}
+
+pub fn integration_point_coordinates(coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
+    isoparametric::point_coordinates(&Wedge6, &RULE, coords)
 }
 
 /// Triangular faces use the 1-point gauss2d4 rule, quad faces the 1-point gauss2d1 rule.

@@ -2,7 +2,7 @@
 //! an element supplies its integration rule and shape functions in natural coordinates.
 //! Strain order xx, yy, zz, xy, xz, yz with engineering shear; DOFs node-major.
 
-use super::ElementStiffness;
+use super::{BodyForce, ElementStiffness};
 use crate::material::ElasticityMatrix;
 
 /// An integration point: natural coordinates and weight.
@@ -70,23 +70,30 @@ fn node_b(&[dx, dy, dz]: &[f64; 3]) -> NodeB {
     ]
 }
 
-/// `f_a = sum_ip N_a * force_per_volume * det J * w`.
+/// `f_a = sum_ip N_a * f(x_ip) * det J * w`, `x_ip = sum_a N_a x_a`.
 pub fn body_forces(
     shape: &impl Shape,
     rule: &[Point],
     coords: &[[f64; 3]],
-    force_per_volume: [f64; 3],
+    force: &BodyForce,
 ) -> Result<Vec<f64>, String> {
     let mut forces = vec![0.0; 3 * coords.len()];
     for &(point, weight) in rule {
         let (_, det) = global_derivatives(coords, &shape.derivatives(point))?;
-        for (a, n_a) in shape.values(point).into_iter().enumerate() {
+        let n = shape.values(point);
+        let force_per_volume = force.at(interpolate(&n, coords));
+        for (a, n_a) in n.into_iter().enumerate() {
             for j in 0..3 {
                 forces[3 * a + j] += force_per_volume[j] * n_a * det * weight;
             }
         }
     }
     Ok(forces)
+}
+
+/// `sum_a N_a x_a`: the global position of a point with shape function values `n`.
+pub fn interpolate(n: &[f64], coords: &[[f64; 3]]) -> [f64; 3] {
+    std::array::from_fn(|j| n.iter().zip(coords).map(|(n_a, x)| n_a * x[j]).sum())
 }
 
 /// Engineering strains at the points of `rule`, in rule order.
@@ -102,6 +109,13 @@ pub fn strains(
             let b = b_matrix(&dn);
             Ok(b.map(|row| row.iter().zip(u).map(|(bi, ui)| bi * ui).sum()))
         })
+        .collect()
+}
+
+/// Global coordinates `x = Σ N_a x_a` of the points of `rule`, in rule order.
+pub fn point_coordinates(shape: &impl Shape, rule: &[Point], coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
+    rule.iter()
+        .map(|&(point, _)| interpolate(&shape.values(point), coords))
         .collect()
 }
 

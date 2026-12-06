@@ -104,11 +104,18 @@ pub struct IsotropicElastic {
 /// (material axes, engineering shear moduli for the last three).
 pub type OrthotropicConstants = [f64; 9];
 
+/// ccx elcon(1..21) order of the tensor components in material axes: D1111, D1122, D2222,
+/// D1133, D2233, D3333, D1112, D2212, D3312, D1212, D1113, D2213, D3313, D1213, D1313,
+/// D1123, D2223, D3323, D1223, D1323, D2323.
+pub type AnisotropicConstants = [f64; 21];
+
 #[derive(Debug, Clone, Copy)]
 pub enum Elastic {
     Isotropic(IsotropicElastic),
     /// `TYPE=ORTHO`; `TYPE=ENGINEERING CONSTANTS` is converted to this form when read.
     Orthotropic(OrthotropicConstants),
+    /// `TYPE=ANISO`.
+    Anisotropic(AnisotropicConstants),
 }
 
 #[derive(Debug, Clone)]
@@ -253,6 +260,10 @@ pub struct NodePrint {
 pub enum ElementOutput {
     Stress,
     Strain,
+    /// COORD: global coordinates of the integration points.
+    Coordinates,
+    /// CENT: the element's centrifugal speed squared, one row per element.
+    Centrifugal,
 }
 
 #[derive(Debug, Clone)]
@@ -263,12 +274,20 @@ pub struct ElementPrint {
     pub global: bool,
 }
 
-/// `.dat` print requests; ccx keeps node and element requests in one list (prlab) and
-/// writes them in that order.
+/// `*SECTION PRINT` SOF/SOM: force and moment statistics over an element-face surface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionPrint {
+    pub surface: String,
+}
+
+/// `.dat` print requests; ccx keeps all requests in one list (prlab) and writes node and
+/// element prints in that order, then the section prints in theirs (printout.f, then
+/// printoutface.f).
 #[derive(Debug, Clone)]
 pub enum PrintRequest {
     Node(NodePrint),
     Element(ElementPrint),
+    Section(SectionPrint),
 }
 
 /// `.frd` output requests. ccx writes the blocks in a fixed order (DISP, STRESS,
@@ -292,8 +311,35 @@ pub struct FileRequests {
     pub stress_error: bool,
 }
 
+/// The analysis a step runs: its procedure card.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Procedure {
+    #[default]
+    Static,
+    /// `*NO ANALYSIS`: nothing is solved, and like ccx the job stops after the step.
+    NoAnalysis,
+}
+
+/// The rotation axis of a `*DLOAD CENTRIF` load.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RotationAxis {
+    /// A point on the axis.
+    pub point: [f64; 3],
+    /// Unit direction of the axis.
+    pub direction: [f64; 3],
+}
+
+/// The `*DLOAD CENTRIF` load of an element at the end of a step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Centrifugal {
+    /// Rotational speed squared (amplitude applied).
+    pub speed_squared: f64,
+    pub axis: RotationAxis,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Step {
+    pub procedure: Procedure,
     /// Step time period of `*STATIC` (output time).
     pub time_period: f64,
     /// SPCs active in the step with their end-of-step values (amplitudes applied).
@@ -308,6 +354,10 @@ pub struct Step {
     pub pressures: BTreeMap<(ElementId, usize), f64>,
     /// Gravitational acceleration vector per element (`*DLOAD GRAV`, magnitude times unit direction).
     pub gravity: BTreeMap<ElementId, [f64; 3]>,
+    /// Centrifugal load per element (`*DLOAD CENTRIF`), at most one per element.
+    pub centrifugal: BTreeMap<ElementId, Centrifugal>,
+    /// Force per unit volume per element (`*DLOAD BX/BY/BZ`), not scaled by the density.
+    pub volume_forces: BTreeMap<ElementId, [f64; 3]>,
     pub prints: Vec<PrintRequest>,
     pub files: FileRequests,
 }

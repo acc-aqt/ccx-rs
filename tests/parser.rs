@@ -282,3 +282,54 @@ fn binary_prints_reader_infos_on_stdout_and_warnings_on_stderr() {
     );
     assert!(!run.stdout.contains("*WARNING"), "stdout:\n{}", run.stdout);
 }
+
+fn deck_with_static(parameters: &str) -> String {
+    deck("", "").replace("*STATIC\n", &format!("*STATIC{parameters}\n"))
+}
+
+#[test]
+fn iterative_solvers_give_the_direct_solution_with_a_warning() {
+    let spooles = succeeded(solve_text(
+        "solver.inp",
+        &deck_with_static(",SOLVER=SPOOLES"),
+    ));
+    assert!(spooles.diagnostics.is_empty(), "{:?}", spooles.diagnostics);
+    for (parameters, value) in [
+        (",SOLVER=ITERATIVE SCALING", "ITERATIVESCALING"),
+        (",SOLVER=ITERATIVE CHOLESKY", "ITERATIVECHOLESKY"),
+    ] {
+        let iterative = succeeded(solve_text("solver.inp", &deck_with_static(parameters)));
+        assert_same_results(&iterative, &spooles);
+        let [Diagnostic::Warning(warning)] = iterative.diagnostics.as_slice() else {
+            panic!(
+                "{parameters}: expected one warning, got {:?}",
+                iterative.diagnostics
+            );
+        };
+        for needle in [
+            "*WARNING reading input, line 21 of solver.inp",
+            &format!("*STATIC SOLVER={value}"),
+            "ccx-rs solves the system directly",
+        ] {
+            assert!(
+                warning.contains(needle),
+                "warning lacks {needle:?}:\n{warning}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unsupported_static_options_name_the_option_and_line() {
+    for (parameters, message) in [
+        (",SOLVER=FOO", "unsupported *STATIC SOLVER=FOO"),
+        (",DIRECT", "DIRECT"),
+        (",TIME RESET", "TIMERESET"),
+        (",TOTAL TIME AT START=1.", "TOTALTIMEATSTART"),
+    ] {
+        assert_fails_with(
+            solve_text("static.inp", &deck_with_static(parameters)),
+            &[message, "*STATIC", "line 21 of static.inp"],
+        );
+    }
+}

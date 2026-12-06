@@ -21,7 +21,7 @@ note = "Tabular (time, amplitude) pairs (DEFINITION=TABULAR or none), with or wi
 
 [items."*BOUNDARY"]
 partial = true
-note = "Translational DOFs 1-3 with OP=, AMPLITUDE= and FIXED. FIXED cannot be combined with AMPLITUDE= or used on *TRANSFORM-ed nodes. No USER, SUBMODEL, MASS FLOW, TIME DELAY or LOAD CASE."
+note = "Translational DOFs 1-3 with OP=, AMPLITUDE= and FIXED. FIXED cannot be combined with AMPLITUDE=. No USER, SUBMODEL, MASS FLOW, TIME DELAY or LOAD CASE."
 
 [items."*CLOAD"]
 partial = true
@@ -29,11 +29,19 @@ note = "Forces on DOFs 1-3 with OP= and AMPLITUDE=. No USER, SUBMODEL, SECTOR, T
 
 [items."*DENSITY"]
 partial = true
-note = "One constant value (used by GRAV loads). No temperature dependence."
+note = "One constant value (used by GRAV and CENTRIF loads). No temperature dependence."
+
+[items."*DISTRIBUTION"]
+partial = true
+note = "Rectangular element orientations for an *ORIENTATION used by a *SOLID SECTION, one per element or element set. No TABLE=, LOCATION=, cylindrical systems or per-integration-point orientations."
 
 [items."*DLOAD"]
 partial = true
-note = "Uniform face pressure Pn (on elements, element sets or surfaces) and GRAV only, with OP= and AMPLITUDE=. No CENTRIF, NEWTON, BX/BY/BZ, non-uniform or edge loads."
+note = "Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a *BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. No NEWTON, non-uniform (user subroutine) or edge loads."
+
+[items."*DSLOAD"]
+partial = true
+note = "Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET."
 
 [items."*EL FILE"]
 partial = true
@@ -41,11 +49,11 @@ note = "Outputs S, E, ERR and NOE, with GLOBAL=. No NSET, FREQUENCY, TIME POINTS
 
 [items."*EL PRINT"]
 partial = true
-note = "Outputs S and E, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS."
+note = "Outputs S, E, COORD and CENT, with ELSET= and GLOBAL=. No TOTALS, FREQUENCY or TIME POINTS."
 
 [items."*ELASTIC"]
 partial = true
-note = "TYPE=ISO, ORTHO and ENGINEERING CONSTANTS at one temperature. No TYPE=ANISO and no temperature tables."
+note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature; as in ccx, constants 11-16 missing from the second ANISO line read as 0. No temperature tables."
 
 [items."*ELEMENT"]
 partial = true
@@ -65,11 +73,15 @@ note = "Outputs U and RF, with NSET=, TOTALS= and GLOBAL=. No FREQUENCY or TIME 
 
 [items."*ORIENTATION"]
 partial = true
-note = "Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation. No SYSTEM=C, other DEFINITION or distributions."
+note = "Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation, or by a *DISTRIBUTION (without an extra rotation). No SYSTEM=C or other DEFINITION."
+
+[items."*SECTION PRINT"]
+partial = true
+note = "SOF, SOM and SOAREA (all three print the same force and moment statistics) on an element-face surface. No DRAG or FLUX, FREQUENCYF or TIME POINTS."
 
 [items."*STATIC"]
 partial = true
-note = "Linear analysis only (no NLGEOM). SOLVER= SPOOLES, PARDISO or PASTIX (or none), all solved by ccx-rs's direct sparse Cholesky; the iterative solvers are rejected. Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START."
+note = "Linear analysis only (no NLGEOM). Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START."
 
 [items."*STEP"]
 partial = true
@@ -158,7 +170,7 @@ why = "A skipped card silently changes the model. The README's keyword table lis
 render = ["readme", "report"]
 what = "Exact keyword matching"
 ccx = "Matches keyword and parameter names as prefixes of the blank-stripped text: *STATICS is read as *STATIC, and Abaqus *ELEMENT OUTPUT as *ELEMENT."
-ccx_rs = "Matches names exactly and rejects the rest. Parameter values keep ccx's prefix rules where ccx documents them (TYPE=ISO*, ORTHO*, ENGINEERING CONSTANTS*)."
+ccx_rs = "Matches names exactly and rejects the rest. Parameter values keep ccx's prefix rules where ccx documents them (TYPE=ISO*, ORTHO*, ENGINEERING CONSTANTS*, ANISO*)."
 why = "Prefix matching turns typos and foreign keywords into a different card without a word."
 
 [[differences]]
@@ -191,10 +203,17 @@ why = "A cylindrical material system needs a material matrix per integration poi
 
 [[differences]]
 render = ["readme", "report"]
-what = "*BOUNDARY, FIXED limits"
-ccx = "Accepts FIXED with AMPLITUDE= and on *TRANSFORM-ed nodes."
-ccx_rs = "Rejects both with a hard error."
-why = "On transformed nodes ccx applies the global component of the previous displacement to the local DOF."
+what = "*BOUNDARY, FIXED with AMPLITUDE="
+ccx = "Accepts FIXED together with AMPLITUDE=."
+ccx_rs = "Rejects the combination with a hard error."
+why = "FIXED takes its value from the previous step; scaling it by an amplitude is not ported."
+
+[[differences]]
+render = ["readme", "report"]
+what = "An element in two CENTRIF loads"
+ccx = "Applies one of them, the last in the order of the set names (mafillsm.f), and prints the first as CENT (printoutelem.f). A repeated CENTRIF line on the same set counts as a second load if its axis differs, or if its point lies beyond the old point in the axis direction (bodyadd.f); a load removed by OP=NEW still counts."
+ccx_rs = "Rejects the deck with a hard error naming the element."
+why = "Which load ccx applies depends on set-name order, and the force and the CENT output disagree."
 
 [[differences]]
 render = ["readme", "report"]
@@ -214,8 +233,15 @@ why = "Splitting and truncation silently change the input."
 render = ["readme", "report"]
 what = "*STATIC solver choice"
 ccx = "Solves with the direct solver named by SOLVER= (SPOOLES, PARDISO, PASTIX) or with ITERATIVE SCALING / ITERATIVE CHOLESKY."
-ccx_rs = "Accepts the direct solvers and solves all of them with its own sparse Cholesky. The iterative solvers and unknown values are hard errors."
-why = "The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance. So the test decks beampic and beampis are unsupported rather than compared."
+ccx_rs = "Accepts the direct and the iterative solvers and solves all of them with its own direct sparse Cholesky; for ITERATIVE SCALING / ITERATIVE CHOLESKY it prints a warning. Unknown values are hard errors."
+why = "The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance, so the warning says results differ from ccx within that tolerance. The test deck beampis is compared at a looser tolerance and beampic is excluded (see the tolerance decision and comparison note in bench/REPORT.md)."
+
+[[differences]]
+render = ["readme", "report"]
+what = "Steps after *NO ANALYSIS"
+ccx = "Reads and runs the deck one step at a time and stops after a *NO ANALYSIS step, so later steps are neither run nor read: an error in them goes unreported."
+ccx_rs = "Reads and checks the whole deck first, then also stops after the *NO ANALYSIS step and writes the same .dat and .frd as ccx."
+why = "ccx-rs checks all input before it solves anything, so an unsupported or wrong card is never silently skipped."
 
 [[differences]]
 render = ["readme", "report"]
@@ -235,6 +261,16 @@ text = "The .frd prints values as %12.5E, i.e. 6 significant digits, so two resu
 render = ["report"]
 title = "TOTALS against the set's RF scale"
 text = "A *NODE PRINT TOTALS=YES row sums the reaction forces of a set. Over a set that mixes free and supported nodes the total cancels to round-off, and 1e-6 of a round-off-sized reference is unattainable. The total-force block is gated with 1e-6 max(max|total_ref|, max|RF_ref| of the same set's forces block in the step) + 1e-12. TOTALS=ONLY has no forces block and keeps the plain gate."
+
+[[tolerance_decisions]]
+render = ["report"]
+title = "beampis: iterative solver"
+text = "beampis solves with SOLVER=ITERATIVE SCALING, which ccx 2.24 runs iteratively and ccx-rs directly. ccx stops within 2.3e-7 (displacements) and 1.3e-6 (stresses) relative of the direct solution, so the deck is gated with 1e-5 instead of 1e-6 relative (tests/suite/tolerances.txt, read by tests/ccx_test_suite.rs and bench/report.py)."
+
+[[comparison_notes]]
+render = ["report"]
+title = "beampic: excluded, iterative solver"
+text = "beampic solves with SOLVER=ITERATIVE CHOLESKY, which ccx 2.24 runs iteratively and ccx-rs directly. ccx stops 1.7e-3 (displacements) and 1.8e-3 (stresses) relative away from the direct solution, measured against ccx 2.24 with SPOOLES on the same deck, far beyond the gate. The deck is excluded (tests/suite/excluded.txt): tests run it but do not compare it."
 
 [[comparison_notes]]
 render = ["report"]

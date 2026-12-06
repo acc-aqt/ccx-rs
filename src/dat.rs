@@ -1,13 +1,15 @@
 //! `.dat` writer reproducing ccx's Fortran-formatted output (printout.f, printoutnode.f,
-//! printoutint.f).
+//! printoutint.f, printoutface.f).
 
 use std::fmt::Write as _;
 
-use crate::analysis::StepResult;
-use crate::material;
+use crate::analysis::{self, IntegrationPointResult, StepResult};
+use crate::material::{self, cross, dot};
 use crate::model::{
-    ElementOutput, ElementPrint, Model, NodeOutput, NodePrint, PrintRequest, Step, Totals, to_local,
+    ElementOutput, ElementPrint, Model, NodeOutput, NodePrint, PrintRequest, SectionPrint, Step,
+    Totals, to_local,
 };
+use crate::{elements, frd};
 
 /// Appends one step's print output. Writes nothing for a step without print requests.
 pub fn write_step(
@@ -21,20 +23,152 @@ pub fn write_step(
     if step.prints.is_empty() {
         return;
     }
+    write_step_header(out, step_number);
     writeln!(
         out,
-        "\n                        S T E P {step_number:>7}\n\n"
+        "\n                                INCREMENT {:>5}\n",
+        1
     )
     .unwrap();
-    writeln!(out, "                                INCREMENT {:>5}\n", 1).unwrap();
+    let mut sections = Vec::new();
     for request in &step.prints {
         match request {
             PrintRequest::Node(request) => write_node_print(out, model, request, time, result),
             PrintRequest::Element(request) => {
-                write_element_print(out, model, request, time, result);
+                write_element_print(out, model, request, time, step, result);
             }
+            PrintRequest::Section(section) => sections.push(section),
         }
     }
+    write_section_prints(out, model, &sections, time, result);
+}
+
+/// printoutface.f: the section prints after all node and element prints, from the nodal
+/// stresses (extrapolated and averaged as in the .frd).
+fn write_section_prints(
+    out: &mut String,
+    model: &Model,
+    sections: &[&SectionPrint],
+    time: f64,
+    result: &StepResult,
+) {
+    if sections.is_empty() {
+        return;
+    }
+    let stress = frd::nodal_average(model, result, |p| p.stress);
+    for section in sections {
+        let s = SurfaceStatistics::integrate(model, &model.surfaces[&section.surface], &stress);
+        write_surface_statistics(out, &section.surface, time, &s);
+    }
+}
+
+/// Totals over a surface (printoutface.f): force and moment about the origin of the
+/// traction `stress · n`, area, centre of gravity and mean normal.
+struct SurfaceStatistics {
+    force: [f64; 3],
+    moment: [f64; 3],
+    area: f64,
+    centre: [f64; 3],
+    normal: [f64; 3],
+}
+
+impl SurfaceStatistics {
+    fn integrate(model: &Model, faces: &[(usize, usize)], stress: &[[f64; 6]]) -> Self {
+        let mut s = SurfaceStatistics {
+            force: [0.0; 3],
+            moment: [0.0; 3],
+            area: 0.0,
+            centre: [0.0; 3],
+            normal: [0.0; 3],
+        };
+        for &(id, face) in faces {
+            let element = &model.elements[model.element_index[&id]];
+            let coords = analysis::element_coords(model, element);
+            let (face_nodes, samples) = elements::face_samples(element.kind, &coords, face);
+            for sample in samples {
+                let mut t = [0.0; 6];
+                for (n_a, &local) in sample.shape.iter().zip(face_nodes) {
+                    for (t_k, s_k) in t.iter_mut().zip(stress[element.nodes[local]]) {
+                        *t_k += n_a * s_k;
+                    }
+                }
+                let [xx, yy, zz, xy, xz, yz] = t;
+                let tensor = [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]];
+                let n = sample.normal;
+                let w = sample.weight;
+                let df: [f64; 3] = std::array::from_fn(|i| dot(tensor[i], n) * w);
+                let x = sample.position;
+                let dm = cross(x, df);
+                let size = norm(n);
+                for i in 0..3 {
+                    s.force[i] += df[i];
+                    s.moment[i] += dm[i];
+                    s.centre[i] += x[i] * size * w;
+                    s.normal[i] += n[i] * w;
+                }
+                s.area += size * w;
+            }
+        }
+        for i in 0..3 {
+            s.centre[i] /= s.area;
+            s.normal[i] /= s.area;
+        }
+        s
+    }
+}
+
+fn write_surface_statistics(out: &mut String, surface: &str, time: f64, s: &SurfaceStatistics) {
+    let row = |values: &[f64]| format!("  {}", e13_6_columns(values));
+    let [f, n] = [s.force, s.normal];
+    let cg_moment = cross(s.centre, f);
+    let moment: [f64; 3] = std::array::from_fn(|i| s.moment[i] - cg_moment[i]);
+    let normal_force = dot(f, n);
+    let shear = norm(std::array::from_fn(|i| f[i] - normal_force * n[i]));
+    let torque = dot(moment, n);
+    let bending = norm(std::array::from_fn(|i| moment[i] - torque * n[i]));
+    let [f1, f2, f3] = f;
+    let [m1, m2, m3] = s.moment;
+    let [c1, c2, c3] = s.centre;
+    let [n1, n2, n3] = n;
+    writeln!(
+        out,
+        "\n\n\n statistics for surface set {surface} and time {}\n",
+        e14_7(time)
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "   total surface force (fx,fy,fz) and moment about the origin(mx,my,mz)\n"
+    )
+    .unwrap();
+    writeln!(out, "{}\n", row(&[f1, f2, f3, m1, m2, m3])).unwrap();
+    writeln!(out, "   center of gravity and mean normal\n").unwrap();
+    writeln!(out, "{}\n", row(&[c1, c2, c3, n1, n2, n3])).unwrap();
+    writeln!(out, "   moment about the center of gravity(mx,my,mz)\n").unwrap();
+    writeln!(out, "{}\n", row(&moment)).unwrap();
+    writeln!(out, "   area, normal force (+ = tension), shear force (size), torque and bending moment (size)\n").unwrap();
+    writeln!(
+        out,
+        "{}",
+        row(&[s.area, normal_force, shear, torque, bending])
+    )
+    .unwrap();
+}
+
+fn norm(a: [f64; 3]) -> f64 {
+    dot(a, a).sqrt()
+}
+
+/// Appends what ccx writes for a `*NO ANALYSIS` step: the step header if the step has print
+/// requests (calinput.f), but no increment and no print output.
+pub fn write_no_analysis_step(out: &mut String, step_number: usize, step: &Step) {
+    if !step.prints.is_empty() {
+        write_step_header(out, step_number);
+    }
+}
+
+fn write_step_header(out: &mut String, step_number: usize) {
+    writeln!(out, "\n                        S T E P {step_number:>7}\n").unwrap();
 }
 
 fn write_element_print(
@@ -42,11 +176,14 @@ fn write_element_print(
     model: &Model,
     request: &ElementPrint,
     time: f64,
+    step: &Step,
     result: &StepResult,
 ) {
     let title = match request.output {
         ElementOutput::Stress => "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
         ElementOutput::Strain => "strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)",
+        ElementOutput::Coordinates => "global coordinates (elem, integ.pnt.,x,y,z)",
+        ElementOutput::Centrifugal => "centrifugal force(element,omega square)",
     };
     writeln!(
         out,
@@ -55,24 +192,43 @@ fn write_element_print(
         e14_7(time)
     )
     .unwrap();
-    for &id in &model.element_sets[&request.set] {
+    let ids = &model.element_sets[&request.set];
+    match request.output {
+        ElementOutput::Stress => {
+            write_point_tensors(out, model, request, ids, result, |p| p.stress)
+        }
+        ElementOutput::Strain => {
+            write_point_tensors(out, model, request, ids, result, |p| p.strain)
+        }
+        ElementOutput::Coordinates => write_point_coordinates(out, model, ids),
+        ElementOutput::Centrifugal => write_centrifugal_speeds(out, step, ids),
+    }
+}
+
+/// printoutint.f: one row per integration point, in the element's material axes unless
+/// GLOBAL=YES, then marked with the orientation name as Fortran `1x,a20`.
+fn write_point_tensors(
+    out: &mut String,
+    model: &Model,
+    request: &ElementPrint,
+    ids: &[usize],
+    result: &StepResult,
+    tensor: impl Fn(&IntegrationPointResult) -> [f64; 6],
+) {
+    for &id in ids {
         let element_index = model.element_index[&id];
         let orientation = model.elements[element_index]
             .orientation
             .filter(|_| !request.global)
             .map(|index| &model.orientations[index]);
         for (index, point) in result.integration_points[element_index].iter().enumerate() {
-            let global = match request.output {
-                ElementOutput::Stress => &point.stress,
-                ElementOutput::Strain => &point.strain,
-            };
+            let global = tensor(point);
             let (values, suffix) = match orientation {
-                // printoutint.f: material axes, then the name as Fortran `1x,a20`.
                 Some(o) => (
-                    material::tensor_to_local(global, &o.axes),
+                    material::tensor_to_local(&global, &o.axes),
                     format!(" {:<20.20}", o.name),
                 ),
-                None => (*global, String::new()),
+                None => (global, String::new()),
             };
             writeln!(
                 out,
@@ -82,6 +238,27 @@ fn write_element_print(
             )
             .unwrap();
         }
+    }
+}
+
+/// printoutint.f: integration point coordinates, always global and never marked with an
+/// orientation name.
+fn write_point_coordinates(out: &mut String, model: &Model, ids: &[usize]) {
+    for &id in ids {
+        let element = &model.elements[model.element_index[&id]];
+        let coords = analysis::element_coords(model, element);
+        let points = elements::integration_point_coordinates(element.kind, &coords);
+        for (index, point) in points.iter().enumerate() {
+            writeln!(out, "{id:>10} {:>3}{}", index + 1, e13_6_columns(point)).unwrap();
+        }
+    }
+}
+
+/// printoutelem.f: the amplitude-scaled speed squared of each element's CENTRIF load.
+fn write_centrifugal_speeds(out: &mut String, step: &Step, ids: &[usize]) {
+    for &id in ids {
+        let speed_squared = step.centrifugal.get(&id).map_or(0.0, |c| c.speed_squared);
+        writeln!(out, "{id:>10}{}", e13_6_columns(&[speed_squared])).unwrap();
     }
 }
 

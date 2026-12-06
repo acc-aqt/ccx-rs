@@ -19,8 +19,10 @@ class Block:
 
 
 def read_dat(path):
-    """Blocks in file order. Title = header line without the 'and time ...' tail."""
+    """Blocks in file order. Title = header line without the 'and time ...' tail; each part of
+    a *SECTION PRINT section is a block titled 'statistics for surface set S: <part>'."""
     blocks = []
+    statistics = None
     for line in open(path):
         text = line.strip()
         if not text or text.startswith(("S T E P", "INCREMENT")):
@@ -38,7 +40,13 @@ def read_dat(path):
         try:
             values = [float(t) for t in tokens]
         except ValueError:
-            blocks.append(Block(re.sub(r"\s+and time.*$", "", text)))
+            title = re.sub(r"\s+and time.*$", "", text)
+            if title != text:
+                statistics = title if title.startswith("statistics for surface set") else None
+            elif statistics:
+                # A *SECTION PRINT part: one row under a subheading without set or time.
+                title = f"{statistics}: {title}"
+            blocks.append(Block(title))
             continue
         block = blocks[-1]
         if re.fullmatch(r"\d+", tokens[0]) and len(tokens) > 1:
@@ -115,9 +123,10 @@ def compare(actual, reference):
     return None
 
 
-def gate_ratio(actual, reference):
+def gate_ratio(actual, reference, rel=REL):
     """Worst |a-b| over its allowed difference (tolerance plus last-digit unit) across all
-    blocks: <= 1 passes the gate; inf if the structure differs or a value is not finite."""
+    blocks: <= 1 passes the gate; inf if the structure differs or a value is not finite.
+    `rel` is the gate's relative part, loosened only by a tolerance decision for a deck."""
     if [b.title for b in actual] != [b.title for b in reference]:
         return math.inf
     worst = 0.0
@@ -125,7 +134,7 @@ def gate_ratio(actual, reference):
         if a.ids != b.ids or [len(r) for r in a.rows] != [len(r) for r in b.rows]:
             return math.inf
         scale = max((abs(v) for row in b.rows for v in row), default=0.0)
-        tol = REL * scale + ABS
+        tol = rel * scale + ABS
         for ra, rb, ua, ub in zip(a.rows, b.rows, a.last_digit, b.last_digit, strict=True):
             for va, vb, da, db in zip(ra, rb, ua, ub, strict=True):
                 if not math.isfinite(va):
