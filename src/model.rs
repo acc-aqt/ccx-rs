@@ -414,6 +414,8 @@ impl AmplitudeValue {
 pub struct AmplitudeValues {
     pub prescribed_displacements: BTreeMap<(NodeId, Dof), AmplitudeValue>,
     pub concentrated_loads: BTreeMap<(NodeId, Dof), AmplitudeValue>,
+    /// Face pressures per (element, 1-based face).
+    pub pressures: BTreeMap<(ElementId, usize), AmplitudeValue>,
 }
 
 /// How a nonlinear step is divided into increments (`*STATIC` and `*STEP INC=`).

@@ -352,6 +352,11 @@ fn nlgeom_amplitudes_step_amplitude_and_time_delay_follow_the_increment_time_lik
 }
 
 #[test]
+fn nlgeom_pressures_follow_the_deformed_faces_and_ramp_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_follower_pressure");
+}
+
+#[test]
 fn nlgeom_op_new_and_spcs_on_transformed_nodes_ramp_like_ccx() {
     common::assert_deck_matches_ccx("nlgeom_boundary_op_new_transformed");
 }
@@ -379,6 +384,11 @@ fn benchmark_gravity_bar_c3d15_n1_matches_ccx() {
 #[test]
 fn benchmark_lame_c3d20_n4_curved_mesh_with_bore_pressure_matches_ccx() {
     common::assert_deck_matches_ccx("lame_c3d20_n4");
+}
+
+#[test]
+fn benchmark_inflated_cylinder_c3d20_n4_follower_pressure_matches_ccx() {
+    common::assert_deck_matches_ccx("inflated_cylinder_c3d20_n4");
 }
 
 #[test]

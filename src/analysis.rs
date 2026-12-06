@@ -397,15 +397,8 @@ pub(crate) fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]
     for (&(node, dof), &value) in &step.concentrated_loads {
         add_concentrated_load(model, &mut forces, (node, dof), value);
     }
-    for (&(id, face), &pressure) in &step.pressures {
-        let element = &model.elements[model.element_index[&id]];
-        let f = elements::pressure_forces(
-            element.kind,
-            &element_coords(model, element),
-            face,
-            pressure,
-        );
-        scatter(&mut forces, element, &f);
+    for (&key, &pressure) in &step.pressures {
+        add_pressure(model, &mut forces, key, pressure, None);
     }
     let loaded: BTreeSet<ElementId> = step
         .gravity
@@ -422,6 +415,29 @@ pub(crate) fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]
         scatter(&mut forces, element, &f);
     }
     Ok(forces)
+}
+
+/// Adds the forces of a face pressure to the nodal forces. With `displacements` (by node id)
+/// the pressure acts on the displaced face (ccx e_c3d.f under NLGEOM), else on the
+/// undeformed one.
+pub(crate) fn add_pressure(
+    model: &Model,
+    forces: &mut [[f64; 3]],
+    (id, face): (ElementId, usize),
+    pressure: f64,
+    displacements: Option<&[[f64; 3]]>,
+) {
+    let element = &model.elements[model.element_index[&id]];
+    let mut coords = element_coords(model, element);
+    if let Some(u) = displacements {
+        for (x, &node) in coords.iter_mut().zip(&element.nodes) {
+            for (x, u) in x.iter_mut().zip(u[node]) {
+                *x += u;
+            }
+        }
+    }
+    let f = elements::pressure_forces(element.kind, &coords, face, pressure);
+    scatter(forces, element, &f);
 }
 
 /// Adds a concentrated load to the nodal forces. On a transformed node the load acts in

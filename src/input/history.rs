@@ -648,6 +648,7 @@ impl StepHistory {
                 .filter(|(key, _)| !self.fixed_boundaries.contains_key(key))
                 .collect(),
             concentrated_loads: loads.concentrated_loads.amplitude_values(),
+            pressures: loads.pressures.amplitude_values(),
         };
         let step = Step {
             procedure,
@@ -684,14 +685,14 @@ impl StepHistory {
     /// Fails on the loads the nonlinear procedure does not handle yet.
     fn check_nonlinear_loads(&self) -> Result<(), String> {
         let loads = &self.loads;
-        if !loads.pressures.is_empty() || !self.network_pressures.is_empty() {
-            return Err("unsupported pressure load (*DLOAD Pn) in a nonlinear step".into());
+        if !self.network_pressures.is_empty() {
+            return Err("unsupported pressure load (*DLOAD PnNP) in a nonlinear step".into());
         }
         if !loads.centrifugal.is_empty() {
             return Err("unsupported *DLOAD CENTRIF in a nonlinear step".into());
         }
-        if loads.distributed_loads_use_amplitudes() {
-            return Err("unsupported amplitude on a *DLOAD in a nonlinear step".into());
+        if loads.body_loads_use_amplitudes() {
+            return Err("unsupported amplitude on a *DLOAD body load in a nonlinear step".into());
         }
         Ok(())
     }

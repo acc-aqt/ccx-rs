@@ -361,20 +361,20 @@ fn nlgeom_deck(step_parameters: &str, static_card: &str, step: &str) -> String {
 
 #[test]
 fn nlgeom_step_options_that_are_not_supported_yet_are_errors() {
-    let pressure = "*DLOAD\n1,P2,1.\n";
+    let network_pressure = "*BOUNDARY\n1,2,2,1.\n*DLOAD\n1,P2NP,1\n";
     let body_load_amplitude = "*DLOAD,AMPLITUDE=A1\nEALL,BX,1.\n";
     for (step_parameters, static_card, step, message) in [
         (
             ",NLGEOM",
             "*STATIC",
-            pressure,
-            "unsupported pressure load (*DLOAD Pn) in a nonlinear step",
+            network_pressure,
+            "unsupported pressure load (*DLOAD PnNP) in a nonlinear step",
         ),
         (
             ",NLGEOM",
             "*STATIC",
             body_load_amplitude,
-            "unsupported amplitude on a *DLOAD in a nonlinear step",
+            "unsupported amplitude on a *DLOAD body load in a nonlinear step",
         ),
         (
             ",NLGEOM,INC=x",

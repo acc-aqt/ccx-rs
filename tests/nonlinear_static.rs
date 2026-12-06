@@ -137,3 +137,55 @@ fn a_step_needing_more_increments_than_inc_allows_stops_naming_step_and_incremen
         ],
     );
 }
+
+/// A unit cube on symmetry supports under a pressure p on its three free faces: the pressure
+/// follows the deformed faces, so the homogeneous stretch λ makes the Cauchy stress -p in
+/// every direction. St. Venant-Kirchhoff: S = 3K (λ² - 1)/2, σ = S/λ, so
+/// 3K λ² + 2 p λ - 3K = 0. A pressure on the undeformed faces would give S λ = -p instead
+/// (λ = 0.879 here, against 0.905). As in ccx the pressure lags one iteration, so the
+/// converged state is only as close as the residual tolerance (0.5% of the mean force).
+#[test]
+fn a_follower_pressure_compresses_a_cube_to_the_closed_form_stretch() {
+    let (youngs_modulus, poissons_ratio, pressure): (f64, f64, f64) = (1000.0, 0.3, 250.0);
+    let bulk = youngs_modulus / (3.0 * (1.0 - 2.0 * poissons_ratio));
+    let stretch = (-pressure + (pressure * pressure + 9.0 * bulk * bulk).sqrt()) / (3.0 * bulk);
+    assert!(stretch < 0.91, "the deformation is large");
+
+    let mut deck = String::from("*NODE,NSET=NALL\n");
+    for (i, x) in CUBE.iter().enumerate() {
+        deck += &format!("{},{},{},{}\n", i + 1, x[0], x[1], x[2]);
+    }
+    deck += &format!(
+        "*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n\
+         *MATERIAL,NAME=SOFT\n*ELASTIC\n{youngs_modulus},{poissons_ratio}\n\
+         *SOLID SECTION,ELSET=EALL,MATERIAL=SOFT\n\
+         *BOUNDARY\n1,1,3\n2,2,3\n3,3,3\n4,1,1\n4,3,3\n5,1,2\n6,2,2\n8,1,1\n\
+         *STEP,NLGEOM\n*STATIC\n*DLOAD\n1,P2,{pressure}\n1,P4,{pressure}\n1,P5,{pressure}\n\
+         *END STEP\n"
+    );
+
+    let analysis = succeeded(solve_text("follower.inp", &deck));
+    let result = &analysis.steps[0].result;
+    for (node, x) in CUBE.iter().enumerate() {
+        let u = result.displacements[node + 1];
+        for i in 0..3 {
+            let exact = (stretch - 1.0) * x[i];
+            assert!(
+                (u[i] - exact).abs() < 5e-3 * exact.abs().max(0.1),
+                "node {} u{}: {}, closed form {exact}",
+                node + 1,
+                i + 1,
+                u[i]
+            );
+        }
+    }
+    for point in result.integration_points.iter().flatten() {
+        for (i, &s) in point.stress.iter().enumerate() {
+            let exact = if i < 3 { -pressure } else { 0.0 };
+            assert!(
+                (s - exact).abs() < 5e-3 * pressure,
+                "stress {i}: {s}, closed form {exact}"
+            );
+        }
+    }
+}

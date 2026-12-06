@@ -126,7 +126,8 @@ pub fn element_state(
 
 /// Consistent nodal forces (node-major, `3 * nodes`) of a uniform `pressure` on `face`
 /// (1-based ccx face number, checked against `ElementType::face_count` by the reader).
-/// Positive pressure pushes into the element; undeformed geometry.
+/// Positive pressure pushes into the element; the face is where `coords` puts it (reference
+/// or current geometry).
 pub fn pressure_forces(
     kind: ElementType,
     coords: &[[f64; 3]],

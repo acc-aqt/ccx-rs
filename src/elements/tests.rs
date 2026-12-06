@@ -211,6 +211,45 @@ fn pressure_on_every_face_balances_like_a_closed_surface() {
     }
 }
 
+/// Follower pressure under NLGEOM is the pressure on the current geometry (reference
+/// coordinates plus displacements): face 1 (corners 1-2-3-4) of a stretched and rotated hex
+/// takes pressure times its deformed area against its deformed outward normal.
+#[test]
+fn pressure_on_a_deformed_face_acts_on_the_deformed_area_along_the_deformed_normal() {
+    let pressure = 3.0;
+    let r = rotation([0.48, 0.6, 0.64], 50_f64.to_radians());
+    for kind in [
+        ElementType::C3D8,
+        ElementType::C3D8R,
+        ElementType::C3D20,
+        ElementType::C3D20R,
+    ] {
+        let coords = reference_element(kind);
+        let deformed: Vec<[f64; 3]> = coords
+            .iter()
+            .map(|&x| {
+                let stretched = affine(x);
+                std::array::from_fn(|i| (0..3).map(|j| r[i][j] * stretched[j]).sum::<f64>())
+            })
+            .collect();
+        let forces = pressure_forces(kind, &deformed, 1, pressure);
+        let total: [f64; 3] = std::array::from_fn(|i| forces.chunks(3).map(|f| f[i]).sum::<f64>());
+        let edge = |a: usize, b: usize| -> [f64; 3] {
+            std::array::from_fn(|i| deformed[b][i] - deformed[a][i])
+        };
+        // Corners 1-2-3-4 circle the face counterclockwise seen from inside the element.
+        let inward_area = cross(edge(0, 1), edge(0, 3));
+        for i in 0..3 {
+            let expected = pressure * inward_area[i];
+            assert!(
+                (total[i] - expected).abs() < 1e-12 * pressure * norm(&inward_area),
+                "{kind:?} component {i}: {}, expected {expected}",
+                total[i]
+            );
+        }
+    }
+}
+
 fn reference_element(kind: ElementType) -> Vec<[f64; 3]> {
     let (mut coords, _) = reference_corners(kind);
     for &[a, b] in midside_edges(kind) {

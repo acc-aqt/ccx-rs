@@ -460,6 +460,104 @@ class Lame(Benchmark):
         }
 
 
+def inflated_cylinder(a, b, E, nu, p, steps=2000):
+    """Plane-strain thick cylinder a <= R <= b of St. Venant-Kirchhoff material inflated by a
+    follower pressure p on its bore; returns (u_r(a), Cauchy sr(a), Cauchy st(a)).
+
+    Radial displacement u(R): stretches lr = 1 + u', lt = 1 + u/R, lz = 1; Green-Lagrange
+    strains (l^2 - 1)/2; PK2 stresses Sr, St from Lame's constants; first Piola-Kirchhoff
+    Pr = lr Sr, Pt = lt St with dPr/dR + (Pr - Pt)/R = 0. The pressure acts on the deformed
+    bore, Pr(a) = -p lt(a); the outer surface is free, Pr(b) = 0. Shooting on u(a) with RK4
+    in (u, Pr), lr from Pr by Newton; Cauchy sr = lr Sr / lt, st = lt St / lr.
+    """
+    lame = E * nu / ((1 + nu) * (1 - 2 * nu))
+    mu = E / (2 * (1 + nu))
+    stiff = lame + 2 * mu
+
+    def stresses(lr, lt):
+        er, et = (lr * lr - 1) / 2, (lt * lt - 1) / 2
+        return stiff * er + lame * et, lame * er + stiff * et
+
+    def radial_stretch(pr, lt):
+        lr = 1.0
+        for _ in range(100):
+            sr, _ = stresses(lr, lt)
+            step = (lr * sr - pr) / (stiff * (3 * lr * lr - 1) / 2 + lame * (lt * lt - 1) / 2)
+            lr -= step
+            if abs(step) < 1e-15:
+                break
+        return lr
+
+    def slope(r, y):
+        u, pr = y
+        lt = 1 + u / r
+        lr = radial_stretch(pr, lt)
+        return (lr - 1, -(pr - lt * stresses(lr, lt)[1]) / r)
+
+    def outer_traction(u0):
+        y = (u0, -p * (1 + u0 / a))
+        h = (b - a) / steps
+        for i in range(steps):
+            r = a + i * h
+            k1 = slope(r, y)
+            k2 = slope(r + h / 2, [y[j] + h / 2 * k1[j] for j in range(2)])
+            k3 = slope(r + h / 2, [y[j] + h / 2 * k2[j] for j in range(2)])
+            k4 = slope(r + h, [y[j] + h * k3[j] for j in range(2)])
+            y = [y[j] + h / 6 * (k1[j] + 2 * k2[j] + 2 * k3[j] + k4[j]) for j in range(2)]
+        return y[1]
+
+    linear = (1 + nu) / E * (p * a * a / (b * b - a * a)) * ((1 - 2 * nu) * a + b * b / a)
+    x0, x1 = linear, 1.1 * linear
+    f0, f1 = outer_traction(x0), outer_traction(x1)
+    while abs(x1 - x0) > 1e-14 * abs(x1):
+        x0, x1, f0 = x1, x1 - f1 * (x1 - x0) / (f1 - f0), f1
+        f1 = outer_traction(x1)
+    lt = 1 + x1 / a
+    lr = radial_stretch(-p * lt, lt)
+    sr, st = stresses(lr, lt)
+    return x1, lr * sr / lt, lt * st / lr
+
+
+class InflatedCylinder(Lame):
+    """The Lame cylinder under NLGEOM, inflated by a large follower pressure.
+
+    Mesh and supports as in `Lame`; E = 1000, nu = 0.3, p = 80 on the bore (*DLOAD Pn,
+    which follows the deformed bore under NLGEOM). The bore grows by 16.5% (the linear
+    answer is 15.3%). Reference: the one-dimensional large-deformation solution of
+    `inflated_cylinder` (St. Venant-Kirchhoff, as ccx treats *ELASTIC under NLGEOM),
+    integrated to about 1e-12. Quantity: the bore radial displacement (mean over the bore
+    nodes, which keep their angle). The pressure lags one Newton iteration as in ccx, so a
+    converged increment is in equilibrium only within ccx's residual tolerance: the error
+    levels off at about -0.2% (with tolerances of 1e-9 it falls below 1e-4 at n = 8). The
+    criterion is the finest mesh within 0.5%; the rate is only reported. The bore stresses
+    are left out: their nodal extrapolation converges too slowly for this series to resolve.
+    """
+
+    name = "inflated_cylinder"
+    quantities = {"bore_radial_displacement": "displacement"}
+    E, NU, P = 1000.0, 0.3, 80.0
+    finest_limit = 0.005
+    rate_criterion = False
+
+    def levels(self, kind):
+        return [2, 4, 8] if kind in meshing.QUADRATIC else [4, 8, 16, 32]
+
+    def exact(self):
+        ur, _, _ = inflated_cylinder(self.A_IN, self.B_OUT, self.E, self.NU, self.P)
+        return {"bore_radial_displacement": ur}
+
+    def case(self, kind, level):
+        case = super().case(kind, level)
+        deck = case.deck.replace("** Lame cylinder", "** Inflated cylinder under NLGEOM", 1)
+        case.deck = deck.replace("\n*STEP\n", "\n*STEP,NLGEOM\n", 1)
+        case.benchmark = self.name
+        return case
+
+    def extract(self, case, dat, frd):
+        ur = super().extract(case, dat, frd)["bore_radial_displacement"]
+        return {"bore_radial_displacement": ur}
+
+
 class RotatingBar(Benchmark):
     """Prismatic bar rotating about the z axis through its end x = 0 (*DLOAD CENTRIF).
 
@@ -811,6 +909,7 @@ BENCHMARKS = {
         CantileverSections(),
         ElasticaCantilever(),
         GravityBar(),
+        InflatedCylinder(),
         Lame(),
         NafemsLE1(),
         NafemsLE10(),

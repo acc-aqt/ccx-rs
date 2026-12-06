@@ -4,6 +4,7 @@
 //!
 //! Loads and prescribed displacements go linearly from their values at the end of the previous
 //! step to their values at the end of this step, or follow their amplitude (ccx tempload.f).
+//! Face pressures follow the deformed faces.
 
 mod control;
 
@@ -16,7 +17,7 @@ use crate::constraints::DofMap;
 use crate::elements::{ElementState, Kinematics};
 use crate::error::{Error, Result};
 use crate::input::Deck;
-use crate::model::{AmplitudeValue, Dof, Model, NodeId, Step};
+use crate::model::{AmplitudeValue, Dof, ElementId, Model, NodeId, Step};
 use crate::solver::LinearSolver;
 use crate::timing::{PhaseTimes, timed};
 
@@ -138,7 +139,6 @@ pub fn solve_step(
         let total_time = start.total_time + fraction * period;
         let increment_time = size * period;
         let prescribed = ramp.prescribed_at(fraction);
-        let external = ramp.external_at(model, fraction);
         let mut step_at = step.clone();
         step_at.prescribed_displacements = prescribed;
         let dofs = DofMap::new(model, &deck.equations, &step_at)?;
@@ -172,6 +172,11 @@ pub fn solve_step(
         };
         let mut iteration = 1;
         let attempt = loop {
+            // ccx e_c3d.f: pressures act on the geometry the tangent is assembled at, so they
+            // lag one iteration and add no load stiffness; on the reference geometry in the
+            // linear first iteration.
+            let geometry = (!(linear_start && iteration == 1)).then_some(trial.as_slice());
+            let external = ramp.external_at(model, fraction, geometry);
             let (matrix, rhs) = timed(&mut times.assemble, || {
                 analysis::assemble_states(model, &dofs, &states, &external)
             })?;
@@ -261,15 +266,20 @@ enum Attempt {
 /// `xforcold`, `xbounold`) to their end values; a DOF prescribed only from this step on starts
 /// where ccx spcmatch.f starts it: at its current displacement, or on a transformed node at
 /// the value of its extra node (see `Carry::finish_step`). Those with an amplitude are their
-/// value times the amplitude at the time of the increment.
+/// value times the amplitude at the time of the increment. Face pressures ramp the same way
+/// but are turned into forces on the current geometry.
 struct Ramp {
     prescribed_start: BTreeMap<(NodeId, Dof), f64>,
     prescribed_end: BTreeMap<(NodeId, Dof), f64>,
-    /// The external forces of the loads that have no amplitude in this step.
+    /// The external forces of the loads other than pressures that have no amplitude in this
+    /// step.
     external_start: Vec<[f64; 3]>,
     external_end: Vec<[f64; 3]>,
+    /// The pressures without an amplitude at the start and end of the step.
+    pressure_ramps: BTreeMap<(ElementId, usize), (f64, f64)>,
     prescribed_amplitudes: BTreeMap<(NodeId, Dof), AmplitudeValue>,
     load_amplitudes: BTreeMap<(NodeId, Dof), AmplitudeValue>,
+    pressure_amplitudes: BTreeMap<(ElementId, usize), AmplitudeValue>,
     period: f64,
     /// Total time at the start of the step.
     total_time: f64,
@@ -298,14 +308,31 @@ impl Ramp {
             })
             .collect();
         let load_amplitudes = &step.amplitude_values.concentrated_loads;
+        let pressure_amplitudes = &step.amplitude_values.pressures;
         // A load with an amplitude does not start from its previous value.
         let without_amplitudes = |step: &Step| {
             let mut ramped = step.clone();
             ramped
                 .concentrated_loads
                 .retain(|key, _| !load_amplitudes.contains_key(key));
+            ramped.pressures.clear();
             analysis::external_forces(model, &ramped)
         };
+        let ramped_pressures = |step: Option<&Step>| {
+            let mut pressures = step.map(|s| s.pressures.clone()).unwrap_or_default();
+            pressures.retain(|key, _| !pressure_amplitudes.contains_key(key));
+            pressures
+        };
+        let pressures_start = ramped_pressures(previous);
+        let pressures_end = ramped_pressures(Some(step));
+        let pressure_ramps = pressures_start
+            .keys()
+            .chain(pressures_end.keys())
+            .map(|key| {
+                let at = |pressures: &BTreeMap<_, f64>| pressures.get(key).copied().unwrap_or(0.0);
+                (*key, (at(&pressures_start), at(&pressures_end)))
+            })
+            .collect();
         let external_start = match previous {
             Some(previous) => without_amplitudes(previous)?,
             None => vec![[0.0; 3]; model.nodes.len()],
@@ -315,8 +342,10 @@ impl Ramp {
             prescribed_end: step.prescribed_displacements.clone(),
             external_start,
             external_end: without_amplitudes(step)?,
+            pressure_ramps,
             prescribed_amplitudes: step.amplitude_values.prescribed_displacements.clone(),
             load_amplitudes: load_amplitudes.clone(),
+            pressure_amplitudes: pressure_amplitudes.clone(),
             period: step.time_period,
             total_time: start.total_time,
         })
@@ -353,7 +382,14 @@ impl Ramp {
             .fold(0.0, f64::max)
     }
 
-    fn external_at(&self, model: &Model, fraction: f64) -> Vec<[f64; 3]> {
+    /// The external forces at `fraction` of the step, with the pressures on the faces
+    /// displaced by `geometry` (by node id), or on the undeformed faces.
+    fn external_at(
+        &self,
+        model: &Model,
+        fraction: f64,
+        geometry: Option<&[[f64; 3]]>,
+    ) -> Vec<[f64; 3]> {
         let mut forces: Vec<[f64; 3]> = self
             .external_start
             .iter()
@@ -364,6 +400,14 @@ impl Ramp {
         for (&key, load) in &self.load_amplitudes {
             let value = load.at(step_time, total_time);
             analysis::add_concentrated_load(model, &mut forces, key, value);
+        }
+        for (&key, &(start, end)) in &self.pressure_ramps {
+            let value = start + (end - start) * fraction;
+            analysis::add_pressure(model, &mut forces, key, value, geometry);
+        }
+        for (&key, load) in &self.pressure_amplitudes {
+            let value = load.at(step_time, total_time);
+            analysis::add_pressure(model, &mut forces, key, value, geometry);
         }
         forces
     }

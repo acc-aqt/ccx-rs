@@ -17,7 +17,7 @@
 
 [items."*AMPLITUDE"]
 partial = true
-note = "Tabular (time, amplitude) pairs (DEFINITION=TABULAR or none), with or without TIME=TOTAL TIME. In a nonlinear step a *BOUNDARY or *CLOAD value with an amplitude is the value times the amplitude at each increment's time, as in ccx; amplitudes on *DLOAD loads are not supported in nonlinear steps. No other DEFINITION, USER, SHIFTX, SHIFTY or VALUE=RELATIVE."
+note = "Tabular (time, amplitude) pairs (DEFINITION=TABULAR or none), with or without TIME=TOTAL TIME. In a nonlinear step a *BOUNDARY, *CLOAD or pressure (*DLOAD Pn, *DSLOAD) value with an amplitude is the value times the amplitude at each increment's time, as in ccx; amplitudes on *DLOAD body loads (GRAV, CENTRIF, BX/BY/BZ) are not supported in nonlinear steps. No other DEFINITION, USER, SHIFTX, SHIFTY or VALUE=RELATIVE."
 
 [items."*BOUNDARY"]
 partial = true
@@ -41,11 +41,11 @@ note = "Rectangular element orientations for an *ORIENTATION used by a *SOLID SE
 
 [items."*DLOAD"]
 partial = true
-note = "Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a *BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. No NEWTON, non-uniform (user subroutine) or edge loads."
+note = "Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a *BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. Under NLGEOM a pressure Pn follows the deformed face as in ccx's static steps: it acts on the geometry of the previous iteration and adds nothing to the tangent stiffness. A nonlinear step takes no PnNP or CENTRIF loads and no amplitudes on GRAV, CENTRIF or BX/BY/BZ. No NEWTON, non-uniform (user subroutine) or edge loads."
 
 [items."*DSLOAD"]
 partial = true
-note = "Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET."
+note = "Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=; under NLGEOM it follows the deformed faces, as *DLOAD Pn does. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET."
 
 [items."*EL FILE"]
 partial = true
@@ -89,7 +89,7 @@ note = "Initial increment and step time period, with ccx's defaults and checks, 
 
 [items."*STEP"]
 partial = true
-note = "NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. In a nonlinear step loads and prescribed displacements ramp linearly from their values at the end of the previous step, as in ccx (a newly prescribed DOF from where ccx starts it, also after OP=NEW and on transformed nodes). AMPLITUDE=STEP applies the full value of the step's load and boundary cards without an amplitude from the first increment; AMPLITUDE=RAMP is the default ramp. A nonlinear step takes no pressure or CENTRIF loads and no amplitudes on *DLOAD yet. No PERTURBATION, other AMPLITUDE= values, SHOCK SMOOTHING or THERMAL NETWORK."
+note = "NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. In a nonlinear step loads and prescribed displacements ramp linearly from their values at the end of the previous step, as in ccx (a newly prescribed DOF from where ccx starts it, also after OP=NEW and on transformed nodes). AMPLITUDE=STEP applies the full value of the step's load and boundary cards without an amplitude from the first increment; AMPLITUDE=RAMP is the default ramp. Pressures follow the deformed faces. A nonlinear step takes no PnNP or CENTRIF loads and no amplitudes on *DLOAD body loads yet. No PERTURBATION, other AMPLITUDE= values, SHOCK SMOOTHING or THERMAL NETWORK."
 
 [items."*SURFACE"]
 partial = true
@@ -243,6 +243,13 @@ what = "Nonlinear increments that do not converge"
 ccx = "Reattempts an increment with a smaller size after divergence or too slow convergence (not under DIRECT). It stops with exit status 201 after too many cutbacks or iterations, divergence under DIRECT, an increment below the minimum or INC= reached, keeping the output of the converged increments and adding the last iterate and its residual forces to the .frd. It prints no error message when an increment diverges under DIRECT."
 ccx_rs = "Reattempts and stops at the same increments, with exit status 201 and the same .dat and .frd. Every stop prints an error naming the step, the increment and the reason, also for divergence under DIRECT."
 why = "A failed run should never look like a finished one."
+
+[[differences]]
+render = ["readme", "report"]
+what = "A face pressure added in a later nonlinear step"
+ccx = "Keeps face pressures sorted by element and label (loadadd.f) but does not shift their end-of-step values of the previous step (xloadold) when a new pressure is inserted before existing ones, so in the next nonlinear step the pressures after the inserted one ramp from the previous value of their neighbour."
+ccx_rs = "Ramps every face pressure from its own value at the end of the previous step (zero for a new one)."
+why = "This is a ccx 2.24 defect. A pressure added after all existing ones in that order, or a step whose loaded faces were all loaded before, ramps the same in both."
 
 [[differences]]
 render = ["readme", "report"]

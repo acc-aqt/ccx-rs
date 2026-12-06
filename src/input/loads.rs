@@ -183,10 +183,9 @@ impl LoadDatabase {
         self.volume_forces.begin_step();
     }
 
-    /// True if a `*DLOAD` load follows an amplitude.
-    pub fn distributed_loads_use_amplitudes(&self) -> bool {
-        self.pressures.uses_amplitudes()
-            || self.gravity.uses_amplitudes()
+    /// True if a `*DLOAD` body load (GRAV, CENTRIF, BX/BY/BZ) follows an amplitude.
+    pub fn body_loads_use_amplitudes(&self) -> bool {
+        self.gravity.uses_amplitudes()
             || self.centrifugal.uses_amplitudes()
             || self.volume_forces.uses_amplitudes()
     }

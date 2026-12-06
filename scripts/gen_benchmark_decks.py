@@ -20,6 +20,7 @@ DECKS = [
     ("elastica_cantilever", "C3D20R", 2),
     ("gravity_bar", "C3D20", 1),
     ("gravity_bar", "C3D15", 1),
+    ("inflated_cylinder", "C3D20", 4),
     ("lame", "C3D20", 4),
     ("lame", "C3D8", 4),
     ("lame", "C3D8", 8),
