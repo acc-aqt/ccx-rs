@@ -3,13 +3,7 @@
 # once they come into scope. Remove a deck when it is in scope; the list is empty between epics.
 # Format: <deck name> <reason>. Read by scripts/classify_test_suite.py and tests/ccx_test_suite.rs.
 beamdelay #89 nonlinear static core (epic C)
-beamnld #89 nonlinear static core (epic C)
-beamnlmpc #89 nonlinear static core (epic C)
-beamnlp #89 nonlinear static core (epic C)
-beamp1rotate #89 nonlinear static core (epic C)
 beamp2 #89 nonlinear static core (epic C)
-beamp2rotate #89 nonlinear static core (epic C)
 beamptrans #89 nonlinear static core (epic C)
 beamwrite #89 nonlinear static core (epic C)
 beamwrite2 #89 nonlinear static core (epic C)
-largerot3 #89 nonlinear static core (epic C)

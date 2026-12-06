@@ -337,11 +337,38 @@ pub struct Centrifugal {
     pub axis: RotationAxis,
 }
 
+/// How a nonlinear step is divided into increments (`*STATIC` and `*STEP INC=`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Incrementation {
+    /// The initial increment, in step time; with `direct`, the size of every increment.
+    pub initial: f64,
+    /// `*STATIC, DIRECT`: fixed increments, no automatic control.
+    pub direct: bool,
+    /// `*STEP, INC=`: the most increments the step may take.
+    pub max_increments: usize,
+}
+
+impl Default for Incrementation {
+    /// ccx's defaults: one increment of 1, at most 100 increments (steps.f).
+    fn default() -> Self {
+        Incrementation {
+            initial: 1.0,
+            direct: false,
+            max_increments: 100,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Step {
     pub procedure: Procedure,
     /// Step time period of `*STATIC` (output time).
     pub time_period: f64,
+    /// Solved by the nonlinear procedure (ccx nonlingeo): `*STEP, NLGEOM` on this step or an
+    /// earlier one.
+    pub nonlinear_geometry: bool,
+    /// Increments of a nonlinear step; unused by a linear one.
+    pub incrementation: Incrementation,
     /// SPCs active in the step with their end-of-step values (amplitudes applied).
     pub prescribed_displacements: BTreeMap<(NodeId, Dof), f64>,
     /// `*BOUNDARY,FIXED` DOFs (also in `prescribed_displacements` with value 0, resolved

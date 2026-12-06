@@ -13,6 +13,7 @@ use crate::material::{self, ElasticityMatrix, LinearElastic};
 use crate::model::{
     Dof, Elastic, Element, ElementId, Model, NodeId, Procedure, Step, to_global, to_local,
 };
+use crate::nonlinear;
 use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
 use crate::timing::{PhaseTimes, timed};
 
@@ -34,19 +35,22 @@ pub struct IntegrationPointResult {
     pub strain: [f64; 6],
 }
 
-/// One solved step of the deck.
+/// One written increment of a step of the deck (a linear step has one).
 #[derive(Debug)]
 pub struct SolvedStep {
     /// 1-based step number.
     pub number: usize,
-    /// Total time at the end of the step (sum of the step time periods so far).
+    /// 1-based increment number within the step.
+    pub increment: usize,
+    /// Total time at the end of the increment (the step time periods before the step plus the
+    /// step time of the increment).
     pub total_time: f64,
     /// Displacements and forces indexed by node id; integration-point results per element,
     /// in the order the elements are defined in the deck.
     pub result: StepResult,
 }
 
-/// A solved step together with the step as it was solved (FIXED values filled in).
+/// A solved increment together with the step as it was solved (FIXED values filled in).
 pub struct StepOutcome<'a> {
     pub step: &'a Step,
     pub solved: SolvedStep,
@@ -55,17 +59,19 @@ pub struct StepOutcome<'a> {
 /// What [`run_steps`] reports to its caller, step by step.
 pub enum StepEvent<'a> {
     /// The step with this 1-based number is about to be solved.
-    Started(usize),
-    Finished(StepOutcome<'a>),
+    Started(usize, &'a Step),
+    /// An increment of the step converged and is to be written.
+    Increment(StepOutcome<'a>),
     /// The step with this 1-based number is a `*NO ANALYSIS` step. Nothing is solved, and
     /// like ccx (linstatic.c, stopwithout201.f) no later step is run.
     NoAnalysis(usize, &'a Step),
 }
 
-/// Solves the deck's steps in order, reporting each step's start and outcome to
-/// `on_event`, and adding the time per solution phase to `times`. Stops at the first error,
-/// from a step or from `on_event`, and after a `*NO ANALYSIS` step. The deck itself is not
-/// changed.
+/// Solves the deck's steps in order, reporting each step's start and written increments to
+/// `on_event`, and adding the time per solution phase to `times`. A step solves linearly,
+/// or by the nonlinear procedure where ccx would use its nonlinear driver (NLGEOM). Stops at
+/// the first error, from a step or from `on_event`, and after a `*NO ANALYSIS` step. The deck
+/// itself is not changed.
 pub fn run_steps(
     deck: &Deck,
     solver: &dyn LinearSolver,
@@ -74,23 +80,47 @@ pub fn run_steps(
 ) -> Result<()> {
     let mut fixed = FixedDisplacements::default();
     let mut total_time = 0.0;
+    let mut previous: Option<Step> = None;
+    let mut carry = nonlinear::Carry::default();
     for (index, step) in deck.steps.iter().enumerate() {
         let number = index + 1;
         if step.procedure == Procedure::NoAnalysis {
             return on_event(StepEvent::NoAnalysis(number, step));
         }
-        on_event(StepEvent::Started(number))?;
+        on_event(StepEvent::Started(number, step))?;
         let resolved = fixed.resolve(&deck.model, step);
         let step = resolved.as_ref().unwrap_or(step);
-        let result = solve_static_step(deck, step, solver, times)?;
-        fixed.finish_step(&result.displacements);
-        total_time += step.time_period;
-        let solved = SolvedStep {
-            number,
-            total_time,
-            result,
+        let displacements = if step.nonlinear_geometry {
+            let start = nonlinear::StepStart {
+                number,
+                total_time,
+                displacements: &fixed.previous,
+                previous: previous.as_ref(),
+            };
+            nonlinear::solve_step(deck, step, start, solver, times, &mut carry, &mut |inc| {
+                let solved = SolvedStep {
+                    number,
+                    increment: inc.number,
+                    total_time: inc.total_time,
+                    result: inc.result,
+                };
+                on_event(StepEvent::Increment(StepOutcome { step, solved }))
+            })?
+        } else {
+            let result = solve_static_step(deck, step, solver, times)?;
+            let displacements = result.displacements.clone();
+            let solved = SolvedStep {
+                number,
+                increment: 1,
+                total_time: total_time + step.time_period,
+                result,
+            };
+            on_event(StepEvent::Increment(StepOutcome { step, solved }))?;
+            displacements
         };
-        on_event(StepEvent::Finished(StepOutcome { step, solved }))?;
+        fixed.finish_step(&displacements);
+        total_time += step.time_period;
+        previous = Some(step.clone());
     }
     Ok(())
 }
@@ -145,11 +175,20 @@ fn solve_static_step(
     let (dofs, matrix, rhs) = timed(&mut times.assemble, || {
         assemble(model, &deck.equations, step)
     })?;
-    let solution = solver.solve(matrix, &rhs, times).map_err(|e| match e {
+    let solution = solve(solver, matrix, &rhs, times)?;
+    timed(&mut times.recovery, || recover(model, &dofs, &solution))
+}
+
+pub(crate) fn solve(
+    solver: &dyn LinearSolver,
+    matrix: SymmetricMatrix,
+    rhs: &[f64],
+    times: &mut PhaseTimes,
+) -> Result<Vec<f64>> {
+    solver.solve(matrix, rhs, times).map_err(|e| match e {
         SolverError::Singular => Error::Singular,
         SolverError::Failed(message) => Error::SolverFailed(message),
-    })?;
-    timed(&mut times.recovery, || recover(model, &dofs, &solution))
+    })
 }
 
 /// The reduced system TᵀKT·u_free = Tᵀ(f − K·u_p).
@@ -159,11 +198,65 @@ fn assemble(
     step: &Step,
 ) -> Result<(DofMap, SymmetricMatrix, Vec<f64>)> {
     let dofs = DofMap::new(model, equations, step)?;
+    let mut rhs = vec![0.0; dofs.count];
+    let matrix = assemble_matrix(
+        model,
+        &dofs,
+        |element| element_stiffness(model, element),
+        Some(&mut rhs),
+    )?;
+    add_nodal(&dofs, &mut rhs, &external_forces(model, step)?);
+    Ok((dofs, matrix, rhs))
+}
+
+/// The reduced tangent TᵀK_T·T of the element states and the reduced residual
+/// Tᵀ(f_ext − f_int).
+pub(crate) fn assemble_states(
+    model: &Model,
+    dofs: &DofMap,
+    states: &[ElementState],
+    external: &[[f64; 3]],
+) -> Result<(SymmetricMatrix, Vec<f64>)> {
+    let mut tangents = states.iter().map(|state| &state.tangent);
+    let matrix = assemble_matrix(
+        model,
+        dofs,
+        |_| Ok(tangents.next().expect("one state per element")),
+        None,
+    )?;
+    Ok((matrix, residual(model, dofs, states, external)))
+}
+
+/// The reduced residual Tᵀ(f_ext − f_int) of the element states.
+pub(crate) fn residual(
+    model: &Model,
+    dofs: &DofMap,
+    states: &[ElementState],
+    external: &[[f64; 3]],
+) -> Vec<f64> {
+    let mut nodal = external.to_vec();
+    for (element, state) in model.elements.iter().zip(states) {
+        let negative: Vec<f64> = state.forces.iter().map(|f| -f).collect();
+        scatter(&mut nodal, element, &negative);
+    }
+    let mut rhs = vec![0.0; dofs.count];
+    add_nodal(dofs, &mut rhs, &nodal);
+    rhs
+}
+
+/// TᵀKT over the elements in model order, with K from `element_matrix`; with `offsets`,
+/// also subtracts Tᵀ·K·u_p from it.
+fn assemble_matrix<K: std::borrow::Borrow<ElementStiffness>>(
+    model: &Model,
+    dofs: &DofMap,
+    mut element_matrix: impl FnMut(&Element) -> Result<K>,
+    mut offsets: Option<&mut [f64]>,
+) -> Result<SymmetricMatrix> {
     let element_unknowns: Vec<Vec<usize>> = model
         .elements
         .iter()
         .map(|element| {
-            let mut unknowns: Vec<usize> = element_expansions(&dofs, element)
+            let mut unknowns: Vec<usize> = element_expansions(dofs, element)
                 .iter()
                 .flat_map(|affine| affine.terms.iter().map(|&(eq, _)| eq))
                 .collect();
@@ -178,13 +271,13 @@ fn assemble(
         .map(|&node| model.node(node).expect("validated node"))
         .collect();
     let mut matrix = SymmetricMatrix::from_groups(&element_unknowns, positions);
-    let mut rhs = vec![0.0; dofs.count];
     // Position of an unknown within the current element's unknowns.
     let mut local = vec![0; dofs.count];
     let mut block = Vec::new();
     for (element, unknowns) in model.elements.iter().zip(&element_unknowns) {
-        let k = element_stiffness(model, element)?;
-        let expansions = element_expansions(&dofs, element);
+        let k = element_matrix(element)?;
+        let k = k.borrow();
+        let expansions = element_expansions(dofs, element);
         for (p, &eq) in unknowns.iter().enumerate() {
             local[eq] = p;
         }
@@ -199,14 +292,20 @@ fn assemble(
                     for &(j, b) in &col.terms {
                         block[local[i] * m + local[j]] += a * b * k_rc;
                     }
-                    rhs[i] -= a * k_rc * col.offset;
+                    if let Some(rhs) = offsets.as_deref_mut() {
+                        rhs[i] -= a * k_rc * col.offset;
+                    }
                 }
             }
         }
         matrix.add_block(unknowns, &block);
     }
+    Ok(matrix)
+}
 
-    for (node, force) in external_forces(model, step)?.iter().enumerate() {
+/// Adds Tᵀ·f of the nodal vector `nodal` (by node id) to the reduced vector `rhs`.
+fn add_nodal(dofs: &DofMap, rhs: &mut [f64], nodal: &[[f64; 3]]) {
+    for (node, force) in nodal.iter().enumerate() {
         for (direction, &value) in force.iter().enumerate() {
             // Loads on inactive or prescribed DOFs have no effect, as in ccx.
             for &(eq, coefficient) in &dofs.expansion(node, direction).terms {
@@ -214,8 +313,6 @@ fn assemble(
             }
         }
     }
-
-    Ok((dofs, matrix, rhs))
 }
 
 /// Expansion of each element DOF (node-major) in terms of the free unknowns.
@@ -228,26 +325,39 @@ fn element_expansions<'a>(dofs: &'a DofMap, element: &Element) -> Vec<&'a Affine
 }
 
 fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<StepResult> {
-    let displacements: Vec<[f64; 3]> = (0..model.nodes.len())
-        .map(|node| std::array::from_fn(|direction| dofs.displacement(node, direction, solution)))
-        .collect();
+    let displacements = dofs.displacements(solution, model.nodes.len());
+    let states = model
+        .elements
+        .iter()
+        .map(|element| element_state(model, element, Kinematics::Small, &displacements))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(result_from_states(model, dofs, displacements, &states))
+}
+
+/// The results at `displacements` from the element states there: internal forces as
+/// reaction forces (with the equation reactions), Cauchy stress and strain per point.
+pub(crate) fn result_from_states(
+    model: &Model,
+    dofs: &DofMap,
+    displacements: Vec<[f64; 3]>,
+    states: &[ElementState],
+) -> StepResult {
     let mut forces = vec![[0.0; 3]; displacements.len()];
     let mut integration_points = Vec::with_capacity(model.elements.len());
-    for element in &model.elements {
-        let state = element_state(model, element, Kinematics::Small, &displacements)?;
+    for (element, state) in model.elements.iter().zip(states) {
         scatter(&mut forces, element, &state.forces);
         integration_points.push(state.points.iter().map(output_point).collect());
     }
     dofs.add_equation_reactions(&mut forces);
-    Ok(StepResult {
+    StepResult {
         displacements,
         forces,
         integration_points,
-    })
+    }
 }
 
 /// Nodal external forces (concentrated loads plus element face and body loads), by node id.
-fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]>> {
+pub(crate) fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]>> {
     let mut forces = vec![[0.0; 3]; model.nodes.len()];
     for (&(node, dof), &value) in &step.concentrated_loads {
         // On a transformed node the load acts in local direction `dof` (ccx mafillsmforc.f).
@@ -375,7 +485,7 @@ fn element_displacements(element: &Element, displacements: &[[f64; 3]]) -> Vec<f
 
 /// ccx resultsmech.f: the element's internal forces (ccx `fn`) and integration-point states
 /// at the nodal displacements, with its linear-elastic material.
-fn element_state(
+pub(crate) fn element_state(
     model: &Model,
     element: &Element,
     kinematics: Kinematics,
@@ -422,7 +532,7 @@ mod tests {
         let mut times = PhaseTimes::default();
         let mut outcomes = Vec::new();
         run_steps(&deck, &solver, &mut times, |event| {
-            if let StepEvent::Finished(StepOutcome { solved, .. }) = event {
+            if let StepEvent::Increment(StepOutcome { solved, .. }) = event {
                 outcomes.push((
                     solved.number,
                     solved.total_time,

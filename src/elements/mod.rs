@@ -70,7 +70,10 @@ pub struct PointState {
     pub strain: [f64; 6],
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "the Newton loop (#91) stores the stress state")
+        expect(
+            dead_code,
+            reason = "a material law with state variables (epic D) needs the stress"
+        )
     )]
     pub stress: [f64; 6],
     pub cauchy: [f64; 6],
@@ -92,10 +95,6 @@ pub enum Kinematics {
     /// iteration of an NLGEOM increment whose prescribed displacements change).
     Small,
     /// Total Lagrangian (ccx NLGEOM): Green-Lagrange strain, second Piola-Kirchhoff stress.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the Newton loop (#91) evaluates NLGEOM steps")
-    )]
     Large,
 }
 

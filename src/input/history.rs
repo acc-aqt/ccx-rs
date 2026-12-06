@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use super::loads::{Amplitude, Amplitudes, BodyLoadKind, BodyLoadSlots, LoadDatabase};
 use super::{Diagnostic, DiagnosticLog};
 use crate::model::{
-    Dof, ElementId, ElementPrint, FileRequests, NodeId, NodeOutput, NodePrint, PrintRequest,
-    Procedure, RotationAxis, SectionPrint, Step,
+    Dof, ElementId, ElementPrint, FileRequests, Incrementation, NodeId, NodeOutput, NodePrint,
+    PrintRequest, Procedure, RotationAxis, SectionPrint, Step,
 };
 
 /// `OP=` of a load or boundary card.
@@ -189,6 +189,8 @@ pub struct StepHistory {
     files: FileRequests,
     /// Sum of the periods of the finished steps.
     total_time: f64,
+    /// Set by the first `*STEP, NLGEOM` and kept for every later step (ccx steps.f).
+    nonlinear_geometry: bool,
     finished: Vec<Step>,
     /// The card kinds seen since the last `*STEP` (before the first one: in the model part).
     kinds_seen: Vec<CardKind>,
@@ -199,6 +201,14 @@ pub struct StepHistory {
 struct OpenStep {
     time_period: f64,
     procedure: Option<Procedure>,
+    incrementation: Incrementation,
+}
+
+/// The fields of a `*STATIC` card: `None` without a data line, else the initial increment,
+/// time period, minimum and maximum increment as read (blank: 0).
+pub struct StaticFields {
+    pub data: Option<[f64; 4]>,
+    pub direct: bool,
 }
 
 impl StepHistory {
@@ -245,29 +255,84 @@ impl StepHistory {
         }
     }
 
-    pub fn begin_step(&mut self) -> Result<(), String> {
+    /// `*STEP` with its NLGEOM parameter (`Some(false)`: `NLGEOM=NO`) and `INC=`.
+    pub fn begin_step(
+        &mut self,
+        nlgeom: Option<bool>,
+        max_increments: Option<usize>,
+    ) -> Result<(), String> {
         if self.open_step.is_some() {
             return Err("*STEP inside an open step (missing *END STEP)".into());
         }
+        match nlgeom {
+            Some(true) => self.nonlinear_geometry = true,
+            // ccx then still runs its nonlinear procedure, with small-strain elements.
+            Some(false) if self.nonlinear_geometry => {
+                return Err("unsupported NLGEOM=NO after a step with NLGEOM".into());
+            }
+            Some(false) | None => {}
+        }
         self.loads.begin_step();
         self.kinds_seen.clear();
+        let mut incrementation = Incrementation::default();
+        if let Some(max) = max_increments {
+            incrementation.max_increments = max;
+        }
         self.open_step = Some(OpenStep {
             time_period: 1.0,
             procedure: None,
+            incrementation,
         });
         Ok(())
     }
 
-    /// `*STATIC` with its step time period (`None` or non-positive: the default 1).
-    pub fn static_procedure(&mut self, time_period: Option<f64>) -> Result<(), String> {
+    /// True once a step has had NLGEOM: the open step and every later one are nonlinear.
+    pub fn nonlinear_geometry(&self) -> bool {
+        self.nonlinear_geometry
+    }
+
+    /// `*STATIC` with ccx's defaults and checks (statics.f).
+    pub fn static_procedure(&mut self, fields: StaticFields) -> Result<(), String> {
+        let nonlinear = self.nonlinear_geometry;
         let open = self
             .open_step
             .as_mut()
             .ok_or_else(|| outside_step("*STATIC"))?;
-        if let Some(period) = time_period.filter(|&p| p > 0.0) {
-            open.time_period = period;
-        }
         open.procedure = Some(Procedure::Static);
+        open.incrementation.direct = fields.direct;
+        let Some([initial, period, minimum, maximum]) = fields.data else {
+            open.time_period = 1.0;
+            open.incrementation.initial = 1.0;
+            return Ok(());
+        };
+        if period < 0.0 {
+            return Err("*STATIC: step size is negative".into());
+        }
+        let period = if period == 0.0 { 1.0 } else { period };
+        if initial < 0.0 {
+            return Err("*STATIC: initial increment size is negative".into());
+        }
+        let initial = if initial == 0.0 { period } else { initial };
+        if initial > period {
+            return Err("*STATIC: initial increment size exceeds step size".into());
+        }
+        if nonlinear && !fields.direct {
+            if minimum != 0.0 || maximum != 0.0 {
+                return Err(
+                    "unsupported minimum or maximum increment on *STATIC in a nonlinear step"
+                        .into(),
+                );
+            }
+            if initial < period {
+                return Err(
+                    "unsupported automatic incrementation in a nonlinear step (*STATIC without \
+                     DIRECT and an initial increment smaller than the step time period)"
+                        .into(),
+                );
+            }
+        }
+        open.time_period = period;
+        open.incrementation.initial = initial;
         Ok(())
     }
 
@@ -468,9 +533,14 @@ impl StepHistory {
             let value = self.network_pressure(load, &prescribed_displacements)?;
             *pressures.entry(load.face).or_insert(0.0) += value;
         }
+        if self.nonlinear_geometry {
+            self.check_nonlinear_loads()?;
+        }
         let step = Step {
             procedure,
             time_period: step_time,
+            nonlinear_geometry: self.nonlinear_geometry,
+            incrementation: open.incrementation,
             prescribed_displacements,
             fixed_displacements: self.fixed_boundaries.clone(),
             concentrated_loads: loads
@@ -498,6 +568,21 @@ impl StepHistory {
         self.loads.freeze_step_amplitudes(amplitudes, step_time);
         self.total_time = end_time;
         self.finished.push(step);
+        Ok(())
+    }
+
+    /// Fails on the loads the nonlinear procedure does not handle yet.
+    fn check_nonlinear_loads(&self) -> Result<(), String> {
+        let loads = &self.loads;
+        if loads.uses_amplitudes() {
+            return Err("unsupported amplitude on a load or boundary in a nonlinear step".into());
+        }
+        if !loads.pressures.is_empty() || !self.network_pressures.is_empty() {
+            return Err("unsupported pressure load (*DLOAD Pn) in a nonlinear step".into());
+        }
+        if !loads.centrifugal.is_empty() {
+            return Err("unsupported *DLOAD CENTRIF in a nonlinear step".into());
+        }
         Ok(())
     }
 

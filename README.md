@@ -3,9 +3,9 @@
 ccx-rs is a Rust reimplementation of [CalculiX CrunchiX](http://www.calculix.de/) (`ccx`), the
 finite element solver. ccx-rs is an independent project. It is not affiliated with or endorsed by
 the CalculiX authors (Guido Dhondt, Klaus Wittig). It reads the same input decks and writes the
-same `.dat` and `.frd` result files. It covers linear static analysis with solid elements. Its
-output is checked against ccx 2.24 on CalculiX's own test decks, on analytical solutions and on
-NAFEMS benchmarks.
+same `.dat` and `.frd` result files. It covers static analysis with solid elements, linear and
+geometrically nonlinear (NLGEOM). Its output is checked against ccx 2.24 on CalculiX's own test
+decks, on analytical solutions and on NAFEMS benchmarks.
 
 ccx-rs is also a demo project, developed by an AI-agent [software factory](AGENTS.md#software-factory).
 
@@ -42,7 +42,7 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**43 of 643 CalculiX test decks** (6.7%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
+**49 of 643 CalculiX test decks** (7.6%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
 
 Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keywords (20 of these items partially; 19 more keywords are accepted but have no effect).
 
@@ -65,7 +65,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*NO ANALYSIS` | Supported |  | 1 | — |
 | `*ROBUST DESIGN` | Not supported |  | 1 | 0 |
 | `*SENSITIVITY` | Not supported |  | 27 | 0 |
-| `*STATIC` | Partial | Linear analysis only (no NLGEOM). Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START. | 355 | — |
+| `*STATIC` | Partial | Initial increment and step time period, with ccx's defaults and checks, and DIRECT. In a nonlinear step: fixed (DIRECT) increments or one increment; no automatic incrementation, minimum or maximum increment. No TIME RESET or TOTAL TIME AT START. | 355 | — |
 | `*STEADY STATE DYNAMICS` | Not supported |  | 19 | 0 |
 | `*SUBSTRUCTURE GENERATE` | Not supported |  | 4 | 0 |
 | `*UNCOUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 1 | 0 |
@@ -178,7 +178,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*CONTACT OUTPUT` | Not supported |  | 0 | 0 |
 | `*CONTACT PAIR` | Not supported |  | 74 | 0 |
 | `*CONTACT PRINT` | Not supported |  | 10 | 0 |
-| `*CONTROLS` | Accepted (no effect) | Controls the nonlinear iteration; a linear static step has none. | 15 | — |
+| `*CONTROLS` | Accepted (no effect) | Controls the nonlinear iteration; a linear static step has none. Nonlinear steps use ccx's default controls. | 15 | — |
 | `*CORRELATION LENGTH` | Not supported |  | 1 | 0 |
 | `*COUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 9 | 0 |
 | `*COUPLING` | Not supported |  | 15 | 0 |
@@ -264,7 +264,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*NSET` | Supported |  | 474 | — |
 | `*OBJECTIVE` | Not supported |  | 3 | 0 |
 | `*ORIENTATION` | Partial | Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation, or by a \*DISTRIBUTION (without an extra rotation). No SYSTEM=C or other DEFINITION. | 21 | — |
-| `*OUTPUT` | Accepted (no effect) | Only sets FREQUENCY, the increments of a nonlinear step to store; a linear static step has one increment. | 1 | — |
+| `*OUTPUT` | Accepted (no effect) | Only sets FREQUENCY, the increments of a nonlinear step to store; a linear static step has one increment. Nonlinear steps write every increment. | 1 | — |
 | `*PART` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 1 | — |
 | `*PHYSICAL CONSTANTS` | Accepted (no effect) | Absolute zero, Stefan-Boltzmann and gravitational constants: only used by thermal, radiation and NEWTON loads, which ccx-rs does not support. | 34 | — |
 | `*PLASTIC` | Not supported |  | 23 | 7 |
@@ -285,9 +285,9 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | `*SPECIFIC GAS CONSTANT` | Accepted (no effect) | Only used by gas network analyses, which ccx-rs does not support. | 67 | — |
 | `*SPECIFIC HEAT` | Accepted (no effect) | Heat-transfer material data: only used by thermal analyses, which ccx-rs does not support. | 34 | — |
 | `*SPRING` | Not supported |  | 17 | 0 |
-| `*STATIC` | Partial | Linear analysis only (no NLGEOM). Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START. | 355 | — |
+| `*STATIC` | Partial | Initial increment and step time period, with ccx's defaults and checks, and DIRECT. In a nonlinear step: fixed (DIRECT) increments or one increment; no automatic incrementation, minimum or maximum increment. No TIME RESET or TOTAL TIME AT START. | 355 | — |
 | `*STEADY STATE DYNAMICS` | Not supported |  | 19 | 0 |
-| `*STEP` | Partial | INC= and INCF= only, which have no effect in a linear step. No NLGEOM, PERTURBATION, AMPLITUDE=, SHOCK SMOOTHING or THERMAL NETWORK. | 642 | — |
+| `*STEP` | Partial | NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. A nonlinear step takes no amplitudes, pressure or CENTRIF loads yet. No PERTURBATION, AMPLITUDE=, SHOCK SMOOTHING or THERMAL NETWORK. | 642 | — |
 | `*SUBMODEL` | Not supported |  | 9 | 4 |
 | `*SUBSTRUCTURE GENERATE` | Not supported |  | 4 | 0 |
 | `*SUBSTRUCTURE MATRIX OUTPUT` | Not supported |  | 4 | 0 |
@@ -326,6 +326,8 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 29 of 155 keyw
 | Empty sets with a section | Runs with section-less elements when an \*ELSET with no members is given a \*SOLID SECTION (test deck opt2). | Rejects the deck, as the CalculiX development source does. | Elements without a section are undefined behaviour in ccx 2.24. |
 | Input limits | Splits lines longer than 1319 characters and truncates fields longer than 132 characters. | Does neither. More than 16 fields on a data line is an error; \*INCLUDE nests up to 9 levels, as in ccx. | Splitting and truncation silently change the input. |
 | \*STATIC solver choice | Solves with the direct solver named by SOLVER= (SPOOLES, PARDISO, PASTIX) or with ITERATIVE SCALING / ITERATIVE CHOLESKY. | Accepts the direct and the iterative solvers and solves all of them with its own direct sparse Cholesky; for ITERATIVE SCALING / ITERATIVE CHOLESKY it prints a warning. Unknown values are hard errors. | The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance, so the warning says results differ from ccx within that tolerance. The test deck beampis is compared at a looser tolerance and beampic is excluded (see the tolerance decision and comparison note in bench/REPORT.md). |
+| Nonlinear increments that do not converge | Reattempts the increment with a smaller size after divergence or too slow convergence, unless the step is DIRECT; when it stops (too many iterations, divergence under DIRECT, INC= reached) it keeps the output of the converged increments and adds the last iterate and its residuals to the .frd. | Stops at the first increment ccx would reattempt or stop at, with an error naming the step, the increment and the reason, and writes no .dat or .frd. | Cutbacks and the output of a failed run are not ported yet. |
+| \*STEP, NLGEOM=NO after an NLGEOM step | Keeps its nonlinear procedure (Newton iterations) with small-strain elements. | Rejects the card with a hard error; before any NLGEOM step, NLGEOM=NO is a linear step as in ccx. | No suite deck needs the combination. |
 | Steps after \*NO ANALYSIS | Reads and runs the deck one step at a time and stops after a \*NO ANALYSIS step, so later steps are neither run nor read: an error in them goes unreported. | Reads and checks the whole deck first, then also stops after the \*NO ANALYSIS step and writes the same .dat and .frd as ccx. | ccx-rs checks all input before it solves anything, so an unsupported or wrong card is never silently skipped. |
 | Run stamps | Writes its version, local date and time, and compile time into the .frd header. | Writes VERSION "ccx-rs x.y.z", UTC date and time, and a blank COMPILETIME. | The output identifies the program that wrote it. Comparisons skip these lines. |
 

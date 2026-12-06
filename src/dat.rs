@@ -11,11 +11,20 @@ use crate::model::{
 };
 use crate::{elements, frd};
 
-/// Appends one step's print output. Writes nothing for a step without print requests.
-pub fn write_step(
+/// Appends the step header, which ccx writes before solving a step that has print requests
+/// (calinput.f).
+pub fn write_step_start(out: &mut String, step_number: usize, step: &Step) {
+    if !step.prints.is_empty() {
+        write_step_header(out, step_number);
+    }
+}
+
+/// Appends one increment's print output at total time `time` (resultsprint.f). Writes nothing
+/// for a step without print requests.
+pub fn write_increment(
     out: &mut String,
     model: &Model,
-    step_number: usize,
+    increment: usize,
     time: f64,
     step: &Step,
     result: &StepResult,
@@ -23,11 +32,9 @@ pub fn write_step(
     if step.prints.is_empty() {
         return;
     }
-    write_step_header(out, step_number);
     writeln!(
         out,
-        "\n                                INCREMENT {:>5}\n",
-        1
+        "\n                                INCREMENT {increment:>5}\n"
     )
     .unwrap();
     let mut sections = Vec::new();
@@ -162,9 +169,7 @@ fn norm(a: [f64; 3]) -> f64 {
 /// Appends what ccx writes for a `*NO ANALYSIS` step: the step header if the step has print
 /// requests (calinput.f), but no increment and no print output.
 pub fn write_no_analysis_step(out: &mut String, step_number: usize, step: &Step) {
-    if !step.prints.is_empty() {
-        write_step_header(out, step_number);
-    }
+    write_step_start(out, step_number, step);
 }
 
 fn write_step_header(out: &mut String, step_number: usize) {

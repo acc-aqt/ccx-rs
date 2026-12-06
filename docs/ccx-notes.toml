@@ -81,11 +81,11 @@ note = "SOF, SOM and SOAREA (all three print the same force and moment statistic
 
 [items."*STATIC"]
 partial = true
-note = "Linear analysis only (no NLGEOM). Only the step time period is read from the data line. No DIRECT, TIME RESET or TOTAL TIME AT START."
+note = "Initial increment and step time period, with ccx's defaults and checks, and DIRECT. In a nonlinear step: fixed (DIRECT) increments or one increment; no automatic incrementation, minimum or maximum increment. No TIME RESET or TOTAL TIME AT START."
 
 [items."*STEP"]
 partial = true
-note = "INC= and INCF= only, which have no effect in a linear step. No NLGEOM, PERTURBATION, AMPLITUDE=, SHOCK SMOOTHING or THERMAL NETWORK."
+note = "NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. A nonlinear step takes no amplitudes, pressure or CENTRIF loads yet. No PERTURBATION, AMPLITUDE=, SHOCK SMOOTHING or THERMAL NETWORK."
 
 [items."*SURFACE"]
 partial = true
@@ -100,7 +100,7 @@ note = "Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too."
 note = "Heat-transfer material data: only used by thermal analyses, which ccx-rs does not support."
 
 [items."*CONTROLS"]
-note = "Controls the nonlinear iteration; a linear static step has none."
+note = "Controls the nonlinear iteration; a linear static step has none. Nonlinear steps use ccx's default controls."
 
 [items."*DAMPING"]
 note = "Only used by dynamic analyses, which ccx-rs does not support."
@@ -133,7 +133,7 @@ note = "Only used by electromagnetic analyses, which ccx-rs does not support."
 note = "Not a CalculiX keyword (test deck c3d6 uses it); ccx skips it as unknown and ccx-rs skips it too."
 
 [items."*OUTPUT"]
-note = "Only sets FREQUENCY, the increments of a nonlinear step to store; a linear static step has one increment."
+note = "Only sets FREQUENCY, the increments of a nonlinear step to store; a linear static step has one increment. Nonlinear steps write every increment."
 
 [items."*PART"]
 note = "Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too."
@@ -235,6 +235,20 @@ what = "*STATIC solver choice"
 ccx = "Solves with the direct solver named by SOLVER= (SPOOLES, PARDISO, PASTIX) or with ITERATIVE SCALING / ITERATIVE CHOLESKY."
 ccx_rs = "Accepts the direct and the iterative solvers and solves all of them with its own direct sparse Cholesky; for ITERATIVE SCALING / ITERATIVE CHOLESKY it prints a warning. Unknown values are hard errors."
 why = "The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance, so the warning says results differ from ccx within that tolerance. The test deck beampis is compared at a looser tolerance and beampic is excluded (see the tolerance decision and comparison note in bench/REPORT.md)."
+
+[[differences]]
+render = ["readme", "report"]
+what = "Nonlinear increments that do not converge"
+ccx = "Reattempts the increment with a smaller size after divergence or too slow convergence, unless the step is DIRECT; when it stops (too many iterations, divergence under DIRECT, INC= reached) it keeps the output of the converged increments and adds the last iterate and its residuals to the .frd."
+ccx_rs = "Stops at the first increment ccx would reattempt or stop at, with an error naming the step, the increment and the reason, and writes no .dat or .frd."
+why = "Cutbacks and the output of a failed run are not ported yet."
+
+[[differences]]
+render = ["readme", "report"]
+what = "*STEP, NLGEOM=NO after an NLGEOM step"
+ccx = "Keeps its nonlinear procedure (Newton iterations) with small-strain elements."
+ccx_rs = "Rejects the card with a hard error; before any NLGEOM step, NLGEOM=NO is a linear step as in ccx."
+why = "No suite deck needs the combination."
 
 [[differences]]
 render = ["readme", "report"]

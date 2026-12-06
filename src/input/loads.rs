@@ -110,6 +110,14 @@ impl<K: Ord + Copy> LoadTable<K> {
         Ok(())
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn uses_amplitudes(&self) -> bool {
+        self.entries.values().any(|entry| entry.amplitude.is_some())
+    }
+
     /// Values at the end of a step of length `step_time` ending at `total_time`.
     pub fn values_at_step_end(
         &self,
@@ -189,6 +197,15 @@ impl LoadDatabase {
         self.gravity.begin_step();
         self.centrifugal.begin_step();
         self.volume_forces.begin_step();
+    }
+
+    pub fn uses_amplitudes(&self) -> bool {
+        self.boundaries.uses_amplitudes()
+            || self.concentrated_loads.uses_amplitudes()
+            || self.pressures.uses_amplitudes()
+            || self.gravity.uses_amplitudes()
+            || self.centrifugal.uses_amplitudes()
+            || self.volume_forces.uses_amplitudes()
     }
 
     pub fn freeze_step_amplitudes(&mut self, amplitudes: &Amplitudes, step_time: f64) {

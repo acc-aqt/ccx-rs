@@ -143,11 +143,14 @@ fn keywords_match_exactly_not_by_ccx_prefix() {
 
 #[test]
 fn unsupported_parameter_names_parameter_keyword_and_line() {
-    let result = solve_text("param.inp", &deck("", "").replace("*STEP", "*STEP,NLGEOM"));
+    let result = solve_text(
+        "param.inp",
+        &deck("", "").replace("*STEP", "*STEP,PERTURBATION"),
+    );
     assert_fails_with(
         result,
         &[
-            "unsupported parameter NLGEOM on *STEP",
+            "unsupported parameter PERTURBATION on *STEP",
             "line 20 of param.inp",
         ],
     );
@@ -323,7 +326,6 @@ fn iterative_solvers_give_the_direct_solution_with_a_warning() {
 fn unsupported_static_options_name_the_option_and_line() {
     for (parameters, message) in [
         (",SOLVER=FOO", "unsupported *STATIC SOLVER=FOO"),
-        (",DIRECT", "DIRECT"),
         (",TIME RESET", "TIMERESET"),
         (",TOTAL TIME AT START=1.", "TOTALTIMEATSTART"),
     ] {
@@ -332,4 +334,112 @@ fn unsupported_static_options_name_the_option_and_line() {
             &[message, "*STATIC", "line 21 of static.inp"],
         );
     }
+}
+
+#[test]
+fn static_data_lines_are_checked_as_ccx_checks_them() {
+    for (data, message) in [
+        ("-1.,1.", "initial increment size is negative"),
+        ("0.,-1.", "step size is negative"),
+        ("2.,1.", "initial increment size exceeds step size"),
+        ("a,1.", "field 1 is not a number"),
+    ] {
+        assert_fails_with(
+            solve_text("static.inp", &deck_with_static(&format!("\n{data}"))),
+            &[message, "static.inp"],
+        );
+    }
+}
+
+/// The valid deck with `step_parameters` on `*STEP`, `static_card` (with its data lines)
+/// for `*STATIC` and `step` spliced into the step.
+fn nlgeom_deck(step_parameters: &str, static_card: &str, step: &str) -> String {
+    deck("", step)
+        .replace("*STEP\n", &format!("*STEP{step_parameters}\n"))
+        .replace("*STATIC\n", &format!("{static_card}\n"))
+}
+
+#[test]
+fn nlgeom_step_options_that_are_not_supported_yet_are_errors() {
+    let pressure = "*DLOAD\n1,P2,1.\n";
+    let amplitude = "*CLOAD,AMPLITUDE=A1\n7,1,1.\n";
+    for (step_parameters, static_card, step, message) in [
+        (
+            ",NLGEOM",
+            "*STATIC\n0.5,1.",
+            "",
+            "unsupported automatic incrementation in a nonlinear step",
+        ),
+        (
+            ",NLGEOM",
+            "*STATIC\n1.,1.,0.1,1.",
+            "",
+            "unsupported minimum or maximum increment",
+        ),
+        (
+            ",NLGEOM",
+            "*STATIC",
+            pressure,
+            "unsupported pressure load (*DLOAD Pn) in a nonlinear step",
+        ),
+        (
+            ",NLGEOM",
+            "*STATIC",
+            amplitude,
+            "unsupported amplitude on a load or boundary in a nonlinear step",
+        ),
+        (
+            ",NLGEOM,INC=x",
+            "*STATIC",
+            "",
+            "INC=X is not a nonnegative integer",
+        ),
+    ] {
+        let text = nlgeom_deck(step_parameters, static_card, step)
+            .replace("*STEP", "*AMPLITUDE,NAME=A1\n0.,0.,1.,1.\n*STEP");
+        assert_fails_with(solve_text("nlgeom.inp", &text), &[message, "nlgeom.inp"]);
+    }
+}
+
+#[test]
+fn direct_increments_need_no_minimum_or_maximum_check() {
+    let text = nlgeom_deck(",NLGEOM", "*STATIC,DIRECT\n0.5,1.,0.1,1.", "");
+    let analysis = succeeded(solve_text("direct.inp", &text));
+    assert_eq!(analysis.steps[0].increment, 2);
+}
+
+#[test]
+fn nlgeom_no_after_an_nlgeom_step_is_an_error() {
+    let one_step = deck("", "");
+    let two_steps = one_step.clone() + &one_step[one_step.find("*STEP").unwrap()..];
+    let text = two_steps.replacen("*STEP\n", "*STEP,NLGEOM\n", 1).replacen(
+        "*STEP\n",
+        "*STEP,NLGEOM=NO\n",
+        1,
+    );
+    assert_fails_with(
+        solve_text("nlgeom_no.inp", &text),
+        &[
+            "unsupported NLGEOM=NO after a step with NLGEOM",
+            "line 27 of nlgeom_no.inp",
+        ],
+    );
+}
+
+#[test]
+fn nlgeom_no_before_any_nlgeom_step_is_a_linear_step() {
+    let linear = succeeded(solve_text("linear.inp", &deck("", "")));
+    let text = deck("", "").replace("*STEP\n", "*STEP,NLGEOM=NO\n");
+    assert_same_results(&succeeded(solve_text("no.inp", &text)), &linear);
+}
+
+#[test]
+fn a_nonlinear_static_card_without_data_line_warns_that_ccx_uses_its_defaults() {
+    let text = nlgeom_deck(",NLGEOM", "*STATIC", "");
+    let analysis = succeeded(solve_text("defaults.inp", &text));
+    let [Diagnostic::Warning(warning)] = analysis.diagnostics.as_slice() else {
+        panic!("expected one warning, got {:?}", analysis.diagnostics);
+    };
+    assert!(warning.contains("line 21 of defaults.inp"), "{warning}");
+    assert!(warning.contains("one increment of 1"), "{warning}");
 }

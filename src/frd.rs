@@ -15,6 +15,11 @@ pub struct FrdWriter {
     used_nodes: Vec<usize>,
     /// Number of result blocks written so far (ccx `icounter`).
     blocks: usize,
+    /// Number of output events so far, over all steps (ccx `kode`), whether or not they wrote
+    /// a block.
+    kode: usize,
+    /// Increment number within its step of the current output event (ccx `iinc`).
+    increment: usize,
 }
 
 impl FrdWriter {
@@ -30,6 +35,8 @@ impl FrdWriter {
             out: String::new(),
             used_nodes,
             blocks: 0,
+            kode: 0,
+            increment: 0,
         };
         writer.write_header(model, heading);
         writer.write_nodes(model);
@@ -37,15 +44,18 @@ impl FrdWriter {
         writer
     }
 
-    /// Appends the result blocks of step `step_number` (ccx `kode`) at total time `time`.
-    pub fn write_step(
+    /// Appends the result blocks of one output event: increment `increment` of step
+    /// `step_number`, at total time `time`.
+    pub fn write_increment(
         &mut self,
         model: &Model,
-        step_number: usize,
+        (step_number, increment): (usize, usize),
         time: f64,
         step: &Step,
         result: &StepResult,
     ) {
+        self.kode += 1;
+        self.increment = increment;
         let files = step.files;
         if files.displacement {
             let values = output_axes(model, &result.displacements, files.displacement_local);
@@ -148,18 +158,18 @@ impl FrdWriter {
         writeln!(
             out,
             "    1PSTEP{:>14}{:>12}{:>12}{:>12}{:10}",
-            "", self.blocks, 1, step_number, ""
+            "", self.blocks, self.increment, step_number, ""
         )
         .unwrap();
         writeln!(
             out,
             "  100CL{:>5}{}{:>12}{:12}{:>10}{:>5}{:>12}",
-            100 + step_number,
+            100 + self.kode,
             frd_time(time),
             self.used_nodes.len(),
             "",
             0,
-            step_number,
+            self.kode,
             1
         )
         .unwrap();

@@ -23,7 +23,7 @@ use crate::model::{
 use cards::{Card, DataLine};
 use history::{
     CentrifugalLoad, Definitions, DistributedLoads, ElementFileLabel, Gravity, NetworkPressure, Op,
-    Request, StepHistory,
+    Request, StaticFields, StepHistory,
 };
 use loads::Amplitude;
 pub use source::DeckSource;
@@ -941,15 +941,28 @@ impl DeckReader {
     }
 
     fn read_step(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["INC", "INCF"])?;
+        card.check_params(&["INC", "INCF", "NLGEOM"])?;
         card.expect_no_data()?;
+        // ccx steps.f: any NLGEOM value but NO turns geometric nonlinearity on.
+        let nlgeom = card
+            .params
+            .iter()
+            .find(|p| p.name == "NLGEOM")
+            .map(|p| p.value.as_deref() != Some("NO"));
+        let max_increments = card
+            .param("INC")
+            .map(|text| {
+                text.parse::<usize>()
+                    .map_err(|_| card.error(format!("INC={text} is not a nonnegative integer")))
+            })
+            .transpose()?;
         self.history
-            .begin_step()
+            .begin_step(nlgeom, max_increments)
             .map_err(|message| card.error(message))
     }
 
     fn read_static(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["SOLVER"])?;
+        card.check_params(&["SOLVER", "DIRECT"])?;
         // ccx's direct solvers all give the same results. Its iterative ones converge to the
         // same solution only within their tolerance, so ccx-rs solves directly and says so.
         match card.param("SOLVER") {
@@ -968,9 +981,25 @@ impl DeckReader {
         self.history
             .check_in_step(&card.keyword)
             .map_err(|message| card.error(message))?;
-        let period = card.data.first().map(|data| data.real(1)).transpose()?;
+        let data = card
+            .data
+            .first()
+            .map(|data| -> Result<[f64; 4]> {
+                Ok([data.real(0)?, data.real(1)?, data.real(2)?, data.real(3)?])
+            })
+            .transpose()?;
+        if data.is_none() && self.history.nonlinear_geometry() {
+            self.diagnostics.push(card.warning(
+                "*STATIC without a data line in a nonlinear step: one increment of 1 in a step \
+                 time period of 1 (ccx's defaults)",
+            ));
+        }
+        let direct = card
+            .params
+            .iter()
+            .any(|p| p.name == "DIRECT" && p.value.as_deref() != Some("NO"));
         self.history
-            .static_procedure(period)
+            .static_procedure(StaticFields { data, direct })
             .map_err(|message| card.error(message))
     }
 
