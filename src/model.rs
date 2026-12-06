@@ -1,6 +1,6 @@
 //! Typed model and step data produced by the input reader.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::material::Axes;
@@ -416,6 +416,10 @@ pub struct AmplitudeValues {
     pub concentrated_loads: BTreeMap<(NodeId, Dof), AmplitudeValue>,
     /// Face pressures per (element, 1-based face).
     pub pressures: BTreeMap<(ElementId, usize), AmplitudeValue>,
+    /// Elements whose GRAV or BX/BY/BZ load follows the step's `*STEP, AMPLITUDE=STEP`: it
+    /// acts at its end value from the start of the step instead of ramping.
+    pub full_gravity: BTreeSet<ElementId>,
+    pub full_volume_forces: BTreeSet<ElementId>,
 }
 
 /// How a nonlinear step is divided into increments (`*STATIC` and `*STEP INC=`).

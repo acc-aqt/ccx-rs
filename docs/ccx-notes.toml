@@ -41,7 +41,7 @@ note = "Rectangular element orientations for an *ORIENTATION used by a *SOLID SE
 
 [items."*DLOAD"]
 partial = true
-note = "Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a *BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. Under NLGEOM a pressure Pn follows the deformed face as in ccx's static steps: it acts on the geometry of the previous iteration and adds nothing to the tangent stiffness. A nonlinear step takes no PnNP or CENTRIF loads and no amplitudes on GRAV, CENTRIF or BX/BY/BZ. No NEWTON, non-uniform (user subroutine) or edge loads."
+note = "Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a *BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. Under NLGEOM a pressure Pn follows the deformed face as in ccx's static steps: it acts on the geometry of the previous iteration and adds nothing to the tangent stiffness. A nonlinear step takes no PnNP or CENTRIF loads and no AMPLITUDE= on GRAV, CENTRIF or BX/BY/BZ (*STEP, AMPLITUDE=STEP applies their full value from the first increment). No NEWTON, non-uniform (user subroutine) or edge loads."
 
 [items."*DSLOAD"]
 partial = true
@@ -89,7 +89,7 @@ note = "Initial increment and step time period, with ccx's defaults and checks, 
 
 [items."*STEP"]
 partial = true
-note = "NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. In a nonlinear step loads and prescribed displacements ramp linearly from their values at the end of the previous step, as in ccx (a newly prescribed DOF from where ccx starts it, also after OP=NEW and on transformed nodes). AMPLITUDE=STEP applies the full value of the step's load and boundary cards without an amplitude from the first increment; AMPLITUDE=RAMP is the default ramp. Pressures follow the deformed faces. A nonlinear step takes no PnNP or CENTRIF loads and no amplitudes on *DLOAD body loads yet. No PERTURBATION, other AMPLITUDE= values, SHOCK SMOOTHING or THERMAL NETWORK."
+note = "NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. In a nonlinear step loads and prescribed displacements ramp linearly from their values at the end of the previous step, as in ccx (a newly prescribed DOF from where ccx starts it, also after OP=NEW and on transformed nodes). AMPLITUDE=STEP applies the full value of the step's load and boundary cards without an amplitude (body loads included) from the first increment; AMPLITUDE=RAMP is the default ramp. Pressures follow the deformed faces. A nonlinear step takes no PnNP or CENTRIF loads and no AMPLITUDE= on *DLOAD body loads yet. No PERTURBATION, other AMPLITUDE= values, SHOCK SMOOTHING or THERMAL NETWORK."
 
 [items."*SURFACE"]
 partial = true

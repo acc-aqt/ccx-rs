@@ -352,6 +352,11 @@ fn nlgeom_amplitudes_step_amplitude_and_time_delay_follow_the_increment_time_lik
 }
 
 #[test]
+fn nlgeom_body_loads_under_step_amplitude_act_at_full_value_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_step_amplitude_body_loads");
+}
+
+#[test]
 fn nlgeom_pressures_follow_the_deformed_faces_and_ramp_like_ccx() {
     common::assert_deck_matches_ccx("nlgeom_follower_pressure");
 }

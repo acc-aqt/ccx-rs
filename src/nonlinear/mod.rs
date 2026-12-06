@@ -333,10 +333,7 @@ impl Ramp {
                 (*key, (at(&pressures_start), at(&pressures_end)))
             })
             .collect();
-        let external_start = match previous {
-            Some(previous) => without_amplitudes(previous)?,
-            None => vec![[0.0; 3]; model.nodes.len()],
-        };
+        let external_start = without_amplitudes(&ramp_start(previous, step))?;
         Ok(Ramp {
             prescribed_start,
             prescribed_end: step.prescribed_displacements.clone(),
@@ -411,6 +408,37 @@ impl Ramp {
         }
         forces
     }
+}
+
+/// The loads `step` ramps from: those of the previous step (none before the first), except
+/// that the body loads of `step` that follow its `*STEP, AMPLITUDE=STEP` start at their end
+/// value.
+fn ramp_start(previous: Option<&Step>, step: &Step) -> Step {
+    let mut start = previous.cloned().unwrap_or_else(|| Step {
+        concentrated_loads: BTreeMap::new(),
+        pressures: BTreeMap::new(),
+        gravity: BTreeMap::new(),
+        centrifugal: BTreeMap::new(),
+        volume_forces: BTreeMap::new(),
+        ..step.clone()
+    });
+    let full = &step.amplitude_values;
+    for (elements, end, start) in [
+        (&full.full_gravity, &step.gravity, &mut start.gravity),
+        (
+            &full.full_volume_forces,
+            &step.volume_forces,
+            &mut start.volume_forces,
+        ),
+    ] {
+        for element in elements {
+            match end.get(element) {
+                Some(&value) => start.insert(*element, value),
+                None => start.remove(element),
+            };
+        }
+    }
+    start
 }
 
 fn element_states(

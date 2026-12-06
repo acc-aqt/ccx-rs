@@ -95,8 +95,22 @@ impl<K: Ord + Copy> LoadTable<K> {
         self.entries.is_empty()
     }
 
-    pub fn uses_amplitudes(&self) -> bool {
-        self.entries.values().any(|entry| entry.amplitude.is_some())
+    /// True if an entry follows an amplitude other than `allowed`.
+    pub fn uses_amplitudes_other_than(&self, allowed: Option<&LoadAmplitude>) -> bool {
+        self.entries
+            .values()
+            .any(|entry| entry.amplitude.is_some() && entry.amplitude.as_ref() != allowed)
+    }
+
+    /// The keys of the entries that follow `amplitude`.
+    pub fn keys_following<'a>(
+        &'a self,
+        amplitude: &'a LoadAmplitude,
+    ) -> impl Iterator<Item = K> + 'a {
+        self.entries
+            .iter()
+            .filter(move |(_, entry)| entry.amplitude.as_ref() == Some(amplitude))
+            .map(|(key, _)| *key)
     }
 
     /// Values at the end of a step of length `step_time` ending at `total_time`.
@@ -183,11 +197,12 @@ impl LoadDatabase {
         self.volume_forces.begin_step();
     }
 
-    /// True if a `*DLOAD` body load (GRAV, CENTRIF, BX/BY/BZ) follows an amplitude.
-    pub fn body_loads_use_amplitudes(&self) -> bool {
-        self.gravity.uses_amplitudes()
-            || self.centrifugal.uses_amplitudes()
-            || self.volume_forces.uses_amplitudes()
+    /// True if a `*DLOAD` body load (GRAV, CENTRIF, BX/BY/BZ) follows an amplitude other
+    /// than `allowed`.
+    pub fn body_loads_use_amplitudes_other_than(&self, allowed: Option<&LoadAmplitude>) -> bool {
+        self.gravity.uses_amplitudes_other_than(allowed)
+            || self.centrifugal.uses_amplitudes_other_than(allowed)
+            || self.volume_forces.uses_amplitudes_other_than(allowed)
     }
 
     pub fn freeze_step_amplitudes(&mut self, step_time: f64) {
@@ -270,6 +285,10 @@ impl BodyLoadSlots {
             elements,
         });
         self.slots.len() - 1
+    }
+
+    pub fn elements(&self, slot: usize) -> &[ElementId] {
+        &self.slots[slot].elements
     }
 
     /// Acceleration vector per element from the magnitude of each GRAV slot.

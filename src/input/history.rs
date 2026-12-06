@@ -637,9 +637,25 @@ impl StepHistory {
             let value = self.network_pressure(load, &prescribed_displacements)?;
             *pressures.entry(load.face).or_insert(0.0) += value;
         }
+        let step_amplitude = open.default_amplitude.as_ref();
         if self.nonlinear_geometry {
-            self.check_nonlinear_loads()?;
+            self.check_nonlinear_loads(step_amplitude)?;
         }
+        let (full_gravity, full_volume_forces) = match step_amplitude {
+            Some(amplitude) => (
+                loads
+                    .gravity
+                    .keys_following(amplitude)
+                    .flat_map(|slot| self.body_load_slots.elements(slot).iter().copied())
+                    .collect(),
+                loads
+                    .volume_forces
+                    .keys_following(amplitude)
+                    .map(|(element, _)| element)
+                    .collect(),
+            ),
+            None => Default::default(),
+        };
         let amplitude_values = AmplitudeValues {
             prescribed_displacements: loads
                 .boundaries
@@ -649,6 +665,8 @@ impl StepHistory {
                 .collect(),
             concentrated_loads: loads.concentrated_loads.amplitude_values(),
             pressures: loads.pressures.amplitude_values(),
+            full_gravity,
+            full_volume_forces,
         };
         let step = Step {
             procedure,
@@ -682,8 +700,9 @@ impl StepHistory {
         Ok(())
     }
 
-    /// Fails on the loads the nonlinear procedure does not handle yet.
-    fn check_nonlinear_loads(&self) -> Result<(), String> {
+    /// Fails on the loads the nonlinear procedure does not handle yet. Body loads may follow
+    /// the step's `step_amplitude` (AMPLITUDE=STEP), which keeps them at their full value.
+    fn check_nonlinear_loads(&self, step_amplitude: Option<&LoadAmplitude>) -> Result<(), String> {
         let loads = &self.loads;
         if !self.network_pressures.is_empty() {
             return Err("unsupported pressure load (*DLOAD PnNP) in a nonlinear step".into());
@@ -691,7 +710,7 @@ impl StepHistory {
         if !loads.centrifugal.is_empty() {
             return Err("unsupported *DLOAD CENTRIF in a nonlinear step".into());
         }
-        if loads.body_loads_use_amplitudes() {
+        if loads.body_loads_use_amplitudes_other_than(step_amplitude) {
             return Err("unsupported amplitude on a *DLOAD body load in a nonlinear step".into());
         }
         Ok(())
