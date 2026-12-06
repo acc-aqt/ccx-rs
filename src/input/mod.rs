@@ -1170,7 +1170,7 @@ impl DeckReader {
     }
 
     fn read_node_print(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["NSET", "TOTALS", "GLOBAL"])?;
+        card.check_params(&["NSET", "TOTALS", "GLOBAL", "FREQUENCY"])?;
         let set = card.required_param("NSET")?.to_string();
         if !self.model.node_sets.contains_key(&set) {
             return Err(card.error(format!("node set {set} is not defined")));
@@ -1205,7 +1205,7 @@ impl DeckReader {
     }
 
     fn read_element_print(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["ELSET", "GLOBAL"])?;
+        card.check_params(&["ELSET", "GLOBAL", "FREQUENCY"])?;
         let set = card.required_param("ELSET")?.to_string();
         if !self.model.element_sets.contains_key(&set) {
             return Err(card.error(format!("element set {set} is not defined")));
@@ -1339,7 +1339,25 @@ impl DeckReader {
         Ok(())
     }
 
+    /// Adds a print or file card's requests, honouring its `FREQUENCY=` (ccx nodeprints.f,
+    /// elprints.f, noelfiles.f): n > 0 sets the output frequency of the job, 0 skips the
+    /// card's data lines, and a negative value is ignored.
     fn add_request(&mut self, card: &Card, request: Request) -> Result<()> {
+        let frequency = card
+            .param("FREQUENCY")
+            .map(|text| {
+                text.parse::<i64>()
+                    .map_err(|_| card.error(format!("FREQUENCY={text} is not an integer")))
+            })
+            .transpose()?;
+        let request = match frequency.map(usize::try_from) {
+            Some(Ok(0)) => request.without_data(),
+            Some(Ok(frequency)) => {
+                self.history.set_output_frequency(frequency);
+                request
+            }
+            Some(Err(_)) | None => request,
+        };
         self.history
             .add_request(request)
             .map_err(|message| card.error(message))
@@ -1572,7 +1590,7 @@ fn equation_term(data: &DataLine, first: usize, node: NodeId) -> Result<Equation
 /// Output labels of a `*NODE FILE` / `*EL FILE` card, each one of `supported`, and its
 /// `GLOBAL=` setting (default YES).
 fn file_labels(card: &Card, supported: &[&str]) -> Result<(Vec<String>, bool)> {
-    card.check_params(&["GLOBAL"])?;
+    card.check_params(&["GLOBAL", "FREQUENCY"])?;
     let global = global_param(card, true)?;
     let mut labels = Vec::new();
     for data in &card.data {

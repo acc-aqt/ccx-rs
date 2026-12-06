@@ -466,4 +466,8 @@ pub struct Step {
     pub volume_forces: BTreeMap<ElementId, [f64; 3]>,
     pub prints: Vec<PrintRequest>,
     pub files: FileRequests,
+    /// The `.dat` and `.frd` output is written every this many converged increments, and
+    /// for the last increment of the step (ccx jout: one value for the job, set by the last
+    /// `FREQUENCY=n` on a print or file card read so far; default 1).
+    pub output_frequency: usize,
 }

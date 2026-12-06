@@ -87,9 +87,9 @@ pub enum Output {
     Unconverged(Unconverged),
 }
 
-/// Solves a nonlinear step, handing every converged increment to `on_output`, and when the
-/// step cannot converge, the best solution before the error. Returns the displacements at
-/// the end of the step.
+/// Solves a nonlinear step, handing the converged increments its output frequency selects to
+/// `on_output`, and when the step cannot converge, the best solution before the error.
+/// Returns the displacements at the end of the step.
 pub fn solve_step(
     deck: &Deck,
     step: &Step,
@@ -120,6 +120,7 @@ pub fn solve_step(
         message: message.to_string(),
     };
     let mut increment = 0;
+    let mut unwritten = 0;
     let mut velocity: Option<Vec<[f64; 3]>> = None;
     while !sizes.finished() {
         if sizes.cutbacks == 0 {
@@ -233,11 +234,16 @@ pub fn solve_step(
                 .collect(),
         );
         u.clone_from(&trial);
-        on_output(Output::Converged(Increment {
-            number: increment,
-            total_time,
-            result: analysis::result_from_states(model, &dofs, trial, &states),
-        }))?;
+        // ccx nonlingeo.c (jprint): every n-th converged increment and the last one.
+        unwritten += 1;
+        if unwritten == step.output_frequency || sizes.finished() {
+            unwritten = 0;
+            on_output(Output::Converged(Increment {
+                number: increment,
+                total_time,
+                result: analysis::result_from_states(model, &dofs, trial, &states),
+            }))?;
+        }
     }
     Ok(u)
 }
