@@ -8,6 +8,7 @@ nodes; GRAV as rho * g * element volume shared equally among the element's nodes
 rho * omega^2 * r at each node, pointing away from the axis. Only C3D8 is supported.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -35,7 +36,6 @@ BC_COLOURS = {  # class -> (colour, legend text)
     "xz": ("#ff9900", "constrained in x, z"),
     "yz": ("#00b3b3", "constrained in y, z"),
 }
-BODY_LOAD_NAMES = {"GRAV": "gravity", "CENTRIF": "centrifugal"}
 # C3D8 face label -> local corners in cyclic order; _add_pressure orients the normal outward
 PRESSURE_FACES = {f"P{i}": face[:4] for i, face in enumerate(HEX_FACES, 1)}
 
@@ -176,15 +176,7 @@ def lumped_loads(deck):
             force[dof - 1] = value
             _add(loads, n, force)
     for row in deck.dloads:
-        kind = row[1].upper()
-        if kind == "GRAV":
-            _add_gravity(deck, loads, row)
-        elif kind == "CENTRIF":
-            _add_centrifugal(deck, loads, row)
-        elif kind in PRESSURE_FACES:
-            _add_pressure(deck, loads, int(row[0]), PRESSURE_FACES[kind], float(row[2]))
-        else:
-            raise ValueError(f"model picture: *DLOAD type {row[1]} is not supported")
+        _dload_kind(row).add(deck, loads, row)
     return loads
 
 
@@ -192,8 +184,7 @@ def load_label(deck):
     """Legend text of the load arrows."""
     names = ["forces (CLOAD)"] if deck.cloads else []
     for row in deck.dloads:
-        kind = row[1].upper()
-        name = BODY_LOAD_NAMES.get(kind, "pressure" if kind in PRESSURE_FACES else kind)
+        name = _dload_kind(row).name
         if name not in names:
             names.append(name)
     return ", ".join(names)
@@ -228,10 +219,11 @@ def _add_centrifugal(deck, loads, row):
         _add(loads, n, deck.density * omega2 * radial)
 
 
-def _add_pressure(deck, loads, element, face, pressure):
+def _add_pressure(deck, loads, row):
     """Pressure acts against the face's outward normal (positive pushes into the element)."""
-    nodes = deck.elements[element]
-    face_nodes = [nodes[i] for i in face]
+    nodes = deck.elements[int(row[0])]
+    pressure = float(row[2])
+    face_nodes = [nodes[i] for i in PRESSURE_FACES[row[1].upper()]]
     corners = np.array([deck.nodes[n] for n in face_nodes])
     area_normal = 0.5 * np.cross(corners[2] - corners[0], corners[3] - corners[1])
     centre = np.mean([deck.nodes[n] for n in nodes], axis=0)
@@ -264,15 +256,36 @@ def _direction_words(vector):
     return "({:g}, {:g}, {:g})".format(*unit)
 
 
-def _body_load_words(row):
+def _gravity_words(row):
+    values = [float(v) for v in row[2:6]]
+    return f"gravity {values[0]:g} along {_direction_words(values[1:4])}"
+
+
+def _centrifugal_words(row):
+    axis = _direction_words([float(v) for v in row[6:9]]).lstrip("+-")
+    return f"rotation omega^2 = {float(row[2]):g} about the {axis} axis"
+
+
+@dataclass(frozen=True)
+class DloadKind:
+    name: str  # legend text of its arrows
+    add: Callable  # (deck, loads, data line) lumps the load into nodal forces
+    words: Callable | None  # (data line) -> caption words; set only for body loads
+
+
+DLOAD_KINDS = {  # *DLOAD type (all face pressures P1-P6 under "P") -> how it is drawn
+    "GRAV": DloadKind("gravity", _add_gravity, _gravity_words),
+    "CENTRIF": DloadKind("centrifugal", _add_centrifugal, _centrifugal_words),
+    "P": DloadKind("pressure", _add_pressure, None),
+}
+
+
+def _dload_kind(row):
     kind = row[1].upper()
-    values = [float(v) for v in row[2:]]
-    if kind == "GRAV":
-        return f"gravity {values[0]:g} along {_direction_words(values[1:4])}"
-    if kind == "CENTRIF":
-        axis = _direction_words(values[4:7]).lstrip("+-")
-        return f"rotation omega^2 = {values[0]:g} about the {axis} axis"
-    return None
+    key = "P" if kind in PRESSURE_FACES else kind
+    if key not in DLOAD_KINDS:
+        raise ValueError(f"model picture: *DLOAD type {row[1]} is not supported")
+    return DLOAD_KINDS[key]
 
 
 def caption(case):
@@ -282,7 +295,7 @@ def caption(case):
         f"{deck.element_type}, level {case.level}, {len(deck.nodes)} nodes, "
         f"{len(deck.elements)} elements, {case.dof} DOF"
     ]
-    words += [w for row in deck.dloads if (w := _body_load_words(row))]
+    words += [kind.words(row) for row in deck.dloads if (kind := _dload_kind(row)).words]
     return "; ".join(words)
 
 
@@ -295,7 +308,7 @@ def render_plan(deck_text):
         bc_classes=bc_classes(deck),
         elements=deck.elements,
         load_label=load_label(deck),
-        body_loads=any(row[1].upper() in BODY_LOAD_NAMES for row in deck.dloads),
+        body_loads=any(_dload_kind(row).words for row in deck.dloads),
         load_direction=_common_direction(loads.values()),
     )
 
