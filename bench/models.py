@@ -6,8 +6,11 @@ folder. Every benchmark of the registry is either in MEDIA or in SKIPPED with a 
 Run through `python3 bench/report.py --rerun accuracy,models` (see the report script header).
 """
 
+import os
+import shutil
 from dataclasses import dataclass
 
+CGX_GUIDE = "https://github.com/acc-aqt/calculix-models/blob/main/docs/cgx-macos/README.md"
 ISOMETRIC = ("rot y", "rot r 30", "rot u 25", "frame")
 TOP = ("rot z", "frame")
 
@@ -41,3 +44,40 @@ def media_files(benchmark):
         f"deform_{benchmark}.gif": f"deformation of {benchmark}",
         f"refine_{benchmark}.gif": f"mesh refinement of {benchmark}",
     }
+
+
+def missing_tools(cgx):
+    """What the media need but cannot find: cgx, a display for its window, ImageMagick.
+    DISPLAY defaults to :0 (XQuartz)."""
+    os.environ.setdefault("DISPLAY", ":0")
+    missing = []
+    if not (os.path.isfile(cgx) and os.access(cgx, os.X_OK)):
+        missing.append(f"cgx ({cgx}; set --cgx)")
+    if not os.environ["DISPLAY"]:
+        missing.append("a display (DISPLAY is empty; start XQuartz: open -a XQuartz)")
+    if not shutil.which("magick"):
+        missing.append("ImageMagick (magick)")
+    return missing
+
+
+def render_all(plots, accuracy_rows, cgx):
+    """Writes every benchmark's media into plots."""
+    for benchmark in MEDIA:
+        render_model_picture(benchmark, plots)
+        render_deformation_gif(benchmark, plots, cgx)
+        render_refinement_gif(benchmark, plots, accuracy_rows, cgx)
+
+
+def render_model_picture(benchmark, plots):
+    """model_<benchmark>.png: PyVista mesh with BC markers and load arrows."""
+    raise NotImplementedError("model picture: issue #102")
+
+
+def render_deformation_gif(benchmark, plots, cgx):
+    """deform_<benchmark>.gif: cgx frames of the growing deformed shape, von Mises."""
+    raise NotImplementedError("deformation GIF: issue #103")
+
+
+def render_refinement_gif(benchmark, plots, accuracy_rows, cgx):
+    """refine_<benchmark>.gif: one labelled cgx frame per level of the C3D8 series."""
+    raise NotImplementedError("refinement GIF: issue #104")

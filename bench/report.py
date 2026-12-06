@@ -36,14 +36,14 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import models
 import outputs
-from ccx_binary import DEFAULT_CCX, ccx_version
+from ccx_binary import DEFAULT_CCX, DEFAULT_CGX, ccx_version
 from matplotlib.ticker import NullFormatter
 
 REPO = Path(__file__).resolve().parent.parent
 PYTHON = sys.executable
 PHASES = ["parse", "assemble", "order", "factorize", "solve", "recovery", "write"]
 SOFT_GOAL_DOFS = 100_000
-HARNESSES = ("accuracy", "suite", "perf")
+HARNESSES = ("accuracy", "models", "suite", "perf")
 NOTES = REPO / "docs/ccx-notes.toml"
 
 # Light-mode chart system (dataviz reference palette, validated per subset in use).
@@ -1121,23 +1121,34 @@ def build_report(results, suite_dir, report, environment, notes):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--rerun", default="", help="comma list of accuracy,suite,perf, or all")
+    parser.add_argument(
+        "--rerun", default="", help="comma list of accuracy,models,suite,perf, or all"
+    )
     parser.add_argument("--results", type=Path, default=REPO / "bench/results")
     parser.add_argument("--suite-dir", type=Path, default=REPO / "tests/suite")
     parser.add_argument("--report", type=Path, default=REPO / "bench/REPORT.md")
     parser.add_argument("--notes", type=Path, default=NOTES)
     parser.add_argument("--ccx", type=Path, default=Path(os.environ.get("CCX", DEFAULT_CCX)))
+    parser.add_argument("--cgx", type=Path, default=DEFAULT_CGX)
     args = parser.parse_args()
     rerun = set(HARNESSES) if args.rerun == "all" else {h for h in args.rerun.split(",") if h}
     unknown = rerun - set(HARNESSES)
     if unknown:
         sys.exit(f"unknown harness(es): {', '.join(sorted(unknown))}")
+    if "models" in rerun and (missing := models.missing_tools(args.cgx)):
+        sys.exit(
+            f"--rerun models needs {', '.join(missing)}; see the cgx build guide {models.CGX_GUIDE}"
+        )
     environment_file = args.results / "environment.csv"
     if rerun:
         build_release()
         write_environment(environment_file, collect_environment(args.ccx))
     if "accuracy" in rerun:
         run_accuracy(args.results)
+    if "models" in rerun:
+        models.render_all(
+            args.report.parent / "plots", read_csv(args.results / "accuracy.csv"), args.cgx
+        )
     if "suite" in rerun:
         run_suite(args.results, args.suite_dir, REPO / "target/release/ccx-rs")
     if "perf" in rerun:

@@ -302,6 +302,58 @@ def test_a_benchmark_without_media_gets_no_media_links(tmp_path):
         assert prefix not in text
 
 
+CGX_GUIDE = "calculix-models/blob/main/docs/cgx-macos/README.md"
+
+
+def rerun(tmp_path, harnesses, *options, env=None):
+    results, suite = make_results(tmp_path)
+    return subprocess.run(
+        [
+            sys.executable,
+            str(BENCH / "report.py"),
+            "--results",
+            str(results),
+            "--suite-dir",
+            str(suite),
+            "--report",
+            str(tmp_path / "REPORT.md"),
+            "--rerun",
+            harnesses,
+            *options,
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+
+def test_an_unknown_rerun_harness_is_rejected(tmp_path):
+    run = rerun(tmp_path, "accuracy,bogus")
+    assert run.returncode != 0
+    assert "unknown harness(es): bogus" in run.stderr
+
+
+def test_rerun_models_without_cgx_stops_with_a_pointer_to_the_build_guide(tmp_path):
+    run = rerun(tmp_path, "models", "--cgx", str(tmp_path / "no-cgx"))
+    assert run.returncode != 0
+    assert "unknown harness" not in run.stderr
+    assert str(tmp_path / "no-cgx") in run.stderr and CGX_GUIDE in run.stderr
+    assert not (tmp_path / "REPORT.md").exists()
+
+
+def test_rerun_all_includes_models_and_checks_its_tools_first(tmp_path):
+    run = rerun(tmp_path, "all", "--cgx", str(tmp_path / "no-cgx"))
+    assert run.returncode != 0
+    assert CGX_GUIDE in run.stderr
+
+
+def test_rerun_models_names_missing_imagemagick(tmp_path):
+    run = rerun(tmp_path, "models", "--cgx", sys.executable, env={"PATH": str(tmp_path)})
+    assert run.returncode != 0
+    assert "magick" in run.stderr and CGX_GUIDE in run.stderr
+    assert sys.executable not in run.stderr
+
+
 def test_performance_table_shows_median_and_min_max_spread(tmp_path):
     text, _ = generate(tmp_path)
     row = next(r for r in table_rows(text, "C3D10_100k") if "[" in r)
