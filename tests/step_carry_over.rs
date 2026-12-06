@@ -278,6 +278,37 @@ XMAX,1,1.
 }
 
 #[test]
+fn time_delay_shifts_the_amplitude_of_a_concentrated_load_back_in_time() {
+    let analysis = solve_steps(
+        "\
+*AMPLITUDE,NAME=RAMP,TIME=TOTAL TIME
+0.,0.,4.,1.
+*AMPLITUDE,NAME=STEPRAMP
+0.,0.,4.,1.
+*STEP
+*STATIC
+0.1,1.
+*CLOAD,AMPLITUDE=RAMP,TIME DELAY=1.
+XMAX,1,1.
+*END STEP
+*STEP
+*STATIC
+0.1,2.
+*END STEP
+*STEP
+*STATIC
+0.1,1.
+*CLOAD,OP=NEW,AMPLITUDE=STEPRAMP,TIME DELAY=-2.
+XMAX,1,1.
+*END STEP
+",
+    );
+
+    // RAMP is 0 and 1/2 at total times 1-1 and 3-1, STEPRAMP 3/4 at step time 1+2.
+    assert_pulled_by(&analysis, &[0.0, 2.0, 3.0]);
+}
+
+#[test]
 fn step_time_amplitudes_keep_their_end_of_step_value_in_later_steps() {
     let analysis = solve_steps(
         "\

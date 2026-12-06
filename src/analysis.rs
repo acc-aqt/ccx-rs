@@ -395,17 +395,7 @@ pub(crate) fn result_from_states(
 pub(crate) fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]>> {
     let mut forces = vec![[0.0; 3]; model.nodes.len()];
     for (&(node, dof), &value) in &step.concentrated_loads {
-        // On a transformed node the load acts in local direction `dof` (ccx mafillsmforc.f).
-        match model.local_axes(node) {
-            Some(axes) => {
-                let mut local = [0.0; 3];
-                local[dof - 1] = value;
-                for (sum, f) in forces[node].iter_mut().zip(to_global(&axes, local)) {
-                    *sum += f;
-                }
-            }
-            None => forces[node][dof - 1] += value,
-        }
+        add_concentrated_load(model, &mut forces, (node, dof), value);
     }
     for (&(id, face), &pressure) in &step.pressures {
         let element = &model.elements[model.element_index[&id]];
@@ -432,6 +422,26 @@ pub(crate) fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]
         scatter(&mut forces, element, &f);
     }
     Ok(forces)
+}
+
+/// Adds a concentrated load to the nodal forces. On a transformed node the load acts in
+/// local direction `dof` of the undeformed node (ccx mafillsmforc.f).
+pub(crate) fn add_concentrated_load(
+    model: &Model,
+    forces: &mut [[f64; 3]],
+    (node, dof): (NodeId, Dof),
+    value: f64,
+) {
+    match model.local_axes(node) {
+        Some(axes) => {
+            let mut local = [0.0; 3];
+            local[dof - 1] = value;
+            for (sum, f) in forces[node].iter_mut().zip(to_global(&axes, local)) {
+                *sum += f;
+            }
+        }
+        None => forces[node][dof - 1] += value,
+    }
 }
 
 /// The body force per unit volume of an element (ccx mafillsm.f, e_c3d.f): density times

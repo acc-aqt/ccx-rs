@@ -2,38 +2,14 @@
 //! scaling (boundarys.f, cloads.f, dloads.f, tempload.f, CalculiX.c).
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use crate::material::dot;
-use crate::model::{Centrifugal, Dof, ElementId, NodeId, RotationAxis};
+use crate::model::{
+    Amplitude, AmplitudeValue, Centrifugal, Dof, ElementId, LoadAmplitude, NodeId, RotationAxis,
+};
 
-/// `*AMPLITUDE`: piecewise linear in time, constant beyond the first and last points.
-#[derive(Debug, Clone)]
-pub struct Amplitude {
-    pub points: Vec<(f64, f64)>,
-    /// `TIME=TOTAL TIME`: evaluated at the total time instead of the step time.
-    pub total_time: bool,
-}
-
-impl Amplitude {
-    pub fn value_at(&self, time: f64) -> f64 {
-        let (first, last) = (self.points[0], self.points[self.points.len() - 1]);
-        if time <= first.0 {
-            return first.1;
-        }
-        if time >= last.0 {
-            return last.1;
-        }
-        let i = self
-            .points
-            .iter()
-            .position(|p| p.0 > time)
-            .expect("inside range");
-        let ((t0, a0), (t1, a1)) = (self.points[i - 1], self.points[i]);
-        a0 + (a1 - a0) * (time - t0) / (t1 - t0)
-    }
-}
-
-pub type Amplitudes = HashMap<String, Amplitude>;
+pub type Amplitudes = HashMap<String, Arc<Amplitude>>;
 
 /// What a repeated definition of an existing key does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +24,7 @@ pub enum Repeat {
 #[derive(Debug, Clone)]
 struct Entry {
     value: f64,
-    amplitude: Option<String>,
+    amplitude: Option<LoadAmplitude>,
     defined_in_step: bool,
 }
 
@@ -88,7 +64,12 @@ impl<K: Ord + Copy> LoadTable<K> {
         }
     }
 
-    pub fn define(&mut self, key: K, value: f64, amplitude: Option<String>) -> Result<(), String> {
+    pub fn define(
+        &mut self,
+        key: K,
+        value: f64,
+        amplitude: Option<LoadAmplitude>,
+    ) -> Result<(), String> {
         match self.entries.get_mut(&key) {
             Some(entry) if self.repeat == Repeat::AddWithinStep && entry.defined_in_step => {
                 if entry.amplitude != amplitude {
@@ -119,43 +100,46 @@ impl<K: Ord + Copy> LoadTable<K> {
     }
 
     /// Values at the end of a step of length `step_time` ending at `total_time`.
-    pub fn values_at_step_end(
-        &self,
-        amplitudes: &Amplitudes,
-        step_time: f64,
-        total_time: f64,
-    ) -> BTreeMap<K, f64> {
+    pub fn values_at_step_end(&self, step_time: f64, total_time: f64) -> BTreeMap<K, f64> {
         self.entries
             .iter()
-            .map(|(key, entry)| (*key, scaled(entry, amplitudes, step_time, total_time)))
+            .map(|(key, entry)| {
+                let factor = entry
+                    .amplitude
+                    .as_ref()
+                    .map_or(1.0, |a| a.factor(step_time, total_time));
+                (*key, entry.value * factor)
+            })
+            .collect()
+    }
+
+    /// The entries that follow an amplitude, with their values as given.
+    pub fn amplitude_values(&self) -> BTreeMap<K, AmplitudeValue> {
+        self.entries
+            .iter()
+            .filter_map(|(key, entry)| {
+                let amplitude = entry.amplitude.clone()?;
+                Some((
+                    *key,
+                    AmplitudeValue {
+                        value: entry.value,
+                        amplitude,
+                    },
+                ))
+            })
             .collect()
     }
 
     /// End of step (CalculiX.c): step-time amplitudes are dropped and their values frozen at
     /// the end-of-step value; total-time amplitudes stay attached.
-    pub fn freeze_step_amplitudes(&mut self, amplitudes: &Amplitudes, step_time: f64) {
+    pub fn freeze_step_amplitudes(&mut self, step_time: f64) {
         for entry in self.entries.values_mut() {
-            if let Some(name) = &entry.amplitude
-                && !amplitudes[name].total_time
+            if let Some(amplitude) = &entry.amplitude
+                && !amplitude.amplitude.total_time
             {
-                entry.value *= amplitudes[name].value_at(step_time);
+                entry.value *= amplitude.factor(step_time, step_time);
                 entry.amplitude = None;
             }
-        }
-    }
-}
-
-fn scaled(entry: &Entry, amplitudes: &Amplitudes, step_time: f64, total_time: f64) -> f64 {
-    match &entry.amplitude {
-        None => entry.value,
-        Some(name) => {
-            let amplitude = &amplitudes[name];
-            let time = if amplitude.total_time {
-                total_time
-            } else {
-                step_time
-            };
-            entry.value * amplitude.value_at(time)
         }
     }
 }
@@ -199,26 +183,21 @@ impl LoadDatabase {
         self.volume_forces.begin_step();
     }
 
-    pub fn uses_amplitudes(&self) -> bool {
-        self.boundaries.uses_amplitudes()
-            || self.concentrated_loads.uses_amplitudes()
-            || self.pressures.uses_amplitudes()
+    /// True if a `*DLOAD` load follows an amplitude.
+    pub fn distributed_loads_use_amplitudes(&self) -> bool {
+        self.pressures.uses_amplitudes()
             || self.gravity.uses_amplitudes()
             || self.centrifugal.uses_amplitudes()
             || self.volume_forces.uses_amplitudes()
     }
 
-    pub fn freeze_step_amplitudes(&mut self, amplitudes: &Amplitudes, step_time: f64) {
-        self.boundaries
-            .freeze_step_amplitudes(amplitudes, step_time);
-        self.concentrated_loads
-            .freeze_step_amplitudes(amplitudes, step_time);
-        self.pressures.freeze_step_amplitudes(amplitudes, step_time);
-        self.gravity.freeze_step_amplitudes(amplitudes, step_time);
-        self.centrifugal
-            .freeze_step_amplitudes(amplitudes, step_time);
-        self.volume_forces
-            .freeze_step_amplitudes(amplitudes, step_time);
+    pub fn freeze_step_amplitudes(&mut self, step_time: f64) {
+        self.boundaries.freeze_step_amplitudes(step_time);
+        self.concentrated_loads.freeze_step_amplitudes(step_time);
+        self.pressures.freeze_step_amplitudes(step_time);
+        self.gravity.freeze_step_amplitudes(step_time);
+        self.centrifugal.freeze_step_amplitudes(step_time);
+        self.volume_forces.freeze_step_amplitudes(step_time);
     }
 }
 
