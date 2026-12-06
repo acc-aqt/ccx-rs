@@ -84,6 +84,10 @@ _Avoid_: decks covered, deck estimate
 To make a suite deck in scope: support what it uses and store its reference output.
 _Avoid_: add to the test suite
 
+**Target deck**:
+An unsupported suite deck the current epic will bring into scope; its reference output is stored
+ahead of scope (tests/suite/targets.txt).
+
 **Item**:
 An analysis procedure, element type or keyword of CalculiX.
 _Avoid_: feature (when you mean one inventory entry)

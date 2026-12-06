@@ -7,13 +7,16 @@ when a feature lands and this script is re-run. A deck that fails the check is u
 with ccx-rs's first error message as the reason. Decks listed in tests/suite/excluded.txt are
 in scope but ill-posed for a ccx comparison (the file gives the reasons): their job dirs are
 copied to tests/suite/excluded/<deck>/ so tests run them, but no reference is stored.
+Decks listed in tests/suite/targets.txt (target decks of the current epic) get their reference
+stored even while unsupported, so the gate finds it once they come into scope.
 
 For every remaining in-scope deck this writes
   tests/suite/decks/<deck>/      the unmodified deck and its include files (the job dir)
   tests/suite/reference/<deck>.dat, .frd   ccx 2.24 output (single-threaded)
 and tests/suite/classification.txt (one line per deck plus a summary). Both directories are
-owned by this script: decks are re-copied on every run, references of decks no longer in
-scope are deleted, and a reference is rewritten only if more than ccx's run stamps changed.
+owned by this script: decks are re-copied on every run, references of decks neither in scope
+nor targets are deleted, and a reference is rewritten only if more than ccx's run stamps
+changed.
 
 Usage:  python3 scripts/classify_test_suite.py [--suite DIR] [--ccx PATH] [--ccx-rs PATH]
 The suite defaults to $CCX_TEST_SUITE, else ~/SoftwareProjects/calculix/test; ccx-rs defaults
@@ -45,6 +48,7 @@ DECKS = SUITE_DIR / "decks"
 REFERENCE = SUITE_DIR / "reference"
 EXCLUDED = SUITE_DIR / "excluded.txt"
 EXCLUDED_DECKS = SUITE_DIR / "excluded"
+TARGETS = SUITE_DIR / "targets.txt"
 CLASSIFICATION = SUITE_DIR / "classification.txt"
 DEFAULT_SUITE = Path.home() / "SoftwareProjects/calculix/test"
 INCLUDE = re.compile(r"^\s*\*\s*INCLUDE\s*,(.*)$", re.IGNORECASE)
@@ -118,6 +122,17 @@ def run_ccx(ccx: str, job_dir: Path, name: str) -> str | None:
     return None
 
 
+def store_target_reference(ccx: str, suite: Path, deck: Path) -> None:
+    """Stores the references of an unsupported target deck, staged in a temp job dir."""
+    with tempfile.TemporaryDirectory() as tmp:
+        job_dir = Path(tmp) / deck.stem
+        job_dir.mkdir()
+        stage(suite, deck, job_dir)
+        failure = run_ccx(ccx, job_dir, deck.stem)
+    if failure:
+        sys.exit(f"target deck {deck.stem}: {failure}")
+
+
 def build_ccx_rs() -> str:
     subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=REPO, check=True)
     return str(REPO / "target" / "release" / "ccx-rs")
@@ -139,6 +154,7 @@ def main() -> None:
     if not decks:
         sys.exit(f"no *.inp decks in {suite}")
     excluded = read_list(EXCLUDED)
+    targets = read_list(TARGETS)
 
     shutil.rmtree(DECKS, ignore_errors=True)
     shutil.rmtree(EXCLUDED_DECKS, ignore_errors=True)
@@ -149,6 +165,8 @@ def main() -> None:
         reason = check(ccx_rs, suite, deck)
         if reason is not None:
             rows.append((name, "unsupported", reason))
+            if name in targets:
+                store_target_reference(args.ccx, suite, deck)
         elif name in excluded:
             job_dir = EXCLUDED_DECKS / name
             job_dir.mkdir(parents=True)
@@ -168,9 +186,14 @@ def main() -> None:
     (REFERENCE / "CCX_VERSION").write_text(f"CalculiX Version {version}\n")
     in_scope = {name for name, status, _ in rows if status == "in-scope"}
     for stale in REFERENCE.glob("*.*"):
-        if stale.suffix in (".dat", ".frd") and stale.stem not in in_scope:
+        if stale.suffix in (".dat", ".frd") and stale.stem not in in_scope | set(targets):
             stale.unlink()
     write_classification(rows, set(excluded) - {d.stem for d in decks})
+    unknown_targets = set(targets) - {d.stem for d in decks}
+    if unknown_targets:
+        print(f"WARNING: targets.txt names decks not in the suite: {sorted(unknown_targets)}")
+    if set(targets) & in_scope:
+        print(f"targets.txt names in-scope decks (remove them): {sorted(set(targets) & in_scope)}")
 
 
 def write_classification(rows, unknown_exclusions) -> None:
