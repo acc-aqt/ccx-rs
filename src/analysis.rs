@@ -136,6 +136,7 @@ pub fn run_steps(
             on_event(StepEvent::Increment(StepOutcome { step, solved }))?;
             displacements
         };
+        carry.finish_step(&deck.model, step, &fixed.previous);
         fixed.finish_step(&displacements);
         total_time += step.time_period;
         previous = Some(step.clone());

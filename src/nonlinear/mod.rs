@@ -16,7 +16,7 @@ use crate::constraints::DofMap;
 use crate::elements::{ElementState, Kinematics};
 use crate::error::{Error, Result};
 use crate::input::Deck;
-use crate::model::{Dof, NodeId, Step};
+use crate::model::{Dof, Model, NodeId, Step};
 use crate::solver::LinearSolver;
 use crate::timing::{PhaseTimes, timed};
 
@@ -33,11 +33,34 @@ pub struct StepStart<'a> {
     pub previous: Option<&'a Step>,
 }
 
-/// What one nonlinear step hands on to the next (ccx `qaold`).
+/// What a step hands on to the next nonlinear step: ccx `qaold`, and the values ccx keeps on
+/// the extra node of each transformed node with SPCs (bounadd.f).
 #[derive(Debug, Default)]
 pub struct Carry {
     /// The average element force of the last iteration.
     average_force: f64,
+    /// Per transformed node with SPCs, the values of its extra node, by local direction.
+    extra_nodes: BTreeMap<NodeId, [f64; 3]>,
+}
+
+impl Carry {
+    /// Records the end of any step, linear or not, that started at `start` (displacements by
+    /// node id). ccx bounadd.f creates the extra node of a transformed node at its first SPC
+    /// with a copy of the node's global displacement; each SPC then leaves its end value on
+    /// the extra node, where it stays when the SPC is removed. A local DOF prescribed anew
+    /// ramps from that value (spcmatch.f).
+    pub fn finish_step(&mut self, model: &Model, step: &Step, start: &[[f64; 3]]) {
+        for (&(node, dof), &value) in &step.prescribed_displacements {
+            if model.local_axes(node).is_none() {
+                continue;
+            }
+            let extra = self
+                .extra_nodes
+                .entry(node)
+                .or_insert_with(|| start.get(node).copied().unwrap_or_default());
+            extra[dof - 1] = value;
+        }
+    }
 }
 
 /// A converged increment: its number in the step, the total time at its end and its results.
@@ -79,7 +102,7 @@ pub fn solve_step(
     let model = &deck.model;
     let mut u = start.displacements.to_vec();
     u.resize(model.nodes.len(), [0.0; 3]);
-    let ramp = Ramp::new(deck, step, start.previous, &u)?;
+    let ramp = Ramp::new(deck, step, start.previous, &u, &carry.extra_nodes)?;
     let incrementation = step.incrementation;
     let period = step.time_period;
     let controls = Controls::default();
@@ -228,8 +251,9 @@ enum Attempt {
 }
 
 /// Loads and prescribed displacements over the step: linear from where they were at the end
-/// of the previous step (ccx `xforcold`, `xbounold`; a DOF prescribed only from this step on
-/// starts at its current displacement, ccx spcmatch.f) to their end values.
+/// of the previous step (ccx `xforcold`, `xbounold`) to their end values. A DOF prescribed
+/// only from this step on starts where ccx spcmatch.f starts it: at its current displacement,
+/// or on a transformed node at the value of its extra node (see `Carry::finish_step`).
 struct Ramp {
     prescribed_start: BTreeMap<(NodeId, Dof), f64>,
     prescribed_end: BTreeMap<(NodeId, Dof), f64>,
@@ -243,6 +267,7 @@ impl Ramp {
         step: &Step,
         previous: Option<&Step>,
         displacements: &[[f64; 3]],
+        extra_nodes: &BTreeMap<NodeId, [f64; 3]>,
     ) -> Result<Self> {
         let model = &deck.model;
         let prescribed_start = step
@@ -250,8 +275,10 @@ impl Ramp {
             .keys()
             .map(|&(node, dof)| {
                 let old = previous.and_then(|p| p.prescribed_displacements.get(&(node, dof)));
-                // ccx takes the global component even on a transformed node.
-                let value = old.copied().unwrap_or(displacements[node][dof - 1]);
+                // A new extra node gets the node's global displacement, so the first SPC of a
+                // transformed node starts at a global component.
+                let current = extra_nodes.get(&node).unwrap_or(&displacements[node]);
+                let value = old.copied().unwrap_or(current[dof - 1]);
                 ((node, dof), value)
             })
             .collect();

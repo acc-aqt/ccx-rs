@@ -319,6 +319,16 @@ fn nlgeom_increment_limit_stops_after_writing_the_converged_increments_like_ccx(
 }
 
 #[test]
+fn nlgeom_loads_and_prescribed_displacements_ramp_from_the_previous_step_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_ramped_loads");
+}
+
+#[test]
+fn nlgeom_op_new_and_spcs_on_transformed_nodes_ramp_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_boundary_op_new_transformed");
+}
+
+#[test]
 fn benchmark_elastica_cantilever_c3d20r_n2_nlgeom_matches_ccx() {
     common::assert_deck_matches_ccx("elastica_cantilever_c3d20r_n2");
 }
