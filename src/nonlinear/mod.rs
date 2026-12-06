@@ -158,7 +158,8 @@ pub fn solve_step(
         let mut trial = dofs.displacements(&unknowns, model.nodes.len());
         // ccx nonlingeo.c (iforbou): in the first increment of a step whose prescribed
         // displacements change, the first iteration is linear, with the internal forces of the
-        // prescribed change only.
+        // prescribed change only: ccx adds them to `f`, which a static step starts at zero, so
+        // also in a later step the forces of the previous displacements are left out.
         let linear_start = increment == 1 && ramp.prescribed_change(fraction) > 1e-5;
         let mut states = if linear_start {
             let change: Vec<[f64; 3]> = trial

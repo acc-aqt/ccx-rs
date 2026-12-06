@@ -352,6 +352,11 @@ fn nlgeom_amplitudes_step_amplitude_and_time_delay_follow_the_increment_time_lik
 }
 
 #[test]
+fn nlgeom_later_step_changing_a_prescribed_displacement_starts_linear_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_later_step_prescribed_change");
+}
+
+#[test]
 fn nlgeom_body_loads_under_step_amplitude_act_at_full_value_like_ccx() {
     common::assert_deck_matches_ccx("nlgeom_step_amplitude_body_loads");
 }
