@@ -112,6 +112,17 @@ impl FrdWriter {
         self.out
     }
 
+    /// The file as ccx leaves it when a run stops on an error: like [`FrdWriter::stop`], or
+    /// empty before the first output event, since ccx writes the header and mesh with it
+    /// (frd.c).
+    pub fn abort(self) -> String {
+        if self.kode == 0 {
+            String::new()
+        } else {
+            self.stop()
+        }
+    }
+
     /// `1C`, one `1U` line per `*HEADING` line, the `1U` metadata and `1UMAT` lines.
     fn write_header(&mut self, model: &Model, heading: &[String]) {
         let (date, clock) = date_and_time();

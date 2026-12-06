@@ -40,6 +40,34 @@ fn partially_supported_model_reports_a_singular_system() {
 }
 
 #[test]
+fn a_run_stopped_by_a_solver_error_keeps_the_output_written_before_it() {
+    // ccx writes its .dat and .frd as it goes (the .frd header with the first output), so an
+    // error leaves the earlier steps' output and no closing 9999.
+    let first =
+        "*STEP\n*STATIC\n*CLOAD\n7,3,1.\n*NODE PRINT,NSET=NALL\nU\n*NODE FILE\nU\n*END STEP\n";
+    let singular = "*STEP\n*STATIC\n*BOUNDARY,OP=NEW\n1,1,1\n*END STEP\n";
+    let run = common::run_deck("stopped", &format!("{MESH}{FIXED_BOTTOM}{first}{singular}"));
+    assert_eq!(run.exit_code, Some(201), "{}", run.stderr);
+    assert!(run.stderr.contains("singular"), "{}", run.stderr);
+    // Step 2 has only the header ccx writes before solving a step with print requests.
+    let printed: Vec<_> = run
+        .dat()
+        .increments
+        .iter()
+        .filter(|i| !i.blocks.is_empty())
+        .map(|i| i.step)
+        .collect();
+    assert_eq!(printed, [1]);
+    let frd = run.frd_text();
+    assert!(frd.contains("DISP"), "{frd}");
+    assert!(!frd.contains(" 9999"), "{frd}");
+
+    let run = common::run_deck("stopped", &format!("{MESH}{FIXED_BOTTOM}{singular}"));
+    assert_eq!(run.exit_code, Some(201), "{}", run.stderr);
+    assert_eq!(run.frd_text(), "");
+}
+
+#[test]
 fn unsupported_keyword_names_keyword_and_line() {
     let deck = format!("{MESH}*BOUNDARY\n1,1,3\n*FOOBAR,X=1\n1.,2.\n*STEP\n*STATIC\n*END STEP\n");
     assert_fails_with(solve_text("unknown.inp", &deck), &["*FOOBAR", "line 18"]);

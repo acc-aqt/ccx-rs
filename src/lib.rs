@@ -98,26 +98,21 @@ pub fn run(args: Vec<String>) -> Result<()> {
         }
         Ok(())
     });
-    // Like ccx, a run that cannot converge leaves the output written so far, without the
-    // closing ` 9999` of the .frd.
-    let failed = match outcome {
-        Ok(()) => None,
-        Err(error @ Error::NoConvergence { .. }) => Some(error),
-        Err(error) => return Err(error),
-    };
     times.write += step_writing;
+    // Like ccx, which writes its output as it goes, a run stopped by an error leaves the
+    // output written so far, without the closing ` 9999` of the .frd.
     timed(&mut times.write, || {
         write_file(&format!("{job}.dat"), &dat)?;
-        let frd = if stopped || failed.is_some() {
+        let frd = if outcome.is_err() {
+            frd.abort()
+        } else if stopped {
             frd.stop()
         } else {
             frd.finish()
         };
         write_file(&format!("{job}.frd"), &frd)
     })?;
-    if let Some(error) = failed {
-        return Err(error);
-    }
+    outcome?;
     println!(" Job finished");
     if options.timing {
         eprint!("\n{}", times.report(threads, start.elapsed()));

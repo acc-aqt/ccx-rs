@@ -157,7 +157,7 @@ note = "Heat-transfer material data: only used by thermal analyses, which ccx-rs
 render = ["readme", "report"]
 what = "Singular models"
 ccx = "Does not detect rigid-body modes from missing boundary conditions: exits 0 with displacements of about 1e11-1e12."
-ccx_rs = "Stops with \"the stiffness matrix is singular\" and a non-zero exit code."
+ccx_rs = "Stops with \"the stiffness matrix is singular\" and a non-zero exit code, keeping the .dat and .frd output written before it (as on any error once solving has begun)."
 why = "Such a model has no unique solution, and the large displacements look like a result. These decks are not compared with ccx."
 
 [[differences]]
