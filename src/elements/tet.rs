@@ -5,8 +5,8 @@
 
 use super::face::{self, TRI_GAUSS_1, TRI_GAUSS_3};
 use super::isoparametric::{self, Point, Shape};
-use super::{BodyForce, ElementStiffness};
-use crate::material::ElasticityMatrix;
+use super::{BodyForce, ElementState, ElementStiffness, Kinematics};
+use crate::material::{ElasticityMatrix, MaterialLaw};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Tet {
@@ -123,9 +123,15 @@ pub fn body_forces(tet: Tet, coords: &[[f64; 3]], force: &BodyForce) -> Result<V
     isoparametric::body_forces(&tet, tet.rule(), coords, force)
 }
 
-/// Engineering strains at the integration points, in gauss3d4 / gauss3d5 order.
-pub fn strains(tet: Tet, coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> {
-    isoparametric::strains(&tet, tet.rule(), coords, u)
+/// Point states in gauss3d4 / gauss3d5 order.
+pub fn element_state(
+    tet: Tet,
+    kinematics: Kinematics,
+    coords: &[[f64; 3]],
+    u: &[f64],
+    law: &dyn MaterialLaw,
+) -> Result<ElementState, String> {
+    isoparametric::element_state(&tet, tet.rule(), kinematics, coords, u, law)
 }
 
 pub fn integration_point_coordinates(tet: Tet, coords: &[[f64; 3]]) -> Vec<[f64; 3]> {

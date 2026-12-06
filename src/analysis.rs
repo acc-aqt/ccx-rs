@@ -4,10 +4,12 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::constraints::{Affine, DofMap, Equations};
-use crate::elements::{self, BodyForce, ElementStiffness, Rotation};
+use crate::elements::{
+    self, BodyForce, ElementState, ElementStiffness, Kinematics, PointState, Rotation,
+};
 use crate::error::{Error, Result};
 use crate::input::Deck;
-use crate::material::{self, ElasticityMatrix};
+use crate::material::{self, ElasticityMatrix, LinearElastic};
 use crate::model::{
     Dof, Elastic, Element, ElementId, Model, NodeId, Procedure, Step, to_global, to_local,
 };
@@ -229,13 +231,14 @@ fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<StepResult>
     let displacements: Vec<[f64; 3]> = (0..model.nodes.len())
         .map(|node| std::array::from_fn(|direction| dofs.displacement(node, direction, solution)))
         .collect();
-    let mut forces = internal_forces(model, &displacements)?;
+    let mut forces = vec![[0.0; 3]; displacements.len()];
+    let mut integration_points = Vec::with_capacity(model.elements.len());
+    for element in &model.elements {
+        let state = element_state(model, element, Kinematics::Small, &displacements)?;
+        scatter(&mut forces, element, &state.forces);
+        integration_points.push(state.points.iter().map(output_point).collect());
+    }
     dofs.add_equation_reactions(&mut forces);
-    let integration_points = model
-        .elements
-        .iter()
-        .map(|element| integration_point_results(model, element, &displacements))
-        .collect::<Result<_>>()?;
     Ok(StepResult {
         displacements,
         forces,
@@ -370,40 +373,38 @@ fn element_displacements(element: &Element, displacements: &[[f64; 3]]) -> Vec<f
         .collect()
 }
 
-/// ccx resultsmech.f/linel.f: stress = D * engineering strain; printed strain uses tensor shear.
-fn integration_point_results(
+/// ccx resultsmech.f: the element's internal forces (ccx `fn`) and integration-point states
+/// at the nodal displacements, with its linear-elastic material.
+fn element_state(
     model: &Model,
     element: &Element,
+    kinematics: Kinematics,
     displacements: &[[f64; 3]],
-) -> Result<Vec<IntegrationPointResult>> {
+) -> Result<ElementState> {
     let d = element_elasticity(model, element);
-    let u = element_displacements(element, displacements);
-    let strains = elements::strains(element.kind, &element_coords(model, element), &u)
-        .map_err(|e| element_error(element, e))?;
-    Ok(strains
-        .into_iter()
-        .map(|engineering| {
-            let stress = d.map(|row| row.iter().zip(&engineering).map(|(a, b)| a * b).sum());
-            let mut strain = engineering;
-            for shear in &mut strain[3..] {
-                *shear /= 2.0;
-            }
-            IntegrationPointResult { stress, strain }
-        })
-        .collect())
+    let hourglass = hourglass_modulus(model, element, &d);
+    elements::element_state(
+        element.kind,
+        kinematics,
+        &element_coords(model, element),
+        &element_displacements(element, displacements),
+        &LinearElastic(d),
+        hourglass,
+    )
+    .map_err(|e| element_error(element, e))
 }
 
-fn internal_forces(model: &Model, displacements: &[[f64; 3]]) -> Result<Vec<[f64; 3]>> {
-    let mut forces = vec![[0.0; 3]; displacements.len()];
-    for element in &model.elements {
-        let k = element_stiffness(model, element)?;
-        scatter(
-            &mut forces,
-            element,
-            &k.times(&element_displacements(element, displacements)),
-        );
+/// Output values of an integration point: the Cauchy stress, and the strain with tensor shear
+/// (ccx `eei`).
+fn output_point(point: &PointState) -> IntegrationPointResult {
+    let mut strain = point.strain;
+    for shear in &mut strain[3..] {
+        *shear /= 2.0;
     }
-    Ok(forces)
+    IntegrationPointResult {
+        stress: point.cauchy,
+        strain,
+    }
 }
 
 #[cfg(test)]

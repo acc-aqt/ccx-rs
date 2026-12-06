@@ -4,8 +4,8 @@
 
 use super::face::{self, QUAD_GAUSS_1, TRI_GAUSS_1};
 use super::isoparametric::{self, Point, Shape};
-use super::{BodyForce, ElementStiffness};
-use crate::material::ElasticityMatrix;
+use super::{BodyForce, ElementState, ElementStiffness, Kinematics};
+use crate::material::{ElasticityMatrix, MaterialLaw};
 
 /// ccx gauss3d7 / weight3d7 literals: triangle centroid at zeta = -+1/sqrt(3).
 const RULE: [Point; 2] = {
@@ -57,13 +57,17 @@ pub fn stiffness(coords: &[[f64; 3]], d: &ElasticityMatrix) -> Result<ElementSti
     isoparametric::stiffness(&Wedge6, &RULE, coords, d)
 }
 
-pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {
-    isoparametric::body_forces(&Wedge6, &RULE, coords, force)
+pub fn element_state(
+    kinematics: Kinematics,
+    coords: &[[f64; 3]],
+    u: &[f64],
+    law: &dyn MaterialLaw,
+) -> Result<ElementState, String> {
+    isoparametric::element_state(&Wedge6, &RULE, kinematics, coords, u, law)
 }
 
-/// Engineering strains at the two integration points, in gauss3d7 order.
-pub fn strains(coords: &[[f64; 3]], u: &[f64]) -> Result<Vec<[f64; 6]>, String> {
-    isoparametric::strains(&Wedge6, &RULE, coords, u)
+pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {
+    isoparametric::body_forces(&Wedge6, &RULE, coords, force)
 }
 
 pub fn integration_point_coordinates(coords: &[[f64; 3]]) -> Vec<[f64; 3]> {

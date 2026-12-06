@@ -4,8 +4,8 @@
 
 use super::face::{self, FacePoint, QUAD_GAUSS_2X2, QUAD_GAUSS_3X3};
 use super::isoparametric::{self, Point, Shape};
-use super::{BodyForce, ElementStiffness, c3d8};
-use crate::material::ElasticityMatrix;
+use super::{BodyForce, ElementState, ElementStiffness, Kinematics, c3d8};
+use crate::material::{ElasticityMatrix, MaterialLaw};
 
 const NODES: usize = 20;
 
@@ -147,6 +147,23 @@ pub fn stiffness(
     isoparametric::stiffness(&Hex20, &integration_points(integration), coords, d)
 }
 
+pub fn element_state(
+    integration: Integration,
+    kinematics: Kinematics,
+    coords: &[[f64; 3]],
+    u: &[f64],
+    law: &dyn MaterialLaw,
+) -> Result<ElementState, String> {
+    isoparametric::element_state(
+        &Hex20,
+        &integration_points(integration),
+        kinematics,
+        coords,
+        u,
+        law,
+    )
+}
+
 pub fn pressure_forces(
     integration: Integration,
     coords: &[[f64; 3]],
@@ -165,14 +182,6 @@ pub fn body_forces(
     force: &BodyForce,
 ) -> Result<Vec<f64>, String> {
     isoparametric::body_forces(&Hex20, &integration_points(integration), coords, force)
-}
-
-pub fn strains(
-    integration: Integration,
-    coords: &[[f64; 3]],
-    u: &[f64],
-) -> Result<Vec<[f64; 6]>, String> {
-    isoparametric::strains(&Hex20, &integration_points(integration), coords, u)
 }
 
 pub fn integration_point_coordinates(
