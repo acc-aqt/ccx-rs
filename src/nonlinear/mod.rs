@@ -203,10 +203,8 @@ pub fn solve_step(
                 Verdict::Continue => iteration += 1,
                 Verdict::Converged => {
                     convergence.finish_increment(average_force);
-                    break match sizes.converged(iteration) {
-                        Ok(()) => Attempt::Converged,
-                        Err(message) => failed(message),
-                    };
+                    sizes.converged(iteration);
+                    break Attempt::Converged;
                 }
                 Verdict::CutBack { factor, .. } => {
                     convergence.cut_back();

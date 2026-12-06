@@ -178,7 +178,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 30 of 155 keyw
 | `*CONTACT OUTPUT` | Not supported |  | 0 | 0 |
 | `*CONTACT PAIR` | Not supported |  | 74 | 0 |
 | `*CONTACT PRINT` | Not supported |  | 10 | 0 |
-| `*CONTROLS` | Partial | PARAMETERS=TIME INCREMENTATION: the iteration and incrementation constants of a nonlinear step (i0 ir ip ic il ig ia, df dc db dd; is, da, ds, dh and wg are read and act only in analyses ccx-rs does not support). They hold from where the card appears (model or history data) until changed, as in ccx; a linear static step does not use them. RESET, FIELD, LINE SEARCH, other parameter sets and a card without PARAMETERS= act only in nonlinear steps in ccx: they are accepted with no effect in a deck without a nonlinear step and are errors in a deck with one. | 15 | — |
+| `*CONTROLS` | Partial | PARAMETERS=TIME INCREMENTATION: the iteration and incrementation constants of a nonlinear step (i0 ir ip ic il ig ia, df dc dd; db, is, da, ds, dh and wg are read and act only in analyses ccx-rs does not support, db only with contact: as in ccx, an increment converging in more than il iterations leaves the next increment size unchanged). They hold from where the card appears (model or history data) until changed, as in ccx; a linear static step does not use them. RESET, FIELD, LINE SEARCH, other parameter sets and a card without PARAMETERS= act only in nonlinear steps in ccx: they are accepted with no effect in a deck without a nonlinear step and are errors in a deck with one. | 15 | — |
 | `*CORRELATION LENGTH` | Not supported |  | 1 | 0 |
 | `*COUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 9 | 0 |
 | `*COUPLING` | Not supported |  | 15 | 0 |

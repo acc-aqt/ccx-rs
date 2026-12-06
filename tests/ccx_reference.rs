@@ -352,6 +352,11 @@ fn nlgeom_amplitudes_step_amplitude_and_time_delay_follow_the_increment_time_lik
 }
 
 #[test]
+fn nlgeom_increments_converging_slowly_keep_their_size_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_slow_increments_keep_their_size");
+}
+
+#[test]
 fn nlgeom_later_step_changing_a_prescribed_displacement_starts_linear_like_ccx() {
     common::assert_deck_matches_ccx("nlgeom_later_step_prescribed_change");
 }

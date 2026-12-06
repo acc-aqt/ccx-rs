@@ -154,8 +154,8 @@ pub const BELOW_MINIMUM: &str = "increment size smaller than minimum";
 pub const TOO_MANY_CUTBACKS: &str = "too many cutbacks";
 
 /// ccx's increment sizes over a step (checkconvergence.c), as fractions of the step: the
-/// size grows after easy increments, shrinks after slow ones, is cut back when an attempt
-/// fails, and the last increment ends the step exactly. With DIRECT only the last increment
+/// size grows after easy increments, is cut back when an attempt fails, and the last
+/// increment ends the step exactly. With DIRECT only the last increment
 /// is shortened.
 #[derive(Debug)]
 pub struct StepSize {
@@ -212,16 +212,13 @@ impl StepSize {
     }
 
     /// The attempt converged in `iterations` iterations: chooses the next size.
-    pub fn converged(&mut self, iterations: usize) -> Result<(), &'static str> {
+    pub fn converged(&mut self, iterations: usize) {
         let c = self.controls;
         self.cutbacks = 0;
         self.done += self.size;
         if iterations > c.il && !self.direct {
-            self.size = self.reference * c.db;
-            self.reference = self.size;
-            if self.size < self.minimum {
-                return Err(BELOW_MINIMUM);
-            }
+            // ccx shrinks the next increment by db here only in contact analyses (mortar=0);
+            // without contact (mortar=-2) it keeps the size, the reference and istab.
         } else if iterations <= c.ig {
             if self.stable && !self.direct {
                 self.size = self.reference * c.dd;
@@ -242,6 +239,5 @@ impl StepSize {
             self.size = 1.0 - self.done;
             self.reference = self.size;
         }
-        Ok(())
     }
 }

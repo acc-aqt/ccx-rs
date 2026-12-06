@@ -466,7 +466,8 @@ pub struct Controls {
     pub ip: usize,
     /// Most iterations of an increment (`ic`).
     pub ic: usize,
-    /// An increment converging in more iterations makes the next one smaller (`il`).
+    /// An increment converging in more iterations leaves the size of the next one and the
+    /// count of easy increments as they are (`il`); ccx shrinks it by `db` only with contact.
     pub il: usize,
     /// Increments converging in at most this many iterations, twice in a row, make the next
     /// one larger (`ig`).
@@ -477,7 +478,8 @@ pub struct Controls {
     pub df: f64,
     /// Cutback factor after too slow convergence (`dc`).
     pub dc: f64,
-    /// Size factor of the next increment after slow convergence (`db`).
+    /// Size factor of the next increment after more than `il` iterations (`db`), used by ccx
+    /// only in contact analyses.
     pub db: f64,
     /// Size factor of the next increment after fast convergence (`dd`).
     pub dd: f64,
