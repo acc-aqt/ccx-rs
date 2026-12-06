@@ -4,8 +4,10 @@
 use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::cholesky::llt::factor::LltRegularization;
 use faer::perm::PermRef;
+use faer::sparse::linalg::SupernodalThreshold;
 use faer::sparse::linalg::cholesky::{
-    IntranodeLbltRef, LltRef, SymbolicCholesky, SymmetricOrdering, factorize_symbolic_cholesky,
+    CholeskySymbolicParams, IntranodeLbltRef, LltRef, SymbolicCholesky, SymbolicCholeskyRaw,
+    SymmetricOrdering, factorize_symbolic_cholesky,
 };
 use faer::sparse::{SparseColMat, SymbolicSparseColMat, SymbolicSparseColMatRef};
 use faer::{Conj, MatMut, Par, Side};
@@ -152,7 +154,11 @@ impl LinearSolver for FaerCholesky {
         rhs: &[f64],
         times: &mut PhaseTimes,
     ) -> Result<Vec<f64>, SolverError> {
-        self.factor_and_solve(matrix, rhs, times, Factorization::Llt)
+        if matrix.size == 0 {
+            return Ok(Vec::new());
+        }
+        let symbolic = symbolic_factorization(&matrix, times, SupernodalThreshold::AUTO)?;
+        self.factor_and_solve(&symbolic, matrix, rhs, times, Factorization::Llt)
     }
 
     fn solve_indefinite(
@@ -161,13 +167,56 @@ impl LinearSolver for FaerCholesky {
         rhs: &[f64],
         times: &mut PhaseTimes,
     ) -> Result<Vec<f64>, SolverError> {
-        match self.factor_and_solve(matrix.clone(), rhs, times, Factorization::Llt) {
+        if matrix.size == 0 {
+            return Ok(Vec::new());
+        }
+        let symbolic = symbolic_factorization(&matrix, times, SupernodalThreshold::AUTO)?;
+        match self.factor_and_solve(&symbolic, matrix.clone(), rhs, times, Factorization::Llt) {
             Err(SolverError::Singular) => {
-                self.factor_and_solve(matrix, rhs, times, Factorization::Lblt)
+                // faer pivots only within supernodes; a simplicial LDLᵀ does not pivot.
+                let symbolic = match symbolic.raw() {
+                    SymbolicCholeskyRaw::Supernodal(_) => symbolic,
+                    SymbolicCholeskyRaw::Simplicial(_) => symbolic_factorization(
+                        &matrix,
+                        times,
+                        SupernodalThreshold::FORCE_SUPERNODAL,
+                    )?,
+                };
+                self.factor_and_solve(&symbolic, matrix, rhs, times, Factorization::Lblt)
             }
             outcome => outcome,
         }
     }
+}
+
+/// The fill-reducing ordering and symbolic factorization of a nonempty matrix.
+fn symbolic_factorization(
+    matrix: &SymmetricMatrix,
+    times: &mut PhaseTimes,
+    supernodal: SupernodalThreshold,
+) -> Result<SymbolicCholesky<usize>, SolverError> {
+    let n = matrix.size;
+    let symbolic = timed(&mut times.order, || {
+        let order =
+            ordering::nested_dissection(&matrix.col_ptr, &matrix.row_idx, &matrix.positions);
+        let mut inverse = vec![0; n];
+        for (new, &old) in order.iter().enumerate() {
+            inverse[old] = new;
+        }
+        let perm = PermRef::new_checked(&order, &inverse, n);
+        factorize_symbolic_cholesky(
+            SymbolicSparseColMatRef::new_checked(n, n, &matrix.col_ptr, None, &matrix.row_idx),
+            Side::Upper,
+            SymmetricOrdering::Custom(perm),
+            CholeskySymbolicParams {
+                supernodal_flop_ratio_threshold: supernodal,
+                ..Default::default()
+            },
+        )
+    })
+    .map_err(|e| failed(&e))?;
+    times.factor_values += symbolic.len_val();
+    Ok(symbolic)
 }
 
 /// LLᵀ for positive definite systems; LBLᵀ with Bunch-Kaufman pivoting within supernodes for
@@ -181,39 +230,19 @@ enum Factorization {
 impl FaerCholesky {
     fn factor_and_solve(
         &self,
+        symbolic: &SymbolicCholesky<usize>,
         matrix: SymmetricMatrix,
         rhs: &[f64],
         times: &mut PhaseTimes,
         factorization: Factorization,
     ) -> Result<Vec<f64>, SolverError> {
-        let n = matrix.size;
-        if n == 0 {
-            return Ok(Vec::new());
-        }
-        let symbolic = timed(&mut times.order, || {
-            let order =
-                ordering::nested_dissection(&matrix.col_ptr, &matrix.row_idx, &matrix.positions);
-            let mut inverse = vec![0; n];
-            for (new, &old) in order.iter().enumerate() {
-                inverse[old] = new;
-            }
-            let perm = PermRef::new_checked(&order, &inverse, n);
-            factorize_symbolic_cholesky(
-                SymbolicSparseColMatRef::new_checked(n, n, &matrix.col_ptr, None, &matrix.row_idx),
-                Side::Upper,
-                SymmetricOrdering::Custom(perm),
-                Default::default(),
-            )
-        })
-        .map_err(|e| failed(&e))?;
-        times.factor_values += symbolic.len_val();
         let (a, scale) = timed(&mut times.assemble, || {
             scaled_matrix(matrix, factorization == Factorization::Lblt)
         })?;
         let mut x: Vec<f64> = rhs.iter().zip(&scale).map(|(b, s)| b * s).collect();
         match factorization {
-            Factorization::Llt => self.llt_solve(&symbolic, a, &mut x, times)?,
-            Factorization::Lblt => self.lblt_solve(&symbolic, a, &mut x, times)?,
+            Factorization::Llt => self.llt_solve(symbolic, a, &mut x, times)?,
+            Factorization::Lblt => self.lblt_solve(symbolic, a, &mut x, times)?,
         }
         Ok(x.iter().zip(&scale).map(|(y, s)| y * s).collect())
     }
@@ -317,7 +346,8 @@ impl FaerCholesky {
 }
 
 /// The matrix scaled to unit diagonal, D^-1/2·A·D^-1/2, and D^-1/2; with `indefinite`, D
-/// holds the magnitudes of the diagonal, so negative diagonal entries are allowed.
+/// holds the magnitudes of the diagonal (1 for a zero entry), so negative and zero diagonal
+/// entries are allowed.
 fn scaled_matrix(
     matrix: SymmetricMatrix,
     indefinite: bool,
@@ -335,11 +365,14 @@ fn scaled_matrix(
             Some(&row) if row == col => values[col_ptr[col + 1] - 1],
             _ => 0.0,
         };
-        let diagonal = if indefinite { diagonal.abs() } else { diagonal };
-        if diagonal <= 0.0 {
-            return Err(SolverError::Singular);
-        }
-        scale[col] = 1.0 / diagonal.sqrt();
+        scale[col] = match (indefinite, diagonal) {
+            // The pivoting factorization copes with a zero diagonal entry: the row stays
+            // unscaled.
+            (true, 0.0) => 1.0,
+            (true, _) => 1.0 / diagonal.abs().sqrt(),
+            (false, _) if diagonal > 0.0 => 1.0 / diagonal.sqrt(),
+            (false, _) => return Err(SolverError::Singular),
+        };
     }
     for col in 0..size {
         for k in col_ptr[col]..col_ptr[col + 1] {
@@ -348,4 +381,37 @@ fn scaled_matrix(
     }
     let symbolic = SymbolicSparseColMat::new_checked(size, size, col_ptr, None, row_idx);
     Ok((SparseColMat::new(symbolic, values), scale))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The 2x2 symmetric matrix [[a, b], [b, c]].
+    fn two_by_two(a: f64, b: f64, c: f64) -> SymmetricMatrix {
+        let positions = vec![[0.0; 3], [1.0, 0.0, 0.0]];
+        let mut matrix = SymmetricMatrix::from_groups(&[vec![0, 1]], positions);
+        matrix.add_block(&[0, 1], &[a, b, b, c]);
+        matrix
+    }
+
+    fn solve_indefinite(matrix: SymmetricMatrix, rhs: &[f64]) -> Result<Vec<f64>, SolverError> {
+        FaerCholesky::new(1).solve_indefinite(matrix, rhs, &mut PhaseTimes::default())
+    }
+
+    #[test]
+    fn an_indefinite_system_with_a_zero_diagonal_is_solved() {
+        // [[0, 2], [2, 1]] x = [4, 5]: x1 = 2, x0 = (5 - 2) / 2.
+        let x = solve_indefinite(two_by_two(0.0, 2.0, 1.0), &[4.0, 5.0]).expect("nonsingular");
+        assert!(
+            (x[0] - 1.5).abs() < 1e-12 && (x[1] - 2.0).abs() < 1e-12,
+            "{x:?}"
+        );
+    }
+
+    #[test]
+    fn a_singular_system_is_singular_also_when_indefinite() {
+        let outcome = solve_indefinite(two_by_two(0.0, 0.0, 1.0), &[1.0, 1.0]);
+        assert!(matches!(outcome, Err(SolverError::Singular)), "{outcome:?}");
+    }
 }
