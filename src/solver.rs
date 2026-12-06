@@ -1,9 +1,12 @@
-//! Linear solver interface and the faer sparse Cholesky implementation.
+//! Linear solver interface and the faer sparse Cholesky implementation (with a pivoting
+//! LBLᵀ factorization for symmetric indefinite systems).
 
 use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::cholesky::llt::factor::LltRegularization;
 use faer::perm::PermRef;
-use faer::sparse::linalg::cholesky::{LltRef, SymmetricOrdering, factorize_symbolic_cholesky};
+use faer::sparse::linalg::cholesky::{
+    IntranodeLbltRef, LltRef, SymbolicCholesky, SymmetricOrdering, factorize_symbolic_cholesky,
+};
 use faer::sparse::{SparseColMat, SymbolicSparseColMat, SymbolicSparseColMatRef};
 use faer::{Conj, MatMut, Par, Side};
 
@@ -12,6 +15,7 @@ use crate::timing::{PhaseTimes, timed};
 
 /// Symmetric matrix stored as its upper triangle (row <= col) in compressed sparse columns
 /// with sorted row indices, plus the spatial position of each unknown (for the ordering).
+#[derive(Clone)]
 pub struct SymmetricMatrix {
     pub size: usize,
     col_ptr: Vec<usize>,
@@ -104,6 +108,15 @@ pub trait LinearSolver {
         rhs: &[f64],
         times: &mut PhaseTimes,
     ) -> Result<Vec<f64>, SolverError>;
+
+    /// Like [`LinearSolver::solve`], for a system that may be indefinite, such as a tangent
+    /// stiffness during Newton iterations (ccx's SPOOLES factorizes with pivoting).
+    fn solve_indefinite(
+        &self,
+        matrix: SymmetricMatrix,
+        rhs: &[f64],
+        times: &mut PhaseTimes,
+    ) -> Result<Vec<f64>, SolverError>;
 }
 
 /// Sparse LLᵀ with nested-dissection ordering (ordering.rs). The matrix is Jacobi-scaled to unit diagonal first, so a
@@ -139,6 +152,40 @@ impl LinearSolver for FaerCholesky {
         rhs: &[f64],
         times: &mut PhaseTimes,
     ) -> Result<Vec<f64>, SolverError> {
+        self.factor_and_solve(matrix, rhs, times, Factorization::Llt)
+    }
+
+    fn solve_indefinite(
+        &self,
+        matrix: SymmetricMatrix,
+        rhs: &[f64],
+        times: &mut PhaseTimes,
+    ) -> Result<Vec<f64>, SolverError> {
+        match self.factor_and_solve(matrix.clone(), rhs, times, Factorization::Llt) {
+            Err(SolverError::Singular) => {
+                self.factor_and_solve(matrix, rhs, times, Factorization::Lblt)
+            }
+            outcome => outcome,
+        }
+    }
+}
+
+/// LLᵀ for positive definite systems; LBLᵀ with Bunch-Kaufman pivoting within supernodes for
+/// indefinite ones.
+#[derive(Clone, Copy, PartialEq)]
+enum Factorization {
+    Llt,
+    Lblt,
+}
+
+impl FaerCholesky {
+    fn factor_and_solve(
+        &self,
+        matrix: SymmetricMatrix,
+        rhs: &[f64],
+        times: &mut PhaseTimes,
+        factorization: Factorization,
+    ) -> Result<Vec<f64>, SolverError> {
         let n = matrix.size;
         if n == 0 {
             return Ok(Vec::new());
@@ -160,7 +207,25 @@ impl LinearSolver for FaerCholesky {
         })
         .map_err(|e| failed(&e))?;
         times.factor_values += symbolic.len_val();
-        let (a, scale) = timed(&mut times.assemble, || scaled_matrix(matrix))?;
+        let (a, scale) = timed(&mut times.assemble, || {
+            scaled_matrix(matrix, factorization == Factorization::Lblt)
+        })?;
+        let mut x: Vec<f64> = rhs.iter().zip(&scale).map(|(b, s)| b * s).collect();
+        match factorization {
+            Factorization::Llt => self.llt_solve(&symbolic, a, &mut x, times)?,
+            Factorization::Lblt => self.lblt_solve(&symbolic, a, &mut x, times)?,
+        }
+        Ok(x.iter().zip(&scale).map(|(y, s)| y * s).collect())
+    }
+
+    fn llt_solve(
+        &self,
+        symbolic: &SymbolicCholesky<usize>,
+        a: SparseColMat<usize, f64>,
+        x: &mut [f64],
+        times: &mut PhaseTimes,
+    ) -> Result<(), SolverError> {
+        let n = x.len();
         let par = self.par;
         let mut buffer = MemBuffer::try_new(StackReq::any_of(&[
             symbolic.factorize_numeric_llt_scratch::<f64>(par, Default::default()),
@@ -190,24 +255,72 @@ impl LinearSolver for FaerCholesky {
         if factor_values.iter().any(|v| !v.is_finite()) {
             return Err(SolverError::Singular);
         }
-        let llt = LltRef::new(&symbolic, &factor_values);
-
-        let mut x: Vec<f64> = rhs.iter().zip(&scale).map(|(b, s)| b * s).collect();
+        let llt = LltRef::new(symbolic, &factor_values);
         timed(&mut times.solve, || {
             llt.solve_in_place_with_conj(
                 Conj::No,
-                MatMut::from_column_major_slice_mut(&mut x, n, 1),
+                MatMut::from_column_major_slice_mut(x, n, 1),
                 par,
                 stack,
             )
         });
-        Ok(x.iter().zip(&scale).map(|(y, s)| y * s).collect())
+        Ok(())
+    }
+
+    fn lblt_solve(
+        &self,
+        symbolic: &SymbolicCholesky<usize>,
+        a: SparseColMat<usize, f64>,
+        x: &mut [f64],
+        times: &mut PhaseTimes,
+    ) -> Result<(), SolverError> {
+        let n = x.len();
+        let par = self.par;
+        let mut buffer = MemBuffer::try_new(StackReq::any_of(&[
+            symbolic.factorize_numeric_intranode_lblt_scratch::<f64>(par, Default::default()),
+            symbolic.solve_in_place_scratch::<f64>(1, par),
+        ]))
+        .map_err(|e| failed(&e))?;
+        let stack = MemStack::new(&mut buffer);
+        let mut factor_values = vec![0.0; symbolic.len_val()];
+        let mut subdiagonal = vec![0.0; n];
+        let mut forward = vec![0; n];
+        let mut inverse = vec![0; n];
+        timed(&mut times.factorize, || {
+            symbolic.factorize_numeric_intranode_lblt::<f64>(
+                &mut factor_values,
+                &mut subdiagonal,
+                &mut forward,
+                &mut inverse,
+                a.as_ref(),
+                Side::Upper,
+                par,
+                stack,
+                Default::default(),
+            );
+        });
+        let perm = PermRef::new_checked(&forward, &inverse, n);
+        let lblt = IntranodeLbltRef::new(symbolic, &factor_values, &subdiagonal, perm);
+        timed(&mut times.solve, || {
+            lblt.solve_in_place_with_conj(
+                Conj::No,
+                MatMut::from_column_major_slice_mut(x, n, 1),
+                par,
+                stack,
+            )
+        });
+        if x.iter().any(|v| !v.is_finite()) {
+            return Err(SolverError::Singular);
+        }
+        Ok(())
     }
 }
 
-/// The matrix scaled to unit diagonal, D^-1/2·A·D^-1/2, and D^-1/2.
+/// The matrix scaled to unit diagonal, D^-1/2·A·D^-1/2, and D^-1/2; with `indefinite`, D
+/// holds the magnitudes of the diagonal, so negative diagonal entries are allowed.
 fn scaled_matrix(
     matrix: SymmetricMatrix,
+    indefinite: bool,
 ) -> Result<(SparseColMat<usize, f64>, Vec<f64>), SolverError> {
     let SymmetricMatrix {
         size,
@@ -222,6 +335,7 @@ fn scaled_matrix(
             Some(&row) if row == col => values[col_ptr[col + 1] - 1],
             _ => 0.0,
         };
+        let diagonal = if indefinite { diagonal.abs() } else { diagonal };
         if diagonal <= 0.0 {
             return Err(SolverError::Singular);
         }
