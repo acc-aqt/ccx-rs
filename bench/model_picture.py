@@ -14,6 +14,7 @@ import numpy as np
 
 SUPPORTED_ELEMENTS = ("C3D8",)
 HEX_NODES = 8
+ARROW_FRACTION = 0.15  # longest load arrow / model size
 BC_LABELS = {
     frozenset({1}): "x",
     frozenset({2}): "y",
@@ -21,12 +22,13 @@ BC_LABELS = {
     frozenset({1, 2, 3}): "xyz",
 }
 BC_COLOURS = {  # class -> (colour, legend text)
-    "x": ("red", "fixed in x"),
-    "y": ("green", "fixed in y"),
-    "z": ("blue", "fixed in z"),
-    "xyz": ("magenta", "fixed in x, y, z"),
-    "other": ("#ff9900", "fixed in two directions"),
+    "x": ("red", "constrained in x"),
+    "y": ("green", "constrained in y"),
+    "z": ("blue", "constrained in z"),
+    "xyz": ("magenta", "constrained in x, y, z"),
+    "other": ("#ff9900", "constrained in two directions"),
 }
+BODY_LOAD_NAMES = {"GRAV": "gravity", "CENTRIF": "centrifugal"}
 PRESSURE_FACES = {  # C3D8 face label -> local corner indices (CalculiX face numbering)
     "P1": (0, 1, 2, 3),
     "P2": (4, 5, 6, 7),
@@ -55,6 +57,10 @@ class RenderPlan:
     points: dict  # node id -> np.array(x, y, z)
     loads: dict  # node id -> np.array(fx, fy, fz), lumped
     bc_classes: dict  # BC colour class (key of BC_COLOURS) -> [node ids]
+    elements: dict  # element id -> [node ids] (C3D8)
+    load_label: str  # legend text of the load arrows
+    body_loads: bool  # GRAV or CENTRIF: arrows start at their nodes
+    load_direction: np.ndarray | None  # unit direction shared by all loads, if any
 
 
 def _cards(text):
@@ -176,6 +182,17 @@ def lumped_loads(deck):
     return loads
 
 
+def load_label(deck):
+    """Legend text of the load arrows."""
+    names = ["forces (CLOAD)"] if deck.cloads else []
+    for row in deck.dloads:
+        kind = row[1].upper()
+        name = BODY_LOAD_NAMES.get(kind, "pressure" if kind in PRESSURE_FACES else kind)
+        if name not in names:
+            names.append(name)
+    return ", ".join(names)
+
+
 def _add(loads, node, force):
     loads[node] = loads.get(node, np.zeros(3)) + force
 
@@ -229,6 +246,131 @@ def bc_classes(deck):
     return classes
 
 
+AXIS_NAMES = {(1, 0, 0): "x", (0, 1, 0): "y", (0, 0, 1): "z"}
+
+
+def _direction_words(vector):
+    unit = np.round(np.asarray(vector) / np.linalg.norm(vector), 12)
+    for axis, name in AXIS_NAMES.items():
+        if np.allclose(unit, axis):
+            return f"+{name}"
+        if np.allclose(unit, -np.array(axis)):
+            return f"-{name}"
+    return "({:g}, {:g}, {:g})".format(*unit)
+
+
+def _body_load_words(row):
+    kind = row[1].upper()
+    values = [float(v) for v in row[2:]]
+    if kind == "GRAV":
+        return f"gravity {values[0]:g} along {_direction_words(values[1:4])}"
+    if kind == "CENTRIF":
+        axis = _direction_words(values[4:7]).lstrip("+-")
+        return f"rotation omega^2 = {values[0]:g} about the {axis} axis"
+    return None
+
+
+def caption(case):
+    """One line describing a benchmark case's mesh and body loads, for the report."""
+    deck = parse_deck(case.deck)
+    words = [
+        f"{deck.element_type}, level {case.level}, {len(deck.nodes)} nodes, "
+        f"{len(deck.elements)} elements, {case.dof} DOF"
+    ]
+    words += [w for row in deck.dloads if (w := _body_load_words(row))]
+    return "; ".join(words)
+
+
 def render_plan(deck_text):
     deck = parse_deck(deck_text)
-    return RenderPlan(deck.nodes, lumped_loads(deck), bc_classes(deck))
+    loads = lumped_loads(deck)
+    return RenderPlan(
+        points=deck.nodes,
+        loads=loads,
+        bc_classes=bc_classes(deck),
+        elements=deck.elements,
+        load_label=load_label(deck),
+        body_loads=any(row[1].upper() in BODY_LOAD_NAMES for row in deck.dloads),
+        load_direction=_common_direction(loads.values()),
+    )
+
+
+def _common_direction(forces):
+    """The unit direction shared by all non-zero forces, or None."""
+    units = [f / np.linalg.norm(f) for f in forces if np.linalg.norm(f) > 0]
+    if units and all(np.dot(u, units[0]) > 1 - 1e-9 for u in units):
+        return units[0]
+    return None
+
+
+def render_case(case, view, path):
+    """Writes the model picture of a benchmark case and returns its caption."""
+    render(render_plan(case.deck), view, path)
+    return caption(case)
+
+
+def render(plan, view, path, size=(1200, 800)):
+    """Writes the model picture PNG off-screen. view: "isometric" or "xy" (looking along -z)."""
+    import pyvista as pv
+
+    ids = sorted(plan.points)
+    index = {n: i for i, n in enumerate(ids)}
+    points = np.array([plan.points[n] for n in ids])
+    cells = np.array([[HEX_NODES] + [index[n] for n in nodes] for nodes in plan.elements.values()])
+    grid = pv.UnstructuredGrid(
+        cells.ravel(), np.full(len(cells), pv.CellType.HEXAHEDRON, dtype=np.uint8), points
+    )
+    model_size = np.ptp(points, axis=0).max()
+
+    plotter = pv.Plotter(off_screen=True, window_size=size)
+    plotter.set_background("white")
+    surface = grid.extract_surface(algorithm="dataset_surface")
+    plotter.add_mesh(surface, color="#d9d9d9", show_edges=True, edge_color="#555555")
+    for label, (colour, text) in BC_COLOURS.items():
+        if label not in plan.bc_classes:
+            continue
+        plotter.add_points(
+            points[[index[n] for n in plan.bc_classes[label]]],
+            color=colour,
+            point_size=12,
+            render_points_as_spheres=True,
+            label=text,
+        )
+    tails, vectors = _arrows(plan, grid, model_size)
+    if len(vectors):
+        plotter.add_arrows(tails, vectors, color="#222222", label=plan.load_label)
+    height = 0.05 * (len(plan.bc_classes) + (1 if len(vectors) else 0))
+    legend = plotter.add_legend(bcolor="white", face="circle", size=(0.25, height))
+    legend.SetPosition(0.73, 0.98 - height)  # loc="upper right" puts the text off-screen
+    plotter.add_axes(color="black")
+    if view == "xy":
+        plotter.view_xy()
+        plotter.camera.zoom(1.1)
+    elif plan.load_direction is None:
+        plotter.view_isometric()
+    else:  # isometric from above, with the uniform load pointing down the picture
+        up = -plan.load_direction
+        corner = np.ones(3)
+        corner[np.abs(up) > 0.5] = np.sign(up[np.abs(up) > 0.5])
+        plotter.view_vector(corner, viewup=up)
+        plotter.reset_camera()
+        plotter.camera.zoom(0.9)
+    plotter.screenshot(str(path))
+    plotter.close()
+
+
+def _arrows(plan, grid, model_size):
+    """Arrow tails and vectors, the longest 15% of the model size. Body load arrows start at
+    their node; a surface load arrow that would point into the model ends at its node instead,
+    so it stays visible."""
+    nodes = [n for n, f in plan.loads.items() if np.linalg.norm(f) > 0]
+    if not nodes:
+        return np.empty((0, 3)), np.empty((0, 3))
+    forces = np.array([plan.loads[n] for n in nodes])
+    vectors = forces * (ARROW_FRACTION * model_size / np.linalg.norm(forces, axis=1).max())
+    at_nodes = np.array([plan.points[n] for n in nodes])
+    if plan.body_loads:
+        return at_nodes, vectors
+    probes = at_nodes + 0.01 * model_size * vectors / np.linalg.norm(vectors, axis=1)[:, None]
+    inward = grid.find_containing_cell(probes) >= 0
+    return np.where(inward[:, None], at_nodes - vectors, at_nodes), vectors

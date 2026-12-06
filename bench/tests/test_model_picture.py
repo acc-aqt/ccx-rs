@@ -4,7 +4,7 @@ parsed from the benchmark decks, checked without rendering."""
 import numpy as np
 import pytest
 from benchmarks import BENCHMARKS
-from model_picture import BC_COLOURS, render_plan
+from model_picture import BC_COLOURS, caption, render_plan
 
 
 def plan_of(benchmark, level=2):
@@ -84,6 +84,24 @@ def test_lame_boundary_sets_expand_to_their_nodes():
     plan = plan_of("lame")
     assert set(plan.bc_classes) == {"z", "other"}
     assert len(plan.bc_classes["other"]) == 2 * (3 + 3)
+
+
+def test_caption_names_the_mesh_and_the_body_loads_in_words():
+    gravity = BENCHMARKS["gravity_bar"].case("C3D8", 2)  # 9 x 3 x 3 nodes, 8 x 2 x 2 elements
+    assert (
+        caption(gravity) == "C3D8, level 2, 81 nodes, 32 elements, 243 DOF; gravity 9810 along -x"
+    )
+    rotating = BENCHMARKS["rotating_disk"].case("C3D8", 2)
+    assert caption(rotating).endswith("; rotation omega^2 = 10000 about the z axis")
+    assert caption(BENCHMARKS["lame"].case("C3D8", 2)).endswith("DOF")
+
+
+def test_load_direction_is_set_only_when_all_loads_are_parallel():
+    # an isometric picture turns this direction down the page
+    assert plan_of("cantilever").load_direction == pytest.approx([0, 1, 0])
+    assert plan_of("gravity_bar").load_direction == pytest.approx([-1, 0, 0])
+    assert plan_of("nafems_le10").load_direction == pytest.approx([0, 0, -1])
+    assert plan_of("rotating_bar").load_direction is None
 
 
 def test_bc_colours_follow_the_direction_scheme():
