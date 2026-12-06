@@ -48,6 +48,17 @@ def test_deformation_factors_grow_from_zero_to_a_tenth_of_the_model_size_and_bac
     assert factors[12:] == sorted(factors[12:], reverse=True)
 
 
+def test_deformation_label_states_the_peak_factor_and_what_it_scales_to():
+    assert (
+        models.deformation_label(max_displacement=0.002, model_size=10.0)
+        == "deformation × 500 (largest displacement 10% of model size)"
+    )
+    # three significant digits with thousands separators, never 8.13e+04
+    assert models.deformation_label(1.23e-5, 10.0).startswith("deformation × 81,300 (")
+    assert models.deformation_label(4.0e-7, 10.0).startswith("deformation × 2,500,000 (")
+    assert models.deformation_label(0.4, 10.0).startswith("deformation × 2.5 (")
+
+
 def test_deformation_script_frames_the_von_mises_plot_with_the_benchmark_camera_and_quits():
     camera = models.MEDIA["lame"].cgx_camera
     script = models.deformation_script(camera, [0.0, 250.0, 500.0], mises_max=3000.0)

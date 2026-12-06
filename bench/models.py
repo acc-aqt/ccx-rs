@@ -113,8 +113,20 @@ def render_deformation_gif(benchmark, plots, cgx):
         factors = deformation_factors(_max_displacement(frd), size)
         script = deformation_script(media.cgx_camera, factors, _round_up(_max_von_mises(frd)))
         run_batch(cgx, script, work)
+        label = deformation_label(_max_displacement(frd), size)
+        frames = []
+        for png in sorted(work.glob("frame_*.png")):
+            frames.append(work / f"labelled_{png.name}")
+            _label_frame(png, label, frames[-1])
         plots.mkdir(parents=True, exist_ok=True)
-        assemble_gif(sorted(work.glob("frame_*.png")), plots / f"deform_{benchmark}.gif")
+        assemble_gif(frames, plots / f"deform_{benchmark}.gif")
+
+
+def deformation_label(max_displacement, model_size):
+    """Frame label stating the peak displacement factor of deformation_factors."""
+    peak = float(f"{DEFORM_PEAK * model_size / max_displacement:.3g}")
+    factor = f"{peak:,.0f}" if peak >= 100 else f"{peak:g}"
+    return f"deformation × {factor} (largest displacement {DEFORM_PEAK:.0%} of model size)"
 
 
 def deformation_factors(max_displacement, model_size, frames=DEFORM_FRAMES):
