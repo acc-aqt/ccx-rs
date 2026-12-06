@@ -18,7 +18,7 @@ use crate::error::{Error, Result};
 use crate::input::Deck;
 use crate::model::{Dof, NodeId, Step};
 use crate::solver::LinearSolver;
-use crate::timing::PhaseTimes;
+use crate::timing::{PhaseTimes, timed};
 
 /// Where a nonlinear step starts.
 pub struct StepStart<'a> {
@@ -128,13 +128,17 @@ pub fn solve_step(
         };
         let mut iteration = 1;
         loop {
-            let (matrix, rhs) = analysis::assemble_states(model, &dofs, &states, &external)?;
+            let (matrix, rhs) = timed(&mut times.assemble, || {
+                analysis::assemble_states(model, &dofs, &states, &external)
+            })?;
             let correction = analysis::solve(solver, matrix, &rhs, times)?;
             for (x, dx) in unknowns.iter_mut().zip(&correction) {
                 *x += dx;
             }
             trial = dofs.displacements(&unknowns, model.nodes.len());
-            states = element_states(deck, Kinematics::Large, &trial)?;
+            states = timed(&mut times.recovery, || {
+                element_states(deck, Kinematics::Large, &trial)
+            })?;
             let residual = analysis::residual(model, &dofs, &states, &external);
             let average_force = average_force(&states);
             carry.average_force = average_force;
