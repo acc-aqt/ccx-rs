@@ -638,9 +638,6 @@ impl StepHistory {
             *pressures.entry(load.face).or_insert(0.0) += value;
         }
         let step_amplitude = open.default_amplitude.as_ref();
-        if self.nonlinear_geometry {
-            self.check_nonlinear_loads(step_amplitude)?;
-        }
         let (full_gravity, full_volume_forces) = match step_amplitude {
             Some(amplitude) => (
                 loads
@@ -694,6 +691,9 @@ impl StepHistory {
             files: self.files,
             output_frequency: self.output_frequency.unwrap_or(1),
         };
+        if self.nonlinear_geometry {
+            self.check_nonlinear_loads(&step, step_amplitude)?;
+        }
         self.loads.freeze_step_amplitudes(step_time);
         self.total_time = end_time;
         self.finished.push(step);
@@ -702,12 +702,19 @@ impl StepHistory {
 
     /// Fails on the loads the nonlinear procedure does not handle yet. Body loads may follow
     /// the step's `step_amplitude` (AMPLITUDE=STEP), which keeps them at their full value.
-    fn check_nonlinear_loads(&self, step_amplitude: Option<&LoadAmplitude>) -> Result<(), String> {
+    fn check_nonlinear_loads(
+        &self,
+        step: &Step,
+        step_amplitude: Option<&LoadAmplitude>,
+    ) -> Result<(), String> {
         let loads = &self.loads;
         if !self.network_pressures.is_empty() {
             return Err("unsupported pressure load (*DLOAD PnNP) in a nonlinear step".into());
         }
-        if !loads.centrifugal.is_empty() {
+        // A CENTRIF load zeroed by OP=NEW keeps its slot; it acts only while it is nonzero,
+        // here or at the end of the previous step, from where it ramps down.
+        let spinning = |step: &Step| step.centrifugal.values().any(|c| c.speed_squared != 0.0);
+        if spinning(step) || self.finished.last().is_some_and(spinning) {
             return Err("unsupported *DLOAD CENTRIF in a nonlinear step".into());
         }
         if loads.body_loads_use_amplitudes_other_than(step_amplitude) {

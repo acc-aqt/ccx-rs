@@ -91,10 +91,6 @@ impl<K: Ord + Copy> LoadTable<K> {
         Ok(())
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
     /// True if an entry follows an amplitude other than `allowed`.
     pub fn uses_amplitudes_other_than(&self, allowed: Option<&LoadAmplitude>) -> bool {
         self.entries

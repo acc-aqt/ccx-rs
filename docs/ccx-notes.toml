@@ -41,7 +41,7 @@ note = "Rectangular element orientations for an *ORIENTATION used by a *SOLID SE
 
 [items."*DLOAD"]
 partial = true
-note = "Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a *BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. Under NLGEOM a pressure Pn follows the deformed face as in ccx's static steps: it acts on the geometry of the previous iteration and adds nothing to the tangent stiffness. A nonlinear step takes no PnNP or CENTRIF loads and no AMPLITUDE= on GRAV, CENTRIF or BX/BY/BZ (*STEP, AMPLITUDE=STEP applies their full value from the first increment). No NEWTON, non-uniform (user subroutine) or edge loads."
+note = "Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a *BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. Under NLGEOM a pressure Pn follows the deformed face as in ccx's static steps: it acts on the geometry of the previous iteration and adds nothing to the tangent stiffness. A nonlinear step takes no PnNP or CENTRIF loads (a CENTRIF load removed by OP=NEW ramps down over the step that removes it and stops counting after it) and no AMPLITUDE= on GRAV, CENTRIF or BX/BY/BZ (*STEP, AMPLITUDE=STEP applies their full value from the first increment). No NEWTON, non-uniform (user subroutine) or edge loads."
 
 [items."*DSLOAD"]
 partial = true

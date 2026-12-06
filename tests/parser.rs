@@ -390,6 +390,24 @@ fn nlgeom_step_options_that_are_not_supported_yet_are_errors() {
 }
 
 #[test]
+fn a_centrif_load_removed_by_op_new_does_not_stop_a_later_nlgeom_step() {
+    let first = deck("", "*DLOAD\nEALL,CENTRIF,1e6,0.,0.,0.,0.,0.,1.\n")
+        .replace("210000.,0.3\n", "210000.,0.3\n*DENSITY\n7.8e-9\n");
+    let removing = deck("", "*DLOAD,OP=NEW\n1,P2,0.\n");
+    let removing = &removing[removing.find("*STEP").unwrap()..];
+    let later = deck("", "");
+    let later = later[later.find("*STEP").unwrap()..].replace("*STEP", "*STEP,NLGEOM");
+    let text = first.clone() + removing + &later;
+    succeeded(solve_text("centrif_removed.inp", &text));
+    // In the step that removes it, the load ramps down from its old value (ccx tempload.f).
+    let text = first + &removing.replace("*STEP", "*STEP,NLGEOM");
+    assert_fails_with(
+        solve_text("centrif_ramped.inp", &text),
+        &["unsupported *DLOAD CENTRIF in a nonlinear step"],
+    );
+}
+
+#[test]
 fn controls_other_than_time_incrementation_are_errors() {
     for (card, message) in [
         (
