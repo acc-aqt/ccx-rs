@@ -3,7 +3,7 @@
 //! states, checked for equilibrium as ccx checks it (checkconvergence.c).
 //!
 //! Loads and prescribed displacements go linearly from their values at the end of the previous
-//! step to their values at the end of this step (ccx tempload.f without amplitudes).
+//! step to their values at the end of this step, or follow their amplitude (ccx tempload.f).
 
 mod control;
 
@@ -16,7 +16,7 @@ use crate::constraints::DofMap;
 use crate::elements::{ElementState, Kinematics};
 use crate::error::{Error, Result};
 use crate::input::Deck;
-use crate::model::{Dof, Model, NodeId, Step};
+use crate::model::{AmplitudeValue, Dof, Model, NodeId, Step};
 use crate::solver::LinearSolver;
 use crate::timing::{PhaseTimes, timed};
 
@@ -102,7 +102,7 @@ pub fn solve_step(
     let model = &deck.model;
     let mut u = start.displacements.to_vec();
     u.resize(model.nodes.len(), [0.0; 3]);
-    let ramp = Ramp::new(deck, step, start.previous, &u, &carry.extra_nodes)?;
+    let ramp = Ramp::new(deck, step, &start, &u, &carry.extra_nodes)?;
     let incrementation = step.incrementation;
     let period = step.time_period;
     let controls = incrementation.controls;
@@ -138,7 +138,7 @@ pub fn solve_step(
         let total_time = start.total_time + fraction * period;
         let increment_time = size * period;
         let prescribed = ramp.prescribed_at(fraction);
-        let external = ramp.external_at(fraction);
+        let external = ramp.external_at(model, fraction);
         let mut step_at = step.clone();
         step_at.prescribed_displacements = prescribed;
         let dofs = DofMap::new(model, &deck.equations, &step_at)?;
@@ -256,26 +256,35 @@ enum Attempt {
     Failed(&'static str, Vec<f64>),
 }
 
-/// Loads and prescribed displacements over the step: linear from where they were at the end
-/// of the previous step (ccx `xforcold`, `xbounold`) to their end values. A DOF prescribed
-/// only from this step on starts where ccx spcmatch.f starts it: at its current displacement,
-/// or on a transformed node at the value of its extra node (see `Carry::finish_step`).
+/// Loads and prescribed displacements over the step (ccx tempload.f). Those without an
+/// amplitude go linearly from where they were at the end of the previous step (ccx
+/// `xforcold`, `xbounold`) to their end values; a DOF prescribed only from this step on starts
+/// where ccx spcmatch.f starts it: at its current displacement, or on a transformed node at
+/// the value of its extra node (see `Carry::finish_step`). Those with an amplitude are their
+/// value times the amplitude at the time of the increment.
 struct Ramp {
     prescribed_start: BTreeMap<(NodeId, Dof), f64>,
     prescribed_end: BTreeMap<(NodeId, Dof), f64>,
+    /// The external forces of the loads that have no amplitude in this step.
     external_start: Vec<[f64; 3]>,
     external_end: Vec<[f64; 3]>,
+    prescribed_amplitudes: BTreeMap<(NodeId, Dof), AmplitudeValue>,
+    load_amplitudes: BTreeMap<(NodeId, Dof), AmplitudeValue>,
+    period: f64,
+    /// Total time at the start of the step.
+    total_time: f64,
 }
 
 impl Ramp {
     fn new(
         deck: &Deck,
         step: &Step,
-        previous: Option<&Step>,
+        start: &StepStart<'_>,
         displacements: &[[f64; 3]],
         extra_nodes: &BTreeMap<NodeId, [f64; 3]>,
     ) -> Result<Self> {
         let model = &deck.model;
+        let previous = start.previous;
         let prescribed_start = step
             .prescribed_displacements
             .keys()
@@ -288,24 +297,50 @@ impl Ramp {
                 ((node, dof), value)
             })
             .collect();
+        let load_amplitudes = &step.amplitude_values.concentrated_loads;
+        // A load with an amplitude does not start from its previous value.
+        let without_amplitudes = |step: &Step| {
+            let mut ramped = step.clone();
+            ramped
+                .concentrated_loads
+                .retain(|key, _| !load_amplitudes.contains_key(key));
+            analysis::external_forces(model, &ramped)
+        };
         let external_start = match previous {
-            Some(previous) => analysis::external_forces(model, previous)?,
+            Some(previous) => without_amplitudes(previous)?,
             None => vec![[0.0; 3]; model.nodes.len()],
         };
         Ok(Ramp {
             prescribed_start,
             prescribed_end: step.prescribed_displacements.clone(),
             external_start,
-            external_end: analysis::external_forces(model, step)?,
+            external_end: without_amplitudes(step)?,
+            prescribed_amplitudes: step.amplitude_values.prescribed_displacements.clone(),
+            load_amplitudes: load_amplitudes.clone(),
+            period: step.time_period,
+            total_time: start.total_time,
         })
     }
 
+    /// The step time and the total time at `fraction` of the step.
+    fn times(&self, fraction: f64) -> (f64, f64) {
+        let step_time = fraction * self.period;
+        (step_time, self.total_time + step_time)
+    }
+
     fn prescribed_at(&self, fraction: f64) -> BTreeMap<(NodeId, Dof), f64> {
+        let (step_time, total_time) = self.times(fraction);
         self.prescribed_end
             .iter()
             .map(|(&key, &end)| {
-                let start = self.prescribed_start[&key];
-                (key, start + (end - start) * fraction)
+                let value = match self.prescribed_amplitudes.get(&key) {
+                    Some(amplitude) => amplitude.at(step_time, total_time),
+                    None => {
+                        let start = self.prescribed_start[&key];
+                        start + (end - start) * fraction
+                    }
+                };
+                (key, value)
             })
             .collect()
     }
@@ -318,12 +353,19 @@ impl Ramp {
             .fold(0.0, f64::max)
     }
 
-    fn external_at(&self, fraction: f64) -> Vec<[f64; 3]> {
-        self.external_start
+    fn external_at(&self, model: &Model, fraction: f64) -> Vec<[f64; 3]> {
+        let mut forces: Vec<[f64; 3]> = self
+            .external_start
             .iter()
             .zip(&self.external_end)
             .map(|(start, end)| std::array::from_fn(|i| start[i] + (end[i] - start[i]) * fraction))
-            .collect()
+            .collect();
+        let (step_time, total_time) = self.times(fraction);
+        for (&key, load) in &self.load_amplitudes {
+            let value = load.at(step_time, total_time);
+            analysis::add_concentrated_load(model, &mut forces, key, value);
+        }
+        forces
     }
 }
 

@@ -362,7 +362,7 @@ fn nlgeom_deck(step_parameters: &str, static_card: &str, step: &str) -> String {
 #[test]
 fn nlgeom_step_options_that_are_not_supported_yet_are_errors() {
     let pressure = "*DLOAD\n1,P2,1.\n";
-    let amplitude = "*CLOAD,AMPLITUDE=A1\n7,1,1.\n";
+    let body_load_amplitude = "*DLOAD,AMPLITUDE=A1\nEALL,BX,1.\n";
     for (step_parameters, static_card, step, message) in [
         (
             ",NLGEOM",
@@ -373,8 +373,8 @@ fn nlgeom_step_options_that_are_not_supported_yet_are_errors() {
         (
             ",NLGEOM",
             "*STATIC",
-            amplitude,
-            "unsupported amplitude on a load or boundary in a nonlinear step",
+            body_load_amplitude,
+            "unsupported amplitude on a *DLOAD in a nonlinear step",
         ),
         (
             ",NLGEOM,INC=x",
@@ -478,6 +478,45 @@ fn nlgeom_no_after_an_nlgeom_step_is_an_error() {
             "line 27 of nlgeom_no.inp",
         ],
     );
+}
+
+#[test]
+fn step_amplitude_ramp_and_step_are_read_and_others_are_errors() {
+    let linear = succeeded(solve_text("linear.inp", &deck("", "")));
+    for value in ["RAMP", "STEP", "step"] {
+        let text = deck("", "").replace("*STEP\n", &format!("*STEP,AMPLITUDE={value}\n"));
+        let analysis = succeeded(solve_text("step_amplitude.inp", &text));
+        assert_same_results(&analysis, &linear);
+    }
+    let text = deck("", "").replace("*STEP\n", "*STEP,AMPLITUDE=SMOOTH\n");
+    assert_fails_with(
+        solve_text("smooth.inp", &text),
+        &[
+            "unsupported AMPLITUDE=SMOOTH on *STEP",
+            "line 20 of smooth.inp",
+        ],
+    );
+}
+
+#[test]
+fn cload_time_delay_needs_an_amplitude_and_a_number() {
+    let model = "*AMPLITUDE,NAME=A1\n0.,0.,1.,1.\n";
+    for (card, message) in [
+        (
+            "*CLOAD,TIME DELAY=1.\n7,1,1.\n",
+            "TIME DELAY must be preceded by the AMPLITUDE parameter",
+        ),
+        (
+            "*CLOAD,AMPLITUDE=A1,TIME DELAY=x\n7,1,1.\n",
+            "TIME DELAY=X is not a number",
+        ),
+        ("*CLOAD,AMPLITUDE=A1,TIME DELAY\n7,1,1.\n", "TIME DELAY="),
+    ] {
+        assert_fails_with(
+            solve_text("delay.inp", &deck(model, card)),
+            &[message, "line 24 of delay.inp"],
+        );
+    }
 }
 
 #[test]

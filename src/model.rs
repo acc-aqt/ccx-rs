@@ -1,6 +1,7 @@
 //! Typed model and step data produced by the input reader.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use crate::material::Axes;
 
@@ -337,6 +338,84 @@ pub struct Centrifugal {
     pub axis: RotationAxis,
 }
 
+/// `*AMPLITUDE`: piecewise linear in time, constant beyond the first and last points (ccx
+/// identamta.f).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Amplitude {
+    pub points: Vec<(f64, f64)>,
+    /// `TIME=TOTAL TIME`: evaluated at the total time instead of the step time.
+    pub total_time: bool,
+}
+
+impl Amplitude {
+    pub fn value_at(&self, time: f64) -> f64 {
+        let (first, last) = (self.points[0], self.points[self.points.len() - 1]);
+        if time <= first.0 {
+            return first.1;
+        }
+        if time >= last.0 {
+            return last.1;
+        }
+        let i = self
+            .points
+            .iter()
+            .position(|p| p.0 > time)
+            .expect("inside range");
+        let ((t0, a0), (t1, a1)) = (self.points[i - 1], self.points[i]);
+        a0 + (a1 - a0) * (time - t0) / (t1 - t0)
+    }
+}
+
+/// The amplitude a load or boundary card applies: `AMPLITUDE=` with its `TIME DELAY=`, or
+/// the step's `*STEP, AMPLITUDE=STEP`.
+#[derive(Debug, Clone)]
+pub struct LoadAmplitude {
+    pub amplitude: Arc<Amplitude>,
+    /// ccx reads the amplitude this much earlier (tempload.f).
+    pub delay: f64,
+}
+
+impl PartialEq for LoadAmplitude {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.amplitude, &other.amplitude) && self.delay == other.delay
+    }
+}
+
+impl LoadAmplitude {
+    /// The factor at `step_time` into a step ending, or being at, `total_time`.
+    pub fn factor(&self, step_time: f64, total_time: f64) -> f64 {
+        let time = if self.amplitude.total_time {
+            total_time
+        } else {
+            step_time
+        };
+        self.amplitude.value_at(time - self.delay)
+    }
+}
+
+/// A load or boundary value that follows its amplitude over a nonlinear step: ccx tempload.f
+/// applies `value` times the amplitude at the increment's time, without ramping from the
+/// value of the previous step.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AmplitudeValue {
+    /// The value as given, without the amplitude.
+    pub value: f64,
+    pub amplitude: LoadAmplitude,
+}
+
+impl AmplitudeValue {
+    pub fn at(&self, step_time: f64, total_time: f64) -> f64 {
+        self.value * self.amplitude.factor(step_time, total_time)
+    }
+}
+
+/// The values of a step that follow an amplitude, by load kind.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AmplitudeValues {
+    pub prescribed_displacements: BTreeMap<(NodeId, Dof), AmplitudeValue>,
+    pub concentrated_loads: BTreeMap<(NodeId, Dof), AmplitudeValue>,
+}
+
 /// How a nonlinear step is divided into increments (`*STATIC` and `*STEP INC=`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Incrementation {
@@ -456,6 +535,9 @@ pub struct Step {
     pub fixed_displacements: BTreeMap<(NodeId, Dof), usize>,
     /// Concentrated loads active in the step, end-of-step values (amplitudes applied).
     pub concentrated_loads: BTreeMap<(NodeId, Dof), f64>,
+    /// The prescribed displacements and concentrated loads above that follow an amplitude,
+    /// for the nonlinear procedure (not FIXED DOFs).
+    pub amplitude_values: AmplitudeValues,
     /// Uniform face pressure per (element, 1-based face); positive pushes into the element.
     pub pressures: BTreeMap<(ElementId, usize), f64>,
     /// Gravitational acceleration vector per element (`*DLOAD GRAV`, magnitude times unit direction).

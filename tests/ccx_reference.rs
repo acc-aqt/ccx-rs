@@ -347,6 +347,11 @@ fn nlgeom_loads_and_prescribed_displacements_ramp_from_the_previous_step_like_cc
 }
 
 #[test]
+fn nlgeom_amplitudes_step_amplitude_and_time_delay_follow_the_increment_time_like_ccx() {
+    common::assert_deck_matches_ccx("nlgeom_amplitudes");
+}
+
+#[test]
 fn nlgeom_op_new_and_spcs_on_transformed_nodes_ramp_like_ccx() {
     common::assert_deck_matches_ccx("nlgeom_boundary_op_new_transformed");
 }

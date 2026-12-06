@@ -16,16 +16,16 @@ use crate::constraints::Equations;
 use crate::error::{Error, Result};
 use crate::material::{self, Axes};
 use crate::model::{
-    AnisotropicConstants, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint,
-    ElementType, EquationTerm, IsotropicElastic, Material, Model, NodeId, NodeOutput, NodePrint,
-    Orientation, RotationAxis, SectionPrint, Step, Totals, Transform, TransformKind,
+    Amplitude, AnisotropicConstants, Dof, Elastic, Element, ElementId, ElementOutput, ElementPrint,
+    ElementType, EquationTerm, IsotropicElastic, LoadAmplitude, Material, Model, NodeId,
+    NodeOutput, NodePrint, Orientation, RotationAxis, SectionPrint, Step, Totals, Transform,
+    TransformKind,
 };
-use cards::{Card, DataLine};
+use cards::{Card, DataLine, parse_fortran_real};
 use history::{
     CentrifugalLoad, Definitions, DistributedLoads, ElementFileLabel, Gravity, NetworkPressure, Op,
-    Request, StaticFields, StepHistory,
+    Request, StaticFields, StepAmplitude, StepHistory,
 };
-use loads::Amplitude;
 pub use source::DeckSource;
 
 /// A parsed deck: the model, its equations and its steps, ready for analysis.
@@ -957,7 +957,7 @@ impl DeckReader {
     }
 
     fn read_step(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["INC", "INCF", "NLGEOM"])?;
+        card.check_params(&["INC", "INCF", "NLGEOM", "AMPLITUDE"])?;
         card.expect_no_data()?;
         // ccx steps.f: any NLGEOM value but NO turns geometric nonlinearity on.
         let nlgeom = card
@@ -972,8 +972,15 @@ impl DeckReader {
                     .map_err(|_| card.error(format!("INC={text} is not a nonnegative integer")))
             })
             .transpose()?;
+        let amplitude = match card.param("AMPLITUDE") {
+            None | Some("RAMP") => StepAmplitude::Ramp,
+            Some("STEP") => StepAmplitude::Step,
+            Some(other) => {
+                return Err(card.error(format!("unsupported AMPLITUDE={other} on *STEP")));
+            }
+        };
         self.history
-            .begin_step(nlgeom, max_increments)
+            .begin_step(nlgeom, max_increments, amplitude)
             .map_err(|message| card.error(message))
     }
 
@@ -1033,9 +1040,21 @@ impl DeckReader {
     }
 
     fn read_cload(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["OP", "AMPLITUDE"])?;
+        card.check_params(&["OP", "AMPLITUDE", "TIMEDELAY"])?;
         let op = op_param(card)?;
-        let amplitude = self.amplitude_param(card)?;
+        let mut amplitude = self.amplitude_param(card)?;
+        if card.params.iter().any(|p| p.name == "TIMEDELAY") {
+            let text = card
+                .param("TIMEDELAY")
+                .filter(|text| !text.is_empty())
+                .ok_or_else(|| card.error("TIME DELAY= needs a value"))?;
+            let delay = parse_fortran_real(text)
+                .ok_or_else(|| card.error(format!("TIME DELAY={text} is not a number")))?;
+            let amplitude = amplitude.as_mut().ok_or_else(|| {
+                card.error("TIME DELAY must be preceded by the AMPLITUDE parameter")
+            })?;
+            amplitude.delay = delay;
+        }
         let mut definitions = Vec::new();
         for data in &card.data {
             let nodes = self.target_nodes(data)?;
@@ -1364,12 +1383,18 @@ impl DeckReader {
     }
 
     /// `AMPLITUDE=` of a load/BC card; the amplitude must exist.
-    fn amplitude_param(&self, card: &Card) -> Result<Option<String>> {
-        match card.param("AMPLITUDE") {
-            None => Ok(None),
-            Some(name) if self.history.has_amplitude(name) => Ok(Some(name.to_string())),
-            Some(name) => Err(card.error(format!("amplitude {name} is not defined"))),
-        }
+    fn amplitude_param(&self, card: &Card) -> Result<Option<LoadAmplitude>> {
+        let Some(name) = card.param("AMPLITUDE") else {
+            return Ok(None);
+        };
+        let amplitude = self
+            .history
+            .amplitude(name)
+            .ok_or_else(|| card.error(format!("amplitude {name} is not defined")))?;
+        Ok(Some(LoadAmplitude {
+            amplitude,
+            delay: 0.0,
+        }))
     }
 
     /// Field 1 of a load/BC line: a node number, or else a node set name.

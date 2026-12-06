@@ -42,7 +42,7 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**49 of 643 CalculiX test decks** (7.6%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
+**52 of 643 CalculiX test decks** (8.1%) are in scope: ccx-rs runs them and their output is compared with ccx 2.24.
 
 Supported: 2 of 20 analysis procedures, 8 of 68 element types and 30 of 155 keywords (21 of these items partially; 18 more keywords are accepted but have no effect).
 
@@ -152,7 +152,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 30 of 155 keyw
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
-| `*AMPLITUDE` | Partial | Tabular (time, amplitude) pairs (DEFINITION=TABULAR or none), with or without TIME=TOTAL TIME. No other DEFINITION, USER, SHIFTX, SHIFTY or VALUE=RELATIVE. | 69 | — |
+| `*AMPLITUDE` | Partial | Tabular (time, amplitude) pairs (DEFINITION=TABULAR or none), with or without TIME=TOTAL TIME. In a nonlinear step a \*BOUNDARY or \*CLOAD value with an amplitude is the value times the amplitude at each increment's time, as in ccx; amplitudes on \*DLOAD loads are not supported in nonlinear steps. No other DEFINITION, USER, SHIFTX, SHIFTY or VALUE=RELATIVE. | 69 | — |
 | `*ASSEMBLY` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 0 | — |
 | `*BASE MOTION` | Not supported |  | 2 | 0 |
 | `*BEAM SECTION` | Not supported |  | 35 | 0 |
@@ -169,7 +169,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 30 of 155 keyw
 | `*CHANGE SOLID SECTION` | Not supported |  | 2 | 1 |
 | `*CHANGE SURFACE BEHAVIOR` | Not supported |  | 1 | 0 |
 | `*CLEARANCE` | Not supported |  | 1 | 0 |
-| `*CLOAD` | Partial | Forces on DOFs 1-3 with OP= and AMPLITUDE=. No USER, SUBMODEL, SECTOR, TIME DELAY, LOAD CASE or OMEGA0. | 239 | — |
+| `*CLOAD` | Partial | Forces on DOFs 1-3 with OP=, AMPLITUDE= and TIME DELAY= (the amplitude is read that much earlier, in linear and nonlinear steps). Loads on \*TRANSFORM nodes act in the local axes of the undeformed node, also under NLGEOM. No USER, SUBMODEL, SECTOR, LOAD CASE or OMEGA0. | 239 | — |
 | `*COMPLEX FREQUENCY` | Not supported |  | 2 | 0 |
 | `*CONDUCTIVITY` | Accepted (no effect) | Heat-transfer material data: only used by thermal analyses, which ccx-rs does not support. | 95 | — |
 | `*CONSTRAINT` | Not supported |  | 3 | 0 |
@@ -287,7 +287,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 30 of 155 keyw
 | `*SPRING` | Not supported |  | 17 | 0 |
 | `*STATIC` | Partial | Initial increment and step time period, with ccx's defaults and checks, and DIRECT. In a nonlinear step: fixed (DIRECT) increments, or ccx's automatic incrementation (growth, cutbacks, a shortened last increment) bounded by the minimum and maximum increment, with ccx's defaults for blank or too small fields and an initial increment above the maximum reduced to it. Negative minimum or maximum increments are not supported. No TIME RESET or TOTAL TIME AT START. | 355 | — |
 | `*STEADY STATE DYNAMICS` | Not supported |  | 19 | 0 |
-| `*STEP` | Partial | NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. In a nonlinear step loads and prescribed displacements ramp linearly from their values at the end of the previous step, as in ccx (a newly prescribed DOF from where ccx starts it, also after OP=NEW and on transformed nodes). A nonlinear step takes no amplitudes, pressure or CENTRIF loads yet. No PERTURBATION, AMPLITUDE=, SHOCK SMOOTHING or THERMAL NETWORK. | 642 | — |
+| `*STEP` | Partial | NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. In a nonlinear step loads and prescribed displacements ramp linearly from their values at the end of the previous step, as in ccx (a newly prescribed DOF from where ccx starts it, also after OP=NEW and on transformed nodes). AMPLITUDE=STEP applies the full value of the step's load and boundary cards without an amplitude from the first increment; AMPLITUDE=RAMP is the default ramp. A nonlinear step takes no pressure or CENTRIF loads and no amplitudes on \*DLOAD yet. No PERTURBATION, other AMPLITUDE= values, SHOCK SMOOTHING or THERMAL NETWORK. | 642 | — |
 | `*SUBMODEL` | Not supported |  | 9 | 4 |
 | `*SUBSTRUCTURE GENERATE` | Not supported |  | 4 | 0 |
 | `*SUBSTRUCTURE MATRIX OUTPUT` | Not supported |  | 4 | 0 |
