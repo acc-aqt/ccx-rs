@@ -109,6 +109,12 @@ def test_load_direction_is_set_only_when_all_loads_are_parallel():
     assert plan_of("rotating_bar").load_direction is None
 
 
+def test_rotational_boundary_dofs_raise_a_clear_error_naming_the_node_and_dofs():
+    deck = BENCHMARKS["cantilever"].case("C3D8", 2).deck  # node 1 is clamped in DOFs 1-3
+    with pytest.raises(ValueError, match=r"node 1 .*DOFs \[1, 2, 3, 4, 5, 6\]"):
+        render_plan(deck.replace("*BOUNDARY\n", "*BOUNDARY\n1,4,6\n", 1))
+
+
 def test_bc_colours_follow_the_direction_scheme():
     assert [BC_COLOURS[label][0] for label in ("x", "y", "z", "xyz")] == [
         "red",

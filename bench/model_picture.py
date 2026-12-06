@@ -238,7 +238,12 @@ def bc_classes(deck):
     """{BC colour class: [node ids]}, one class per combination of constrained DOFs."""
     classes = {}
     for n, dofs in sorted(deck.boundary.items()):
-        label = BC_LABELS[frozenset(dofs)]
+        label = BC_LABELS.get(frozenset(dofs))
+        if label is None:
+            raise ValueError(
+                f"model picture: node {n} is constrained in DOFs {sorted(dofs)}; "
+                "only translations (DOFs 1-3) are supported"
+            )
         classes.setdefault(label, []).append(n)
     return classes
 
