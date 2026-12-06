@@ -89,8 +89,16 @@ def render_all(plots, accuracy_rows, cgx):
 
 
 def render_model_picture(benchmark, plots):
-    """model_<benchmark>.png: PyVista mesh with BC markers and load arrows."""
-    raise NotImplementedError("model picture: issue #102")
+    """model_<benchmark>.png: PyVista mesh with BC markers and load arrows. Returns the caption
+    (element type, level, nodes, elements, DOF, body loads)."""
+    import model_picture
+    from benchmarks import BENCHMARKS
+
+    media = MEDIA[benchmark]
+    case = BENCHMARKS[benchmark].case("C3D8", media.level)
+    return model_picture.render_case(
+        case, media.view, os.path.join(plots, f"model_{benchmark}.png")
+    )
 
 
 def render_deformation_gif(benchmark, plots, cgx):
