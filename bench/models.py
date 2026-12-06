@@ -88,20 +88,22 @@ def render_all(plots, accuracy_rows, cgx):
         render_refinement_gif(benchmark, plots, accuracy_rows, cgx)
 
 
+def media_case(benchmark):
+    """The C3D8 case of the model picture and deformation GIF (the benchmark's MEDIA level)."""
+    return BENCHMARKS[benchmark].case("C3D8", MEDIA[benchmark].level)
+
+
 def render_model_picture(benchmark, plots):
-    """model_<benchmark>.png: PyVista mesh with BC markers and load arrows. Returns the caption
-    (element type, level, nodes, elements, DOF, body loads)."""
-    media = MEDIA[benchmark]
-    case = BENCHMARKS[benchmark].case("C3D8", media.level)
-    return model_picture.render_case(
-        case, media.view, os.path.join(plots, f"model_{benchmark}.png")
-    )
+    """model_<benchmark>.png: PyVista mesh with BC markers and load arrows."""
+    plan = model_picture.render_plan(media_case(benchmark).deck)
+    plots.mkdir(parents=True, exist_ok=True)
+    model_picture.render(plan, MEDIA[benchmark].view, plots / f"model_{benchmark}.png")
 
 
 def render_deformation_gif(benchmark, plots, cgx):
     """deform_<benchmark>.gif: cgx frames of the growing deformed shape, von Mises."""
     media = MEDIA[benchmark]
-    case = BENCHMARKS[benchmark].case("C3D8", media.level)
+    case = media_case(benchmark)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         _, frd = accuracy.run_solver(CCX_RS, case, work)

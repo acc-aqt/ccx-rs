@@ -15,6 +15,7 @@ from mesh import HEX_FACES
 
 SUPPORTED_ELEMENTS = ("C3D8",)
 HEX_NODES = 8
+PICTURE_SIZE = (1200, 800)  # px
 ARROW_FRACTION = 0.15  # longest load arrow / model size
 BC_LABELS = {
     frozenset({1}): "x",
@@ -307,13 +308,7 @@ def _common_direction(forces):
     return None
 
 
-def render_case(case, view, path):
-    """Writes the model picture of a benchmark case and returns its caption."""
-    render(render_plan(case.deck), view, path)
-    return caption(case)
-
-
-def render(plan, view, path, size=(1200, 800)):
+def render(plan, view, path):
     """Writes the model picture PNG off-screen. view: "isometric" or "xy" (looking along -z)."""
     import pyvista as pv
 
@@ -324,7 +319,7 @@ def render(plan, view, path, size=(1200, 800)):
     grid = pv.UnstructuredGrid(
         cells.ravel(), np.full(len(cells), pv.CellType.HEXAHEDRON, dtype=np.uint8), points
     )
-    plotter = pv.Plotter(off_screen=True, window_size=size)
+    plotter = pv.Plotter(off_screen=True, window_size=PICTURE_SIZE)
     plotter.set_background("white")
     surface = grid.extract_surface(algorithm="dataset_surface")
     plotter.add_mesh(surface, color="#d9d9d9", show_edges=True, edge_color="#555555")

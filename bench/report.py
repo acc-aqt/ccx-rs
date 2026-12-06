@@ -45,7 +45,6 @@ import matplotlib.pyplot as plt
 import model_picture
 import models
 import outputs
-from benchmarks import BENCHMARKS
 from ccx_binary import CCX_RS, DEFAULT_CCX, DEFAULT_CGX, ccx_version
 from matplotlib.ticker import NullFormatter
 
@@ -664,8 +663,7 @@ def media_row(benchmark, plots):
     ]
     out = [" ".join(links), ""] if links else []
     if (plots / f"model_{benchmark}.png").exists() and benchmark in models.MEDIA:
-        case = BENCHMARKS[benchmark].case("C3D8", models.MEDIA[benchmark].level)
-        out += [f"*Model: {model_picture.caption(case)}.*", ""]
+        out += [f"*Model: {model_picture.caption(models.media_case(benchmark))}.*", ""]
     return out
 
 

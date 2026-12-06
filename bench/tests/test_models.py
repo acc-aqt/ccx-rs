@@ -17,6 +17,12 @@ def test_media_level_is_the_second_coarsest_c3d8_level():
         assert media.level == sorted(BENCHMARKS[name].levels("C3D8"))[1], name
 
 
+def test_media_case_is_the_c3d8_deck_of_the_media_level():
+    case = models.media_case("lame")
+    assert case.level == 8
+    assert case.deck == BENCHMARKS["lame"].case("C3D8", 8).deck
+
+
 def test_deformation_factors_grow_from_zero_to_a_tenth_of_the_model_size_and_back():
     # largest displacement 0.002 on a 10 long model: 10% of the size is 1.0, so the peak is 500
     factors = models.deformation_factors(max_displacement=0.002, model_size=10.0, frames=24)
