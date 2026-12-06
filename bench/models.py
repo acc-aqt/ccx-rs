@@ -81,11 +81,13 @@ def missing_tools(cgx):
 
 
 def render_all(plots, accuracy_rows, cgx):
-    """Writes every benchmark's media into plots."""
+    """Writes every benchmark's media into plots. Every benchmark's refinement labels are
+    checked first, so missing accuracy rows stop the run before anything is rendered."""
+    labels = {benchmark: refinement_labels(benchmark, accuracy_rows) for benchmark in MEDIA}
     for benchmark in MEDIA:
         render_model_picture(benchmark, plots)
         render_deformation_gif(benchmark, plots, cgx)
-        render_refinement_gif(benchmark, plots, accuracy_rows, cgx)
+        render_refinement_gif(benchmark, plots, labels[benchmark], cgx)
 
 
 def media_case(benchmark):
@@ -153,10 +155,9 @@ def _round_up(value):
     return math.ceil(value / step) * step
 
 
-def render_refinement_gif(benchmark, plots, accuracy_rows, cgx):
-    """refine_<benchmark>.gif: one labelled cgx frame per level of the C3D8 series, about
-    REFINE_SECONDS each."""
-    labels = refinement_labels(benchmark, accuracy_rows)
+def render_refinement_gif(benchmark, plots, labels, cgx):
+    """refine_<benchmark>.gif: one cgx frame per level of the C3D8 series, labelled with
+    labels[level] (refinement_labels), about REFINE_SECONDS each."""
     camera = MEDIA[benchmark].cgx_camera
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)

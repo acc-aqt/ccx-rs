@@ -137,6 +137,13 @@ def test_refinement_labels_of_a_benchmark_without_accuracy_rows_name_it_and_the_
         models.refinement_labels("rotating_disk", CANTILEVER_ROWS)
 
 
+def test_render_all_checks_every_benchmarks_accuracy_rows_before_rendering_anything(tmp_path):
+    plots = tmp_path / "plots"
+    with pytest.raises(ValueError, match=r"gravity_bar.*--rerun accuracy"):
+        models.render_all(plots, CANTILEVER_ROWS, cgx=tmp_path / "no-cgx")
+    assert not plots.exists() or not any(plots.iterdir())
+
+
 def test_refinement_labels_of_an_incomplete_series_name_the_missing_levels():
     with pytest.raises(ValueError, match=r"gravity_bar.*\[4, 8, 16\].*--rerun accuracy"):
         models.refinement_labels("gravity_bar", CANTILEVER_ROWS)
