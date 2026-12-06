@@ -6,6 +6,7 @@ A script must end with `quit`, otherwise the window stays open; `hcpy png <name>
 """
 
 import os
+import shutil
 import subprocess
 
 SCRIPT = "script.fbd"
@@ -14,9 +15,30 @@ GIF_WIDTH = 600  # px
 GIF_COLOURS = 128
 
 
+X11_BIN = "/opt/X11/bin"  # XQuartz's xdpyinfo, when it is not on PATH
+
+
 def display():
     """The X display cgx draws into: $DISPLAY, or :0 (XQuartz) when it is unset."""
     return os.environ.get("DISPLAY", ":0")
+
+
+def display_problem():
+    """Why cgx cannot open its window, or None. Asks the X server with xdpyinfo (on PATH or in
+    X11_BIN); without xdpyinfo it only checks that DISPLAY is not empty."""
+    name = display()
+    if not name:
+        return "DISPLAY is empty"
+    xdpyinfo = shutil.which("xdpyinfo") or shutil.which("xdpyinfo", path=X11_BIN)
+    if xdpyinfo is None:
+        return None
+    try:
+        result = subprocess.run([xdpyinfo, "-display", name], capture_output=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        result = None
+    if result is None or result.returncode != 0:
+        return f"no X server answers on DISPLAY={name}"
+    return None
 
 
 def fixed_range(maximum):

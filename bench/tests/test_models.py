@@ -147,3 +147,50 @@ def test_render_all_checks_every_benchmarks_accuracy_rows_before_rendering_anyth
 def test_refinement_labels_of_an_incomplete_series_name_the_missing_levels():
     with pytest.raises(ValueError, match=r"gravity_bar.*\[4, 8, 16\].*--rerun accuracy"):
         models.refinement_labels("gravity_bar", CANTILEVER_ROWS)
+
+
+@pytest.fixture
+def x_tools(tmp_path, monkeypatch):
+    """A cgx stand-in and an empty X11 bin folder; returns a function that installs a fake
+    xdpyinfo exiting 1 for `-display <dead>` and 0 otherwise."""
+    cgx = tmp_path / "cgx"
+    cgx.write_text("#!/bin/sh\n")
+    cgx.chmod(0o755)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    monkeypatch.setattr("cgx.X11_BIN", str(tmp_path / "no-x11"))
+
+    def install_xdpyinfo(dead):
+        script = bin_dir / "xdpyinfo"
+        script.write_text(f'#!/bin/sh\n[ "$1 $2" = "-display {dead}" ] && exit 1\nexit 0\n')
+        script.chmod(0o755)
+
+    return cgx, install_xdpyinfo
+
+
+def display_entries(missing):
+    return [entry for entry in missing if "display" in entry]
+
+
+def test_missing_tools_names_a_display_no_x_server_answers_on(x_tools, monkeypatch):
+    cgx, install_xdpyinfo = x_tools
+    install_xdpyinfo(dead=":99")
+    monkeypatch.setenv("DISPLAY", ":99")
+    [entry] = display_entries(models.missing_tools(cgx))
+    assert ":99" in entry and "open -a XQuartz" in entry
+
+
+def test_missing_tools_accepts_a_display_an_x_server_answers_on(x_tools, monkeypatch):
+    cgx, install_xdpyinfo = x_tools
+    install_xdpyinfo(dead=":99")
+    monkeypatch.setenv("DISPLAY", ":0")
+    assert display_entries(models.missing_tools(cgx)) == []
+
+
+def test_missing_tools_without_xdpyinfo_only_checks_that_display_is_set(x_tools, monkeypatch):
+    cgx, _ = x_tools
+    monkeypatch.setenv("DISPLAY", ":99")
+    assert display_entries(models.missing_tools(cgx)) == []
+    monkeypatch.setenv("DISPLAY", "")
+    assert "DISPLAY is empty" in display_entries(models.missing_tools(cgx))[0]
