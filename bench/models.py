@@ -197,7 +197,7 @@ def _label_frame(png, label, out):
     """Writes png with label in a white strip added below the cgx window."""
     subprocess.run(
         ["magick", str(png), "-background", "white", "-gravity", "south", "-splice", "0x40"]
-        + ["-font", LABEL_FONT, "-pointsize", "26", "-fill", "black"]
+        + ["-font", LABEL_FONT, "-pointsize", "22", "-fill", "black"]
         + ["-annotate", "+0+6", label, str(out)],
         check=True,
         capture_output=True,
