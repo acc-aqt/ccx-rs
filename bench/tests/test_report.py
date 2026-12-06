@@ -194,9 +194,12 @@ def make_results(tmp_path, ccx_rs_100k_1t=4.0):
     return results, suite
 
 
-def generate(tmp_path, fixture_notes=True, **kwargs):
+def generate(tmp_path, fixture_notes=True, media=(), **kwargs):
     results, suite = make_results(tmp_path, **kwargs)
     report = tmp_path / "REPORT.md"
+    (tmp_path / "plots").mkdir()
+    for name in media:
+        (tmp_path / "plots" / name).write_bytes(b"fixture media")
     notes = ["--notes", str(tmp_path / "notes.toml")] if fixture_notes else []
     subprocess.run(
         [
@@ -272,6 +275,31 @@ def test_plots_are_written_as_png_and_linked_from_the_report(tmp_path):
     for link in links:
         image = folder / link
         assert image.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", link
+
+
+def test_existing_media_are_linked_in_one_row_before_the_convergence_plot(tmp_path):
+    media = ["model_cantilever.png", "deform_cantilever.gif", "refine_cantilever.gif"]
+    text, folder = generate(tmp_path, media=media)
+    lines = text.splitlines()
+    plot = lines.index("![convergence of cantilever](plots/convergence_cantilever.png)")
+    row = next(i for i, line in enumerate(lines) if "plots/model_cantilever.png" in line)
+    assert row < plot
+    assert lines[row].count("](plots/") == 3
+    for name in media:
+        assert f"](plots/{name})" in lines[row]
+        assert (folder / "plots" / name).exists()
+
+
+def test_only_media_that_exist_are_linked(tmp_path):
+    text, _ = generate(tmp_path, media=["model_cantilever.png"])
+    assert "](plots/model_cantilever.png)" in text
+    assert "deform_cantilever.gif" not in text and "refine_cantilever.gif" not in text
+
+
+def test_a_benchmark_without_media_gets_no_media_links(tmp_path):
+    text, _ = generate(tmp_path)
+    for prefix in ("model_", "deform_", "refine_"):
+        assert prefix not in text
 
 
 def test_performance_table_shows_median_and_min_max_spread(tmp_path):

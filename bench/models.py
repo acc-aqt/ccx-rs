@@ -32,3 +32,12 @@ MEDIA = {
 SKIPPED = {
     "cantilever_sections": "same model as cantilever (one extra print request)",
 }
+
+
+def media_files(benchmark):
+    """{file name: caption} of a benchmark's media, in the order the report shows them."""
+    return {
+        f"model_{benchmark}.png": f"model of {benchmark}",
+        f"deform_{benchmark}.gif": f"deformation of {benchmark}",
+        f"refine_{benchmark}.gif": f"mesh refinement of {benchmark}",
+    }

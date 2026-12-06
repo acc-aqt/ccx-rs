@@ -34,6 +34,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import models
 import outputs
 from ccx_binary import DEFAULT_CCX, ccx_version
 from matplotlib.ticker import NullFormatter
@@ -636,10 +637,21 @@ def accuracy_section(rows, summary, plots):
         ]
     out += ["", "### Convergence plots", ""]
     for benchmark in dict.fromkeys(r["benchmark"] for r in rows):
+        out += media_row(benchmark, plots)
         name = f"convergence_{benchmark}.png"
         plot_convergence(benchmark, [r for r in rows if r["benchmark"] == benchmark], plots / name)
         out += [figure_link(plots, name, f"convergence of {benchmark}"), ""]
     return out
+
+
+def media_row(benchmark, plots):
+    """One line linking the benchmark's media that exist, or nothing."""
+    links = [
+        figure_link(plots, name, caption)
+        for name, caption in models.media_files(benchmark).items()
+        if (plots / name).exists()
+    ]
+    return [" ".join(links), ""] if links else []
 
 
 def agreement_section(rows, summary, suite, plots, notes):
