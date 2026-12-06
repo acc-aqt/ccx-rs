@@ -372,10 +372,10 @@ E
 *END STEP
 ";
 
-/// The leading word of each `.dat` block kind with its set, per step.
+/// The leading word of each `.dat` block kind with its set, per increment (one per step in these linear decks).
 fn dat_blocks(run: &common::JobRun) -> Vec<Vec<String>> {
     run.dat()
-        .steps
+        .increments
         .iter()
         .map(|step| {
             step.blocks

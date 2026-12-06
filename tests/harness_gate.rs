@@ -54,14 +54,97 @@ const NO_ANALYSIS_STEP: &str = "\n                        S T E P       1\n\n";
 #[test]
 fn a_no_analysis_step_header_is_the_end_of_the_file() {
     let file = dat::parse(NO_ANALYSIS_STEP).unwrap();
-    assert_eq!(file.steps.len(), 1);
-    assert_eq!(file.steps[0].increment, None);
-    assert!(file.steps[0].blocks.is_empty());
+    assert_eq!(file.increments.len(), 1);
+    assert_eq!(file.increments[0].increment, None);
+    assert!(file.increments[0].blocks.is_empty());
 }
 
 #[test]
 fn a_no_analysis_step_differs_from_a_solved_one() {
     let solved = "\n                        S T E P       1\n\n\n                                INCREMENT     1\n\n";
     let error = compare(solved, NO_ANALYSIS_STEP).unwrap_err();
-    assert!(error.contains("step/increment"), "{error}");
+    assert!(error.contains("increments"), "{error}");
+}
+
+/// ccx 2.24 output of the suite deck beamptrans, trimmed to its first three increments of
+/// step 2: a later increment of a step starts with a bare `INCREMENT n` line.
+const BEAMPTRANS_DAT: &str = "
+                        S T E P       1
+
+
+                                INCREMENT     1
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1000000E+01
+
+         5 -6.949969E-03 -6.949969E-03 -1.352023E-03
+
+                        S T E P       2
+
+
+                                INCREMENT     1
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1100000E+01
+
+         5 -5.530395E-03 -6.980016E-03 -1.216297E-03
+
+                                INCREMENT     2
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1200000E+01
+
+         5 -4.110709E-03 -7.010030E-03 -1.080858E-03
+
+                                INCREMENT     3
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1350000E+01
+
+         5 -1.980964E-03 -7.054987E-03 -8.782343E-04
+";
+
+#[test]
+fn every_increment_of_a_step_is_read_with_its_time() {
+    let file = dat::parse(BEAMPTRANS_DAT).unwrap();
+    let increments: Vec<(u32, Option<u32>, f64)> = file
+        .increments
+        .iter()
+        .map(|inc| (inc.step, inc.increment, inc.blocks[0].time))
+        .collect();
+    assert_eq!(
+        increments,
+        [
+            (1, Some(1), 1.0),
+            (2, Some(1), 1.1),
+            (2, Some(2), 1.2),
+            (2, Some(3), 1.35)
+        ]
+    );
+    assert_eq!(
+        file.increments[3].blocks[0].rows[0].values,
+        [-1.980964e-3, -7.054987e-3, -8.782343e-4]
+    );
+}
+
+#[test]
+fn a_multi_increment_step_matches_itself() {
+    assert_eq!(compare(BEAMPTRANS_DAT, BEAMPTRANS_DAT), Ok(()));
+}
+
+#[test]
+fn a_missing_increment_fails_the_gate() {
+    let (without_last, _) = BEAMPTRANS_DAT
+        .split_once("\n                                INCREMENT     3\n")
+        .unwrap();
+    let error = compare(without_last, BEAMPTRANS_DAT).unwrap_err();
+    assert!(error.contains("increments"), "{error}");
+}
+
+#[test]
+fn a_differing_increment_time_fails_the_gate() {
+    let shifted = BEAMPTRANS_DAT.replace("0.1350000E+01", "0.1400000E+01");
+    let error = compare(&shifted, BEAMPTRANS_DAT).unwrap_err();
+    assert!(error.contains("increment 3"), "{error}");
+    assert!(error.contains("time 1.4 vs reference 1.35"), "{error}");
 }

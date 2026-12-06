@@ -9,11 +9,13 @@ use super::gate_tolerance;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DatFile {
-    pub steps: Vec<DatStep>,
+    /// Every written increment in file order; a step with several increments has one entry
+    /// per increment.
+    pub increments: Vec<DatIncrement>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct DatStep {
+pub struct DatIncrement {
     pub step: u32,
     /// `None` for the last step of a job ccx stopped after a `*NO ANALYSIS` step: its header
     /// is the end of the file.
@@ -41,12 +43,13 @@ pub struct DatRow {
 }
 
 impl DatFile {
-    pub fn block(&self, step: usize, kind: &str, set: &str) -> &DatBlock {
-        self.steps[step]
+    /// The block `kind` for `set` in the increment at `index` (file order, 0-based).
+    pub fn block(&self, index: usize, kind: &str, set: &str) -> &DatBlock {
+        self.increments[index]
             .blocks
             .iter()
             .find(|b| b.kind == kind && b.set == set)
-            .unwrap_or_else(|| panic!("no block '{kind}' for set {set} in step index {step}"))
+            .unwrap_or_else(|| panic!("no block '{kind}' for set {set} in increment index {index}"))
     }
 }
 
@@ -57,14 +60,14 @@ pub fn parse(text: &str) -> Result<DatFile, String> {
     if lines.last() == Some(&"") {
         lines.pop();
     }
-    let mut steps: Vec<DatStep> = Vec::new();
+    let mut increments: Vec<DatIncrement> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
         if is_section_statistics(&lines, i) {
-            let step = steps
+            let increment = increments
                 .last_mut()
                 .ok_or("section statistics before first S T E P header")?;
-            i = parse_section_statistics(&lines, i, &mut step.blocks)?;
+            i = parse_section_statistics(&lines, i, &mut increment.blocks)?;
             continue;
         }
         expect_blank(&lines, i)?;
@@ -73,7 +76,7 @@ pub fn parse(text: &str) -> Result<DatFile, String> {
         if let Some(step) = parse_step_header(line) {
             expect_blank(&lines, i + 1)?;
             if i + 2 == lines.len() {
-                steps.push(DatStep {
+                increments.push(DatIncrement {
                     step,
                     increment: None,
                     blocks: Vec::new(),
@@ -89,12 +92,26 @@ pub fn parse(text: &str) -> Result<DatFile, String> {
                 )
             })?;
             expect_blank(&lines, i + 4)?;
-            steps.push(DatStep {
+            increments.push(DatIncrement {
                 step,
                 increment: Some(increment),
                 blocks: Vec::new(),
             });
             i += 5;
+            continue;
+        }
+        if let Some(increment) = parse_increment(line) {
+            let step = increments
+                .last()
+                .ok_or("INCREMENT line before first S T E P header")?
+                .step;
+            expect_blank(&lines, i + 1)?;
+            increments.push(DatIncrement {
+                step,
+                increment: Some(increment),
+                blocks: Vec::new(),
+            });
+            i += 2;
             continue;
         }
         let (kind, set, time) =
@@ -106,17 +123,17 @@ pub fn parse(text: &str) -> Result<DatFile, String> {
             rows.push(parse_row(lines[i]).map_err(|e| format!("line {}: {e}", i + 1))?);
             i += 1;
         }
-        let step = steps
+        let increment = increments
             .last_mut()
             .ok_or("block before first S T E P header")?;
-        step.blocks.push(DatBlock {
+        increment.blocks.push(DatBlock {
             kind,
             set,
             time,
             rows,
         });
     }
-    Ok(DatFile { steps })
+    Ok(DatFile { increments })
 }
 
 const STATISTICS_HEADER: &str = " statistics for surface set ";
@@ -302,56 +319,57 @@ fn find_values_end(line: &str, tokens: &[&str]) -> Result<usize, String> {
     Ok(pos)
 }
 
-/// Spec accuracy gate per block (field, set, step): `max|a-b| <= relative max|b| + 1e-12`
+/// Spec accuracy gate per block (field, set, increment): `max|a-b| <= relative max|b| + 1e-12`
 /// (`relative` = 1e-6 unless a tolerance decision loosens it),
-/// plus structural equality of steps, block headers, row ids, layout and suffixes.
+/// plus structural equality of the written increments (same steps and increment numbers),
+/// block headers and times, row ids, layout and suffixes.
 /// A `total force` block is gated against the larger of its own magnitude and the reference
-/// `forces` (RF) of the same set in the step: on a set mixing free and fixed nodes the total
-/// cancels to round-off noise, whose size follows the reactions, not the total.
+/// `forces` (RF) of the same set in the increment: on a set mixing free and fixed nodes the
+/// total cancels to round-off noise, whose size follows the reactions, not the total.
 pub fn compare(actual: &DatFile, reference: &DatFile, relative: f64) -> Result<(), String> {
-    if actual.steps.len() != reference.steps.len() {
+    let numbers = |f: &DatFile| -> Vec<(u32, Option<u32>)> {
+        f.increments.iter().map(|i| (i.step, i.increment)).collect()
+    };
+    if numbers(actual) != numbers(reference) {
         return Err(format!(
-            "{} steps, reference has {}",
-            actual.steps.len(),
-            reference.steps.len()
+            "increments (step, increment) {:?}\n reference {:?}",
+            numbers(actual),
+            numbers(reference)
         ));
     }
-    for (a, b) in actual.steps.iter().zip(&reference.steps) {
-        if (a.step, a.increment) != (b.step, b.increment) {
-            return Err(format!(
-                "step/increment {:?} vs reference {:?}",
-                (a.step, a.increment),
-                (b.step, b.increment)
-            ));
-        }
-        let headers = |s: &DatStep| {
-            s.blocks
+    for (a, b) in actual.increments.iter().zip(&reference.increments) {
+        let context = match b.increment {
+            Some(n) => format!("step {}, increment {n}", b.step),
+            None => format!("step {}", b.step),
+        };
+        let headers = |i: &DatIncrement| {
+            i.blocks
                 .iter()
                 .map(|b| (b.kind.clone(), b.set.clone()))
                 .collect::<Vec<_>>()
         };
         if headers(a) != headers(b) {
             return Err(format!(
-                "step {}: blocks {:?}\n reference {:?}",
-                a.step,
+                "{context}: blocks {:?}\n reference {:?}",
                 headers(a),
                 headers(b)
             ));
         }
         for (ba, bb) in a.blocks.iter().zip(&b.blocks) {
             compare_block(ba, bb, reaction_scale(b, bb), relative)
-                .map_err(|e| format!("step {}, '{}' for set {}: {e}", a.step, bb.kind, bb.set))?;
+                .map_err(|e| format!("{context}, '{}' for set {}: {e}", bb.kind, bb.set))?;
         }
     }
     Ok(())
 }
 
 /// Largest |RF| of the reference `forces` block for the set of a `total force` block, if any.
-fn reaction_scale(step: &DatStep, block: &DatBlock) -> f64 {
+fn reaction_scale(increment: &DatIncrement, block: &DatBlock) -> f64 {
     if block.kind != "total force (fx,fy,fz)" {
         return 0.0;
     }
-    step.blocks
+    increment
+        .blocks
         .iter()
         .filter(|b| b.kind == "forces (fx,fy,fz)" && b.set == block.set)
         .flat_map(|b| b.rows.iter().flat_map(|r| r.values.iter()))
