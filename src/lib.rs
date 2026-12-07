@@ -1,5 +1,6 @@
 //! ccx-rs: a Rust reimplementation of CalculiX (static analysis, linear and NLGEOM, solid elements).
-//! Usage: `ccx-rs -i job [--timing]` reads `job.inp` and writes `job.dat` and `job.frd`;
+//! Usage: `ccx-rs -i job [--timing]` reads `job.inp` and writes `job.dat`, `job.frd` and the
+//! status file `job.sta` (attempts and iterations per increment);
 //! `--timing` prints wall-clock time per phase to stderr. The solver uses `OMP_NUM_THREADS` threads
 //! (default: all cores), like ccx.
 //! `ccx-rs --check -i job` only reads the deck: exit 0 iff it is within the supported
@@ -18,6 +19,7 @@ mod model;
 mod nonlinear;
 mod ordering;
 mod solver;
+mod sta;
 mod timing;
 
 use std::time::{Duration, Instant};
@@ -57,6 +59,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     }
 
     let mut dat = String::new();
+    let mut status = sta::HEADER.to_string();
     let mut frd = timed(&mut times.write, || {
         frd::FrdWriter::new(&deck.model, &deck.heading)
     });
@@ -78,6 +81,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 dat::write_increment(&mut dat, &deck.model, increment, total_time, step, &result);
                 frd.write_increment(&deck.model, (number, increment), total_time, step, &result);
             }),
+            StepEvent::Attempt(attempt) => sta::write_attempt(&mut status, &attempt),
             StepEvent::NoAnalysis(number, step) => {
                 println!(
                     " STEP {number:>12}\n\n *WARNING: no analysis option was chosen\n \
@@ -100,9 +104,11 @@ pub fn run(args: Vec<String>) -> Result<()> {
     });
     times.write += step_writing;
     // Like ccx, which writes its output as it goes, a run stopped by an error leaves the
-    // output written so far, without the closing ` 9999` of the .frd.
+    // output written so far, without the closing ` 9999` of the .frd. The status file then
+    // ends with the abandoned attempt.
     timed(&mut times.write, || {
         write_file(&format!("{job}.dat"), &dat)?;
+        write_file(&format!("{job}.sta"), &status)?;
         let frd = if outcome.is_err() {
             frd.abort()
         } else if stopped {

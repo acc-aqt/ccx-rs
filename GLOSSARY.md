@@ -47,8 +47,13 @@ One table of results in a `.dat` or `.frd` file, such as the displacements of a 
 The unit the gate compares.
 _Avoid_: section, table
 
+**Status file**:
+The `.sta` file of a job: one row per attempt of an increment, with its iterations. A cutback
+shows as an attempt number above 1. It is a diagnostic: the gate does not compare it.
+
 **Reference output**:
-The `.dat` and `.frd` files ccx 2.24 writes for a deck, stored for comparison.
+The `.dat` and `.frd` files ccx 2.24 writes for a deck, stored for comparison, together with its
+status file.
 _Avoid_: golden file, expected output
 
 ## Coverage

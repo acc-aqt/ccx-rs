@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use control::{Convergence, StepSize, Verdict};
 
-use crate::analysis::{self, StepResult};
+use crate::analysis::{self, Attempt, StepResult};
 use crate::constraints::DofMap;
 use crate::elements::{ElementState, Kinematics};
 use crate::error::{Error, Result};
@@ -83,13 +83,16 @@ pub struct Unconverged {
 
 /// What a nonlinear step hands out for writing.
 pub enum Output {
+    /// An attempt of an increment ended, converged or not.
+    Attempt(Attempt),
     Converged(Increment),
     /// Handed out just before the step fails with [`Error::NoConvergence`].
     Unconverged(Unconverged),
 }
 
-/// Solves a nonlinear step, handing the converged increments its output frequency selects to
-/// `on_output`, and when the step cannot converge, the best solution before the error.
+/// Solves a nonlinear step, handing every attempt and the converged increments its output
+/// frequency selects to `on_output`, and when the step cannot converge, the best solution
+/// before the error.
 /// Returns the displacements at the end of the step.
 pub fn solve_step(
     deck: &Deck,
@@ -171,8 +174,9 @@ pub fn solve_step(
         } else {
             element_states(deck, Kinematics::Large, &trial)?
         };
+        let attempt = sizes.cutbacks + 1;
         let mut iteration = 1;
-        let attempt = loop {
+        let outcome = loop {
             // ccx e_c3d.f: pressures act on the geometry the tangent is assembled at, so they
             // lag one iteration and add no load stiffness; on the reference geometry in the
             // linear first iteration.
@@ -198,29 +202,39 @@ pub fn solve_step(
                 max_abs(&correction),
                 average_force,
             );
-            let failed = |message| Attempt::Failed(message, residual);
+            let failed = |message| Outcome::Failed(message, residual);
             match verdict {
                 Verdict::Continue => iteration += 1,
                 Verdict::Converged => {
                     convergence.finish_increment(average_force);
                     sizes.converged(iteration);
-                    break Attempt::Converged;
+                    break Outcome::Converged;
                 }
                 Verdict::CutBack { factor, .. } => {
                     convergence.cut_back();
                     break match sizes.cut_back(factor) {
-                        Ok(()) => Attempt::CutBack,
+                        Ok(()) => Outcome::CutBack,
                         Err(message) => failed(message),
                     };
                 }
                 Verdict::Stop(message) => break failed(message),
             }
         };
-        match attempt {
-            Attempt::Converged => {}
+        on_output(Output::Attempt(Attempt {
+            step: start.number,
+            increment,
+            attempt,
+            iterations: iteration,
+            converged: matches!(outcome, Outcome::Converged),
+            total_time,
+            step_time: fraction * period,
+            increment_time,
+        }))?;
+        match outcome {
+            Outcome::Converged => {}
             // The increment is reattempted from the same start, smaller.
-            Attempt::CutBack => continue,
-            Attempt::Failed(message, residual) => {
+            Outcome::CutBack => continue,
+            Outcome::Failed(message, residual) => {
                 on_output(Output::Unconverged(Unconverged {
                     number: increment,
                     total_time,
@@ -253,7 +267,7 @@ pub fn solve_step(
 }
 
 /// How an attempt of an increment ended.
-enum Attempt {
+enum Outcome {
     Converged,
     CutBack,
     /// The run stops with this message; the residual of the last iteration.

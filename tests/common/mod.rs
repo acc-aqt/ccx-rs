@@ -4,6 +4,7 @@ pub mod dat;
 pub mod frd;
 pub mod in_memory;
 pub mod patch;
+pub mod sta;
 
 /// The relative part of the spec's accuracy gate.
 pub const GATE_RELATIVE: f64 = 1e-6;
@@ -51,6 +52,17 @@ impl JobRun {
 
     pub fn frd_text(&self) -> String {
         let path = self.dir.path().join(format!("{}.frd", self.job));
+        std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!(
+                "cannot read {}: {e}\nstderr:\n{}",
+                path.display(),
+                self.stderr
+            )
+        })
+    }
+
+    pub fn sta_text(&self) -> String {
+        let path = self.dir.path().join(format!("{}.sta", self.job));
         std::fs::read_to_string(&path).unwrap_or_else(|e| {
             panic!(
                 "cannot read {}: {e}\nstderr:\n{}",
@@ -175,9 +187,27 @@ pub fn compare_with_reference_at(
 ) -> Result<(), String> {
     if !run.succeeded() {
         let first = run.stderr.lines().next().unwrap_or("").to_string();
-        return Err(format!("ccx-rs failed ({:?}): {first}", run.exit_code));
+        let error = format!("ccx-rs failed ({:?}): {first}", run.exit_code);
+        return Err(with_iteration_table(error, run, reference_dir));
     }
     compare_outputs(run, reference_dir, relative)
+}
+
+/// `error` followed by the attempts and iterations of both solvers, if the deck has a nonlinear
+/// step and both status files are there. The status file only explains a failure: it never
+/// decides one.
+fn with_iteration_table(error: String, run: &JobRun, reference_dir: &Path) -> String {
+    let attempts = |dir: &Path| {
+        let text = std::fs::read_to_string(dir.join(format!("{}.sta", run.job))).ok()?;
+        sta::parse(&text).ok()
+    };
+    let table = attempts(run.dir.path())
+        .zip(attempts(reference_dir))
+        .and_then(|(actual, reference)| sta::iteration_table(&actual, &reference));
+    match table {
+        Some(table) => format!("{error}\n{table}"),
+        None => error,
+    }
 }
 
 /// Runs `tests/decks/<name>.inp`, a deck ccx 2.24 stops with exit 201, and checks that ccx-rs
@@ -199,7 +229,13 @@ pub fn assert_failing_deck_matches_ccx(name: &str, needles: &[&str]) {
 }
 
 /// The accuracy gate on the .dat and .frd of `run` against `<reference_dir>/<job>.{dat,frd}`.
+/// A failure of a deck with a nonlinear step ends with both solvers' iterations.
 fn compare_outputs(run: &JobRun, reference_dir: &Path, relative: f64) -> Result<(), String> {
+    gate_outputs(run, reference_dir, relative)
+        .map_err(|error| with_iteration_table(error, run, reference_dir))
+}
+
+fn gate_outputs(run: &JobRun, reference_dir: &Path, relative: f64) -> Result<(), String> {
     let read = |suffix: &str| {
         let path = reference_dir.join(format!("{}.{suffix}", run.job));
         std::fs::read_to_string(&path).map_err(|e| {

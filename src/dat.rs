@@ -327,18 +327,20 @@ pub fn e13_6(value: f64) -> String {
 
 /// Fortran `e14.7` (no scale factor): `0.1000000E+01`, right-aligned in 14 columns.
 pub fn e14_7(value: f64) -> String {
+    format!("{:>14}", fortran_e(value, 7))
+}
+
+/// Fortran `e` editing without scale factor and with `digits` decimals: `0.1000000E+01`.
+pub fn fortran_e(value: f64, digits: usize) -> String {
     if value == 0.0 {
-        return format!("{:>14}", "0.0000000E+00");
+        return format!("0.{:0<digits$}E+00", "");
     }
-    let text = format!("{:.6E}", value.abs());
+    let text = format!("{:.*E}", digits - 1, value.abs());
     let (mantissa, exponent) = text.split_once('E').expect("exponent form");
     let exponent: i32 = exponent.parse::<i32>().expect("integer exponent") + 1;
     let digits = mantissa.replace('.', "");
     let sign = if value < 0.0 { "-" } else { "" };
-    format!(
-        "{:>14}",
-        format!("{sign}0.{digits}{}", fortran_exponent(exponent))
-    )
+    format!("{sign}0.{digits}{}", fortran_exponent(exponent))
 }
 
 /// gfortran drops the `E` when the exponent needs three digits.

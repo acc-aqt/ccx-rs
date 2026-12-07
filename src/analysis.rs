@@ -56,10 +56,31 @@ pub struct StepOutcome<'a> {
     pub solved: SolvedStep,
 }
 
+/// One attempt of an increment, as ccx's status file reports it. A linear step is one attempt
+/// of one iteration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Attempt {
+    /// 1-based step number.
+    pub step: usize,
+    /// 1-based increment number within the step.
+    pub increment: usize,
+    /// 1 for the first attempt of the increment; each cutback adds one.
+    pub attempt: usize,
+    pub iterations: usize,
+    /// False for an attempt that was abandoned: cut back, or the one that stops the run.
+    pub converged: bool,
+    /// The total time, the step time and the size the attempt aims at.
+    pub total_time: f64,
+    pub step_time: f64,
+    pub increment_time: f64,
+}
+
 /// What [`run_steps`] reports to its caller, step by step.
 pub enum StepEvent<'a> {
     /// The step with this 1-based number is about to be solved.
     Started(usize, &'a Step),
+    /// An attempt of an increment ended, converged or not.
+    Attempt(Attempt),
     /// An increment of the step converged and is to be written.
     Increment(StepOutcome<'a>),
     /// The step with this 1-based number cannot converge: the best solution of the failing
@@ -109,6 +130,7 @@ pub fn run_steps(
                 &mut carry,
                 &mut |output| {
                     on_event(match output {
+                        nonlinear::Output::Attempt(attempt) => StepEvent::Attempt(attempt),
                         nonlinear::Output::Converged(inc) => {
                             let solved = SolvedStep {
                                 number,
@@ -134,6 +156,16 @@ pub fn run_steps(
                 result,
             };
             on_event(StepEvent::Increment(StepOutcome { step, solved }))?;
+            on_event(StepEvent::Attempt(Attempt {
+                step: number,
+                increment: 1,
+                attempt: 1,
+                iterations: 1,
+                converged: true,
+                total_time: total_time + step.time_period,
+                step_time: step.time_period,
+                increment_time: step.time_period,
+            }))?;
             displacements
         };
         carry.finish_step(&deck.model, step, &fixed.previous);

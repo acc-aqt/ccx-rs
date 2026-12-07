@@ -153,6 +153,53 @@ fn tolerance_decisions_name_in_scope_decks() {
     }
 }
 
+/// The NLGEOM decks of epic C. Their status files are compared here once; the status file of a
+/// deck is otherwise a diagnostic and not part of the gate.
+const NLGEOM_DECKS: [&str; 12] = [
+    "beamdelay",
+    "beamnld",
+    "beamnlmpc",
+    "beamnlp",
+    "beamp1rotate",
+    "beamp2",
+    "beamp2rotate",
+    "beamptrans",
+    "beamwrite",
+    "beamwrite2",
+    "largerot1",
+    "largerot3",
+];
+
+fn reference_attempts(name: &str) -> Vec<common::sta::Attempt> {
+    let path = common::repo_path(&format!("tests/suite/reference/{name}.sta"));
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{name}: no reference .sta (regenerate it): {e}"));
+    common::sta::parse(&text).unwrap_or_else(|e| panic!("{name}: reference .sta: {e}"))
+}
+
+#[test]
+fn nlgeom_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in NLGEOM_DECKS {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
+#[test]
+fn a_no_analysis_job_writes_the_heading_of_the_status_file_only() {
+    let run = common::run_suite_deck("beamnoan");
+    let reference = common::repo_path("tests/suite/reference/beamnoan.sta");
+    assert_eq!(run.sta_text(), std::fs::read_to_string(reference).unwrap());
+    assert_eq!(reference_attempts("beamnoan"), []);
+}
+
 /// Target decks (tests/suite/targets.txt) have their ccx 2.24 reference output stored ahead of
 /// scope; the gate's readers must accept it, every increment included.
 #[test]
@@ -168,6 +215,8 @@ fn target_deck_references_are_stored_and_readable() {
             .unwrap_or_else(|e| panic!("target deck {name}: reference .dat: {e}"));
         common::frd::parse(&read("frd"))
             .unwrap_or_else(|e| panic!("target deck {name}: reference .frd: {e}"));
+        common::sta::parse(&read("sta"))
+            .unwrap_or_else(|e| panic!("target deck {name}: reference .sta: {e}"));
     }
 }
 

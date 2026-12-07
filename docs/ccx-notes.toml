@@ -268,6 +268,13 @@ why = "ccx-rs checks all input before it solves anything, so an unsupported or w
 
 [[differences]]
 render = ["readme", "report"]
+what = "Status and convergence files"
+ccx = "Writes the status file job.sta, with one row per attempt of an increment (step, increment, attempt, iterations, total, step and increment time; an abandoned attempt is marked U), and job.cvg, with the residuals of every iteration."
+ccx_rs = "Writes the same job.sta, also for linear steps (one attempt of one iteration each) and for a run stopped by an error. Writes no job.cvg."
+why = "The status file shows whether both solvers took the same iterations. It is a diagnostic: comparisons with ccx do not gate it."
+
+[[differences]]
+render = ["readme", "report"]
 what = "Run stamps"
 ccx = "Writes its version, local date and time, and compile time into the .frd header."
 ccx_rs = "Writes VERSION \"ccx-rs x.y.z\", UTC date and time, and a blank COMPILETIME."
@@ -298,7 +305,7 @@ text = "beampic solves with SOLVER=ITERATIVE CHOLESKY, which ccx 2.24 runs itera
 [[comparison_notes]]
 render = ["report"]
 title = "Nonlinear steps: same increments, same gate"
-text = "A nonlinear step is compared increment by increment. ccx-rs must write the same increments as ccx 2.24 (same count, numbering and times), and every output block of every increment must pass the plain 1e-6 gate; there is no looser rule tied to ccx's convergence tolerance and no comparison of end-of-step results only. That requires both solvers to take the same number of iterations in every increment, which holds for all 12 in-scope NLGEOM suite decks: their largest gate ratio is 0.0028 (beamp2rotate, measured 2026-12-07). A deck that writes other increments is first treated as a ccx-rs bug and listed as an expected failure; it becomes an excluded deck only once the investigation shows both runs are correct. A deck that keeps the increments but cannot meet 1e-6 gets its own tolerance decision."
+text = "A nonlinear step is compared increment by increment. ccx-rs must write the same increments as ccx 2.24 (same count, numbering and times), and every output block of every increment must pass the plain 1e-6 gate; there is no looser rule tied to ccx's convergence tolerance and no comparison of end-of-step results only. That requires both solvers to take the same number of iterations in every increment, which holds for all 12 in-scope NLGEOM suite decks: their largest gate ratio is 0.0028 (beamp2rotate, measured 2026-12-07). A deck that writes other increments is first treated as a ccx-rs bug and listed as an expected failure; it becomes an excluded deck only once the investigation shows both runs are correct. A deck that keeps the increments but cannot meet 1e-6 gets its own tolerance decision. To tell the causes apart, every reference output includes ccx 2.24's status file (.sta), and a deck with a nonlinear step that fails the gate reports the attempts and iterations of both solvers side by side, with the first row that differs marked (tests/common/sta.rs, bench/outputs.py); if all rows match, the difference is round-off and not iterations. The status file itself is not gated."
 
 [[comparison_notes]]
 render = ["report"]
