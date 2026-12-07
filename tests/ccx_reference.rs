@@ -717,3 +717,40 @@ fn a_direct_visco_increment_beyond_cetol_stops_like_ccx() {
     );
     assert_status_file_matches_ccx(name);
 }
+
+/// Frictionless surface-to-surface contact with a linear pressure-overclosure: a deck of
+/// `scripts/gen_contact_decks.py`, with the increments and iterations of ccx.
+fn assert_contact_deck_matches_ccx(name: &str) {
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn two_c3d8_blocks_with_matching_meshes_press_on_each_other_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_c3d8_matching");
+}
+
+#[test]
+fn two_c3d8_blocks_with_non_matching_meshes_press_on_each_other_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_c3d8_nonmatching");
+}
+
+#[test]
+fn a_c3d10_block_presses_on_a_c3d20_block_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_c3d20_c3d10");
+}
+
+#[test]
+fn contact_under_nlgeom_takes_the_increments_of_ccx() {
+    assert_contact_deck_matches_ccx("contact_nlgeom");
+}
+
+#[test]
+fn an_initial_penetration_is_taken_off_over_the_first_step_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_initial_penetration");
+}
+
+#[test]
+fn contact_that_opens_over_a_part_of_the_surface_takes_the_iterations_of_ccx() {
+    assert_contact_deck_matches_ccx("contact_partial_opening");
+}

@@ -1,0 +1,304 @@
+"""Generate the hand-written contact decks tests/decks/contact_*.inp (#143): two blocks, the
+upper one resting on the lower one, joined by a surface-to-surface contact pair.
+
+Usage: python3 scripts/gen_contact_decks.py tests/decks   (then scripts/regenerate_references.py)
+"""
+
+import itertools
+import sys
+from pathlib import Path
+
+# Corner nodes of the faces and edges of each element shape, 1-based, in ccx's order.
+FACES = {
+    "hex": [(1, 2, 3, 4), (5, 6, 7, 8), (1, 2, 6, 5), (2, 3, 7, 6), (3, 4, 8, 7), (4, 1, 5, 8)],
+    "tet": [(1, 2, 3), (1, 2, 4), (2, 3, 4), (1, 3, 4)],
+    "wedge": [(1, 2, 3), (4, 5, 6), (1, 2, 5, 4), (2, 3, 6, 5), (3, 1, 4, 6)],
+}
+EDGES = {
+    "hex": [
+        (1, 2),
+        (2, 3),
+        (3, 4),
+        (4, 1),
+        (5, 6),
+        (6, 7),
+        (7, 8),
+        (8, 5),
+        (1, 5),
+        (2, 6),
+        (3, 7),
+        (4, 8),
+    ],
+    "tet": [(1, 2), (2, 3), (3, 1), (1, 4), (2, 4), (3, 4)],
+    "wedge": [(1, 2), (2, 3), (3, 1), (4, 5), (5, 6), (6, 4), (1, 4), (2, 5), (3, 6)],
+}
+KINDS = {
+    "C3D8": ("hex", False),
+    "C3D8R": ("hex", False),
+    "C3D20": ("hex", True),
+    "C3D20R": ("hex", True),
+    "C3D4": ("tet", False),
+    "C3D10": ("tet", True),
+    "C3D6": ("wedge", False),
+    "C3D15": ("wedge", True),
+}
+HEX_CORNERS = [
+    (0, 0, 0),
+    (1, 0, 0),
+    (1, 1, 0),
+    (0, 1, 0),
+    (0, 0, 1),
+    (1, 0, 1),
+    (1, 1, 1),
+    (0, 1, 1),
+]
+EVEN_PERMUTATIONS = [(0, 1, 2), (1, 2, 0), (2, 0, 1)]
+
+
+class Block:
+    """A box meshed with one element type. Nodes sit on a lattice with two steps per cell, so
+    the midside nodes of the quadratic types are lattice points too."""
+
+    def __init__(self, kind, origin, size, cells, first_node, first_element, wedge_axis="z"):
+        self.kind = kind
+        self.shape, self.quadratic = KINDS[kind]
+        self.origin, self.size, self.cells = origin, size, cells
+        self.first_element = first_element
+        self.first_node = first_node
+        self.ids = {}
+        self.elements = []
+        nx, ny, nz = cells
+        for k, j, i in itertools.product(range(nz), range(ny), range(nx)):
+            for corners in self.cell_elements((2 * i, 2 * j, 2 * k), wedge_axis):
+                keys = list(corners)
+                if self.quadratic:
+                    for a, b in EDGES[self.shape]:
+                        pair = zip(corners[a - 1], corners[b - 1], strict=True)
+                        keys.append(tuple((p + q) // 2 for p, q in pair))
+                number = first_element + len(self.elements)
+                self.elements.append((number, [self.node(key) for key in keys], corners))
+
+    def cell_elements(self, base, wedge_axis):
+        def at(offset):
+            return tuple(b + 2 * o for b, o in zip(base, offset, strict=True))
+
+        if self.shape == "hex":
+            yield [at(offset) for offset in HEX_CORNERS]
+        elif self.shape == "tet":
+            # Six tetrahedra per cell, each along one path from corner 000 to corner 111.
+            for order in itertools.permutations(range(3)):
+                offset = [0, 0, 0]
+                path = [tuple(offset)]
+                for axis in order:
+                    offset[axis] = 1
+                    path.append(tuple(offset))
+                if order not in EVEN_PERMUTATIONS:
+                    path[1], path[2] = path[2], path[1]
+                yield [at(offset) for offset in path]
+        else:
+            # Two wedges per cell: triangles in the local (a, b) plane, extruded along c.
+            def world(a, b, c):
+                return (a, b, c) if wedge_axis == "z" else (b, c, a)
+
+            for triangle in ([(0, 0), (1, 0), (1, 1)], [(0, 0), (1, 1), (0, 1)]):
+                yield [at(world(a, b, c)) for c in (0, 1) for a, b in triangle]
+
+    def node(self, key):
+        if key not in self.ids:
+            self.ids[key] = self.first_node + len(self.ids)
+        return self.ids[key]
+
+    def coords(self, key):
+        steps = zip(self.origin, self.size, key, self.cells, strict=True)
+        return [o + s * k / (2 * c) for o, s, k, c in steps]
+
+    def nodes_where(self, predicate):
+        return sorted(n for key, n in self.ids.items() if predicate(key))
+
+    def faces_where(self, predicate):
+        return [
+            (number, face)
+            for number, _, corners in self.elements
+            for face, nodes in enumerate(FACES[self.shape], 1)
+            if all(predicate(corners[n - 1]) for n in nodes)
+        ]
+
+    def top(self, key):
+        return key[2] == 2 * self.cells[2]
+
+
+def bottom(key):
+    return key[2] == 0
+
+
+def rows(items, per_line):
+    items = [str(item) for item in items]
+    return [",".join(items[i : i + per_line]) for i in range(0, len(items), per_line)]
+
+
+def mesh(blocks):
+    out = ["*NODE,NSET=NALL"]
+    for block in blocks:
+        for key, number in sorted(block.ids.items(), key=lambda item: item[1]):
+            x, y, z = block.coords(key)
+            out.append(f"{number},{x:.10g},{y:.10g},{z:.10g}")
+    for block in blocks:
+        out.append(f"*ELEMENT,TYPE={block.kind},ELSET=E{block.first_element}")
+        for number, nodes, _ in block.elements:
+            lines = rows([number, *nodes], 10)
+            out.extend(line + "," for line in lines[:-1])
+            out.append(lines[-1])
+    out.append("*ELSET,ELSET=EALL")
+    out.append(",".join(f"E{block.first_element}" for block in blocks))
+    return out
+
+
+def node_set(name, nodes):
+    return [f"*NSET,NSET={name}", *rows(nodes, 8)]
+
+
+def surface(name, faces):
+    return [f"*SURFACE,NAME={name}", *(f"{element},S{face}" for element, face in faces)]
+
+
+def deck(
+    comment,
+    lower,
+    upper,
+    slave="upper",
+    slope="1.e7",
+    step="*STEP",
+    static=("*STATIC",),
+    press=None,
+    loaded=lambda key: True,
+    pressure=None,
+    youngs=("210000.", "210000."),
+):
+    """Two blocks in contact. The lower one stands on z = 0; both are held on their planes
+    x = 0 and y = 0. `press` moves the top of the upper block down by that much; `pressure`
+    loads the top faces whose corners satisfy `loaded`."""
+    upper_bottom = upper.faces_where(bottom)
+    lower_top = lower.faces_where(lower.top)
+    slave_faces, master_faces = (
+        (upper_bottom, lower_top) if slave == "upper" else (lower_top, upper_bottom)
+    )
+    out = [f"** {line}" for line in comment]
+    out += mesh([lower, upper])
+    out += node_set("LOWBOT", lower.nodes_where(bottom))
+    out += node_set("UPTOP", upper.nodes_where(upper.top))
+    out += node_set("X0", [n for b in (lower, upper) for n in b.nodes_where(lambda k: k[0] == 0)])
+    out += node_set("Y0", [n for b in (lower, upper) for n in b.nodes_where(lambda k: k[1] == 0)])
+    out += ["*BOUNDARY", "LOWBOT,3,3", "X0,1,1", "Y0,2,2"]
+    for name, block, modulus in (("LOW", lower, youngs[0]), ("UP", upper, youngs[1])):
+        out += [f"*MATERIAL,NAME={name}", "*ELASTIC", f"{modulus},0.3"]
+        out += [f"*SOLID SECTION,ELSET=E{block.first_element},MATERIAL={name}"]
+    out += surface("SLAVE", slave_faces)
+    out += surface("MASTER", master_faces)
+    out += ["*SURFACE INTERACTION,NAME=SI"]
+    out += ["*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", slope]
+    out += ["*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE", "SLAVE,MASTER"]
+    out += [step, *static]
+    if press is not None:
+        out += ["*BOUNDARY", f"UPTOP,3,3,{-press}"]
+    if pressure is not None:
+        top_faces = upper.faces_where(lambda key: upper.top(key) and loaded(key))
+        out += ["*DLOAD", *(f"{element},P{face},{pressure}" for element, face in top_faces)]
+    out += ["*NODE PRINT,NSET=NALL", "U,RF", "*EL PRINT,ELSET=EALL", "S"]
+    out += ["*NODE FILE", "U,RF", "*EL FILE", "S,E", "*END STEP"]
+    return "\n".join(out) + "\n"
+
+
+def decks():
+    yield (
+        "contact_c3d8_matching",
+        deck(
+            [
+                "Two C3D8 blocks with matching meshes, joined by a surface-to-surface contact",
+                "pair; the top of the upper block is pressed down.",
+            ],
+            Block("C3D8", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
+            Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (2, 2, 1), 101, 101),
+            press=0.01,
+        ),
+    )
+    yield (
+        "contact_c3d8_nonmatching",
+        deck(
+            [
+                "Two C3D8 blocks with non-matching meshes (3x3 slave faces on 2x2 master",
+                "faces) in surface-to-surface contact, under a pressure on the upper block.",
+            ],
+            Block("C3D8", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
+            Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (3, 3, 1), 101, 101),
+            pressure="100.",
+        ),
+    )
+    yield (
+        "contact_c3d20_c3d10",
+        deck(
+            [
+                "A C3D10 block (slave, six-node faces) on a C3D20 block (master, eight-node",
+                "faces) in surface-to-surface contact, under a pressure on the upper block.",
+            ],
+            Block("C3D20", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
+            Block("C3D10", (0, 0, 0.5), (1, 1, 0.5), (2, 2, 1), 201, 101),
+            pressure="100.",
+        ),
+    )
+    yield (
+        "contact_nlgeom",
+        deck(
+            [
+                "Surface-to-surface contact with NLGEOM over four increments: a C3D8 block is",
+                "pressed into a softer, wider C3D20R block, whose top (the slave surface)",
+                "slides under it.",
+            ],
+            Block("C3D20R", (0, 0, 0), (1.5, 1.5, 0.5), (3, 3, 1), 1, 1),
+            Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (3, 3, 1), 301, 101),
+            slave="lower",
+            step="*STEP,NLGEOM",
+            static=("*STATIC", "0.25,1."),
+            press=0.05,
+            youngs=("2000.", "210000."),
+        ),
+    )
+    yield (
+        "contact_initial_penetration",
+        deck(
+            [
+                "A C3D4 block (slave) that starts 0.002 inside a C3D8 block: ccx takes the",
+                "initial penetration off over the step, here in two increments, while a",
+                "pressure on the upper block grows.",
+            ],
+            Block("C3D8", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
+            Block("C3D4", (0, 0, 0.498), (1, 1, 0.5), (2, 2, 1), 101, 101),
+            static=("*STATIC", "0.5,1."),
+            pressure="100.",
+        ),
+    )
+    yield (
+        "contact_partial_opening",
+        deck(
+            [
+                "A thin C3D15 plate (slave, eight-node faces) on a soft C3D6 block (master,",
+                "three-node faces), loaded near x = 0 only: the far end of the plate lifts off,",
+                "so contact opens over part of the surface.",
+            ],
+            Block("C3D6", (0, 0, 0), (4, 0.5, 1), (8, 1, 2), 1, 1),
+            Block("C3D15", (0, 0, 1), (4, 0.5, 0.1), (8, 1, 1), 101, 101, wedge_axis="y"),
+            slope="1.e6",
+            pressure="20.",
+            loaded=lambda key: key[0] <= 2,
+            youngs=("1000.", "210000."),
+        ),
+    )
+
+
+def main():
+    target = Path(sys.argv[1])
+    for name, text in decks():
+        (target / f"{name}.inp").write_text(text)
+
+
+if __name__ == "__main__":
+    main()
