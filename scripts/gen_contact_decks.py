@@ -375,7 +375,41 @@ def friction_deck(
     return "\n".join(out) + "\n"
 
 
+# A block that sticks along the stick slope and then slides at the Coulomb limit (#155). The
+# base is a little wider than the block, so the block stays on it while it slides. The stick
+# slope is soft against the shear stiffness of the blocks, so the force at the top before
+# sliding is all but the stick slope times the area times the displacement of the top. The
+# top moves by 0.001 in step 1 and by 0.0009 in each of the ten increments of step 2; the
+# block slides from 0.05 x 100 / (1000 x 1) = 0.005 on, in the fifth of them.
+COULOMB_COMMENT = [
+    "pressed onto a base by the pressure 100 (normal force 100) and its top is moved",
+    "along x under displacement control: by 0.001 in step 1, then to 0.01 in ten equal",
+    "increments. With the stick slope 1000 on the area 1 the force at the top rises by",
+    "all but 1000 per unit displacement (the blocks are 200 times stiffer in shear) and",
+    "stays at 0.05 x 100 = 5 once the block slides, beyond a displacement of 0.005.",
+    "Poisson's ratio is zero, so nothing moves along y.",
+]
+COULOMB_STEPS = [(("*STATIC",), "1.e-3"), (("*STATIC,DIRECT", "0.1,1."), "1.e-2")]
+COULOMB_FRICTION = "0.05,1.e3"
+
+
+def coulomb_blocks():
+    return (
+        Block("C3D8", (-0.01, 0, 0), (1.02, 1, 0.5), (2, 2, 1), 1, 1),
+        Block("C3D8", (0, 0, 0.5), (1, 1, 0.25), (3, 3, 1), 101, 101),
+    )
+
+
 def decks():
+    yield (
+        "contact_coulomb_block",
+        friction_deck(
+            ["A C3D8 block of 3x3 elements in surface-to-surface contact is", *COULOMB_COMMENT],
+            *coulomb_blocks(),
+            COULOMB_STEPS,
+            friction=COULOMB_FRICTION,
+        ),
+    )
     yield (
         "contact_friction_block",
         friction_deck(
@@ -646,6 +680,16 @@ def decks():
 
 def node_to_surface_friction_decks():
     """The decks of node-to-surface contact with friction (#151)."""
+    yield (
+        "contact_n2s_coulomb_block",
+        friction_deck(
+            ["A C3D8 block of 3x3 elements on a node-to-surface pair is", *COULOMB_COMMENT],
+            *coulomb_blocks(),
+            COULOMB_STEPS,
+            friction=COULOMB_FRICTION,
+            node_to_surface=True,
+        ),
+    )
     yield (
         "contact_n2s_friction_block",
         friction_deck(

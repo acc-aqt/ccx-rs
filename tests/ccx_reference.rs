@@ -748,6 +748,15 @@ fn a_block_that_sticks_and_then_slides_matches_ccx() {
     assert_contact_deck_matches_ccx("contact_friction_block");
 }
 
+/// A block that sticks along the stick slope and then slides at the Coulomb limit, increment
+/// by increment under displacement control (the closed form: tests/coulomb_friction.rs), for
+/// a surface-to-surface and for a node-to-surface pair.
+#[test]
+fn a_block_at_the_coulomb_limit_matches_ccx_in_both_contact_formulations() {
+    assert_contact_deck_matches_ccx("contact_coulomb_block");
+    assert_contact_deck_matches_ccx("contact_n2s_coulomb_block");
+}
+
 /// Friction with NLGEOM between six-node and eight-node faces, the slip turning from point
 /// to point.
 #[test]
