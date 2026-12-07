@@ -144,7 +144,8 @@ pub(super) fn add_point(
         tangent,
     } = response;
     if evaluation.linear_from.is_some() {
-        // ... and its stress is replaced by its tangent times the strain of the change.
+        // ... and its stress is replaced by its tangent times the strain of the change,
+        // whatever stress the law returned.
         stress = tangent.map(|row| row.iter().zip(&strain).map(|(c, e)| c * e).sum());
     }
     add_material_part(&mut state.tangent.values, &b, &tangent, det, weight);

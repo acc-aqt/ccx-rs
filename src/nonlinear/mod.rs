@@ -180,7 +180,8 @@ pub fn solve_step(
         // also in a later step the forces of the previous displacements are left out.
         // ccx evaluates that iteration with `ielas=1`: the elastic response of every law, at
         // the strain of the start of the increment, and takes its tangent times the linear
-        // strain of the change as the stress (resultsmech.f, `iperturb(1)=-1`).
+        // strain of the change as the stress (resultsmech.f, `iperturb(1)=-1`;
+        // `Evaluation::linear_from` in the elements).
         let linear_start = increment == 1 && ramp.prescribed_change(fraction) > 1e-5;
         let iterate = Iterate {
             kinematics,

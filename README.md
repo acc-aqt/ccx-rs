@@ -42,9 +42,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**60 of 643 CalculiX test decks** (9.3%) pass the gate against ccx 2.24 (61 in scope, 1 excluded, 0 expected failures).
+**61 of 643 CalculiX test decks** (9.5%) pass the gate against ccx 2.24 (62 in scope, 1 excluded, 0 expected failures).
 
-Supported: 2 of 20 analysis procedures, 8 of 68 element types and 34 of 155 keywords (25 of these items partially; 17 more keywords are accepted but have no effect).
+Supported: 2 of 20 analysis procedures, 8 of 68 element types and 35 of 155 keywords (26 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -148,7 +148,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 34 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 34 of 155 supported</summary>
+<summary>Keywords: 35 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -189,7 +189,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 34 of 155 keyw
 | `*DAMAGE INITIATION` | Not supported |  | 2 | 0 |
 | `*DAMPING` | Accepted (no effect) | Only used by dynamic analyses, which ccx-rs does not support. | 6 | — |
 | `*DASHPOT` | Not supported |  | 4 | 0 |
-| `*DEFORMATION PLASTICITY` | Not supported |  | 4 | 1 |
+| `*DEFORMATION PLASTICITY` | Partial | The Ramberg-Osgood law from E, nu, yield stress, exponent and yield offset at one temperature. As in ccx the card makes every step nonlinear and switches NLGEOM on, and the law is evaluated at the logarithmic strain. Constants the law cannot be evaluated with (yield stress or yield offset not positive, exponent below 1) are an error. Temperature tables are not supported. | 4 | — |
 | `*DENSITY` | Partial | One constant value (used by GRAV and CENTRIF loads). No temperature dependence. | 342 | — |
 | `*DEPVAR` | Not supported |  | 3 | 2 |
 | `*DESIGN RESPONSE` | Not supported |  | 27 | 0 |
