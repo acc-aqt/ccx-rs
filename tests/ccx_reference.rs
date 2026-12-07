@@ -614,6 +614,20 @@ fn creep_above_a_yield_stress_under_nlgeom_takes_the_increments_of_ccx() {
 }
 
 #[test]
+fn creep_on_oriented_orthotropic_elasticity_takes_the_increments_of_ccx() {
+    let name = "ortho_creep_oriented";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn creep_on_orthotropic_elasticity_under_nlgeom_takes_the_increments_of_ccx() {
+    let name = "ortho_creep_nlgeom";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
 fn a_direct_visco_increment_beyond_cetol_stops_like_ccx() {
     let name = "visco_cetol_direct_fails";
     common::assert_failing_deck_matches_ccx(

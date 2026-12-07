@@ -7,7 +7,8 @@ use crate::error::Result;
 use crate::material::{self, Axes};
 use crate::model::{
     AnisotropicConstants, Creep, Elastic, HardeningPoint, IsotropicElastic, LawDefinition,
-    Material, Norton, Orientation, Plastic, RambergOsgood, Transform, TransformKind, UserMaterial,
+    Material, Norton, Orientation, OrthotropicPlastic, Plastic, RambergOsgood, Transform,
+    TransformKind, UserMaterial,
 };
 
 impl DeckReader {
@@ -240,20 +241,39 @@ impl DeckReader {
             .materials
             .last_mut()
             .ok_or_else(|| card.error("*CREEP outside *MATERIAL"))?;
-        let plastic = match &material.law {
-            Some(LawDefinition::Plastic(plastic)) => plastic.clone(),
-            Some(LawDefinition::Elastic(Elastic::Isotropic(elastic))) => Plastic {
-                elastic: *elastic,
-                isotropic: [0.0, 10e10]
-                    .map(|strain| HardeningPoint {
-                        strain,
-                        stress: 0.0,
-                    })
-                    .to_vec(),
-                kinematic: Vec::new(),
-            },
-            Some(LawDefinition::Elastic(_)) => {
-                return Err(card.error("*CREEP on *ELASTIC, TYPE=ORTHO or ANISO is not supported"));
+        let no_yield_stress = || {
+            [0.0, 10e10]
+                .map(|strain| HardeningPoint {
+                    strain,
+                    stress: 0.0,
+                })
+                .to_vec()
+        };
+        let law = match &material.law {
+            Some(LawDefinition::Plastic(plastic)) => LawDefinition::Creep(Creep {
+                plastic: plastic.clone(),
+                norton: read_norton(card)?,
+            }),
+            Some(LawDefinition::Elastic(Elastic::Isotropic(elastic))) => {
+                LawDefinition::Creep(Creep {
+                    plastic: Plastic {
+                        elastic: *elastic,
+                        isotropic: no_yield_stress(),
+                        kinematic: Vec::new(),
+                    },
+                    norton: read_norton(card)?,
+                })
+            }
+            Some(LawDefinition::Elastic(Elastic::Orthotropic(elastic))) => {
+                LawDefinition::OrthotropicPlastic(OrthotropicPlastic {
+                    elastic: *elastic,
+                    isotropic: no_yield_stress(),
+                    kinematic: Vec::new(),
+                    creep: Some(read_norton(card)?),
+                })
+            }
+            Some(LawDefinition::Elastic(Elastic::Anisotropic(_))) => {
+                return Err(card.error("*CREEP on *ELASTIC, TYPE=ANISO is not supported"));
             }
             _ => {
                 return Err(card.error(
@@ -262,25 +282,7 @@ impl DeckReader {
                 ));
             }
         };
-        let [line] = card.data.as_slice() else {
-            return Err(card.error(if card.data.is_empty() {
-                "*CREEP needs one data line A, n, m"
-            } else {
-                "*CREEP at several temperatures (temperature tables are unsupported)"
-            }));
-        };
-        let norton = Norton {
-            a: line.real(0)?,
-            n: line.real(1)?,
-            m: line.real(2)?,
-        };
-        if norton.a <= 0.0 {
-            return Err(line.error("*CREEP: A of the Norton law must be positive"));
-        }
-        if norton.n <= 0.0 {
-            return Err(line.error("*CREEP: n of the Norton law must be positive"));
-        }
-        material.law = Some(LawDefinition::Creep(Creep { plastic, norton }));
+        material.law = Some(law);
         self.history.nonlinear_material(None);
         Ok(())
     }
@@ -606,4 +608,27 @@ fn read_anisotropic_constants(card: &Card) -> Result<AnisotropicConstants> {
         }
     }
     Ok(values)
+}
+
+/// The data line `A, n, m` of a Norton `*CREEP` card.
+fn read_norton(card: &Card) -> Result<Norton> {
+    let [line] = card.data.as_slice() else {
+        return Err(card.error(if card.data.is_empty() {
+            "*CREEP needs one data line A, n, m"
+        } else {
+            "*CREEP at several temperatures (temperature tables are unsupported)"
+        }));
+    };
+    let norton = Norton {
+        a: line.real(0)?,
+        n: line.real(1)?,
+        m: line.real(2)?,
+    };
+    if norton.a <= 0.0 {
+        return Err(line.error("*CREEP: A of the Norton law must be positive"));
+    }
+    if norton.n <= 0.0 {
+        return Err(line.error("*CREEP: n of the Norton law must be positive"));
+    }
+    Ok(norton)
 }

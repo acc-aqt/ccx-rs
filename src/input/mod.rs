@@ -378,6 +378,7 @@ fn drop_equivalent_plastic_strain(model: &Model, steps: &mut [Step], diagnostics
                 LawDefinition::Creep(_)
                     | LawDefinition::DeformationPlasticity(_)
                     | LawDefinition::MohrCoulomb(_)
+                    | LawDefinition::OrthotropicPlastic(_)
                     | LawDefinition::Plastic(_)
             )
         )

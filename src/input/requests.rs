@@ -187,7 +187,7 @@ impl DeckReader {
 
 /// The labels of `*EL PRINT` and `*EL FILE` that ccx converts into PEEQ with a warning
 /// (elprints.f, noelfiles.f).
-const CONVERTED_TO_PEEQ: &[&str] = &["PE"];
+const CONVERTED_TO_PEEQ: &[&str] = &["PE", "CEEQ"];
 
 fn converted_to_peeq(label: &str) -> String {
     format!(
