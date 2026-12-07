@@ -19,7 +19,10 @@
 //!
 //! With a contact pair the contact elements join the element states: made at the start of
 //! every increment and anew in every iteration from the second on, with ccx's line search on
-//! the correction and its convergence rules for surface-to-surface contact.
+//! the correction and its convergence rules for surface-to-surface contact: a reattempt
+//! iterates on a softened contact until it converges, the first reattempt of an increment
+//! keeps its size, and a step that ends with tension in the contact area gets a zero-size
+//! increment appended.
 
 mod control;
 
@@ -303,10 +306,6 @@ const CONTACT_COUNT_TOLERANCE: f64 = 0.001;
 /// ccx `sminls` and `smaxls`: the limits of the line search factor.
 const LINE_SEARCH_LIMITS: (f64, f64) = (0.25, 1.01);
 
-/// What ccx does where it finds tension in the contact area at the end of a step.
-const TENSION_AT_STEP_END: &str = "tension in the contact area at the end of the step; ccx \
-    appends a zero-size increment then, which is not ported";
-
 /// The convergence check and the increment sizes of a step, from its controls.
 /// `average_force` is the one the previous nonlinear step ended with; `contact` says whether
 /// the model has a contact pair.
@@ -431,12 +430,13 @@ impl Equilibrium<'_> {
         } = *self;
         let model = &deck.model;
         let time = self.contact_time;
-        let contact_at = |contact: &Option<&mut ContactStep>, trial: &[[f64; 3]]| {
-            contact
-                .as_ref()
-                .map(|c| c.contact.elements(model, trial, time))
-                .unwrap_or_default()
-        };
+        let contact_at =
+            |contact: &Option<&mut ContactStep>, trial: &[[f64; 3]], softening: f64| {
+                contact
+                    .as_ref()
+                    .map(|c| c.contact.elements(model, trial, time, softening))
+                    .unwrap_or_default()
+            };
         let mut elements;
         let mut iteration = 1;
         let outcome = loop {
@@ -458,7 +458,9 @@ impl Equilibrium<'_> {
                     difference: c.contact.count() as i64 - c.count_before as i64,
                 });
             }
-            elements = contact_at(&contact, &trial);
+            // ccx `kscale`: a reattempt iterates on a softened contact until it converges.
+            let softening = convergence.contact_softening();
+            elements = contact_at(&contact, &trial, softening);
             if self.linear_start && iteration == 1 {
                 // ccx resultsmech.f leaves the contact forces out of the linear iteration;
                 // the contact stiffness is in its matrix.
@@ -482,7 +484,7 @@ impl Equilibrium<'_> {
                 let states = timed(&mut times.recovery, || {
                     element_states(deck, &trial, iterate, self.committed)
                 })?;
-                let elements = contact_at(&contact, &trial);
+                let elements = contact_at(&contact, &trial, softening);
                 let residual = analysis::residual(model, dofs, &states, &elements, &external);
                 Ok((trial, states, elements, residual))
             };
@@ -492,7 +494,9 @@ impl Equilibrium<'_> {
             };
             // ccx nonlingeo.c: the line search of static surface-to-surface contact, not in
             // the first iteration: the correction is scaled to where the residual along it,
-            // taken as linear between its start and its end, vanishes.
+            // taken as linear between its start and its end, vanishes. ccx takes the largest
+            // correction over both the whole and the scaled one (resultsini.c is run on each).
+            let mut largest_correction = max_abs(&correction);
             if iteration != 1 && contact.as_ref().is_some_and(|c| c.contact.count() > 0) {
                 let (.., full_residual) = at(&corrected(&correction), times)?;
                 let along = |residual: &[f64]| -> f64 {
@@ -502,6 +506,7 @@ impl Equilibrium<'_> {
                 for dx in &mut correction {
                     *dx *= factor;
                 }
+                largest_correction = largest_correction.max(max_abs(&correction));
             }
             unknowns = corrected(&correction);
             let residual;
@@ -511,7 +516,7 @@ impl Equilibrium<'_> {
             let verdict = convergence.check(
                 iteration,
                 max_abs(&residual),
-                max_abs(&correction),
+                largest_correction,
                 average_force,
                 creep_error(&states),
                 contact_change,
@@ -520,23 +525,12 @@ impl Equilibrium<'_> {
             let failed = |message| Outcome::Failed(message, residual);
             match verdict {
                 Verdict::Continue => iteration += 1,
-                // ccx nonlingeo.c: after the last increment of a step it checks the contact
-                // pressures for tension.
-                Verdict::Converged
-                    if contact.is_some()
-                        && 1.0 - self.fraction <= 1e-6
-                        && contact::pressure_ratio(&elements) < -0.05 =>
-                {
-                    break failed(TENSION_AT_STEP_END);
-                }
-                // ccx reattempts an increment with contact with the contact stiffness
-                // reduced, and its first reattempt at the same size.
-                Verdict::CutBack { .. } if contact.is_some() => {
-                    break failed(control::CONTACT_REATTEMPT);
-                }
                 Verdict::Converged => {
                     convergence.finish_increment(average_force);
                     sizes.converged(iteration);
+                    if contact.is_some() {
+                        sizes.end_contact_increment(contact::pressure_ratio(&elements));
+                    }
                     break Outcome::Converged;
                 }
                 Verdict::CutBack { factor, .. } => {

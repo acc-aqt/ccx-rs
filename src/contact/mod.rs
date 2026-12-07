@@ -228,19 +228,22 @@ impl Contact {
         self.elements.len()
     }
 
-    /// The contact elements at the displacements `u`.
+    /// The contact elements at the displacements `u`, with the slope of the
+    /// pressure-overclosure divided by `softening` (ccx `kscale`).
     pub fn elements(
         &self,
         model: &Model,
         u: &[[f64; 3]],
         time: IncrementTime,
+        softening: f64,
     ) -> Vec<ContactElement> {
         self.elements
             .iter()
             .map(|&index| {
-                let point = self
+                let mut point = self
                     .contact_point(index, time)
                     .expect("an element is paired");
+                point.slope /= softening;
                 let (master, slave) = self.faces_of(model, u, index);
                 let state = point.state(&master, &slave);
                 let pairing = self.points[index].pairing.as_ref().expect("paired");
