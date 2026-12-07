@@ -2,7 +2,7 @@
 //! mechanical path, with the creep criterion of `*VISCO`) and the step-level norms it keeps
 //! (nonlingeo.c).
 
-use crate::model::Controls;
+use crate::model::{ContactFormulation, Controls};
 
 /// What the check decides after an iteration.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,8 +56,11 @@ pub struct Convergence {
     /// Converged increments whose forces were not zero (`jnz`).
     nonzero_increments: usize,
     largest_correction: f64,
-    /// The model has a contact pair: ccx's rules for surface-to-surface contact apply.
-    contact: bool,
+    /// The formulation of the contact pairs of the model, if it has any. ccx's rules for
+    /// surface-to-surface contact replace those of a step without contact; node-to-surface
+    /// contact keeps them, and a change of the number of contact elements raises the limits
+    /// `i0`, `ir` and `ic` for the rest of the attempt.
+    contact: Option<ContactFormulation>,
     /// With contact, of the last three iterations, newest first: the sum of the largest
     /// residual and the one before it (ccx `ram[4]`), and the change of the number of contact
     /// elements as ccx truncates it (`(ITG)ram[5]`).
@@ -67,9 +70,6 @@ pub struct Convergence {
     reattempts: usize,
     /// The contact stiffness is divided by ccx's factor (`kscale > 1`).
     softened: bool,
-    /// The contact of the model is node-to-surface: a change of the number of contact
-    /// elements raises the limits `i0`, `ir` and `ic` for the rest of the attempt.
-    node_to_surface: bool,
     /// `i0`, `ir` and `ic` as the step has them (ccx `i0ref`, `irref`, `icref`).
     reference_limits: (usize, usize, usize),
 }
@@ -77,13 +77,14 @@ pub struct Convergence {
 impl Convergence {
     /// At the start of a step; `previous_force` is the average force of the previous
     /// nonlinear step's last iteration (ccx `qaold`), 0 if none. `creep_tolerance` is the
-    /// `CETOL` of a `*VISCO` step. `contact` says whether the model has a contact pair.
+    /// `CETOL` of a `*VISCO` step. `contact` is the formulation of the contact pairs of the
+    /// model, if it has any.
     pub fn new(
         controls: Controls,
         direct: bool,
         previous_force: f64,
         creep_tolerance: Option<f64>,
-        contact: bool,
+        contact: Option<ContactFormulation>,
     ) -> Self {
         let averaged_force = [controls.qau, controls.qa0, previous_force]
             .into_iter()
@@ -103,26 +104,26 @@ impl Convergence {
             count_changes: [0; 3],
             reattempts: 0,
             softened: false,
-            node_to_surface: false,
             reference_limits: (controls.i0, controls.ir, controls.ic),
         }
     }
 
-    /// For a model with node-to-surface contact, which keeps the rules of a step without
-    /// contact (`contact` of [`Convergence::new`] is false) and raises their limits when the
-    /// number of contact elements changes.
-    pub fn node_to_surface(mut self) -> Self {
-        self.node_to_surface = true;
-        self
+    fn surface_to_surface(&self) -> bool {
+        self.contact == Some(ContactFormulation::SurfaceToSurface)
+    }
+
+    fn node_to_surface(&self) -> bool {
+        self.contact == Some(ContactFormulation::NodeToSurface)
     }
 
     /// After an attempt that is cut back: the time-averaged force goes back to its value at
-    /// the start of the attempt (ccx `qam = qamold`). With contact the reattempt starts with
+    /// the start of the attempt (ccx `qam = qamold`). With surface-to-surface contact the
+    /// reattempt starts with
     /// the contact stiffness divided by ccx's factor.
     pub fn cut_back(&mut self) {
         self.averaged_force = self.averaged_force_at_attempt;
         self.reattempts += 1;
-        self.softened = self.contact;
+        self.softened = self.surface_to_surface();
     }
 
     /// What the contact stiffness is divided by (ccx `kscale`): 100 from a reattempt of an
@@ -139,7 +140,7 @@ impl Convergence {
     /// iterations: with surface-to-surface contact the first reattempt of an increment keeps
     /// the size and only softens the contact.
     fn reattempt_factor(&self, factor: f64) -> f64 {
-        if self.contact && self.reattempts == 0 {
+        if self.surface_to_surface() && self.reattempts == 0 {
             1.0
         } else {
             factor
@@ -168,7 +169,7 @@ impl Convergence {
         contact: Option<ContactChange>,
     ) -> Verdict {
         let contact_changed = contact.is_some_and(|change| change.significant);
-        if self.node_to_surface && contact_changed {
+        if self.node_to_surface() && contact_changed {
             // ccx checkconvergence.c: the checks for divergence and for slow convergence
             // start anew, and the increment may take one iteration more.
             let limits = &mut self.controls;
@@ -232,12 +233,12 @@ impl Convergence {
             // stiffness restored.
             self.softened = false;
         }
-        if iteration > c.ic && !self.contact {
+        if iteration > c.ic && !self.surface_to_surface() {
             return Verdict::Stop("too many iterations needed");
         }
         if iteration >= c.i0 || ram.abs() > 1e20 || cam.abs() > 1e20 {
             let diverging = ram1 > ram2 && ram > ram2 && ram > c1 * qam;
-            if self.contact {
+            if self.surface_to_surface() {
                 // With contact a growing residual alone is no divergence: the residual has
                 // to be huge, or the number of contact elements has to go up and down with
                 // the same residuals again and again.
@@ -282,7 +283,7 @@ impl Convergence {
                 };
             }
         }
-        if self.contact {
+        if self.surface_to_surface() {
             // No estimate of the iterations still needed with contact: only the limit.
             if iteration == CONTACT_ITERATION_LIMIT_AT {
                 if self.direct {
@@ -342,9 +343,8 @@ pub struct StepSize {
     pub cutbacks: usize,
     /// The increment to come is the zero-size increment appended to the step (`negpres`).
     appended: bool,
-    /// The contact of the model is node-to-surface: an increment that took more than `il`
-    /// iterations makes the next one smaller.
-    node_to_surface: bool,
+    /// The formulation of the contact pairs of the model, if it has any.
+    contact: Option<ContactFormulation>,
 }
 
 /// ccx nonlingeo.c: the size of the increment appended to a step that ends with tension in
@@ -353,8 +353,20 @@ const APPENDED_SIZE: f64 = 1e-6;
 const TENSION_RATIO: f64 = -0.05;
 
 impl StepSize {
-    /// `initial`, `minimum` and `maximum` are fractions of the step.
-    pub fn new(controls: Controls, direct: bool, initial: f64, minimum: f64, maximum: f64) -> Self {
+    /// `initial`, `minimum` and `maximum` are fractions of the step; `contact` is the
+    /// formulation of the contact pairs of the model, if it has any.
+    pub fn new(
+        mut controls: Controls,
+        direct: bool,
+        (initial, minimum, maximum): (f64, f64, f64),
+        contact: Option<ContactFormulation>,
+    ) -> Self {
+        if contact == Some(ContactFormulation::SurfaceToSurface) {
+            // ccx checkconvergence.c: with surface-to-surface contact an increment counts as
+            // easy, and as hard, twelve iterations later.
+            controls.ig += 12;
+            controls.il += 12;
+        }
         StepSize {
             controls,
             direct,
@@ -366,14 +378,8 @@ impl StepSize {
             stable: false,
             cutbacks: 0,
             appended: false,
-            node_to_surface: false,
+            contact,
         }
-    }
-
-    /// For a model with node-to-surface contact.
-    pub fn node_to_surface(mut self) -> Self {
-        self.node_to_surface = true;
-        self
     }
 
     /// ccx nonlingeo.c: the step is done once less than 1e-6 of it remains and no increment
@@ -421,7 +427,7 @@ impl StepSize {
         if iterations > c.il && !self.direct {
             // ccx shrinks the next increment by db here only with node-to-surface contact
             // (mortar=0); otherwise it keeps the size, the reference and istab.
-            if self.node_to_surface {
+            if self.contact == Some(ContactFormulation::NodeToSurface) {
                 self.size = self.reference * c.db;
                 self.reference = self.size;
                 if self.size < self.minimum {
@@ -459,7 +465,7 @@ mod tests {
     const CETOL: f64 = 8e-4;
 
     fn visco(direct: bool) -> Convergence {
-        Convergence::new(Controls::default(), direct, 0.0, Some(CETOL), false)
+        Convergence::new(Controls::default(), direct, 0.0, Some(CETOL), None)
     }
 
     /// Iterations in equilibrium (no residual, no correction) with the creep error `error`.
@@ -494,8 +500,13 @@ mod tests {
         assert!(matches!(beyond[3], Verdict::Stop(_)), "{:?}", beyond[3]);
     }
 
+    const SURFACE_TO_SURFACE: Option<ContactFormulation> =
+        Some(ContactFormulation::SurfaceToSurface);
+    const NODE_TO_SURFACE: Option<ContactFormulation> = Some(ContactFormulation::NodeToSurface);
+
     fn with_contact() -> Convergence {
-        let mut convergence = Convergence::new(Controls::default(), false, 0.0, None, true);
+        let mut convergence =
+            Convergence::new(Controls::default(), false, 0.0, None, SURFACE_TO_SURFACE);
         convergence.start_attempt(1.0);
         convergence
     }
@@ -525,7 +536,7 @@ mod tests {
 
     #[test]
     fn a_growing_residual_alone_is_no_divergence_with_contact() {
-        let mut without = Convergence::new(Controls::default(), false, 0.0, None, false);
+        let mut without = Convergence::new(Controls::default(), false, 0.0, None, None);
         without.start_attempt(1.0);
         let mut with = with_contact();
         for iteration in 1..=3 {
@@ -605,7 +616,7 @@ mod tests {
 
     #[test]
     fn without_contact_a_reattempt_softens_nothing() {
-        let mut convergence = Convergence::new(Controls::default(), false, 0.0, None, false);
+        let mut convergence = Convergence::new(Controls::default(), false, 0.0, None, None);
         convergence.cut_back();
         assert_eq!(convergence.contact_softening(), 1.0);
     }
@@ -667,7 +678,8 @@ mod tests {
 
     #[test]
     fn a_direct_step_with_contact_stops_at_sixty_iterations() {
-        let mut convergence = Convergence::new(Controls::default(), true, 0.0, None, true);
+        let mut convergence =
+            Convergence::new(Controls::default(), true, 0.0, None, SURFACE_TO_SURFACE);
         convergence.start_attempt(1.0);
         assert_eq!(
             sixty_iterations(&mut convergence),
@@ -677,13 +689,13 @@ mod tests {
 
     #[test]
     fn a_static_step_ignores_the_creep_error() {
-        let mut convergence = Convergence::new(Controls::default(), false, 0.0, None, false);
+        let mut convergence = Convergence::new(Controls::default(), false, 0.0, None, None);
         assert_eq!(verdicts(&mut convergence, 1.0)[1], Verdict::Converged);
     }
 
     fn with_node_to_surface_contact() -> Convergence {
         let mut convergence =
-            Convergence::new(Controls::default(), false, 0.0, None, false).node_to_surface();
+            Convergence::new(Controls::default(), false, 0.0, None, NODE_TO_SURFACE);
         convergence.start_attempt(1.0);
         convergence
     }
@@ -770,31 +782,31 @@ mod tests {
         assert_eq!(changed, [const { Verdict::Continue }; 5]);
     }
 
-    fn sizes(node_to_surface: bool) -> StepSize {
-        let sizes = StepSize::new(Controls::default(), false, 0.1, 1e-5, 1.0);
-        if node_to_surface {
-            sizes.node_to_surface()
-        } else {
-            sizes
-        }
+    fn sizes(contact: Option<ContactFormulation>) -> StepSize {
+        StepSize::new(Controls::default(), false, (0.1, 1e-5, 1.0), contact)
     }
 
     #[test]
     fn an_increment_of_more_than_il_iterations_makes_the_next_one_smaller_with_node_to_surface() {
-        let mut with = sizes(true);
+        let mut with = sizes(NODE_TO_SURFACE);
         assert_eq!(with.converged(11), Ok(()));
         assert!((with.size - 0.075).abs() < 1e-15, "{}", with.size);
         assert_eq!(with.converged(10), Ok(()));
         assert!((with.size - 0.075).abs() < 1e-15, "{}", with.size);
         // Without contact ccx leaves the size as it is.
-        let mut without = sizes(false);
+        let mut without = sizes(None);
         assert_eq!(without.converged(11), Ok(()));
         assert_eq!(without.size, 0.1);
     }
 
     #[test]
     fn a_next_increment_made_smaller_than_the_minimum_stops_the_run() {
-        let mut sizes = StepSize::new(Controls::default(), false, 0.1, 0.09, 1.0).node_to_surface();
+        let mut sizes = StepSize::new(
+            Controls::default(),
+            false,
+            (0.1, 0.09, 1.0),
+            NODE_TO_SURFACE,
+        );
         assert_eq!(sizes.converged(11), Err(BELOW_MINIMUM));
     }
 }

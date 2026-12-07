@@ -41,7 +41,7 @@ use crate::material::{Response, Time};
 use crate::model::{
     AmplitudeValue, ContactFormulation, Dof, ElementId, Model, NodeId, Procedure, Step,
 };
-use crate::solver::LinearSolver;
+use crate::solver::{BlockMatrix, LinearSolver};
 use crate::timing::{PhaseTimes, timed};
 
 /// Where a nonlinear step starts.
@@ -316,8 +316,36 @@ struct ContactStep {
 }
 
 impl ContactStep {
-    fn node_to_surface(&self) -> bool {
-        self.contact.formulation() == ContactFormulation::NodeToSurface
+    /// ccx nonlingeo.c: from the second iteration of an attempt on the contact elements are
+    /// made anew at the displacements `trial`; a change of their number beyond the tolerance
+    /// keeps the iteration from converging. With node-to-surface contact they are made anew
+    /// up to the eighth iteration only, and any change of their number counts.
+    fn renew(
+        &mut self,
+        model: &Model,
+        trial: &[[f64; 3]],
+        time: IncrementTime,
+        iteration: usize,
+        reattempt: bool,
+    ) -> ContactChange {
+        let node_to_surface = self.contact.formulation() == ContactFormulation::NodeToSurface;
+        let frozen = node_to_surface && iteration > LAST_NODE_TO_SURFACE_REGENERATION;
+        let mut significant = false;
+        if iteration > 1 && !frozen {
+            self.count_before = self.contact.count();
+            self.contact.regenerate(model, trial, time, reattempt);
+            let (before, now) = (self.count_before as f64, self.contact.count() as f64);
+            significant = if node_to_surface {
+                now != before
+            } else {
+                now < before * (1.0 - CONTACT_COUNT_TOLERANCE)
+                    || now > before * (1.0 + CONTACT_COUNT_TOLERANCE)
+            };
+        }
+        ContactChange {
+            significant,
+            difference: self.contact.count() as i64 - self.count_before as i64,
+        }
     }
 }
 
@@ -339,34 +367,25 @@ fn controls_of(
 ) -> (Convergence, StepSize) {
     let incrementation = step.incrementation;
     let period = step.time_period;
-    let mut controls = incrementation.controls;
+    let controls = incrementation.controls;
     let creep = step.procedure == Procedure::Visco;
-    let node_to_surface = contact == Some(ContactFormulation::NodeToSurface);
-    let surface_to_surface = contact == Some(ContactFormulation::SurfaceToSurface);
-    let mut convergence = Convergence::new(
+    let convergence = Convergence::new(
         controls,
         incrementation.direct,
         average_force,
         creep.then_some(controls.cetol),
-        surface_to_surface,
+        contact,
     );
-    if surface_to_surface {
-        // ccx checkconvergence.c: with surface-to-surface contact an increment counts as easy,
-        // and as hard, twelve iterations later.
-        controls.ig += 12;
-        controls.il += 12;
-    }
-    let mut sizes = StepSize::new(
+    let sizes = StepSize::new(
         controls,
         incrementation.direct,
-        incrementation.initial / period,
-        incrementation.minimum / period,
-        incrementation.maximum / period,
+        (
+            incrementation.initial / period,
+            incrementation.minimum / period,
+            incrementation.maximum / period,
+        ),
+        contact,
     );
-    if node_to_surface {
-        convergence = convergence.node_to_surface();
-        sizes = sizes.node_to_surface();
-    }
     (convergence, sizes)
 }
 
@@ -467,6 +486,8 @@ impl Equilibrium<'_> {
         } = *self;
         let model = &deck.model;
         let time = self.contact_time;
+        let formulation = contact.as_ref().map(|c| c.contact.formulation());
+        let surface_to_surface = formulation == Some(ContactFormulation::SurfaceToSurface);
         let contact_at =
             |contact: &Option<&mut ContactStep>, trial: &[[f64; 3]], softening: f64| {
                 contact
@@ -477,32 +498,9 @@ impl Equilibrium<'_> {
         let mut elements;
         let mut iteration = 1;
         let outcome = loop {
-            // ccx nonlingeo.c: from the second iteration on the contact elements are made
-            // anew; a change of their number beyond the tolerance keeps the iteration from
-            // converging.
-            // With node-to-surface contact they are made anew up to the eighth iteration
-            // only, and any change of their number counts.
-            let mut contact_change = None;
-            if let Some(c) = contact.as_deref_mut() {
-                let mut significant = false;
-                let node_to_surface = c.node_to_surface();
-                let frozen = node_to_surface && iteration > LAST_NODE_TO_SURFACE_REGENERATION;
-                if iteration > 1 && !frozen {
-                    c.count_before = c.contact.count();
-                    c.contact.regenerate(model, &trial, time, self.reattempt);
-                    let (before, now) = (c.count_before as f64, c.contact.count() as f64);
-                    significant = if node_to_surface {
-                        now != before
-                    } else {
-                        now < before * (1.0 - CONTACT_COUNT_TOLERANCE)
-                            || now > before * (1.0 + CONTACT_COUNT_TOLERANCE)
-                    };
-                }
-                contact_change = Some(ContactChange {
-                    significant,
-                    difference: c.contact.count() as i64 - c.count_before as i64,
-                });
-            }
+            let contact_change = contact
+                .as_deref_mut()
+                .map(|contact| contact.renew(model, &trial, time, iteration, self.reattempt));
             // ccx `kscale`: a reattempt iterates on a softened contact until it converges.
             let softening = convergence.contact_softening();
             elements = contact_at(&contact, &trial, softening);
@@ -523,17 +521,11 @@ impl Equilibrium<'_> {
             // ccx nonlingeo.c (`nasym`): friction makes the tangent unsymmetric.
             let unsymmetric = contact.as_ref().is_some_and(|c| c.contact.unsymmetric());
             let (mut correction, rhs) = if unsymmetric {
-                let (matrix, rhs) = timed(&mut times.assemble, || {
-                    analysis::assemble_states(model, dofs, &states, &elements, &external)
-                })?;
-                let correction = analysis::solve_unsymmetric(self.solver, matrix, &rhs, times)?;
-                (correction, rhs)
+                let solve = analysis::solve_unsymmetric;
+                self.correction(&states, &elements, &external, solve, times)?
             } else {
-                let (matrix, rhs) = timed(&mut times.assemble, || {
-                    analysis::assemble_states(model, dofs, &states, &elements, &external)
-                })?;
-                let correction = analysis::solve_tangent(self.solver, matrix, &rhs, times)?;
-                (correction, rhs)
+                let solve = analysis::solve_tangent;
+                self.correction(&states, &elements, &external, solve, times)?
             };
             let at = |unknowns: &[f64], times: &mut PhaseTimes| -> Result<_> {
                 let trial = dofs.displacements(unknowns, model.nodes.len());
@@ -553,7 +545,6 @@ impl Equilibrium<'_> {
             // taken as linear between its start and its end, vanishes. ccx takes the largest
             // correction over both the whole and the scaled one (resultsini.c is run on each).
             let mut largest_correction = max_abs(&correction);
-            let surface_to_surface = contact.as_ref().is_some_and(|c| !c.node_to_surface());
             if iteration != 1
                 && surface_to_surface
                 && contact.as_ref().is_some_and(|c| c.contact.count() > 0)
@@ -618,6 +609,27 @@ impl Equilibrium<'_> {
     }
 }
 
+/// How a tangent assembled as a matrix `M` is solved.
+type Solve<M> = fn(&dyn LinearSolver, M, &[f64], &mut PhaseTimes) -> Result<Vec<f64>>;
+
+impl Equilibrium<'_> {
+    /// The correction of an iteration and the residual it is solved from, with the tangent
+    /// assembled as the matrix `solve` takes.
+    fn correction<M: BlockMatrix>(
+        &self,
+        states: &[ElementState],
+        contact: &[ContactElement],
+        external: &[[f64; 3]],
+        solve: Solve<M>,
+        times: &mut PhaseTimes,
+    ) -> Result<(Vec<f64>, Vec<f64>)> {
+        let (matrix, rhs) = timed(&mut times.assemble, || {
+            analysis::assemble_states(&self.deck.model, self.dofs, states, contact, external)
+        })?;
+        Ok((solve(self.solver, matrix, &rhs, times)?, rhs))
+    }
+}
+
 /// ccx nonlingeo.c: the factor of the line search from the work of the residual along the
 /// correction before it (`before`) and after the whole of it (`after`), within its `limits`.
 fn line_search_factor(before: f64, after: f64, limits: (f64, f64)) -> f64 {
@@ -626,6 +638,8 @@ fn line_search_factor(before: f64, after: f64, limits: (f64, f64)) -> f64 {
         return 1.0;
     }
     let factor = before / (before - after);
+    // Not `clamp`: a deck may give a smallest factor above the largest, which ccx takes as
+    // it is.
     if factor > largest {
         largest
     } else if factor < smallest {
