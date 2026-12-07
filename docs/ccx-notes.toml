@@ -461,6 +461,11 @@ text = "For surface-to-surface contact ccx fits the contact values of a slave fa
 
 [[comparison_notes]]
 render = ["report"]
+title = "Hertz contact: radius and peak pressure from the nodal stress"
+text = "The hertz benchmark presses a sphere on a flat of the same material (two meshes that do not match, surface-to-surface penalty contact, slope 1e9) and compares the contact radius and the peak pressure with Hertz's closed form. Both are read from the nodal normal stress of the .frd on the surface of the sphere: p^2 falls linearly in r^2 from p0^2 at the centre to zero at the contact radius, so both follow from the least-squares line through p^2 over r^2 of the nodes with p above half the largest value. A node spacing cannot resolve the edge of the contact area, and no contact output is used. The quadratic elements are within 3 % on the finest mesh (C3D20 within 1 %); the linear ones carry waivers where the nodal stress on the contact surface is too rough. ccx-rs and ccx 2.24 take the same iterations on every deck. C3D6 stops at n = 12: at n = 16 the step ends with tension in the contact area, where ccx appends a zero-size increment that ccx-rs does not have yet. The limit is 5 % and the rates are only reported: the half-space of the closed form is cut off at 10 contact radii and the penalty leaves a penetration of 0.07 % of the approach."
+
+[[comparison_notes]]
+render = ["report"]
 title = "Contact output in the comparison"
 text = "The readers of the reference output accept what ccx 2.24 writes for contact. In the .dat file: the relative contact displacements, contact stresses and contact spring energies of *CONTACT PRINT (written for all contact elements, with a slave node or a slave element and face per row), the total contact spring energy (its header names no set), the total internal energy of *EL PRINT (its row has no id), and the statistics that CF writes per contact pair, each of whose four parts is compared as a block of one row. In the .frd file: the CONTACT block. The reference output of the 19 contact decks that spec #134 brings into scope is stored ahead of scope (tests/suite/targets.txt)."
 

@@ -832,3 +832,8 @@ fn frequency_on_the_contact_output_cards_sets_the_written_increments_like_ccx() 
         .collect();
     assert_eq!(contact_blocks, [3, 4]);
 }
+
+#[test]
+fn benchmark_hertz_c3d20_n4_sphere_on_a_flat_takes_the_iterations_of_ccx() {
+    assert_contact_deck_matches_ccx("hertz_c3d20_n4");
+}
