@@ -146,7 +146,6 @@ pub enum FaceShape {
     Quad8,
 }
 
-/// A face of an element type.
 #[derive(Debug, Clone, Copy)]
 pub struct Face {
     /// Element-local nodes in face-table order (outward normal).

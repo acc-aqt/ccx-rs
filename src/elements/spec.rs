@@ -299,7 +299,6 @@ impl ElementType {
         }
     }
 
-    /// Every supported element type, by node count.
     pub fn all() -> impl Iterator<Item = ElementType> {
         SPECS.iter().map(|spec| spec.kind)
     }
