@@ -351,6 +351,36 @@ class GravityBar(Benchmark):
         }
 
 
+def _single_layer_levels(kind):
+    """Levels of a section meshed with one layer of elements along z, which keeps a long
+    series cheap (n=128 linear: 200k DOF on the quarter annulus)."""
+    return [4, 8, 16, 32, 64, 128] if kind not in meshing.QUADRATIC else [2, 4, 8, 16, 32]
+
+
+def _quarter_annulus(kind, level, a, b, graded=False):
+    """(mesh, thickness) of the quarter a <= r <= b, 0 <= theta <= 90 deg of an annulus, one
+    layer of thickness (b - a)/level along z: block(r, theta, z) mapped by
+    (r cos theta, r sin theta, z), level cells along the radius and 2 level along the arc.
+    The radial cells are equal, or with `graded` grow in proportion to the radius
+    (r = a (b/a)^t, t uniform), which keeps their aspect ratio from the bore to the outside."""
+    thickness = (b - a) / level
+
+    def polar(rtz):
+        r, t, z = rtz
+        if graded:
+            r = a * (b / a) ** ((r - a) / (b - a))
+        return (r * math.cos(t), r * math.sin(t), z)
+
+    mesh = meshing.block(
+        kind,
+        (level, 2 * level, 1),
+        (b - a, math.pi / 2, thickness),
+        origin=(a, 0.0, 0.0),
+        mapping=polar,
+    )
+    return mesh, thickness
+
+
 class Lame(Benchmark):
     """Thick-walled cylinder under internal pressure p (Lamé), plane strain.
 
@@ -378,10 +408,9 @@ class Lame(Benchmark):
     E, NU, P = 210000.0, 0.3, 100.0
 
     def levels(self, kind):
-        # A single layer keeps the series cheap (n=128 linear: 200k DOF), and the bore stress
-        # gradient (2B/a^3 = 2.7 p per unit radius) needs the finer levels to reach the
-        # asymptotic range.
-        return [4, 8, 16, 32, 64, 128] if kind not in meshing.QUADRATIC else [2, 4, 8, 16, 32]
+        # The bore stress gradient (2B/a^3 = 2.7 p per unit radius) needs the finer levels to
+        # reach the asymptotic range.
+        return _single_layer_levels(kind)
 
     def _coefficients(self):
         a, b = self.A_IN, self.B_OUT
@@ -400,19 +429,7 @@ class Lame(Benchmark):
 
     def case(self, kind, level):
         a, b = self.A_IN, self.B_OUT
-        thickness = (b - a) / level
-
-        def polar(rtz):
-            r, t, z = rtz
-            return (r * math.cos(t), r * math.sin(t), z)
-
-        m = meshing.block(
-            kind,
-            (level, 2 * level, 1),
-            (b - a, math.pi / 2, thickness),
-            origin=(a, 0.0, 0.0),
-            mapping=polar,
-        )
+        m, thickness = _quarter_annulus(kind, level, a, b)
         bore = m.nodes_where(lambda x, y, z: _close(math.hypot(x, y), a))
         faces = m.faces_where(lambda x, y, z: _close(math.hypot(x, y), a))
         lines = [
@@ -453,6 +470,326 @@ class Lame(Benchmark):
             sr += sxx * c * c + syy * s * s + 2 * sxy * c * s
             st += sxx * s * s + syy * c * c - 2 * sxy * c * s
         count = len(angles)
+        return {
+            "bore_radial_displacement": ur / len(disp.rows),
+            "bore_radial_stress": sr / count,
+            "bore_hoop_stress": st / count,
+        }
+
+
+class Kirsch(Benchmark):
+    """Plate with a circular hole under uniaxial tension S along x (Kirsch), plane strain.
+
+    The quarter a <= r <= b, 0 <= theta <= 90 deg of `Lame` with b = 4a, cut out of the
+    infinite plate; the radial cells grow with the radius (ln 4 / n of it, 1.8 times the arc
+    of a cell), since equal ones of 3a/n are too long at the hole, where the stress varies
+    most. Symmetry: u_y = 0 on y = 0, u_x = 0 on x = 0; plane strain: u_z = 0 on
+    both z faces, for which the Kirsch field is an exact 3D solution. The hole is free; the
+    outer surface r = b carries the tractions of the Kirsch field as consistent nodal forces,
+    so the solution of the cut-out is the field of the infinite plate. With q = a^2/r^2:
+      sr  = S/2 (1 - q) + S/2 (1 - 4q + 3q^2) cos 2theta,
+      st  = S/2 (1 + q) - S/2 (1 + 3q^2) cos 2theta,
+      srt = -S/2 (1 + 2q - 3q^2) sin 2theta,
+      u_r = S/(8G) (r (kappa - 1) + 2a^2/r + (2r + 2a^2 (kappa + 1)/r - 2a^4/r^3) cos 2theta),
+      u_t = -S/(8G) (2r + 2a^2 (kappa - 1)/r + 2a^4/r^3) sin 2theta,  kappa = 3 - 4 nu.
+    Quantities, each at one node on the hole: the hoop stress 3S at theta = 90 deg (.frd nodal
+    sxx at (0, a, 0)) and -S at theta = 0 (syy at (a, 0, 0)), and the radial displacement
+    S a (kappa + 1) 3/(8G) at theta = 0 (.dat u_x at (a, 0, 0)).
+    """
+
+    name = "kirsch"
+    quantities = {
+        "hoop_stress_at_90": "stress",
+        "hoop_stress_at_0": "stress",
+        "radial_displacement_at_0": "displacement",
+    }
+    A_IN, B_OUT = 1.0, 4.0
+    E, NU, SIGMA = 210000.0, 0.3, 100.0
+
+    def levels(self, kind):
+        return _single_layer_levels(kind)
+
+    def polar_stress(self, r, theta):
+        """(sr, st, srt) of the Kirsch field."""
+        half, q = self.SIGMA / 2, (self.A_IN / r) ** 2
+        c, s = math.cos(2 * theta), math.sin(2 * theta)
+        return (
+            half * (1 - q) + half * (1 - 4 * q + 3 * q * q) * c,
+            half * (1 + q) - half * (1 + 3 * q * q) * c,
+            -half * (1 + 2 * q - 3 * q * q) * s,
+        )
+
+    def polar_displacement(self, r, theta):
+        """(u_r, u_theta) of the Kirsch field in plane strain."""
+        a, kappa = self.A_IN, 3 - 4 * self.NU
+        scale = self.SIGMA * (1 + self.NU) / (4 * self.E)  # S / (8G)
+        radial = 2 * r + 2 * a * a * (kappa + 1) / r - 2 * a**4 / r**3
+        hoop = 2 * r + 2 * a * a * (kappa - 1) / r + 2 * a**4 / r**3
+        return (
+            scale * (r * (kappa - 1) + 2 * a * a / r + radial * math.cos(2 * theta)),
+            -scale * hoop * math.sin(2 * theta),
+        )
+
+    def exact(self):
+        a = self.A_IN
+        return {
+            "hoop_stress_at_90": self.polar_stress(a, math.pi / 2)[1],
+            "hoop_stress_at_0": self.polar_stress(a, 0.0)[1],
+            "radial_displacement_at_0": self.polar_displacement(a, 0.0)[0],
+        }
+
+    def case(self, kind, level):
+        a, b = self.A_IN, self.B_OUT
+        m, thickness = _quarter_annulus(kind, level, a, b, graded=True)
+
+        def traction(x, y, z):
+            theta = math.atan2(y, x)
+            sr, _, srt = self.polar_stress(b, theta)
+            c, s = math.cos(theta), math.sin(theta)
+            return (sr * c - srt * s, sr * s + srt * c, 0.0)
+
+        loads = traction_forces(
+            m, m.faces_where(lambda x, y, z: _close(math.hypot(x, y), b)), traction
+        )
+        at_0, at_90 = m.node_at((a, 0.0, 0.0)), m.node_at((0.0, a, 0.0))
+        lines = [
+            f"** Plate with a hole (Kirsch, plane strain quarter), {kind}, level {level}: "
+            f"tension {self.SIGMA:g} along x as the exact tractions on r = {b:g}"
+        ]
+        lines += m.inp_lines()
+        lines += _nset("YSYM", m.nodes_where(lambda x, y, z: _close(y, 0)))
+        lines += _nset("XSYM", m.nodes_where(lambda x, y, z: _close(x, 0)))
+        lines += _nset(
+            "ZFACES", m.nodes_where(lambda x, y, z: _close(z, 0) or _close(z, thickness))
+        )
+        lines += _nset("HOLE0", [at_0])
+        lines += _material(self.E, self.NU)
+        lines += ["*BOUNDARY", "YSYM,2,2", "XSYM,1,1", "ZFACES,3,3", "*STEP", "*STATIC", "*CLOAD"]
+        for n, force in sorted(loads.items()):
+            # a force along a held direction (on a symmetry plane) does nothing
+            lines += [
+                f"{n},{dof},{force[dof - 1]:.12g}"
+                for dof in (1, 2)
+                if not _close(m.nodes[n][dof - 1], 0)
+            ]
+        lines += [
+            "*NODE PRINT,NSET=HOLE0",
+            "U",
+            "*NODE FILE",
+            "U",
+            "*EL FILE",
+            "S",
+            "*END STEP",
+            "",
+        ]
+        return Case(
+            self.name,
+            kind,
+            level,
+            (b - a) / level,
+            m.dof,
+            "\n".join(lines),
+            {"at_0": at_0, "at_90": at_90},
+        )
+
+    def extract(self, case, dat, frd):
+        disp = outputs.dat_block(dat, "displacements (vx,vy,vz) for set HOLE0")
+        stress = outputs.frd_field(frd, "STRESS")
+        return {
+            "hoop_stress_at_90": stress[case.probes["at_90"]][0],
+            "hoop_stress_at_0": stress[case.probes["at_0"]][1],
+            "radial_displacement_at_0": disp.rows[0][0],
+        }
+
+
+class Torsion(Benchmark):
+    """Saint-Venant torsion of a square bar of side s, twisted by THETA per unit length.
+
+    The full section x, y in [-s/2, s/2] with n x n cells and one layer of thickness s/n
+    along z. Both end faces get the in-plane displacements of the Saint-Venant state,
+    u = -THETA z y and v = THETA z x, and stay free along z, so the section warps freely and
+    the state holds over the whole length; w = 0 at the centre of the face z = 0 removes the
+    axial rigid-body motion. Quantities (Timoshenko and Goodier, Theory of Elasticity,
+    art. 109, with a = b):
+      torque T = k1 G THETA s^4,  k1 = (1 - 192/pi^5 sum tanh(n pi/2)/n^5) / 3 = 0.140577,
+      from the .dat nodal reactions of the face z = s/n, sum of x RFy - y RFx;
+      largest shear stress k2 G THETA s,  k2 = 1 - 8/pi^2 sum 1/(n^2 cosh(n pi/2)) = 0.675314,
+      at the middle of a side: .frd nodal syz at (s/2, 0, 0).
+    Both sums run over odd n. The torque is a work-conjugate of the prescribed twist, so it
+    is classed as a displacement.
+    """
+
+    name = "torsion"
+    quantities = {"torque": "displacement", "max_shear_stress": "stress"}
+    S = 1.0
+    E, NU = 210000.0, 0.3
+    THETA = 1.0e-3
+    # odd n of the two series, whose terms fall off as n^-5 and faster: 1e-10 beyond n = 200
+    SERIES_TERMS = range(1, 200, 2)
+
+    def levels(self, kind):
+        return _single_layer_levels(kind)
+
+    def exact(self):
+        g = self.E / (2 * (1 + self.NU))
+        k1 = (
+            1 - 192 / math.pi**5 * sum(math.tanh(n * math.pi / 2) / n**5 for n in self.SERIES_TERMS)
+        ) / 3
+        k2 = 1 - 8 / math.pi**2 * sum(
+            1 / (n * n * math.cosh(n * math.pi / 2)) for n in self.SERIES_TERMS
+        )
+        return {
+            "torque": k1 * g * self.THETA * self.S**4,
+            "max_shear_stress": k2 * g * self.THETA * self.S,
+        }
+
+    def case(self, kind, level):
+        s = self.S
+        thickness = s / level
+        m = meshing.block(kind, (level, level, 1), (s, s, thickness), origin=(-s / 2, -s / 2, 0.0))
+        bottom = m.nodes_where(lambda x, y, z: _close(z, 0))
+        top = m.nodes_where(lambda x, y, z: _close(z, thickness))
+        twist = self.THETA * thickness
+        lines = [
+            f"** Torsion of a square bar, {kind}, level {level}: Saint-Venant in-plane "
+            f"displacements on both end faces, twist {self.THETA:g} per unit length"
+        ]
+        lines += m.inp_lines()
+        lines += _nset("BOTTOM", bottom) + _nset("TOP", top)
+        lines += _material(self.E, self.NU)
+        lines += ["*STEP", "*STATIC", "*BOUNDARY", "BOTTOM,1,2,0."]
+        lines.append(f"{m.node_at((0.0, 0.0, 0.0))},3,3,0.")
+        for n in sorted(top):
+            x, y, _ = m.nodes[n]
+            lines += [f"{n},1,1,{-twist * y:.12g}", f"{n},2,2,{twist * x:.12g}"]
+        lines += ["*NODE PRINT,NSET=TOP", "RF", "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+        return Case(
+            self.name,
+            kind,
+            level,
+            s / level,
+            m.dof,
+            "\n".join(lines),
+            {"top": {n: m.nodes[n][:2] for n in top}, "side": m.node_at((s / 2, 0.0, 0.0))},
+        )
+
+    def extract(self, case, dat, frd):
+        forces = outputs.dat_block(dat, "forces (fx,fy,fz) for set TOP")
+        stress = outputs.frd_field(frd, "STRESS")
+        top = case.probes["top"]
+        torque = 0.0
+        for (n,), (fx, fy, _) in zip(forces.ids, forces.rows, strict=True):
+            x, y = top[n]
+            torque += x * fy - y * fx
+        return {"torque": torque, "max_shear_stress": stress[case.probes["side"]][4]}
+
+
+def sphere_sector(kind, level, a, b):
+    """1/24 of the hollow sphere a <= r <= b with level^3 cells: block(r, xi, eta) with xi and
+    eta in [0, 45 deg], mapped to r d/|d|, d = (tan xi, tan eta, 1). Its side faces lie on the
+    planes x = 0, y = 0, x = z and y = z, all symmetry planes of the sphere."""
+
+    def on_sphere(rxe):
+        r, xi, eta = rxe
+        d = (math.tan(xi), math.tan(eta), 1.0)
+        return tuple(r * c / math.hypot(*d) for c in d)
+
+    return meshing.block(
+        kind,
+        (level, level, level),
+        (b - a, math.pi / 4, math.pi / 4),
+        origin=(a, 0.0, 0.0),
+        mapping=on_sphere,
+    )
+
+
+class LameSphere(Benchmark):
+    """Thick-walled sphere under internal pressure p (Lamé).
+
+    The sector of `sphere_sector`, n cells along the radius and along both angles. Symmetry:
+    u_x = 0 on x = 0 and u_y = 0 on y = 0 (*BOUNDARY); u_x - u_z = 0 on x = z and
+    u_y - u_z = 0 on y = z (*EQUATION), the normal displacement of an oblique plane. Internal
+    pressure via *DLOAD Pn on the bore faces; outer surface free. With C = p a^3/(b^3 - a^3):
+      sr = C (1 - b^3/r^3),  st = C (1 + b^3/(2 r^3)),
+      u_r = C r ((1 - 2 nu) + (1 + nu) b^3/(2 r^3)) / E.
+    Quantities at the bore (r = a), as in `Lame`: u_r (mean of the .dat nodal displacement
+    along the radius over the bore nodes) and sr, st from the .frd nodal stress at each bore
+    node, averaged: sr = n.S n along the radius n, st = (tr S - sr)/2, the mean of the two
+    equal stresses across it.
+    """
+
+    name = "lame_sphere"
+    quantities = {
+        "bore_radial_displacement": "displacement",
+        "bore_radial_stress": "stress",
+        "bore_hoop_stress": "stress",
+    }
+    A_IN, B_OUT = 1.0, 2.0
+    E, NU, P = 210000.0, 0.3, 100.0
+
+    def levels(self, kind):
+        # n^3 cells: n=32 linear is 110k DOF (hexahedra), n=16 quadratic up to 110k (C3D10).
+        return [4, 8, 16, 32] if kind not in meshing.QUADRATIC else [2, 4, 8, 16]
+
+    @property
+    def _scale(self):
+        return self.P * self.A_IN**3 / (self.B_OUT**3 - self.A_IN**3)
+
+    def radial_displacement(self, r):
+        ratio = self.B_OUT**3 / (2 * r**3)
+        return self._scale * r * ((1 - 2 * self.NU) + (1 + self.NU) * ratio) / self.E
+
+    def exact(self):
+        ratio = (self.B_OUT / self.A_IN) ** 3
+        return {
+            "bore_radial_displacement": self.radial_displacement(self.A_IN),
+            "bore_radial_stress": self._scale * (1 - ratio),
+            "bore_hoop_stress": self._scale * (1 + ratio / 2),
+        }
+
+    def case(self, kind, level):
+        a, b = self.A_IN, self.B_OUT
+        m = sphere_sector(kind, level, a, b)
+        bore = m.nodes_where(lambda x, y, z: _close(math.hypot(x, y, z), a))
+        faces = m.faces_where(lambda x, y, z: _close(math.hypot(x, y, z), a))
+        lines = [
+            f"** Lame sphere (1/24 sector), {kind}, level {level}: internal pressure {self.P:g}"
+        ]
+        lines += m.inp_lines()
+        lines += _nset("XSYM", m.nodes_where(lambda x, y, z: _close(x, 0)))
+        lines += _nset("YSYM", m.nodes_where(lambda x, y, z: _close(y, 0)))
+        lines += _nset("BORE", bore)
+        lines += _material(self.E, self.NU)
+        lines += ["*BOUNDARY", "XSYM,1,1", "YSYM,2,2", "*EQUATION"]
+        for dof in (1, 2):
+            for n in m.nodes_where(lambda *xyz, i=dof - 1: _close(xyz[i], xyz[2])):
+                lines += ["2", f"{n},{dof},1.,{n},3,-1."]
+        lines += ["*STEP", "*STATIC", "*DLOAD"]
+        lines += [f"{f.element},P{f.number},{self.P:.12g}" for f in faces]
+        lines += ["*NODE PRINT,NSET=BORE", "U", "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+        normals = {n: tuple(c / a for c in m.nodes[n]) for n in bore}
+        return Case(
+            self.name, kind, level, (b - a) / level, m.dof, "\n".join(lines), {"normals": normals}
+        )
+
+    def extract(self, case, dat, frd):
+        disp = outputs.dat_block(dat, "displacements (vx,vy,vz) for set BORE")
+        stress = outputs.frd_field(frd, "STRESS")
+        normals = case.probes["normals"]
+        ur = sr = st = 0.0
+        for (n,), row in zip(disp.ids, disp.rows, strict=True):
+            ur += sum(u * c for u, c in zip(row, normals[n], strict=True))
+        for n, (nx, ny, nz) in normals.items():
+            sxx, syy, szz, sxy, syz, szx = stress[n]
+            radial = (
+                sxx * nx * nx
+                + syy * ny * ny
+                + szz * nz * nz
+                + 2 * (sxy * nx * ny + syz * ny * nz + szx * nz * nx)
+            )
+            sr += radial
+            st += (sxx + syy + szz - radial) / 2
+        count = len(normals)
         return {
             "bore_radial_displacement": ur / len(disp.rows),
             "bore_radial_stress": sr / count,
@@ -1253,10 +1590,13 @@ BENCHMARKS = {
         GravityBar(),
         Hertz(),
         InflatedCylinder(),
+        Kirsch(),
         Lame(),
+        LameSphere(),
         NafemsLE1(),
         NafemsLE10(),
         RotatingBar(),
         RotatingDisk(),
+        Torsion(),
     )
 }

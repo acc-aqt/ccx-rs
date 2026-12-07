@@ -485,3 +485,111 @@ fn c3d20_sphere_pressed_on_a_flat_has_the_contact_radius_and_peak_pressure_of_he
     assert!(radius.abs() < 0.03, "contact radius error {radius}");
     assert!(pressure.abs() < 0.02, "peak pressure error {pressure}");
 }
+
+/// Lamé sphere: a = 1, b = 2, E = 210000, nu = 0.3, internal pressure p = 100. With
+/// C = p a^3 / (b^3 - a^3) = 100 / 7 at the bore: sr = C (1 - 8) = -p, st = C (1 + 8 / 2) and
+/// u_r = a (st (1 - nu) - nu sr) / E, the hoop strain times the radius.
+const SPHERE_RADIAL_STRESS: f64 = -100.0;
+const SPHERE_HOOP_STRESS: f64 = 500.0 / 7.0;
+const SPHERE_UR: f64 = (SPHERE_HOOP_STRESS * 0.7 - 0.3 * SPHERE_RADIAL_STRESS) / 210_000.0;
+
+/// Relative errors of (u_r, sr, st) of the sphere deck `name`, averaged over the bore nodes
+/// (r = 1): sr along the radius, st the mean of the two stresses across it.
+fn lame_sphere(name: &str) -> (f64, f64, f64) {
+    let out = run(name);
+    let (disp, stress) = (out.frd.result(1, "DISP"), out.frd.result(1, "STRESS"));
+    let value = |rows: &[common::frd::FrdRow], node: usize| -> Vec<f64> {
+        rows.iter().find(|r| r.node == node).unwrap().values.clone()
+    };
+    let (mut ur, mut sr, mut st, mut count) = (0.0, 0.0, 0.0, 0.0);
+    for node in &out.frd.nodes {
+        let n = [node.values[0], node.values[1], node.values[2]];
+        let r = n.iter().map(|c| c * c).sum::<f64>().sqrt();
+        if (r - 1.0).abs() > 1e-6 {
+            continue;
+        }
+        let u = value(&disp.rows, node.node);
+        let t = value(&stress.rows, node.node);
+        let radial = t[0] * n[0] * n[0]
+            + t[1] * n[1] * n[1]
+            + t[2] * n[2] * n[2]
+            + 2.0 * (t[3] * n[0] * n[1] + t[4] * n[1] * n[2] + t[5] * n[2] * n[0]);
+        ur += u[0] * n[0] + u[1] * n[1] + u[2] * n[2];
+        sr += radial;
+        st += (t[0] + t[1] + t[2] - radial) / 2.0;
+        count += 1.0;
+    }
+    assert!(count > 0.0, "no bore node");
+    (
+        relative_error(ur / count, SPHERE_UR),
+        relative_error(sr / count, SPHERE_RADIAL_STRESS),
+        relative_error(st / count, SPHERE_HOOP_STRESS),
+    )
+}
+
+/// Two elements through the wall: the displacement is within 1%, the bore stresses (a field
+/// with gradient 3.4 p per unit radius) are extrapolated from the first element.
+#[test]
+fn c3d20_lame_sphere_sector_held_by_equations_approaches_the_closed_form() {
+    let (ur, sr, st) = lame_sphere("lame_sphere_c3d20_n2");
+    assert!(ur.abs() < 0.01, "u_r error {ur}");
+    assert!(sr.abs() < 0.25, "radial stress error {sr}");
+    assert!(st.abs() < 0.12, "hoop stress error {st}");
+}
+
+/// The .frd row of result `name` at the node at `point`.
+fn nodal(out: &Outcome, name: &str, point: [f64; 3]) -> Vec<f64> {
+    let at = |n: &&common::frd::FrdRow| (0..3).all(|i| (n.values[i] - point[i]).abs() < 1e-9);
+    let node = out.frd.nodes.iter().find(at).expect("node at the point");
+    let rows = &out.frd.result(1, name).rows;
+    let row = rows.iter().find(|r| r.node == node.node).expect("row");
+    row.values.clone()
+}
+
+/// Plate with a hole of radius a = 1 under S = 100 along x (Kirsch), plane strain, E = 210000,
+/// nu = 0.3: the hoop stress on the hole is 3 S across the load and -S on its axis, where the
+/// hole moves outward by S a (kappa + 1) 3 / (8 G) with kappa = 3 - 4 nu and G = E / 2.6.
+#[test]
+fn c3d20_plate_with_a_hole_has_the_stress_concentration_of_kirsch() {
+    let out = run("kirsch_c3d20_n4");
+    let across = relative_error(nodal(&out, "STRESS", [0.0, 1.0, 0.0])[0], 300.0);
+    let on_axis = relative_error(nodal(&out, "STRESS", [1.0, 0.0, 0.0])[1], -100.0);
+    let exact = 100.0 * 2.8 * 3.0 / (8.0 * 210_000.0 / 2.6);
+    let moved = relative_error(nodal(&out, "DISP", [1.0, 0.0, 0.0])[0], exact);
+    assert!(across.abs() < 0.01, "hoop stress error at 90 deg {across}");
+    assert!(on_axis.abs() < 0.03, "hoop stress error at 0 deg {on_axis}");
+    assert!(moved.abs() < 1e-3, "radial displacement error {moved}");
+}
+
+/// Saint-Venant torsion of a square bar of side 1, G = 210000 / 2.6, twisted by 1e-3 per unit
+/// length (Timoshenko and Goodier, art. 109, with a = b; sums over odd n):
+/// T = G theta (1 - 192/pi^5 sum tanh(n pi/2)/n^5) / 3 and
+/// tau_max = G theta (1 - 8/pi^2 sum 1/(n^2 cosh(n pi/2))).
+#[test]
+fn c3d20_twisted_square_bar_has_the_torque_and_shear_stress_of_saint_venant() {
+    use std::f64::consts::PI;
+    let odd = || (1..200).step_by(2).map(f64::from);
+    let torque_series: f64 = odd().map(|n| (n * PI / 2.0).tanh() / n.powi(5)).sum();
+    let shear_series: f64 = odd().map(|n| 1.0 / (n * n * (n * PI / 2.0).cosh())).sum();
+    let g_theta = 210_000.0 / 2.6 * 1.0e-3;
+    let exact_torque = g_theta * (1.0 - 192.0 / PI.powi(5) * torque_series) / 3.0;
+    let exact_shear = g_theta * (1.0 - 8.0 / (PI * PI) * shear_series);
+
+    let out = run("torsion_c3d20_n4");
+    let reactions = &out.dat.block(0, "forces (fx,fy,fz)", "TOP").rows;
+    let torque: f64 = reactions
+        .iter()
+        .map(|row| {
+            let node = out.frd.nodes.iter().find(|n| n.node as i64 == row.ids[0]);
+            let at = &node.expect("node of the reaction").values;
+            at[0] * row.values[1] - at[1] * row.values[0]
+        })
+        .sum();
+    let shear = nodal(&out, "STRESS", [0.5, 0.0, 0.0])[4];
+    let (torque, shear) = (
+        relative_error(torque, exact_torque),
+        relative_error(shear, exact_shear),
+    );
+    assert!(torque.abs() < 2e-3, "torque error {torque}");
+    assert!(shear.abs() < 0.04, "largest shear stress error {shear}");
+}

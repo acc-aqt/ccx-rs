@@ -1,8 +1,9 @@
 """The model picture of a benchmark deck: shaded mesh, BC nodes coloured by constrained DOFs and
 load arrows, rendered off-screen with PyVista (no display needed).
 
-The render plan parses the deck (*NODE, *ELEMENT, *NSET, *BOUNDARY, *CLOAD, *DLOAD, *DENSITY)
-and lumps the loads to nodal forces, only for drawing them, never as solver input:
+The render plan parses the deck (*NODE, *ELEMENT, *NSET, *BOUNDARY, *EQUATION, *CLOAD, *DLOAD,
+*DENSITY), marks the nodes of an *EQUATION as coupled without drawing its terms, and lumps the
+loads to nodal forces, only for drawing them, never as solver input:
 CLOAD as given; face pressure p as -p * area * outward normal shared equally among the face's
 nodes; GRAV as rho * g * element volume shared equally among the element's nodes; CENTRIF as
 rho * omega^2 * r at each node, pointing away from the axis. Only C3D8 is supported.
@@ -36,6 +37,7 @@ BC_COLOURS = {  # class -> (colour, legend text)
     "xz": ("#ff9900", "constrained in x, z"),
     "yz": ("#00b3b3", "constrained in y, z"),
 }
+EQUATION_COLOUR = ("#7b3fb5", "coupled by equation")
 # C3D8 face label -> local corners in cyclic order; _add_pressure orients the normal outward
 PRESSURE_FACES = {f"P{i}": face[:4] for i, face in enumerate(HEX_FACES, 1)}
 
@@ -48,6 +50,7 @@ class Deck:
     nsets: dict = field(default_factory=dict)  # name -> [node ids]
     elsets: dict = field(default_factory=dict)  # name -> [element ids]
     boundary: dict = field(default_factory=dict)  # node -> set of constrained DOFs
+    equation_nodes: list = field(default_factory=list)  # nodes of any *EQUATION term, sorted
     cloads: list = field(default_factory=list)  # (node or set, dof, value)
     dloads: list = field(default_factory=list)  # data lines split on commas
     density: float | None = None
@@ -58,6 +61,7 @@ class RenderPlan:
     points: dict  # node id -> np.array(x, y, z)
     loads: dict  # node id -> np.array(fx, fy, fz), lumped
     bc_classes: dict  # BC colour class (key of BC_COLOURS) -> [node ids]
+    equation_nodes: list  # nodes coupled by an *EQUATION
     elements: dict  # element id -> [node ids] (C3D8)
     load_label: str  # legend text of the load arrows
     body_loads: bool  # GRAV or CENTRIF: arrows start at their nodes
@@ -107,6 +111,8 @@ def parse_deck(text):
                 last = int(row[2]) if len(row) > 2 else first
                 for n in _node_ids(deck, row[0]):
                     deck.boundary.setdefault(n, set()).update(range(first, last + 1))
+        elif keyword == "*EQUATION":
+            deck.equation_nodes = sorted(set(deck.equation_nodes) | _equation_nodes(data))
         elif keyword == "*ELEMENT":
             _parse_elements(deck, keyword_line, data)
         elif keyword == "*DENSITY":
@@ -116,6 +122,19 @@ def parse_deck(text):
         elif keyword == "*CLOAD":
             deck.cloads += [(row[0], int(row[1]), float(row[2])) for row in data]
     return deck
+
+
+def _equation_nodes(data):
+    """The nodes of the terms of an *EQUATION card: per equation a line with the number of
+    terms, then that many (node, dof, coefficient) triples over one or more lines."""
+    fields = [value for row in data for value in row]
+    nodes = set()
+    at = 0
+    while at < len(fields):
+        terms = int(fields[at])
+        nodes.update(int(node) for node in fields[at + 1 : at + 1 + 3 * terms : 3])
+        at += 1 + 3 * terms
+    return nodes
 
 
 def _parse_elements(deck, keyword_line, data):
@@ -311,6 +330,7 @@ def render_plan(deck_text):
         points=deck.nodes,
         loads=loads,
         bc_classes=bc_classes(deck),
+        equation_nodes=deck.equation_nodes,
         elements=deck.elements,
         load_label=load_label(deck),
         body_loads=any(_dload_kind(row).words for row in deck.dloads),
@@ -351,10 +371,22 @@ def render(plan, view, path):
             render_points_as_spheres=True,
             label=text,
         )
+    # a node that is also in a *BOUNDARY keeps the colour of its boundary class
+    held = {n for nodes in plan.bc_classes.values() for n in nodes}
+    coupled = [index[n] for n in plan.equation_nodes if n not in held]
+    if coupled:
+        plotter.add_points(
+            points[coupled],
+            color=EQUATION_COLOUR[0],
+            point_size=12,
+            render_points_as_spheres=True,
+            label=EQUATION_COLOUR[1],
+        )
     tails, vectors = _arrows(plan, grid, model_size(plan.points))
     if len(vectors):
         plotter.add_arrows(tails, vectors, color="#222222", label=plan.load_label)
-    height = 0.05 * (len(plan.bc_classes) + (1 if len(vectors) else 0))
+    entries = len(plan.bc_classes) + (1 if coupled else 0) + (1 if len(vectors) else 0)
+    height = 0.05 * entries
     legend = plotter.add_legend(bcolor="white", face="circle", size=(0.25, height))
     legend.SetPosition(0.73, 0.98 - height)  # loc="upper right" puts the text off-screen
     plotter.add_axes(color="black")

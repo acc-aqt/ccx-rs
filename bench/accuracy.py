@@ -117,6 +117,47 @@ EXCEPTIONS = {
         )
     },
     **{
+        (
+            "kirsch",
+            kind,
+            quantity,
+        ): f"linear {kind}: the hoop stress on the hole is a first-order nodal value at one node of a "
+        f"field that falls from 3 S to -S along a quarter of the hole; the error halves every level "
+        f"(rate {rate}) to {finest} at n=128 (200k DOF, the finest level), 1% needs n of about "
+        f"{needed}. u_r at the hole meets both criteria"
+        for kind, quantity, rate, finest, needed in (
+            ("C3D8R", "hoop_stress_at_0", "0.98", "2.67%", 340),
+            ("C3D8R", "hoop_stress_at_90", "0.98", "1.25%", 160),
+            ("C3D4", "hoop_stress_at_0", "1.02", "2.32%", 300),
+            ("C3D6", "hoop_stress_at_0", "1.02", "2.28%", 290),
+        )
+    },
+    (
+        "kirsch",
+        "C3D4",
+        "hoop_stress_at_90",
+    ): "pre-asymptotic at one node: the error changes sign, -17.5, -5.5, -1.0, +0.04, +0.15, "
+    "+0.11% at n=4..128, so the last two levels give rate 0.54; it is 0.11% at n=128",
+    **{
+        (
+            "lame_sphere",
+            kind,
+            quantity,
+        ): f"linear {kind}: the stress at the loaded bore is a first-order nodal value of a field "
+        f"with gradient 3 p a^3 b^3 / ((b^3 - a^3) a^4) = 3.4 p per unit radius; the error halves "
+        f"every level (rate {rate}) to {finest} at n=32 (108k DOF, the finest "
+        f"level), 1% needs n of about {needed}. u_r at the same nodes meets both criteria"
+        for kind, quantity, rate, finest, needed in (
+            ("C3D8", "bore_radial_stress", "0.95", "9.06%", 290),
+            ("C3D8", "bore_hoop_stress", "0.91", "5.27%", 170),
+            ("C3D8R", "bore_radial_stress", "0.96", "5.22%", 170),
+            ("C3D8R", "bore_hoop_stress", "0.96", "3.64%", 120),
+            ("C3D4", "bore_radial_stress", "0.97", "6.57%", 210),
+            ("C3D6", "bore_radial_stress", "0.97", "6.12%", 200),
+            ("C3D6", "bore_hoop_stress", "0.91", "1.56%", 50),
+        )
+    },
+    **{
         (benchmark, kind, "contact_pressure"): _SPOT_CONTACT.format(kind, high)
         for benchmark in ("concentric_cylinders", "concentric_cylinders_outer_slave")
         for kind, high in (("C3D8", "227%"), ("C3D8R", "188%"), ("C3D4", "230%"), ("C3D6", "227%"))
@@ -148,6 +189,14 @@ EXCEPTIONS = {
     ): "linear tetrahedra in plate bending (constant strain through each element, shear "
     "locking): error +48.7, +23.3, +7.9, +2.3% at n=2..16 with the rate rising to 1.8; "
     "under 2% needs n=32 (~620k DOF), beyond the finest linear level (82k DOF)",
+    (
+        "torsion",
+        "C3D8R",
+        "max_shear_stress",
+    ): "one integration point at the element centre and ccx copies it to all 8 nodes, so the "
+    "nodal stress at the middle of a side is the stress half an element inside the section: "
+    "the error halves every level (rate 0.99) to 1.15% at n=128 (100k DOF, the finest level), "
+    "1% needs n of about 150. The torque meets both criteria",
     (
         "rotating_disk",
         "C3D20R",

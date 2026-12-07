@@ -143,6 +143,30 @@ inflated_cylinder,C3D4,bore_radial_displacement,4 8 16 32,12870,,1.03,True,-0.00
 inflated_cylinder,C3D10,bore_radial_displacement,2 4 8,5049,,0.34,True,-0.0019526440377570452,0.005,True,0.0,0.0,True,
 inflated_cylinder,C3D6,bore_radial_displacement,4 8 16 32,12870,,1.05,True,-0.002930228467348756,0.005,True,0.0,1.87e-09,True,
 inflated_cylinder,C3D15,bore_radial_displacement,2 4 8,3825,,0.29,True,-0.0019253447224633344,0.005,True,0.0,4.64e-09,True,
+kirsch,C3D8,hoop_stress_at_0,4 8 16 32 64 128,198918,1.0,0.89,True,-0.008259999999999934,0.01,True,0.0,0.000331,True,
+kirsch,C3D8,hoop_stress_at_90,4 8 16 32 64 128,198918,1.0,0.93,True,0.005386666666666618,0.01,True,0.0,0.000331,True,
+kirsch,C3D8,radial_displacement_at_0,4 8 16 32 64 128,198918,2.0,2.01,True,-4.538461538441258e-05,0.01,True,0.0,0.000331,True,
+kirsch,C3D8R,hoop_stress_at_0,4 8 16 32 64 128,198918,1.0,0.98,True,0.026650000000000063,0.01,False,0.0,8.23e-08,True,"linear C3D8R: the hoop stress on the hole is a first-order nodal value at one node of a field that falls from 3 S to -S along a quarter of the hole; the error halves every level (rate 0.98) to 2.67% at n=128 (200k DOF, the finest level), 1% needs n of about 340. u_r at the hole meets both criteria"
+kirsch,C3D8R,hoop_stress_at_90,4 8 16 32 64 128,198918,1.0,0.98,True,-0.012480000000000093,0.01,False,0.0,8.23e-08,True,"linear C3D8R: the hoop stress on the hole is a first-order nodal value at one node of a field that falls from 3 S to -S along a quarter of the hole; the error halves every level (rate 0.98) to 1.25% at n=128 (200k DOF, the finest level), 1% needs n of about 160. u_r at the hole meets both criteria"
+kirsch,C3D8R,radial_displacement_at_0,4 8 16 32 64 128,198918,2.0,2.05,True,-5.384615384449968e-06,0.01,True,0.0,8.23e-08,True,
+kirsch,C3D20,hoop_stress_at_0,2 4 8 16 32,44457,2.0,1.86,True,-0.0012099999999999511,0.01,True,0.0,3.33e-06,True,
+kirsch,C3D20,hoop_stress_at_90,2 4 8 16 32,44457,2.0,1.91,True,0.0003766666666666651,0.01,True,0.0,3.33e-06,True,
+kirsch,C3D20,radial_displacement_at_0,2 4 8 16 32,44457,3.0,3.96,True,1.6680033422853918e-16,0.01,True,0.0,3.33e-06,True,
+kirsch,C3D20R,hoop_stress_at_0,2 4 8 16 32,44457,2.0,1.87,True,0.0027360000000000184,0.01,True,0.0,3.07e-07,True,
+kirsch,C3D20R,hoop_stress_at_90,2 4 8 16 32,44457,2.0,1.85,True,-0.0010733333333333424,0.01,True,0.0,3.07e-07,True,
+kirsch,C3D20R,radial_displacement_at_0,2 4 8 16 32,44457,3.0,4.00,True,1.6680033422853918e-16,0.01,True,0.0,3.07e-07,True,
+kirsch,C3D4,hoop_stress_at_0,4 8 16 32 64 128,198918,1.0,1.02,True,0.023178000000000053,0.01,False,0.0,0.00332,True,"linear C3D4: the hoop stress on the hole is a first-order nodal value at one node of a field that falls from 3 S to -S along a quarter of the hole; the error halves every level (rate 1.02) to 2.32% at n=128 (200k DOF, the finest level), 1% needs n of about 300. u_r at the hole meets both criteria"
+kirsch,C3D4,hoop_stress_at_90,4 8 16 32 64 128,198918,1.0,0.54,False,0.0010499999999999923,0.01,True,0.0,0.00332,True,"pre-asymptotic at one node: the error changes sign, -17.5, -5.5, -1.0, +0.04, +0.15, +0.11% at n=4..128, so the last two levels give rate 0.54; it is 0.11% at n=128"
+kirsch,C3D4,radial_displacement_at_0,4 8 16 32 64 128,198918,2.0,4.14,True,4.615384615624087e-06,0.01,True,0.0,0.00332,True,
+kirsch,C3D10,hoop_stress_at_0,2 4 8 16 32,75465,2.0,1.91,True,0.004133999999999958,0.01,True,0.0,0.0323,True,
+kirsch,C3D10,hoop_stress_at_90,2 4 8 16 32,75465,2.0,2.07,True,-0.0002899999999999636,0.01,True,0.0,0.0323,True,
+kirsch,C3D10,radial_displacement_at_0,2 4 8 16 32,75465,3.0,2.94,True,1.384615384637186e-05,0.01,True,0.0,0.0323,True,
+kirsch,C3D6,hoop_stress_at_0,4 8 16 32 64 128,198918,1.0,1.02,True,0.022787000000000005,0.01,False,0.0,5.97e-08,True,"linear C3D6: the hoop stress on the hole is a first-order nodal value at one node of a field that falls from 3 S to -S along a quarter of the hole; the error halves every level (rate 1.02) to 2.28% at n=128 (200k DOF, the finest level), 1% needs n of about 290. u_r at the hole meets both criteria"
+kirsch,C3D6,hoop_stress_at_90,4 8 16 32 64 128,198918,1.0,0.97,True,0.0024500000000000455,0.01,True,0.0,5.97e-08,True,
+kirsch,C3D6,radial_displacement_at_0,4 8 16 32 64 128,198918,2.0,2.93,True,-2.5384615384431275e-05,0.01,True,0.0,5.97e-08,True,
+kirsch,C3D15,hoop_stress_at_0,2 4 8 16 32,56745,2.0,1.91,True,0.004031999999999983,0.01,True,0.0,1.37e-07,True,
+kirsch,C3D15,hoop_stress_at_90,2 4 8 16 32,56745,2.0,2.47,True,-4.0000000000001514e-05,0.01,True,0.0,1.37e-07,True,
+kirsch,C3D15,radial_displacement_at_0,2 4 8 16 32,56745,3.0,2.88,True,6.153846154109849e-06,0.01,True,0.0,1.37e-07,True,
 lame,C3D8,bore_hoop_stress,4 8 16 32 64 128,198918,1.0,0.98,True,0.004574057433799054,0.01,True,0.0,0.000594,True,
 lame,C3D8,bore_radial_displacement,4 8 16 32 64 128,198918,2.0,2.00,True,-1.2970080841512595e-05,0.01,True,0.0,0.000594,True,
 lame,C3D8,bore_radial_stress,4 8 16 32 64 128,198918,1.0,0.99,True,0.01813452163108707,0.01,False,0.0,0.000594,True,"linear C3D8: the radial stress at the loaded bore is a first-order nodal value of a field with gradient 2B/a^3 = 2.7 p per unit radius; the error halves every level (rate 1.0) to 1.81% at n=128 (200k DOF, the finest level), 1% needs n of about 230. Hoop stress and u_r at the same nodes meet both criteria"
@@ -167,6 +191,30 @@ lame,C3D6,bore_radial_stress,4 8 16 32 64 128,198918,1.0,1.00,True,0.01302336506
 lame,C3D15,bore_hoop_stress,2 4 8 16 32,56745,2.0,1.87,True,-0.00016983000935556446,0.01,True,0.0,1.97e-07,True,
 lame,C3D15,bore_radial_displacement,2 4 8 16 32,56745,3.0,3.05,True,-3.146722332072572e-07,0.01,True,0.0,1.97e-07,True,
 lame,C3D15,bore_radial_stress,2 4 8 16 32,56745,2.0,1.91,True,0.0006090107792670096,0.01,True,0.0,1.97e-07,True,
+lame_sphere,C3D8,bore_hoop_stress,4 8 16 32,107811,1.0,0.91,True,0.052677057671470635,0.01,False,0.0,0.314,True,"linear C3D8: the stress at the loaded bore is a first-order nodal value of a field with gradient 3 p a^3 b^3 / ((b^3 - a^3) a^4) = 3.4 p per unit radius; the error halves every level (rate 0.91) to 5.27% at n=32 (108k DOF, the finest level), 1% needs n of about 170. u_r at the same nodes meets both criteria"
+lame_sphere,C3D8,bore_radial_displacement,4 8 16 32,107811,2.0,2.00,True,-0.0005914185803158094,0.01,True,0.0,0.314,True,
+lame_sphere,C3D8,bore_radial_stress,4 8 16 32,107811,1.0,0.95,True,0.09059467761874301,0.01,False,0.0,0.314,True,"linear C3D8: the stress at the loaded bore is a first-order nodal value of a field with gradient 3 p a^3 b^3 / ((b^3 - a^3) a^4) = 3.4 p per unit radius; the error halves every level (rate 0.95) to 9.06% at n=32 (108k DOF, the finest level), 1% needs n of about 290. u_r at the same nodes meets both criteria"
+lame_sphere,C3D8R,bore_hoop_stress,4 8 16 32,107811,1.0,0.96,True,-0.036440228226935545,0.01,False,0.0,0.0,True,"linear C3D8R: the stress at the loaded bore is a first-order nodal value of a field with gradient 3 p a^3 b^3 / ((b^3 - a^3) a^4) = 3.4 p per unit radius; the error halves every level (rate 0.96) to 3.64% at n=32 (108k DOF, the finest level), 1% needs n of about 120. u_r at the same nodes meets both criteria"
+lame_sphere,C3D8R,bore_radial_displacement,4 8 16 32,107811,2.0,1.97,True,-0.00020972069524381002,0.01,True,0.0,0.0,True,
+lame_sphere,C3D8R,bore_radial_stress,4 8 16 32,107811,1.0,0.96,True,0.052156828032181864,0.01,False,0.0,0.0,True,"linear C3D8R: the stress at the loaded bore is a first-order nodal value of a field with gradient 3 p a^3 b^3 / ((b^3 - a^3) a^4) = 3.4 p per unit radius; the error halves every level (rate 0.96) to 5.22% at n=32 (108k DOF, the finest level), 1% needs n of about 170. u_r at the same nodes meets both criteria"
+lame_sphere,C3D20,bore_hoop_stress,2 4 8 16,56355,2.0,1.81,True,0.004122677418910655,0.01,True,0.0,0.564,True,
+lame_sphere,C3D20,bore_radial_displacement,2 4 8 16,56355,3.0,3.99,True,-1.5527231938356962e-06,0.01,True,0.0,0.564,True,
+lame_sphere,C3D20,bore_radial_stress,2 4 8 16,56355,2.0,1.85,True,0.00698463900539565,0.01,True,0.0,0.564,True,
+lame_sphere,C3D20R,bore_hoop_stress,2 4 8 16,56355,2.0,1.76,True,-0.0023431218772008433,0.01,True,0.0,0.301,True,
+lame_sphere,C3D20R,bore_radial_displacement,2 4 8 16,56355,3.0,4.01,True,-4.165905828919344e-07,0.01,True,0.0,0.301,True,
+lame_sphere,C3D20R,bore_radial_stress,2 4 8 16,56355,2.0,1.81,True,0.0034414709314141588,0.01,True,0.0,0.301,True,
+lame_sphere,C3D4,bore_hoop_stress,4 8 16 32,107811,1.0,0.85,True,-0.00546405623499271,0.01,True,0.0,0.0,True,
+lame_sphere,C3D4,bore_radial_displacement,4 8 16 32,107811,2.0,1.98,True,-0.0011405822788753228,0.01,True,0.0,0.0,True,
+lame_sphere,C3D4,bore_radial_stress,4 8 16 32,107811,1.0,0.97,True,0.06573142986082658,0.01,False,0.0,0.0,True,"linear C3D4: the stress at the loaded bore is a first-order nodal value of a field with gradient 3 p a^3 b^3 / ((b^3 - a^3) a^4) = 3.4 p per unit radius; the error halves every level (rate 0.97) to 6.57% at n=32 (108k DOF, the finest level), 1% needs n of about 210. u_r at the same nodes meets both criteria"
+lame_sphere,C3D10,bore_hoop_stress,2 4 8 16,107811,2.0,3.26,True,-1.1528475670786519e-05,0.01,True,0.0,0.259,True,
+lame_sphere,C3D10,bore_radial_displacement,2 4 8 16,107811,3.0,3.14,True,-1.1757035254495003e-05,0.01,True,0.0,0.259,True,
+lame_sphere,C3D10,bore_radial_stress,2 4 8 16,107811,2.0,1.80,True,0.004585027483941104,0.01,True,0.0,0.259,True,
+lame_sphere,C3D6,bore_hoop_stress,4 8 16 32,107811,1.0,0.91,True,-0.015572336349791186,0.01,False,0.0,0.0,True,"linear C3D6: the stress at the loaded bore is a first-order nodal value of a field with gradient 3 p a^3 b^3 / ((b^3 - a^3) a^4) = 3.4 p per unit radius; the error halves every level (rate 0.91) to 1.56% at n=32 (108k DOF, the finest level), 1% needs n of about 50. u_r at the same nodes meets both criteria"
+lame_sphere,C3D6,bore_radial_displacement,4 8 16 32,107811,2.0,1.98,True,-0.0007840430451272071,0.01,True,0.0,0.0,True,
+lame_sphere,C3D6,bore_radial_stress,4 8 16 32,107811,1.0,0.97,True,0.061170814883408725,0.01,False,0.0,0.0,True,"linear C3D6: the stress at the loaded bore is a first-order nodal value of a field with gradient 3 p a^3 b^3 / ((b^3 - a^3) a^4) = 3.4 p per unit radius; the error halves every level (rate 0.97) to 6.12% at n=32 (108k DOF, the finest level), 1% needs n of about 200. u_r at the same nodes meets both criteria"
+lame_sphere,C3D15,bore_hoop_stress,2 4 8 16,69411,2.0,1.76,True,-0.0012576973797186212,0.01,True,0.0,1e-05,True,
+lame_sphere,C3D15,bore_radial_displacement,2 4 8 16,69411,3.0,3.05,True,-1.1025653741707966e-05,0.01,True,0.0,1e-05,True,
+lame_sphere,C3D15,bore_radial_stress,2 4 8 16,69411,2.0,1.82,True,0.003906047362383305,0.01,True,0.0,1e-05,True,
 nafems_le1,C3D8,syy_at_D,2 4 8 16 32,12870,,1.95,True,0.0003603020496224414,0.02,True,0.0,4.31e-08,True,
 nafems_le1,C3D8R,syy_at_D,2 4 8 16 32,12870,,2.82,True,-0.0021477885652643083,0.02,True,0.0,0.127,True,
 nafems_le1,C3D20,syy_at_D,1 2 4 8,3057,,2.00,True,-0.0019255663430420675,0.02,True,0.0,1.08e-05,True,
@@ -223,3 +271,19 @@ rotating_disk,C3D6,midwall_radial_stress,4 8 16 32 64 128,198918,1.0,2.00,True,1
 rotating_disk,C3D15,bore_hoop_stress,2 4 8 16 32,56745,2.0,1.82,True,-9.634410475065953e-05,0.01,True,0.0,1.8e-07,True,
 rotating_disk,C3D15,bore_radial_displacement,2 4 8 16 32,56745,3.0,3.09,True,-2.339308604790083e-07,0.01,True,0.0,1.8e-07,True,
 rotating_disk,C3D15,midwall_radial_stress,2 4 8 16 32,56745,2.0,2.01,True,0.0003889308260074364,0.01,True,0.0,1.8e-07,True,
+torsion,C3D8,max_shear_stress,4 8 16 32 64 128,99846,1.0,1.75,True,-7.574245999160672e-05,0.01,True,0.0,6.68e-07,True,
+torsion,C3D8,torque,4 8 16 32 64 128,99846,2.0,2.00,True,5.3717991354960566e-05,0.01,True,0.0,6.68e-07,True,
+torsion,C3D8R,max_shear_stress,4 8 16 32 64 128,99846,1.0,0.99,True,-0.011521415198272798,0.01,False,0.0,3.86e-08,True,"one integration point at the element centre and ccx copies it to all 8 nodes, so the nodal stress at the middle of a side is the stress half an element inside the section: the error halves every level (rate 0.99) to 1.15% at n=128 (100k DOF, the finest level), 1% needs n of about 150. The torque meets both criteria"
+torsion,C3D8R,torque,4 8 16 32 64 128,99846,2.0,2.00,True,3.91807626104498e-05,0.01,True,0.0,3.86e-08,True,
+torsion,C3D20,max_shear_stress,2 4 8 16 32,22473,2.0,2.12,True,0.0003660975415982453,0.01,True,0.0,1.03e-07,True,
+torsion,C3D20,torque,2 4 8 16 32,22473,3.0,3.75,True,4.957331662197463e-07,0.01,True,0.0,1.03e-07,True,
+torsion,C3D20R,max_shear_stress,2 4 8 16 32,22473,2.0,4.22,True,-3.724187894022881e-05,0.01,True,0.0,3.35e-07,True,
+torsion,C3D20R,torque,2 4 8 16 32,22473,3.0,4.01,True,8.845069828442227e-08,0.01,True,0.0,3.35e-07,True,
+torsion,C3D4,max_shear_stress,4 8 16 32 64 128,99846,1.0,1.01,True,-0.002917452013785621,0.01,True,0.0,2.66e-05,True,
+torsion,C3D4,torque,4 8 16 32 64 128,99846,2.0,2.00,True,0.000380054400941558,0.01,True,0.0,2.66e-05,True,
+torsion,C3D10,max_shear_stress,2 4 8 16 32,38025,2.0,2.01,True,9.842683524084812e-05,0.01,True,0.0,1.57e-05,True,
+torsion,C3D10,torque,2 4 8 16 32,38025,3.0,3.72,True,1.7061177667013114e-06,0.01,True,0.0,1.57e-05,True,
+torsion,C3D6,max_shear_stress,4 8 16 32 64 128,99846,1.0,1.00,True,-0.009013377346924405,0.01,True,0.0,1.85e-06,True,
+torsion,C3D6,torque,4 8 16 32 64 128,99846,2.0,2.00,True,4.270926389860044e-05,0.01,True,0.0,1.85e-06,True,
+torsion,C3D15,max_shear_stress,2 4 8 16 32,28617,2.0,3.19,True,-9.741463903511707e-06,0.01,True,0.0,6.22e-07,True,
+torsion,C3D15,torque,2 4 8 16 32,28617,3.0,3.73,True,1.8926727946925882e-06,0.01,True,1.5959455978986625e-16,6.22e-07,True,

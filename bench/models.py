@@ -48,11 +48,14 @@ class SolvedLevel:
 MEDIA = {
     "cantilever": Media(4, "isometric", ISOMETRIC),
     "gravity_bar": Media(4, "isometric", ISOMETRIC),
+    "kirsch": Media(8, "xy", TOP),
     "lame": Media(8, "xy", TOP),
+    "lame_sphere": Media(8, "isometric", ISOMETRIC),
     "rotating_bar": Media(4, "isometric", ISOMETRIC),
     "rotating_disk": Media(8, "xy", TOP),
     "nafems_le1": Media(4, "xy", TOP),
     "nafems_le10": Media(4, "isometric", ISOMETRIC),
+    "torsion": Media(8, "isometric", ISOMETRIC),
 }
 
 SKIPPED = {
