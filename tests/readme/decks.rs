@@ -164,14 +164,13 @@ mod tests {
         assert_eq!(counts.blocked_only(&DeckItem::Keyword("*NODE".into())), 0);
     }
 
-    /// Hand-checked with `ccx-rs --check`, removing each reported unsupported card until only
-    /// parameter-level errors remain: of the 23 decks using *PLASTIC, these 7 hit no other
-    /// unsupported keyword or element type.
+    /// Hand-checked on the suite: three decks (beam8b, beamb, beamb2) use *BUCKLE, and their
+    /// other keywords and their element types are supported.
     #[test]
-    fn plastic_blocks_only_the_hand_checked_decks() {
+    fn buckle_blocks_only_the_hand_checked_decks() {
         let row = Row {
             kind: Kind::Keyword,
-            name: "*PLASTIC".to_string(),
+            name: "*BUCKLE".to_string(),
             source: None,
             partial: false,
         };
@@ -179,6 +178,6 @@ mod tests {
             .iter()
             .map(|c| (c.cell)(&row))
             .collect();
-        assert_eq!(cells, ["23", "7"]);
+        assert_eq!(cells, ["3", "3"]);
     }
 }

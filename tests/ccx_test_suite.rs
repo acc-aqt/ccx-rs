@@ -153,6 +153,72 @@ fn tolerance_decisions_name_in_scope_decks() {
     }
 }
 
+/// The NLGEOM decks of epic C. Their status files are compared here once; the status file of a
+/// deck is otherwise a diagnostic and not part of the gate.
+const NLGEOM_DECKS: [&str; 12] = [
+    "beamdelay",
+    "beamnld",
+    "beamnlmpc",
+    "beamnlp",
+    "beamp1rotate",
+    "beamp2",
+    "beamp2rotate",
+    "beamptrans",
+    "beamwrite",
+    "beamwrite2",
+    "largerot1",
+    "largerot3",
+];
+
+fn reference_attempts(name: &str) -> Vec<common::sta::Attempt> {
+    let path = common::repo_path(&format!("tests/suite/reference/{name}.sta"));
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{name}: no reference .sta (regenerate it): {e}"));
+    common::sta::parse(&text).unwrap_or_else(|e| panic!("{name}: reference .sta: {e}"))
+}
+
+#[test]
+fn nlgeom_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in NLGEOM_DECKS {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
+/// The decks of the user materials UNDO_NLGEOM_LIN_ISO_EL and UNDO_NLGEOM_LIN_EL, and of
+/// `*ELASTIC` after a `*USER MATERIAL` without constants. The tangent of the two laws is not
+/// the derivative of their stress, and UNDO_NLGEOM_LIN_EL gives no stress in the linear first
+/// iteration: the iteration counts show both.
+#[test]
+fn stateless_user_material_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["beamp_ciarlet", "largerot2", "largerot4", "largerot5"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
+#[test]
+fn a_no_analysis_job_writes_the_heading_of_the_status_file_only() {
+    let run = common::run_suite_deck("beamnoan");
+    let reference = common::repo_path("tests/suite/reference/beamnoan.sta");
+    assert_eq!(run.sta_text(), std::fs::read_to_string(reference).unwrap());
+    assert_eq!(reference_attempts("beamnoan"), []);
+}
+
 /// Target decks (tests/suite/targets.txt) have their ccx 2.24 reference output stored ahead of
 /// scope; the gate's readers must accept it, every increment included.
 #[test]
@@ -168,6 +234,8 @@ fn target_deck_references_are_stored_and_readable() {
             .unwrap_or_else(|e| panic!("target deck {name}: reference .dat: {e}"));
         common::frd::parse(&read("frd"))
             .unwrap_or_else(|e| panic!("target deck {name}: reference .frd: {e}"));
+        common::sta::parse(&read("sta"))
+            .unwrap_or_else(|e| panic!("target deck {name}: reference .sta: {e}"));
     }
 }
 
@@ -184,4 +252,85 @@ fn excluded_test_suite_decks_run() {
             run.stderr
         );
     }
+}
+
+/// Kinematic hardening (beampkin; beampd with a prescribed displacement and an automatic
+/// step) and combined hardening with `*CYCLIC HARDENING` (beampik), all under NLGEOM with a
+/// load reversal in the second step.
+#[test]
+fn kinematic_and_combined_hardening_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["beampkin", "beampd", "beampik"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
+#[test]
+fn beampiso_takes_the_attempts_and_iterations_of_ccx() {
+    let name = "beampiso";
+    let run = common::run_suite_deck(name);
+    let actual = common::sta::parse(&run.sta_text()).expect("ccx-rs .sta");
+    let reference = reference_attempts(name);
+    assert!(
+        actual == reference,
+        "{name}: {}",
+        common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+    );
+}
+
+/// `*PLASTIC` on `*ELASTIC, TYPE=ORTHO` (ccx ortho_plas.f): isotropic hardening (anipla2;
+/// anipla4 with a knee in its curve), kinematic hardening (anipla3) and NLGEOM on a C3D8R
+/// with two abandoned attempts (anipla_nl_st).
+#[test]
+fn orthotropic_plasticity_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["anipla2", "anipla3", "anipla4", "anipla_nl_st"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
+/// The user materials SINGLE_CRYSTAL (sc123, with an `*ORIENTATION` and one attempt abandoned
+/// for slow convergence) and SINGLE_CRYSTAL_CREEP (sc123creep), both under NLGEOM.
+#[test]
+fn single_crystal_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["sc123", "sc123creep"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
+/// beamcr's first attempt exceeds `CETOL` and is cut back by the creep criterion.
+#[test]
+fn beamcr_takes_the_attempts_and_iterations_of_ccx() {
+    let name = "beamcr";
+    let run = common::run_suite_deck(name);
+    let actual = common::sta::parse(&run.sta_text()).expect("ccx-rs .sta");
+    let reference = reference_attempts(name);
+    assert!(actual.iter().any(|attempt| !attempt.converged));
+    assert!(
+        actual == reference,
+        "{name}: {}",
+        common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+    );
 }

@@ -1,4 +1,39 @@
-use crate::model::{AnisotropicConstants, Elastic, IsotropicElastic, OrthotropicConstants};
+//! Material laws (one module per law, behind the interface of `law`) and the elasticity and
+//! orientation helpers they share.
+
+mod abaqus;
+mod abaqus_nl;
+mod ciarlet_el;
+mod deformation_plasticity;
+mod law;
+mod lin_iso_el;
+mod linear_elastic;
+mod logarithmic;
+pub mod logarithmic_total;
+mod lu;
+mod mohr_coulomb;
+mod orthotropic_plastic;
+mod plastic;
+mod rubber;
+mod single_crystal;
+#[cfg(test)]
+pub mod tangent_check;
+mod umat;
+mod undo_nlgeom;
+pub mod user;
+
+use deformation_plasticity::DeformationPlasticity;
+pub use law::{
+    Committed, Kinematics, LawFailure, LawInput, MaterialLaw, MaterialResponse, Response, Time,
+};
+pub use linear_elastic::LinearElastic;
+use logarithmic_total::AtLogarithmicStrain;
+use orthotropic_plastic::OrthotropicPlastic;
+
+use crate::model::{
+    AnisotropicConstants, Elastic, IsotropicElastic, LawDefinition, Material, Model,
+    OrthotropicConstants,
+};
 
 /// 6x6 elasticity matrix, strain order xx, yy, zz, xy, xz, yz with engineering shear.
 pub type ElasticityMatrix = [[f64; 6]; 6];
@@ -9,31 +44,87 @@ pub type Axes = [[f64; 3]; 3];
 /// Voigt index pairs in component order xx, yy, zz, xy, xz, yz.
 const PAIRS: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)];
 
-/// Stress and tangent `dS/dE` of a material at an integration point.
-pub struct MaterialResponse {
-    pub stress: [f64; 6],
-    pub tangent: ElasticityMatrix,
-}
-
-/// A material law (ccx mechmodel.f): the strain state at an integration point in (strain order
-/// xx, yy, zz, xy, xz, yz with engineering shear), stress and tangent out.
-pub trait MaterialLaw {
-    fn evaluate(&self, strain: &[f64; 6]) -> MaterialResponse;
-}
-
-/// Linear elasticity with `D` in global axes (ccx linel.f): `stress = D · strain`. With the
-/// Green-Lagrange strain under NLGEOM this is the St. Venant-Kirchhoff material and the stress
-/// is the second Piola-Kirchhoff stress.
-pub struct LinearElastic(pub ElasticityMatrix);
-
-impl MaterialLaw for LinearElastic {
-    fn evaluate(&self, strain: &[f64; 6]) -> MaterialResponse {
-        let d = &self.0;
-        MaterialResponse {
-            stress: d.map(|row| row.iter().zip(strain).map(|(a, b)| a * b).sum()),
-            tangent: *d,
+/// The law of `material` for an element with the material axes `orientation` (ccx
+/// mechmodel.f: the dispatch on the material kind). The reader has checked that the material
+/// has a law.
+pub fn law_of(material: &Material, orientation: Option<&Axes>) -> Box<dyn MaterialLaw> {
+    match material.law.as_ref().expect("validated law") {
+        LawDefinition::Creep(creep) => Box::new(plastic::Plastic::with_creep(creep)),
+        LawDefinition::DeformationPlasticity(constants) => {
+            Box::new(AtLogarithmicStrain(DeformationPlasticity::new(*constants)))
+        }
+        LawDefinition::Elastic(elastic) => Box::new(LinearElastic::of(elastic, orientation)),
+        LawDefinition::Hyperelastic(hyperelastic) => Box::new(*hyperelastic),
+        LawDefinition::Hyperfoam(hyperfoam) => Box::new(*hyperfoam),
+        LawDefinition::MohrCoulomb(mohr_coulomb) => {
+            Box::new(mohr_coulomb::MohrCoulomb::new(mohr_coulomb))
+        }
+        LawDefinition::OrthotropicPlastic(plastic) => {
+            Box::new(OrthotropicPlastic::of(plastic, orientation))
+        }
+        LawDefinition::Plastic(plastic) => Box::new(plastic::Plastic::new(plastic)),
+        LawDefinition::User(user) => {
+            user::law(&material.name, &user.constants).expect("validated user material")
         }
     }
+}
+
+/// The number of state variables ccx keeps and writes for every integration point of `model`
+/// (ccx `nstate_`): the largest count over the laws and the `*DEPVAR` of all its materials,
+/// used or not. ccx raises the count when it reads a card, so a law that a later card of its
+/// material replaced counts as well.
+pub fn state_variables(model: &Model) -> usize {
+    model
+        .materials
+        .iter()
+        .map(|material| {
+            let replaced = material.replaced.iter().map(|law| {
+                let before = Material {
+                    law: Some(law.clone()),
+                    ..material.clone()
+                };
+                law_of(&before, None).state_variables()
+            });
+            let law = material
+                .law
+                .as_ref()
+                .map_or(0, |_| law_of(material, None).state_variables());
+            replaced.fold(law.max(material.depvar.unwrap_or(0)), usize::max)
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// Checks that a user material whose law keeps state variables has a `*DEPVAR`.
+pub fn check_depvar_given(material: &Material) -> Result<(), String> {
+    let (Some(LawDefinition::User(_)), None) = (&material.law, material.depvar) else {
+        return Ok(());
+    };
+    let needed = law_of(material, None).state_variables();
+    if needed > 0 {
+        return Err(format!(
+            "the user material {} keeps {needed} state variables but its material has no \
+             *DEPVAR",
+            material.name
+        ));
+    }
+    Ok(())
+}
+
+/// Checks that the `*DEPVAR` of a user material reserves the state variables its law keeps.
+/// ccx does not check this and writes past the end of its state array.
+pub fn check_depvar(material: &Material) -> Result<(), String> {
+    let (Some(LawDefinition::User(_)), Some(depvar)) = (&material.law, material.depvar) else {
+        return Ok(());
+    };
+    let needed = law_of(material, None).state_variables();
+    if depvar < needed {
+        return Err(format!(
+            "*DEPVAR {depvar} is too small: the user material {} keeps {needed} state variables",
+            material.name
+        ));
+    }
+    Ok(())
 }
 
 /// Elasticity matrix in the material axes.
@@ -216,6 +307,17 @@ pub fn rotate_about_local_axis(axes: &Axes, axis: usize, degrees: f64) -> Axes {
         rotation.map(|row| (0..3).map(|j| row[j] * axes[j][column]).sum())
     };
     rectangular_axes(rotated(0), rotated(1)).expect("rotation keeps the axes orthonormal")
+}
+
+/// The symmetric part of a tangent, which is what ccx keeps of one (its `stiff` has 21 terms).
+pub fn symmetrized(tangent: &ElasticityMatrix) -> ElasticityMatrix {
+    std::array::from_fn(|r| std::array::from_fn(|c| (tangent[r][c] + tangent[c][r]) / 2.0))
+}
+
+/// A symmetric tensor with engineering shear (a strain as the elements give it) as one with
+/// tensor shear (ccx `emec`), in the component order xx, yy, zz, xy, xz, yz.
+pub fn tensor_shear(strain: &[f64; 6]) -> [f64; 6] {
+    std::array::from_fn(|i| if i < 3 { strain[i] } else { strain[i] / 2.0 })
 }
 
 pub fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {

@@ -119,11 +119,199 @@ pub enum Elastic {
     Anisotropic(AnisotropicConstants),
 }
 
+/// `*HYPERELASTIC`: the strain energy potentials of rubber-like materials that ccx-rs solves
+/// (ccx hyperelastics.f, rubber.f).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Hyperelastic {
+    /// `NEO HOOKE`: `U = C10 (I1b - 3) + (J - 1)^2 / D1`, `I1b` the first reduced invariant.
+    NeoHooke { c10: f64, d1: f64 },
+    /// `OGDEN, N=1`: `U = 2 mu / alpha^2 (lb1^alpha + lb2^alpha + lb3^alpha - 3) +
+    /// (J - 1)^2 / D1`, in the reduced principal stretches.
+    Ogden { mu: f64, alpha: f64, d1: f64 },
+}
+
+/// One term of the `*HYPERFOAM` strain energy potential.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HyperfoamTerm {
+    pub mu: f64,
+    pub alpha: f64,
+    pub nu: f64,
+}
+
+/// `*HYPERFOAM, N=2` (ccx hyperfoams.f, rubber.f): `U = sum 2 mu / alpha^2 (l1^alpha +
+/// l2^alpha + l3^alpha - 3 + (J^(-alpha beta) - 1) / beta)` with `beta = nu / (1 - 2 nu)`, in
+/// the principal stretches.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hyperfoam {
+    pub terms: [HyperfoamTerm; 2],
+}
+
+/// `*USER MATERIAL`: the constants of the card. The law is one of ccx's built-in laws,
+/// selected by the start of the material's name (see `material::user`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UserMaterial {
+    pub constants: Vec<f64>,
+}
+
+/// A point of a hardening curve: the yield stress at an equivalent plastic strain.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HardeningPoint {
+    pub strain: f64,
+    pub stress: f64,
+}
+
+/// `*PLASTIC` on isotropic `*ELASTIC` (ccx material kind -51).
+#[derive(Debug, Clone)]
+pub struct Plastic {
+    pub elastic: IsotropicElastic,
+    /// The isotropic hardening curve, by increasing plastic strain: the data of `*PLASTIC`
+    /// with isotropic hardening, or of `*CYCLIC HARDENING` (combined hardening). Empty for
+    /// kinematic hardening.
+    pub isotropic: Vec<HardeningPoint>,
+    /// The kinematic hardening curve: the data of `*PLASTIC, HARDENING=KINEMATIC` or
+    /// `COMBINED`. Empty for isotropic hardening.
+    pub kinematic: Vec<HardeningPoint>,
+}
+
+/// `*MOHR COULOMB` with `*MOHR COULOMB HARDENING` on isotropic `*ELASTIC` (ccx material kind
+/// -53).
+#[derive(Debug, Clone)]
+pub struct MohrCoulomb {
+    pub elastic: IsotropicElastic,
+    /// In degrees.
+    pub friction_angle: f64,
+    /// In degrees.
+    pub dilation_angle: f64,
+    /// The cohesion against the equivalent plastic strain, by increasing plastic strain; empty
+    /// until `*MOHR COULOMB HARDENING` is read.
+    pub cohesion: Vec<HardeningPoint>,
+}
+
+/// The Norton law of `*CREEP`: the equivalent creep strain rate is `a q^n t^m`, with `q` the
+/// von Mises stress above the yield stress and `t` the total time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Norton {
+    pub a: f64,
+    pub n: f64,
+    pub m: f64,
+}
+
+/// `*CREEP` on isotropic `*ELASTIC`, with or without `*PLASTIC` (ccx material kind -52).
+#[derive(Debug, Clone)]
+pub struct Creep {
+    /// The plastic part; without a `*PLASTIC` card a yield stress of zero (ccx creeps.f).
+    pub plastic: Plastic,
+    pub norton: Norton,
+}
+
+/// `*PLASTIC`, Norton `*CREEP` or both on `*ELASTIC, TYPE=ORTHO` or `ENGINEERING CONSTANTS`
+/// (ccx material kind -54): orthotropic elasticity with von Mises plasticity and creep.
+#[derive(Debug, Clone)]
+pub struct OrthotropicPlastic {
+    pub elastic: OrthotropicConstants,
+    /// The hardening curves, as on [`Plastic`]; a yield stress of zero without plasticity.
+    pub isotropic: Vec<HardeningPoint>,
+    pub kinematic: Vec<HardeningPoint>,
+    pub creep: Option<Norton>,
+}
+
+/// `*DEFORMATION PLASTICITY`: the constants of the Ramberg-Osgood law
+/// `E eps = sigma + alpha (|sigma| / sigma0)^(n-1) sigma`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RambergOsgood {
+    pub youngs_modulus: f64,
+    pub poissons_ratio: f64,
+    /// `sigma0`.
+    pub yield_stress: f64,
+    /// `n`.
+    pub exponent: f64,
+    /// `alpha`.
+    pub yield_offset: f64,
+}
+
+/// What defines the law of a material: the data of the card that set ccx's material kind
+/// (`nelcon(1)`) last. A card that builds on another one (as `*PLASTIC` on `*ELASTIC`) takes
+/// the other's data into its own variant.
+#[derive(Debug, Clone)]
+pub enum LawDefinition {
+    /// `*CREEP`.
+    Creep(Creep),
+    /// `*DEFORMATION PLASTICITY`.
+    DeformationPlasticity(RambergOsgood),
+    /// `*ELASTIC`: linear elasticity.
+    Elastic(Elastic),
+    /// `*HYPERELASTIC`.
+    Hyperelastic(Hyperelastic),
+    /// `*HYPERFOAM`.
+    Hyperfoam(Hyperfoam),
+    /// `*MOHR COULOMB`.
+    MohrCoulomb(MohrCoulomb),
+    /// `*PLASTIC` or `*CREEP` on orthotropic `*ELASTIC`.
+    OrthotropicPlastic(OrthotropicPlastic),
+    /// `*PLASTIC`.
+    Plastic(Plastic),
+    /// `*USER MATERIAL`.
+    User(UserMaterial),
+}
+
+impl LawDefinition {
+    /// The cards that define the law, for messages.
+    pub fn cards(&self) -> &'static str {
+        match self {
+            LawDefinition::Creep(_) => "*CREEP",
+            LawDefinition::DeformationPlasticity(_) => "*DEFORMATION PLASTICITY",
+            LawDefinition::Elastic(_) => "*ELASTIC",
+            LawDefinition::Hyperelastic(_) => "*HYPERELASTIC",
+            LawDefinition::Hyperfoam(_) => "*HYPERFOAM",
+            LawDefinition::MohrCoulomb(_) => "*MOHR COULOMB",
+            LawDefinition::OrthotropicPlastic(plastic) if plastic.creep.is_some() => {
+                "*CREEP on orthotropic *ELASTIC"
+            }
+            LawDefinition::OrthotropicPlastic(_) => "*PLASTIC on orthotropic *ELASTIC",
+            LawDefinition::Plastic(_) => "*PLASTIC without *CREEP",
+            LawDefinition::User(_) => "*USER MATERIAL",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Material {
     pub name: String,
-    pub elastic: Option<Elastic>,
+    /// `None` until a card defines the law; the reader rejects an element whose material
+    /// has none.
+    pub law: Option<LawDefinition>,
     pub density: Option<f64>,
+    /// `*DEPVAR`: the number of state variables the deck reserves per integration point. A
+    /// user material that keeps state needs at least its own count here.
+    pub depvar: Option<usize>,
+    /// The laws a later card of the material replaced. ccx counts the state variables and
+    /// the equivalent plastic strain of a law when it reads its card and keeps both for the
+    /// output of the deck, whatever becomes of the law.
+    pub replaced: Vec<LawDefinition>,
+}
+
+impl Material {
+    /// A material with no law and no density yet.
+    pub fn new(name: String) -> Self {
+        Material {
+            name,
+            law: None,
+            density: None,
+            depvar: None,
+            replaced: Vec::new(),
+        }
+    }
+
+    /// Gives the material the law of a card that does not build on the law it has (`None`:
+    /// takes its law away).
+    pub fn replace_law(&mut self, law: Option<LawDefinition>) {
+        self.replaced.extend(std::mem::replace(&mut self.law, law));
+    }
+
+    /// The law of the material and the laws it replaced.
+    pub fn laws_read(&self) -> impl Iterator<Item = &LawDefinition> {
+        self.law.iter().chain(&self.replaced)
+    }
 }
 
 /// Rectangular material axes (ccx transformatrix.f): columns of `axes` are the local unit
@@ -261,6 +449,12 @@ pub struct NodePrint {
 pub enum ElementOutput {
     Stress,
     Strain,
+    /// PEEQ or PE: the equivalent plastic strain, the first state variable of the law. ccx writes
+    /// this one scalar for PEEQ, PE, CE and CEEQ alike (elprints.f).
+    EquivalentPlasticStrain,
+    /// SDV: all state variables of each integration point ([`crate::material::state_variables`]
+    /// of them).
+    StateVariables,
     /// COORD: global coordinates of the integration points.
     Coordinates,
     /// CENT: the element's centrifugal speed squared, one row per element.
@@ -292,7 +486,7 @@ pub enum PrintRequest {
 }
 
 /// `.frd` output requests. ccx writes the blocks in a fixed order (DISP, STRESS,
-/// TOSTRAIN, FORC, ERROR), independent of the request order.
+/// TOSTRAIN, FORC, PE, SDV, ERROR), independent of the request order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FileRequests {
     /// `*NODE FILE` U.
@@ -307,6 +501,10 @@ pub struct FileRequests {
     pub stress: bool,
     /// `*EL FILE` E.
     pub strain: bool,
+    /// `*EL FILE` PEEQ or PE: the equivalent plastic strain (PE block).
+    pub equivalent_plastic_strain: bool,
+    /// `*EL FILE` SDV: the state variables of the material laws (SDV block).
+    pub state_variables: bool,
     /// The stress error estimate (ERROR block): `*EL FILE` ERR, also turned on by S and off
     /// by NOE, label by label (ccx noelfiles.f).
     pub stress_error: bool,
@@ -317,6 +515,10 @@ pub struct FileRequests {
 pub enum Procedure {
     #[default]
     Static,
+    /// `*VISCO`: a static step in which creep acts, with the creep criterion `CETOL` on the
+    /// size of its increments. In a deck without a nonlinear material and without NLGEOM it
+    /// is solved as the linear static step, as in ccx.
+    Visco,
     /// `*NO ANALYSIS`: nothing is solved, and like ccx the job stops after the step.
     NoAnalysis,
 }
@@ -481,6 +683,8 @@ pub struct Controls {
     /// Size factor of the next increment after more than `il` iterations (`db`), used by ccx
     /// only in contact analyses.
     pub db: f64,
+    /// Safety factor of the cutback after the creep criterion `cetol` was exceeded (`da`).
+    pub da: f64,
     /// Size factor of the next increment after fast convergence (`dd`).
     pub dd: f64,
     /// Residual tolerance, a fraction of the time-averaged force (`ran`, `rap`).
@@ -497,6 +701,9 @@ pub struct Controls {
     /// Initial (`qa0`) or fixed (`qau`) time-averaged force, if positive.
     pub qa0: f64,
     pub qau: f64,
+    /// `*VISCO, CETOL=`: the largest creep strain error an increment of a `*VISCO` step may
+    /// have (ccx `ctrl(40)`); not positive until a `*VISCO` card gives it.
+    pub cetol: f64,
 }
 
 impl Default for Controls {
@@ -512,6 +719,7 @@ impl Default for Controls {
             df: 0.25,
             dc: 0.5,
             db: 0.75,
+            da: 0.85,
             dd: 1.5,
             ran: 0.005,
             rap: 0.02,
@@ -521,6 +729,7 @@ impl Default for Controls {
             ral: 1e-8,
             qa0: 0.0,
             qau: 0.0,
+            cetol: -1.0,
         }
     }
 }
@@ -528,11 +737,14 @@ impl Default for Controls {
 #[derive(Debug, Clone, Default)]
 pub struct Step {
     pub procedure: Procedure,
-    /// Step time period of `*STATIC` (output time).
+    /// Step time period of `*STATIC` or `*VISCO` (output time).
     pub time_period: f64,
-    /// Solved by the nonlinear procedure (ccx nonlingeo): `*STEP, NLGEOM` on this step or an
-    /// earlier one.
+    /// Geometric nonlinearity (ccx `iperturb(2)=1`): `*STEP, NLGEOM` on this step or an
+    /// earlier one. Without it the kinematics are small-strain.
     pub nonlinear_geometry: bool,
+    /// The deck has a card that makes every step nonlinear (ccx `iperturb(1)=3`): a material
+    /// card other than `*ELASTIC` and `*DENSITY`.
+    pub nonlinear_material: bool,
     /// Increments of a nonlinear step; unused by a linear one.
     pub incrementation: Incrementation,
     /// SPCs active in the step with their end-of-step values (amplitudes applied).
@@ -560,4 +772,12 @@ pub struct Step {
     /// for the last increment of the step (ccx jout: one value for the job, set by the last
     /// `FREQUENCY=n` on a print or file card read so far; default 1).
     pub output_frequency: usize,
+}
+
+impl Step {
+    /// Solved by the nonlinear procedure, in increments and iterations (ccx nonlingeo.c),
+    /// and not by the direct linear static step.
+    pub fn nonlinear(&self) -> bool {
+        self.nonlinear_geometry || self.nonlinear_material
+    }
 }

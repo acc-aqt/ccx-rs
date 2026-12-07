@@ -19,7 +19,8 @@ use c3d20::Integration;
 pub use face::FaceSample;
 use face::{FacePoint, FaceShape, QUAD_GAUSS_1, QUAD_GAUSS_2X2, TRI_GAUSS_1, TRI_GAUSS_3};
 
-use crate::material::{ElasticityMatrix, MaterialLaw, dot};
+pub use crate::material::Kinematics;
+use crate::material::{Axes, ElasticityMatrix, MaterialLaw, Response, Time, dot};
 use crate::model::{ElementType, RotationAxis};
 use tet::Tet;
 
@@ -62,21 +63,20 @@ pub fn stiffness(
     }
 }
 
-/// An integration point's strain (engineering shear), the stress the material law returns for
-/// it and the Cauchy stress, global axes, order xx, yy, zz, xy, xz, yz. Under large
-/// deformation: Green-Lagrange strain and second Piola-Kirchhoff stress; under small
-/// deformation: linear strain, and the Cauchy stress equals the stress.
+/// An integration point at given displacements: its strain (engineering shear), the stress the
+/// material law returns for it and the Cauchy stress, global axes, order xx, yy, zz, xy, xz,
+/// yz, with the deformation gradient and the law's state variables. Under large deformation:
+/// Green-Lagrange strain and second Piola-Kirchhoff stress; under small deformation: linear
+/// strain, and the Cauchy stress equals the stress. The point of a converged increment is what
+/// the law is handed as committed in the next one.
+#[derive(Debug, Clone)]
 pub struct PointState {
     pub strain: [f64; 6],
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "a material law with state variables (epic D) needs the stress"
-        )
-    )]
     pub stress: [f64; 6],
     pub cauchy: [f64; 6],
+    pub deformation_gradient: [[f64; 3]; 3],
+    /// The law's state variables (ccx `xstate`); empty for a law without state.
+    pub state: Vec<f64>,
 }
 
 /// An element at given displacements: internal forces (node-major), symmetric tangent
@@ -86,41 +86,85 @@ pub struct ElementState {
     pub forces: Vec<f64>,
     pub tangent: ElementStiffness,
     pub points: Vec<PointState>,
+    /// The smallest factor by which a law of the element asks to cut the increment back (ccx
+    /// `pnewdt`). The forces, the tangent and the points are then of no use.
+    pub cut_back: Option<f64>,
+    /// The largest contribution of a point to the creep criterion of a `*VISCO` step (ccx
+    /// `depvisc`); zero without creep.
+    pub creep_error: f64,
+    /// The tangent the law gave at the last point: what ccx goes on with at a point whose
+    /// law asks for a cutback (see [`Evaluation::previous_tangent`]).
+    pub law_tangent: Option<ElasticityMatrix>,
 }
 
-/// The kinematics of an element evaluation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kinematics {
-    /// Linear strain and the linear stiffness (ccx without NLGEOM, and ccx's linear first
-    /// iteration of an NLGEOM increment whose prescribed displacements change).
-    Small,
-    /// Total Lagrangian (ccx NLGEOM): Green-Lagrange strain, second Piola-Kirchhoff stress.
-    Large,
+/// How an element is evaluated: its law and what the procedure hands to every integration
+/// point.
+#[derive(Clone, Copy)]
+pub struct Evaluation<'a> {
+    pub law: &'a dyn MaterialLaw,
+    pub kinematics: Kinematics,
+    pub response: Response,
+    pub time: Time,
+    /// Whether creep acts in the step (see `LawInput::creep`).
+    pub creep: bool,
+    /// The material axes of the element's `*ORIENTATION`.
+    pub orientation: Option<&'a Axes>,
+    /// The element's points at the start of the increment, in ccx order; `None` before the
+    /// first increment (undeformed, stress-free, zero state).
+    pub committed: Option<&'a [PointState]>,
+    /// In ccx's linear first iteration of an increment (resultsmech.f, `iperturb(1)=-1`):
+    /// the element's node-major displacements at the start of the increment. The element is
+    /// then evaluated at the change of the displacements, with [`Kinematics::Small`]; each
+    /// law is evaluated at the Green-Lagrange strain of the start, and its stress is replaced
+    /// by its tangent times the linear strain of the change.
+    pub linear_from: Option<&'a [f64]>,
+    /// The law tangent of the point ccx evaluated before the first point of this element:
+    /// the last point of the element with the next smaller number, when the procedure
+    /// evaluates all elements. ccx's laws return without a tangent when they ask for a
+    /// cutback, and resultsmech.f goes on with the one left from the point before.
+    pub previous_tangent: Option<&'a ElasticityMatrix>,
+}
+
+impl<'a> Evaluation<'a> {
+    /// The full response of `law` from the undeformed state, at time zero and without an
+    /// orientation: all a law without state, directions or time dependence needs.
+    #[cfg(test)]
+    pub fn new(law: &'a dyn MaterialLaw, kinematics: Kinematics) -> Self {
+        Evaluation {
+            law,
+            kinematics,
+            response: Response::Full,
+            time: Time::default(),
+            creep: false,
+            orientation: None,
+            committed: None,
+            linear_from: None,
+            previous_tangent: None,
+        }
+    }
 }
 
 /// Internal forces and tangent at the node-major displacements `u` from the reference
-/// coordinates `coords`; `law` gives the stress and its tangent from the strain. At `u = 0`
-/// both kinematics give `stiffness` with the law's tangent; with `Small` the forces are that
-/// stiffness times `u`.
+/// coordinates `coords`; the law of `evaluation` gives the stress and its tangent. At `u = 0`
+/// both kinematics give `stiffness` with the law's tangent; with `Small` the forces of a
+/// linear law are that stiffness times `u`. The hourglass control of C3D8R is scaled by the
+/// law's hourglass modulus. Fails with `Err(message)` on a degenerate element or when the law
+/// stops the run.
 pub fn element_state(
     kind: ElementType,
-    kinematics: Kinematics,
     coords: &[[f64; 3]],
     u: &[f64],
-    law: &dyn MaterialLaw,
-    hourglass_modulus: f64,
+    evaluation: &Evaluation<'_>,
 ) -> std::result::Result<ElementState, String> {
     match kind {
-        ElementType::C3D8 => c3d8::element_state(kinematics, coords, u, law),
-        ElementType::C3D8R => c3d8r::element_state(kinematics, coords, u, law, hourglass_modulus),
-        ElementType::C3D4 => tet::element_state(Tet::Linear, kinematics, coords, u, law),
-        ElementType::C3D10 => tet::element_state(Tet::Quadratic, kinematics, coords, u, law),
-        ElementType::C3D6 => c3d6::element_state(kinematics, coords, u, law),
-        ElementType::C3D15 => c3d15::element_state(kinematics, coords, u, law),
-        ElementType::C3D20 => c3d20::element_state(Integration::Full, kinematics, coords, u, law),
-        ElementType::C3D20R => {
-            c3d20::element_state(Integration::Reduced, kinematics, coords, u, law)
-        }
+        ElementType::C3D8 => c3d8::element_state(evaluation, coords, u),
+        ElementType::C3D8R => c3d8r::element_state(evaluation, coords, u),
+        ElementType::C3D4 => tet::element_state(Tet::Linear, evaluation, coords, u),
+        ElementType::C3D10 => tet::element_state(Tet::Quadratic, evaluation, coords, u),
+        ElementType::C3D6 => c3d6::element_state(evaluation, coords, u),
+        ElementType::C3D15 => c3d15::element_state(evaluation, coords, u),
+        ElementType::C3D20 => c3d20::element_state(Integration::Full, evaluation, coords, u),
+        ElementType::C3D20R => c3d20::element_state(Integration::Reduced, evaluation, coords, u),
     }
 }
 

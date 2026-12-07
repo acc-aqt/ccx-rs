@@ -114,6 +114,21 @@ fn op_new_after_the_first_cload_of_a_step_is_reported_as_an_info_diagnostic() {
 }
 
 #[test]
+fn a_peeq_request_without_a_plastic_material_is_dropped_with_a_warning_diagnostic() {
+    let deck = MAIN.replace("*END STEP", "*EL FILE\nPEEQ\n*END STEP");
+
+    let analysis = ccx_rs::analyze(&source(&deck), "job.inp").expect("deck runs");
+
+    match analysis.diagnostics.as_slice() {
+        [Diagnostic::Warning(message)] => assert!(
+            message.starts_with("the output of the equivalent plastic strain (PEEQ) is dropped"),
+            "{message}"
+        ),
+        other => panic!("expected one warning, got {other:?}"),
+    }
+}
+
+#[test]
 fn a_real_field_longer_than_ccx_reads_is_reported_as_a_warning_diagnostic() {
     let deck = MAIN.replace("210000.,0.3", "210000.,0.3000000000000000000");
 
@@ -125,5 +140,28 @@ fn a_real_field_longer_than_ccx_reads_is_reported_as_a_warning_diagnostic() {
             "{message}"
         ),
         other => panic!("expected one warning, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_state_variables_of_a_plastic_point_are_in_the_result_and_an_elastic_point_has_none() {
+    let elastic = ccx_rs::analyze(&source(MAIN), "job.inp").expect("deck runs");
+    for point in &elastic.steps[0].result.integration_points[0] {
+        assert!(point.state.is_empty());
+    }
+
+    // Uniaxial stress 1 on a material that yields at 0.5 and hardens with slope 10: the
+    // equivalent plastic strain is (1 - 0.5) / 10, and the plastic strain is isochoric.
+    let plastic = MAIN.replace("210000.,0.3\n", "210000.,0.3\n*PLASTIC\n0.5,0.\n1.5,0.1\n");
+    let analysis = ccx_rs::analyze(&source(&plastic), "job.inp").expect("deck runs");
+    let points = &analysis.steps.last().unwrap().result.integration_points[0];
+    assert_eq!(points.len(), 8);
+    for point in points {
+        let expected = [0.05, 0.05, -0.025, -0.025];
+        assert_eq!(point.state.len(), 13);
+        for (actual, expected) in point.state.iter().zip(expected) {
+            assert!((actual - expected).abs() < 1e-9, "{:?}", point.state);
+        }
+        assert!(point.state[4..].iter().all(|value| value.abs() < 1e-12));
     }
 }

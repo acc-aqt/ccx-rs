@@ -1,13 +1,16 @@
-//! The material cards: `*MATERIAL`, `*ELASTIC`, `*DENSITY`, `*DISTRIBUTION`, `*ORIENTATION`
-//! and `*SOLID SECTION`, and `*TRANSFORM`, which reads the same rectangular axes.
+//! The material cards: `*MATERIAL`, `*CREEP`, `*DEFORMATION PLASTICITY`, `*ELASTIC`, `*USER MATERIAL`, `*DENSITY`, `*DISTRIBUTION`,
+//! `*ORIENTATION` and `*SOLID SECTION`, and `*TRANSFORM`, which reads the same rectangular axes.
+
+use std::collections::BTreeSet;
 
 use super::cards::{Card, DataLine};
 use super::{DeckReader, Distribution};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::material::{self, Axes};
 use crate::model::{
-    AnisotropicConstants, Elastic, IsotropicElastic, Material, Orientation, Transform,
-    TransformKind,
+    AnisotropicConstants, Creep, Elastic, HardeningPoint, IsotropicElastic, LawDefinition,
+    Material, Model, Norton, Orientation, OrthotropicPlastic, Plastic, Procedure, RambergOsgood,
+    Step, Transform, TransformKind, UserMaterial,
 };
 
 impl DeckReader {
@@ -59,11 +62,100 @@ impl DeckReader {
         if self.model.materials.iter().any(|m| m.name == name) {
             return Err(card.error(format!("material {name} is defined twice")));
         }
-        self.model.materials.push(Material {
-            name,
-            elastic: None,
-            density: None,
-        });
+        self.model.materials.push(Material::new(name));
+        Ok(())
+    }
+
+    /// `*USER MATERIAL, CONSTANTS=n` (ccx usermaterials.f): the constants eight to a line. The
+    /// start of the material's name selects one of ccx's built-in laws; a name that selects
+    /// none is an error, as no user code is loaded. The card makes every step nonlinear and
+    /// resets NLGEOM, as in ccx. Without a data line the card takes the law the material had
+    /// and gives none: a following `*ELASTIC` is then the law (ccx elastics.f overwrites the
+    /// material kind), and without one the material has no law.
+    pub(super) fn read_user_material(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["CONSTANTS"])?;
+        let count = card.required_param("CONSTANTS")?;
+        let count: usize = count
+            .parse()
+            .map_err(|_| card.error(format!("CONSTANTS={count} is not a nonnegative integer")))?;
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*USER MATERIAL outside *MATERIAL"))?;
+        material.replace_law(None);
+        self.history.nonlinear_material(Some(false));
+        if card.data.is_empty() {
+            return Ok(());
+        }
+        let constants = read_user_constants(card, count)?;
+        material::user::law(&material.name, &constants).map_err(|message| card.error(message))?;
+        material.law = Some(LawDefinition::User(UserMaterial { constants }));
+        material::check_depvar(material).map_err(|message| card.error(message))
+    }
+
+    /// `*DEPVAR` (ccx depvars.f): one line with the number of state variables per integration
+    /// point. ccx takes the largest value of the deck for every point; ccx-rs also checks it
+    /// against the law of the card's own user material.
+    pub(super) fn read_depvar(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*DEPVAR outside *MATERIAL"))?;
+        let [data] = card.data.as_slice() else {
+            return Err(card.error("*DEPVAR needs one data line: the number of state variables"));
+        };
+        let text = data.field(0);
+        let count: usize = text
+            .parse()
+            .map_err(|_| data.error(format!("*DEPVAR {text} is not a nonnegative integer")))?;
+        material.depvar = Some(count.max(material.depvar.unwrap_or(0)));
+        material::check_depvar(material).map_err(|message| card.error(message))
+    }
+
+    /// `*DEFORMATION PLASTICITY` (ccx deformationplasticitys.f): one line
+    /// `E, nu, sigma0, n, alpha[, T]`. The card makes every step nonlinear and switches
+    /// NLGEOM on, as in ccx.
+    pub(super) fn read_deformation_plasticity(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*DEFORMATION PLASTICITY outside *MATERIAL"))?;
+        let [data] = card.data.as_slice() else {
+            return Err(card.error(
+                "*DEFORMATION PLASTICITY needs exactly one data line (temperature tables are \
+                 unsupported)",
+            ));
+        };
+        let constants = RambergOsgood {
+            youngs_modulus: data.real(0)?,
+            poissons_ratio: data.real(1)?,
+            yield_stress: data.real(2)?,
+            exponent: data.real(3)?,
+            yield_offset: data.real(4)?,
+        };
+        let RambergOsgood {
+            youngs_modulus: e,
+            poissons_ratio: nu,
+            yield_stress,
+            exponent,
+            yield_offset,
+        } = constants;
+        if e <= 0.0 || nu >= 0.5 || nu <= -1.0 {
+            return Err(data.error("invalid elastic constants (need E > 0, -1 < nu < 0.5)"));
+        }
+        if yield_stress <= 0.0 || exponent < 1.0 || yield_offset <= 0.0 {
+            return Err(data.error(
+                "invalid Ramberg-Osgood constants (need yield stress > 0, exponent >= 1, \
+                 yield offset > 0)",
+            ));
+        }
+        material.replace_law(Some(LawDefinition::DeformationPlasticity(constants)));
+        self.history.nonlinear_material(Some(true));
         Ok(())
     }
 
@@ -89,7 +181,145 @@ impl DeckReader {
             .materials
             .last_mut()
             .ok_or_else(|| card.error("*ELASTIC outside *MATERIAL"))?;
-        material.elastic = Some(elastic);
+        material.replace_law(Some(LawDefinition::Elastic(elastic)));
+        Ok(())
+    }
+
+    /// `*PLASTIC` (ccx plastics.f) on the isotropic or orthotropic `*ELASTIC` of the material:
+    /// lines `yield stress, equivalent plastic strain[, temperature]` at one temperature. They
+    /// are the isotropic hardening curve, or with `HARDENING=KINEMATIC` or `COMBINED` (which
+    /// ccx does not tell apart) the kinematic one. The card makes every step nonlinear.
+    pub(super) fn read_plastic(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["HARDENING"])?;
+        let kinematic = match card.param("HARDENING") {
+            None | Some("ISOTROPIC") => false,
+            Some("KINEMATIC" | "COMBINED") => true,
+            Some(hardening) => {
+                return Err(card.error(format!("unsupported *PLASTIC HARDENING={hardening}")));
+            }
+        };
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*PLASTIC outside *MATERIAL"))?;
+        let law = match material.law {
+            Some(LawDefinition::Elastic(Elastic::Isotropic(elastic))) => {
+                let (isotropic, kinematic) = read_hardening(card, kinematic)?;
+                LawDefinition::Plastic(Plastic {
+                    elastic,
+                    isotropic,
+                    kinematic,
+                })
+            }
+            Some(LawDefinition::Elastic(Elastic::Orthotropic(elastic))) => {
+                let (isotropic, kinematic) = read_hardening(card, kinematic)?;
+                LawDefinition::OrthotropicPlastic(OrthotropicPlastic {
+                    elastic,
+                    isotropic,
+                    kinematic,
+                    creep: None,
+                })
+            }
+            Some(LawDefinition::Elastic(Elastic::Anisotropic(_))) => {
+                return Err(card.error("*PLASTIC on *ELASTIC, TYPE=ANISO is not supported"));
+            }
+            _ => return Err(card.error("*PLASTIC must follow the *ELASTIC of its material")),
+        };
+        material.law = Some(law);
+        self.history.nonlinear_material(None);
+        Ok(())
+    }
+
+    /// `*CYCLIC HARDENING` (ccx cyclichardenings.f): the isotropic hardening curve of a
+    /// material whose `*PLASTIC` gave the kinematic one, which makes its hardening combined.
+    /// As in ccx that is `HARDENING=KINEMATIC` as well as `COMBINED`.
+    pub(super) fn read_cyclic_hardening(&mut self, card: &Card) -> Result<()> {
+        const MISPLACED: &str =
+            "*CYCLIC HARDENING must follow the *PLASTIC, HARDENING=COMBINED of its material";
+        card.check_params(&[])?;
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*CYCLIC HARDENING outside *MATERIAL"))?;
+        let isotropic = match &mut material.law {
+            Some(LawDefinition::Plastic(plastic)) => &mut plastic.isotropic,
+            Some(LawDefinition::OrthotropicPlastic(plastic)) => &mut plastic.isotropic,
+            _ => return Err(card.error(MISPLACED)),
+        };
+        if !isotropic.is_empty() {
+            return Err(card.error(MISPLACED));
+        }
+        *isotropic = read_hardening_curve(card, "*CYCLIC HARDENING")?;
+        Ok(())
+    }
+
+    /// `*CREEP` (ccx creeps.f) with the Norton law on the isotropic or orthotropic `*ELASTIC`
+    /// of the material, after its `*PLASTIC` if it has one: one line `A, n, m[, temperature]`.
+    /// Without `*PLASTIC` the material gets ccx's yield stress of zero. The card makes every
+    /// step nonlinear.
+    pub(super) fn read_creep(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["LAW"])?;
+        if let Some(law) = card.param("LAW")
+            && law != "NORTON"
+        {
+            return Err(card.error(format!("unsupported *CREEP LAW={law}")));
+        }
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*CREEP outside *MATERIAL"))?;
+        let no_yield_stress = || {
+            [0.0, 10e10]
+                .map(|strain| HardeningPoint {
+                    strain,
+                    stress: 0.0,
+                })
+                .to_vec()
+        };
+        let law = match &material.law {
+            Some(LawDefinition::Plastic(plastic)) => LawDefinition::Creep(Creep {
+                plastic: plastic.clone(),
+                norton: read_norton(card)?,
+            }),
+            Some(LawDefinition::OrthotropicPlastic(plastic)) if plastic.creep.is_none() => {
+                LawDefinition::OrthotropicPlastic(OrthotropicPlastic {
+                    creep: Some(read_norton(card)?),
+                    ..plastic.clone()
+                })
+            }
+            Some(LawDefinition::Elastic(Elastic::Isotropic(elastic))) => {
+                LawDefinition::Creep(Creep {
+                    plastic: Plastic {
+                        elastic: *elastic,
+                        isotropic: no_yield_stress(),
+                        kinematic: Vec::new(),
+                    },
+                    norton: read_norton(card)?,
+                })
+            }
+            Some(LawDefinition::Elastic(Elastic::Orthotropic(elastic))) => {
+                LawDefinition::OrthotropicPlastic(OrthotropicPlastic {
+                    elastic: *elastic,
+                    isotropic: no_yield_stress(),
+                    kinematic: Vec::new(),
+                    creep: Some(read_norton(card)?),
+                })
+            }
+            Some(LawDefinition::Elastic(Elastic::Anisotropic(_))) => {
+                return Err(card.error("*CREEP on *ELASTIC, TYPE=ANISO is not supported"));
+            }
+            _ => {
+                return Err(card.error(
+                    "*CREEP must follow the *ELASTIC, or the *ELASTIC and *PLASTIC, of its \
+                     material",
+                ));
+            }
+        };
+        material.law = Some(law);
+        self.history.nonlinear_material(None);
         Ok(())
     }
 
@@ -270,6 +500,164 @@ impl DeckReader {
     }
 }
 
+/// What the material laws in use need from the steps: a law in a step that no deck checks
+/// against ccx, or that ccx solves in a way ccx-rs cannot follow, is an error found from the
+/// input alone.
+/// Checks the law of a material an element uses once the whole deck is read: it has one,
+/// and the cards that complete it are there.
+pub(super) fn check_law(material: &Material) -> Result<()> {
+    let name = &material.name;
+    let Some(law) = &material.law else {
+        return Err(Error::Model(format!(
+            "material {name} has no law: none of *DEFORMATION PLASTICITY, *ELASTIC, \
+             *HYPERELASTIC, *HYPERFOAM or *USER MATERIAL with its constants"
+        )));
+    };
+    material::check_depvar_given(material).map_err(Error::Model)?;
+    if let LawDefinition::MohrCoulomb(mohr_coulomb) = law
+        && mohr_coulomb.cohesion.is_empty()
+    {
+        return Err(Error::Model(format!(
+            "material {name} has a *MOHR COULOMB without *MOHR COULOMB HARDENING"
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn check_laws_in_steps(model: &Model, steps: &[Step]) -> Result<()> {
+    let sections: BTreeSet<(usize, bool)> = model
+        .elements
+        .iter()
+        .filter_map(|element| Some((element.material?, element.orientation.is_some())))
+        .collect();
+    for (index, step) in steps.iter().enumerate() {
+        for &(material, oriented) in &sections {
+            let material = &model.materials[material];
+            let Some(law) = &material.law else { continue };
+            if let Some((situation, reason)) = unsupported_in_step(law, oriented, step) {
+                return Err(Error::Model(format!(
+                    "material {}: {} is not supported {situation} (step {}): {reason}",
+                    material.name,
+                    law.cards(),
+                    index + 1
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The situation in which `step` cannot be solved with `law`, and why.
+fn unsupported_in_step(
+    law: &LawDefinition,
+    oriented: bool,
+    step: &Step,
+) -> Option<(&'static str, &'static str)> {
+    let visco = step.procedure == Procedure::Visco;
+    match law {
+        // ccx rotates the strain into the material axes in umat_abaqusnl_total.f and the
+        // constants in ortho_plas.f.
+        LawDefinition::OrthotropicPlastic(_) if oriented && step.nonlinear_geometry => Some((
+            "on a section with an *ORIENTATION under NLGEOM",
+            "ccx 2.24 applies the orientation twice there, which is not built",
+        )),
+        // incplas_lin.f:447 takes the creep strain error of every material in a *VISCO step:
+        // for kind -51 from a creep strain increment it never set and a state variable 14
+        // the material does not have. incplas.f:1038 (NLGEOM) does so for kind -52 only.
+        LawDefinition::Plastic(_) if visco && !step.nonlinear_geometry => Some((
+            "in a *VISCO step without NLGEOM",
+            "ccx 2.24 sizes the increments of such a step by a creep strain increment it \
+             never set",
+        )),
+        // Checked against ccx 2.24 in *VISCO steps by suite or hand-written decks: linear
+        // elasticity, Norton creep on isotropic and on orthotropic elasticity, and under
+        // NLGEOM plasticity without creep.
+        LawDefinition::Elastic(_) | LawDefinition::Creep(_) | LawDefinition::Plastic(_) => None,
+        LawDefinition::OrthotropicPlastic(plastic) if plastic.creep.is_some() => None,
+        _ if visco => Some((
+            "in a *VISCO step",
+            "no deck compares this law in a *VISCO step with ccx 2.24",
+        )),
+        _ => None,
+    }
+}
+
+/// The `count` constants of `*USER MATERIAL` (ccx usermaterials.f): `count / 8 + 1` lines of
+/// eight values, the value after the last constant being the temperature (so a count that is
+/// a multiple of eight ends with a line holding the temperature alone).
+fn read_user_constants(card: &Card, count: usize) -> Result<Vec<f64>> {
+    let lines = count / 8 + 1;
+    if card.data.len() != lines {
+        return Err(card.error(format!(
+            "*USER MATERIAL, CONSTANTS={count} needs {lines} data line(s), eight values to a \
+             line (temperature tables are unsupported)"
+        )));
+    }
+    let mut constants = Vec::with_capacity(count);
+    for (index, line) in card.data.iter().enumerate() {
+        let expected = (count - 8 * index).min(8);
+        // The last line may end with the temperature.
+        let allowed = if index + 1 == lines { expected + 1 } else { 8 };
+        if line.fields.len() < expected || line.fields.len() > allowed {
+            return Err(line.error(format!(
+                "expected {expected} constants of *USER MATERIAL on this line"
+            )));
+        }
+        for field in 0..expected {
+            constants.push(line.real(field)?);
+        }
+    }
+    Ok(constants)
+}
+
+/// The most points of a hardening curve ccx keeps as they are (plcopy.f resamples a longer
+/// curve).
+const HARDENING_POINTS: usize = 200;
+
+/// The curve of a `*PLASTIC` card as `(isotropic, kinematic)`: one of the two is empty.
+fn read_hardening(
+    card: &Card,
+    kinematic: bool,
+) -> Result<(Vec<HardeningPoint>, Vec<HardeningPoint>)> {
+    let curve = read_hardening_curve(card, "*PLASTIC")?;
+    Ok(if kinematic {
+        (Vec::new(), curve)
+    } else {
+        (curve, Vec::new())
+    })
+}
+
+/// The data lines `stress, equivalent plastic strain[, temperature]` of a hardening curve at
+/// one temperature, by increasing plastic strain. `keyword` names the card in messages.
+pub(super) fn read_hardening_curve(card: &Card, keyword: &str) -> Result<Vec<HardeningPoint>> {
+    let Some(first) = card.data.first() else {
+        return Err(card.error(format!("{keyword} needs at least one data line")));
+    };
+    if card.data.len() > HARDENING_POINTS {
+        return Err(card.error(format!(
+            "a {keyword} curve of more than {HARDENING_POINTS} points is not supported"
+        )));
+    }
+    let temperature = first.real(2)?;
+    let mut curve: Vec<HardeningPoint> = Vec::with_capacity(card.data.len());
+    for line in &card.data {
+        if line.real(2)? != temperature {
+            return Err(line.error(format!(
+                "{keyword} at several temperatures (temperature tables are unsupported)"
+            )));
+        }
+        let point = HardeningPoint {
+            stress: line.real(0)?,
+            strain: line.real(1)?,
+        };
+        if curve.last().is_some_and(|last| point.strain <= last.strain) {
+            return Err(line.error(format!("the plastic strains of {keyword} must increase")));
+        }
+        curve.push(point);
+    }
+    Ok(curve)
+}
+
 /// `*ELASTIC` (TYPE=ISO): one line `E, nu[, T]`.
 fn read_isotropic(card: &Card) -> Result<Elastic> {
     let [data] = card.data.as_slice() else {
@@ -350,4 +738,27 @@ fn read_anisotropic_constants(card: &Card) -> Result<AnisotropicConstants> {
         }
     }
     Ok(values)
+}
+
+/// The data line `A, n, m` of a Norton `*CREEP` card.
+fn read_norton(card: &Card) -> Result<Norton> {
+    let [line] = card.data.as_slice() else {
+        return Err(card.error(if card.data.is_empty() {
+            "*CREEP needs one data line A, n, m"
+        } else {
+            "*CREEP at several temperatures (temperature tables are unsupported)"
+        }));
+    };
+    let norton = Norton {
+        a: line.real(0)?,
+        n: line.real(1)?,
+        m: line.real(2)?,
+    };
+    if norton.a <= 0.0 {
+        return Err(line.error("*CREEP: A of the Norton law must be positive"));
+    }
+    if norton.n <= 0.0 {
+        return Err(line.error("*CREEP: n of the Norton law must be positive"));
+    }
+    Ok(norton)
 }

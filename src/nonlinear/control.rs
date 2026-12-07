@@ -1,5 +1,6 @@
 //! ccx's equilibrium check after each Newton iteration (checkconvergence.c, static
-//! mechanical path) and the step-level norms it keeps (nonlingeo.c).
+//! mechanical path, with the creep criterion of `*VISCO`) and the step-level norms it keeps
+//! (nonlingeo.c).
 
 use crate::model::Controls;
 
@@ -25,6 +26,8 @@ pub enum Verdict {
 pub struct Convergence {
     controls: Controls,
     direct: bool,
+    /// In a `*VISCO` step: the largest creep strain error an increment may have (`cetol`).
+    creep_tolerance: Option<f64>,
     /// Largest residual of the last three iterations, newest first.
     residuals: [f64; 3],
     averaged_force: f64,
@@ -36,8 +39,14 @@ pub struct Convergence {
 
 impl Convergence {
     /// At the start of a step; `previous_force` is the average force of the previous
-    /// nonlinear step's last iteration (ccx `qaold`), 0 if none.
-    pub fn new(controls: Controls, direct: bool, previous_force: f64) -> Self {
+    /// nonlinear step's last iteration (ccx `qaold`), 0 if none. `creep_tolerance` is the
+    /// `CETOL` of a `*VISCO` step.
+    pub fn new(
+        controls: Controls,
+        direct: bool,
+        previous_force: f64,
+        creep_tolerance: Option<f64>,
+    ) -> Self {
         let averaged_force = [controls.qau, controls.qa0, previous_force]
             .into_iter()
             .find(|&q| q > 1e-10)
@@ -45,6 +54,7 @@ impl Convergence {
         Convergence {
             controls,
             direct,
+            creep_tolerance,
             residuals: [0.0; 3],
             averaged_force,
             averaged_force_at_attempt: averaged_force,
@@ -67,13 +77,15 @@ impl Convergence {
     }
 
     /// After iteration `iteration` (from 1): the largest residual over the free DOFs, the
-    /// largest correction of a free DOF, and the average element force.
+    /// largest correction of a free DOF, the average element force, and the largest creep
+    /// strain error of a point (ccx `qa[3]`).
     pub fn check(
         &mut self,
         iteration: usize,
         residual: f64,
         correction: f64,
         average_force: f64,
+        creep_error: f64,
     ) -> Verdict {
         let c = self.controls;
         self.largest_correction = self.largest_correction.max(correction);
@@ -101,7 +113,13 @@ impl Convergence {
         }
         let ram2 = self.residuals[2];
         let cam = correction;
+        // In a `*VISCO` step the creep strain error, if it is beyond the tolerance.
+        let creep_excess = self
+            .creep_tolerance
+            .filter(|&tolerance| creep_error > tolerance)
+            .map(|tolerance| creep_error / tolerance);
         let converged = iteration > 1
+            && creep_excess.is_none()
             && ram <= c1 * qam
             && (cam <= c2 * uam
                 || ram * cam < c2 * uam * ram2
@@ -114,18 +132,25 @@ impl Convergence {
         if iteration > c.ic {
             return Verdict::Stop("too many iterations needed");
         }
-        if (iteration >= c.i0 || ram.abs() > 1e20 || cam.abs() > 1e20)
-            && ram1 > ram2
-            && ram > ram2
-            && ram > c1 * qam
-        {
-            if self.direct {
-                return Verdict::Stop("the increment diverged");
+        if iteration >= c.i0 || ram.abs() > 1e20 || cam.abs() > 1e20 {
+            if ram1 > ram2 && ram > ram2 && ram > c1 * qam {
+                if self.direct {
+                    return Verdict::Stop("the increment diverged");
+                }
+                return Verdict::CutBack {
+                    reason: "divergence",
+                    factor: c.df,
+                };
             }
-            return Verdict::CutBack {
-                reason: "divergence",
-                factor: c.df,
-            };
+            if let Some(excess) = creep_excess {
+                if self.direct {
+                    return Verdict::Stop("the creep strain error exceeds CETOL");
+                }
+                return Verdict::CutBack {
+                    reason: "exceedance of CETOL",
+                    factor: c.da / excess,
+                };
+            }
         }
         if iteration >= c.ir {
             // ccx casts with C's (int)ceil, which saturates on arm64; `as` does the same.
@@ -239,5 +264,54 @@ impl StepSize {
             self.size = 1.0 - self.done;
             self.reference = self.size;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CETOL: f64 = 8e-4;
+
+    fn visco(direct: bool) -> Convergence {
+        Convergence::new(Controls::default(), direct, 0.0, Some(CETOL))
+    }
+
+    /// Iterations in equilibrium (no residual, no correction) with the creep error `error`.
+    fn verdicts(convergence: &mut Convergence, error: f64) -> Vec<Verdict> {
+        convergence.start_attempt(0.0);
+        (1..=4)
+            .map(|iteration| convergence.check(iteration, 0.0, 0.0, 1.0, error))
+            .collect()
+    }
+
+    #[test]
+    fn a_visco_increment_converges_only_within_the_creep_tolerance() {
+        let within = verdicts(&mut visco(false), CETOL);
+        assert_eq!(within[1], Verdict::Converged);
+        let beyond = verdicts(&mut visco(false), 2.0 * CETOL);
+        assert_eq!(beyond[..3], [const { Verdict::Continue }; 3]);
+    }
+
+    #[test]
+    fn beyond_the_creep_tolerance_the_increment_is_cut_back_from_iteration_i0_on() {
+        let beyond = verdicts(&mut visco(false), 2.0 * CETOL);
+        // ccx: the size times CETOL over the error, times the safety factor da.
+        let Verdict::CutBack { factor, .. } = beyond[3] else {
+            panic!("{:?}", beyond[3]);
+        };
+        assert!((factor - 0.5 * 0.85).abs() < 1e-15, "{factor}");
+    }
+
+    #[test]
+    fn beyond_the_creep_tolerance_a_direct_step_stops() {
+        let beyond = verdicts(&mut visco(true), 2.0 * CETOL);
+        assert!(matches!(beyond[3], Verdict::Stop(_)), "{:?}", beyond[3]);
+    }
+
+    #[test]
+    fn a_static_step_ignores_the_creep_error() {
+        let mut convergence = Convergence::new(Controls::default(), false, 0.0, None);
+        assert_eq!(verdicts(&mut convergence, 1.0)[1], Verdict::Converged);
     }
 }

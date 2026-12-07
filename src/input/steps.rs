@@ -1,4 +1,4 @@
-//! The step cards: `*STEP`, `*STATIC`, `*NO ANALYSIS`, `*CONTROLS` and `*END STEP`, and the
+//! The step cards: `*STEP`, `*STATIC`, `*VISCO`, `*NO ANALYSIS`, `*CONTROLS` and `*END STEP`, and the
 //! load cards `*AMPLITUDE`, `*CLOAD`, `*DLOAD` and `*DSLOAD` with their target lookups.
 
 use super::DeckReader;
@@ -68,28 +68,70 @@ impl DeckReader {
                 return Err(card.error(format!("unsupported AMPLITUDE={other} on *STEP")));
             }
         };
+        let explicit_ramp = card.param("AMPLITUDE") == Some("RAMP");
         self.history
-            .begin_step(nlgeom, max_increments, amplitude)
+            .begin_step(nlgeom, max_increments, amplitude, explicit_ramp)
             .map_err(|message| card.error(message))
     }
 
     pub(super) fn read_static(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["SOLVER", "DIRECT"])?;
+        let fields = self.read_static_fields(card, "*STATIC")?;
+        let warnings = self
+            .history
+            .static_procedure(fields)
+            .map_err(|message| card.error(message))?;
+        for warning in warnings {
+            self.diagnostics.push(card.warning(warning));
+        }
+        Ok(())
+    }
+
+    /// `*VISCO` (ccx viscos.f): the `*STATIC` card with `CETOL=`.
+    pub(super) fn read_visco(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["SOLVER", "DIRECT", "CETOL", "NLGEOM"])?;
+        if card.params.iter().any(|p| p.name == "NLGEOM") {
+            self.diagnostics.push(card.warning(
+                "*VISCO: NLGEOM has no effect, as in ccx 2.24, which reads it on *STEP only",
+            ));
+        }
+        let cetol = card
+            .param("CETOL")
+            .map(|text| {
+                parse_fortran_real(text)
+                    .ok_or_else(|| card.error(format!("CETOL={text} is not a number")))
+            })
+            .transpose()?;
+        let fields = self.read_static_fields(card, "*VISCO")?;
+        let warnings = self
+            .history
+            .visco_procedure(fields, cetol)
+            .map_err(|message| card.error(message))?;
+        for warning in warnings {
+            self.diagnostics.push(card.warning(warning));
+        }
+        Ok(())
+    }
+
+    /// What `*STATIC` and `*VISCO` (`keyword`) share: `SOLVER=`, `DIRECT` and the data line.
+    fn read_static_fields(&mut self, card: &Card, keyword: &str) -> Result<StaticFields> {
         // ccx's direct solvers all give the same results. Its iterative ones converge to the
         // same solution only within their tolerance, so ccx-rs solves directly and says so.
         match card.param("SOLVER") {
             None | Some("SPOOLES" | "PARDISO" | "PASTIX") => {}
             Some(solver @ ("ITERATIVESCALING" | "ITERATIVECHOLESKY")) => {
                 self.diagnostics.push(card.warning(format_args!(
-                    "*STATIC SOLVER={solver}: ccx 2.24 solves the system iteratively; ccx-rs \
+                    "{keyword} SOLVER={solver}: ccx 2.24 solves the system iteratively; ccx-rs \
                      solves the system directly, so results differ from ccx within its iterative \
                      solver's tolerance"
                 )));
             }
-            Some(other) => return Err(card.error(format!("unsupported *STATIC SOLVER={other}"))),
+            Some(other) => {
+                return Err(card.error(format!("unsupported {keyword} SOLVER={other}")));
+            }
         }
-        // Checked before the time period is read, so a misplaced *STATIC is reported before
-        // any error or warning from its data line.
+        // Checked before the time period is read, so a misplaced card is reported before any
+        // error or warning from its data line.
         self.history
             .check_in_step(&card.keyword)
             .map_err(|message| card.error(message))?;
@@ -100,24 +142,17 @@ impl DeckReader {
                 Ok([data.real(0)?, data.real(1)?, data.real(2)?, data.real(3)?])
             })
             .transpose()?;
-        if data.is_none() && self.history.nonlinear_geometry() {
-            self.diagnostics.push(card.warning(
-                "*STATIC without a data line in a nonlinear step: one increment of 1 in a step \
-                 time period of 1 (ccx's defaults)",
-            ));
+        if data.is_none() && self.history.nonlinear() {
+            self.diagnostics.push(card.warning(format_args!(
+                "{keyword} without a data line in a nonlinear step: one increment of 1 in a \
+                 step time period of 1 (ccx's defaults)"
+            )));
         }
         let direct = card
             .params
             .iter()
             .any(|p| p.name == "DIRECT" && p.value.as_deref() != Some("NO"));
-        let warnings = self
-            .history
-            .static_procedure(StaticFields { data, direct })
-            .map_err(|message| card.error(message))?;
-        for warning in warnings {
-            self.diagnostics.push(card.warning(warning));
-        }
-        Ok(())
+        Ok(StaticFields { data, direct })
     }
 
     pub(super) fn read_no_analysis(&mut self, card: &Card) -> Result<()> {

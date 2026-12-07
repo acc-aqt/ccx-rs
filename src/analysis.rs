@@ -5,13 +5,13 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::constraints::{Affine, DofMap, Equations};
 use crate::elements::{
-    self, BodyForce, ElementState, ElementStiffness, Kinematics, PointState, Rotation,
+    self, BodyForce, ElementState, ElementStiffness, Evaluation, Kinematics, PointState, Rotation,
 };
 use crate::error::{Error, Result};
 use crate::input::Deck;
-use crate::material::{self, ElasticityMatrix, LinearElastic};
+use crate::material::{self, Axes, ElasticityMatrix, LinearElastic, Response, Time};
 use crate::model::{
-    Dof, Elastic, Element, ElementId, Model, NodeId, Procedure, Step, to_global, to_local,
+    Dof, Element, ElementId, LawDefinition, Model, NodeId, Procedure, Step, to_global, to_local,
 };
 use crate::nonlinear;
 use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
@@ -28,11 +28,28 @@ pub struct StepResult {
 }
 
 /// Components xx, yy, zz, xy, xz, yz, global axes.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct IntegrationPointResult {
     pub stress: [f64; 6],
     /// Tensor shear components (ccx `eei`), not engineering shear.
     pub strain: [f64; 6],
+    /// The state variables of the point's material law, in ccx's order for that law (ccx
+    /// `xstate`); empty for a law without state.
+    pub state: Vec<f64>,
+}
+
+impl IntegrationPointResult {
+    /// The equivalent plastic strain (ccx output PEEQ): the first state variable of every
+    /// law that keeps one, zero for a law without state.
+    pub fn equivalent_plastic_strain(&self) -> f64 {
+        self.state_variable(0)
+    }
+
+    /// State variable `index` (from 0) as ccx writes it: zero where the point's law has fewer
+    /// state variables than the model ([`crate::material::state_variables`]).
+    pub fn state_variable(&self, index: usize) -> f64 {
+        self.state.get(index).copied().unwrap_or(0.0)
+    }
 }
 
 /// One written increment of a step of the deck (a linear step has one).
@@ -56,10 +73,31 @@ pub struct StepOutcome<'a> {
     pub solved: SolvedStep,
 }
 
+/// One attempt of an increment, as ccx's status file reports it. A linear step is one attempt
+/// of one iteration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Attempt {
+    /// 1-based step number.
+    pub step: usize,
+    /// 1-based increment number within the step.
+    pub increment: usize,
+    /// 1 for the first attempt of the increment; each cutback adds one.
+    pub attempt: usize,
+    pub iterations: usize,
+    /// False for an attempt that was abandoned: cut back, or the one that stops the run.
+    pub converged: bool,
+    /// The total time, the step time and the size the attempt aims at.
+    pub total_time: f64,
+    pub step_time: f64,
+    pub increment_time: f64,
+}
+
 /// What [`run_steps`] reports to its caller, step by step.
 pub enum StepEvent<'a> {
     /// The step with this 1-based number is about to be solved.
     Started(usize, &'a Step),
+    /// An attempt of an increment ended, converged or not.
+    Attempt(Attempt),
     /// An increment of the step converged and is to be written.
     Increment(StepOutcome<'a>),
     /// The step with this 1-based number cannot converge: the best solution of the failing
@@ -72,7 +110,8 @@ pub enum StepEvent<'a> {
 
 /// Solves the deck's steps in order, reporting each step's start and written increments to
 /// `on_event`, and adding the time per solution phase to `times`. A step solves linearly,
-/// or by the nonlinear procedure where ccx would use its nonlinear driver (NLGEOM). Stops at
+/// or by the nonlinear procedure where ccx would use its nonlinear driver (NLGEOM, or a deck
+/// with a nonlinear material). Stops at
 /// the first error, from a step or from `on_event`, and after a `*NO ANALYSIS` step. The deck
 /// itself is not changed.
 pub fn run_steps(
@@ -93,7 +132,7 @@ pub fn run_steps(
         on_event(StepEvent::Started(number, step))?;
         let resolved = fixed.resolve(&deck.model, step);
         let step = resolved.as_ref().unwrap_or(step);
-        let displacements = if step.nonlinear_geometry {
+        let displacements = if step.nonlinear() {
             let start = nonlinear::StepStart {
                 number,
                 total_time,
@@ -109,6 +148,7 @@ pub fn run_steps(
                 &mut carry,
                 &mut |output| {
                     on_event(match output {
+                        nonlinear::Output::Attempt(attempt) => StepEvent::Attempt(attempt),
                         nonlinear::Output::Converged(inc) => {
                             let solved = SolvedStep {
                                 number,
@@ -134,6 +174,16 @@ pub fn run_steps(
                 result,
             };
             on_event(StepEvent::Increment(StepOutcome { step, solved }))?;
+            on_event(StepEvent::Attempt(Attempt {
+                step: number,
+                increment: 1,
+                attempt: 1,
+                iterations: 1,
+                converged: true,
+                total_time: total_time + step.time_period,
+                step_time: step.time_period,
+                increment_time: step.time_period,
+            }))?;
             displacements
         };
         carry.finish_step(&deck.model, step, &fixed.previous);
@@ -364,7 +414,7 @@ fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<StepResult>
     let states = model
         .elements
         .iter()
-        .map(|element| element_state(model, element, Kinematics::Small, &displacements))
+        .map(|element| element_state(model, element, &displacements, &Iterate::LINEAR, None, None))
         .collect::<Result<Vec<_>>>()?;
     Ok(result_from_states(model, dofs, displacements, &states))
 }
@@ -501,39 +551,27 @@ pub(crate) fn element_coords(model: &Model, element: &Element) -> Vec<[f64; 3]> 
         .collect()
 }
 
-/// Elasticity of the element's material in global axes (rotated by its orientation, if any).
-pub fn element_elasticity(model: &Model, element: &Element) -> ElasticityMatrix {
-    let elastic = model.material_of(element).elastic;
-    let local = material::elasticity(&elastic.expect("validated elastic"));
-    match element.orientation {
-        Some(index) => material::rotate_to_global(&local, &model.orientations[index].axes),
-        None => local,
-    }
+/// The material axes of the element's `*ORIENTATION`.
+fn element_orientation<'a>(model: &'a Model, element: &Element) -> Option<&'a Axes> {
+    element
+        .orientation
+        .map(|index| &model.orientations[index].axes)
 }
 
 fn element_error(element: &Element, message: String) -> Error {
     Error::Model(format!("element {}: {message}", element.id))
 }
 
-/// ccx `stiff(1)`, the first stored elastic constant: E for isotropic material, else
-/// D1111 of the elasticity `d` in global axes.
-fn hourglass_modulus(model: &Model, element: &Element, d: &ElasticityMatrix) -> f64 {
-    match model
-        .material_of(element)
-        .elastic
-        .as_ref()
-        .expect("validated elastic")
-    {
-        Elastic::Isotropic(isotropic) => isotropic.youngs_modulus,
-        Elastic::Orthotropic(_) | Elastic::Anisotropic(_) => d[0][0],
-    }
-}
-
+/// The stiffness of an element in a linear step, whose materials are all linear elastic: no
+/// other law reaches the direct path.
 fn element_stiffness(model: &Model, element: &Element) -> Result<ElementStiffness> {
-    let d = element_elasticity(model, element);
+    let Some(LawDefinition::Elastic(elastic)) = &model.material_of(element).law else {
+        unreachable!("a linear step has linear-elastic materials only");
+    };
+    let law = LinearElastic::of(elastic, element_orientation(model, element));
     let coords = element_coords(model, element);
-    let hourglass = hourglass_modulus(model, element, &d);
-    elements::stiffness(element.kind, &coords, &d, hourglass).map_err(|e| element_error(element, e))
+    elements::stiffness(element.kind, &coords, &law.d, law.hourglass_modulus)
+        .map_err(|e| element_error(element, e))
 }
 
 fn element_displacements(element: &Element, displacements: &[[f64; 3]]) -> Vec<f64> {
@@ -544,29 +582,74 @@ fn element_displacements(element: &Element, displacements: &[[f64; 3]]) -> Vec<f
         .collect()
 }
 
+/// What a procedure hands to every element when it evaluates them at given displacements.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Iterate<'a> {
+    pub kinematics: Kinematics,
+    pub response: Response,
+    pub time: Time,
+    /// Whether creep acts in the step (see `LawInput::creep`).
+    pub creep: bool,
+    /// In ccx's linear first iteration of an increment: the displacements at its start. The
+    /// elements are then evaluated at the change of the displacements (see
+    /// `Evaluation::linear_from`).
+    pub linear_from: Option<&'a [[f64; 3]]>,
+}
+
+impl Iterate<'_> {
+    /// The recovery of a linear step.
+    const LINEAR: Self = Iterate {
+        kinematics: Kinematics::Small,
+        response: Response::Full,
+        time: Time {
+            step: 0.0,
+            total: 0.0,
+            increment: 0.0,
+        },
+        creep: false,
+        linear_from: None,
+    };
+}
+
 /// ccx resultsmech.f: the element's internal forces (ccx `fn`) and integration-point states
-/// at the nodal displacements, with its linear-elastic material.
+/// at the nodal displacements, from the law of its material. `committed` are its points at
+/// the start of the increment (`None`: undeformed), `previous_tangent` the law tangent of the
+/// point evaluated before its first one (see `Evaluation::previous_tangent`).
 pub(crate) fn element_state(
     model: &Model,
     element: &Element,
-    kinematics: Kinematics,
     displacements: &[[f64; 3]],
+    iterate: &Iterate<'_>,
+    committed: Option<&[PointState]>,
+    previous_tangent: Option<&ElasticityMatrix>,
 ) -> Result<ElementState> {
-    let d = element_elasticity(model, element);
-    let hourglass = hourglass_modulus(model, element, &d);
+    let orientation = element_orientation(model, element);
+    let law = material::law_of(model.material_of(element), orientation);
+    let linear_from = iterate
+        .linear_from
+        .map(|start| element_displacements(element, start));
+    let evaluation = Evaluation {
+        law: law.as_ref(),
+        kinematics: iterate.kinematics,
+        response: iterate.response,
+        time: iterate.time,
+        creep: iterate.creep,
+        orientation,
+        committed,
+        linear_from: linear_from.as_deref(),
+        previous_tangent,
+    };
     elements::element_state(
         element.kind,
-        kinematics,
         &element_coords(model, element),
         &element_displacements(element, displacements),
-        &LinearElastic(d),
-        hourglass,
+        &evaluation,
     )
     .map_err(|e| element_error(element, e))
 }
 
-/// Output values of an integration point: the Cauchy stress, and the strain with tensor shear
-/// (ccx `eei`).
+/// Output values of an integration point: the Cauchy stress, the strain with tensor shear
+/// (ccx `eei`) and the law's state variables.
 fn output_point(point: &PointState) -> IntegrationPointResult {
     let mut strain = point.strain;
     for shear in &mut strain[3..] {
@@ -575,6 +658,7 @@ fn output_point(point: &PointState) -> IntegrationPointResult {
     IntegrationPointResult {
         stress: point.cauchy,
         strain,
+        state: point.state.clone(),
     }
 }
 

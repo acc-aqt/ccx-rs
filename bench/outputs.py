@@ -1,13 +1,39 @@
 """Read .dat/.frd result blocks and compare two solvers' outputs with the spec accuracy gate:
-per block, max|a-b| <= 1e-6*max|b| + 1e-12, plus structural equality (same blocks, same rows).
+per block, max|a-b| <= 1e-6*max|b| + 1e-12 (+ 1e-9 in the .frd ERROR block; per component in an
+SDV block), plus structural equality (same blocks, same rows).
 .frd values carry 6 significant digits, so one unit in the last printed digit is also allowed
-(same rule as tests/common/frd.rs)."""
+(same rule as tests/common/frd.rs). The status file (.sta) is read only to explain a failure: it
+is not gated."""
 
 import math
 import re
 from dataclasses import dataclass, field
 
 REL, ABS = 1e-6, 1e-12
+# The .frd stress error estimate (in percent) under uniform stress is what the iterations left
+# of the spread of a principal stress, which no two solvers share: its block may differ by this.
+ERROR_NOISE = 1e-9
+
+
+def _absolute(title):
+    return ABS + (ERROR_NOISE if title.endswith(" ERROR") else 0.0)
+
+
+def _tolerances(block, rel):
+    """What each column of the reference `block` may differ by, before the last-digit unit:
+    rel times the largest value of the block. In an SDV block (.frd SDV, .dat internal state
+    variables) the columns are the state variables of the material laws, quantities of
+    different size (a hardening stress next to a slip), so each is gated against its own
+    largest value."""
+    width = max((len(row) for row in block.rows), default=0)
+    if block.title.endswith(" SDV") or block.title.startswith("internal state variables"):
+        scales = [
+            max(abs(row[column]) for row in block.rows if column < len(row))
+            for column in range(width)
+        ]
+    else:
+        scales = [max((abs(v) for row in block.rows for v in row), default=0.0)] * width
+    return [rel * scale + _absolute(block.title) for scale in scales]
 
 
 @dataclass
@@ -70,12 +96,9 @@ def _is_number(token):
 
 
 def _id_columns(title, tokens):
-    # element blocks print "element ip value..." ; node blocks "node value..."
-    if (
-        title.startswith(("stresses", "strains"))
-        and len(tokens) > 2
-        and re.fullmatch(r"\d+", tokens[1])
-    ):
+    # Integration-point blocks (stresses, strains, equivalent plastic strain, state variables)
+    # print "element point value..."; the others "node value..." or "element value...".
+    if "integ.pnt." in title and re.fullmatch(r"\d+", tokens[1]):
         return 2
     return 1
 
@@ -94,6 +117,11 @@ def read_frd(path):
             fields = [line[i : i + 12] for i in range(13, len(line.rstrip("\n")), 12)]
             block.rows.append([float(f) for f in fields])
             block.last_digit.append([_ulp(f) for f in fields])
+        elif line.startswith(" -2") and block is not None and block.rows:
+            # A block of more than six components continues its row on -2 lines.
+            fields = [line[i : i + 12] for i in range(13, len(line.rstrip("\n")), 12)]
+            block.rows[-1].extend(float(f) for f in fields)
+            block.last_digit[-1].extend(_ulp(f) for f in fields)
         elif line.startswith(" -3"):
             block = None
     return blocks
@@ -112,12 +140,11 @@ def compare(actual, reference):
     for a, b in zip(actual, reference, strict=True):
         if a.ids != b.ids or [len(r) for r in a.rows] != [len(r) for r in b.rows]:
             return f"{a.title}: rows differ"
-        scale = max((abs(v) for row in b.rows for v in row), default=0.0)
-        tol = REL * scale + ABS
+        tolerances = _tolerances(b, REL)
         for ident, ra, rb, ua, ub in zip(
             a.ids, a.rows, b.rows, a.last_digit, b.last_digit, strict=True
         ):
-            for va, vb, da, db in zip(ra, rb, ua, ub, strict=True):
+            for tol, va, vb, da, db in zip(tolerances, ra, rb, ua, ub, strict=False):
                 if not math.isfinite(va) or abs(va - vb) > tol + max(da, db):
                     return f"{a.title}: row {ident}: {va} vs {vb} (tolerance {tol:.3g})"
     return None
@@ -133,14 +160,69 @@ def gate_ratio(actual, reference, rel=REL):
     for a, b in zip(actual, reference, strict=True):
         if a.ids != b.ids or [len(r) for r in a.rows] != [len(r) for r in b.rows]:
             return math.inf
-        scale = max((abs(v) for row in b.rows for v in row), default=0.0)
-        tol = rel * scale + ABS
+        tolerances = _tolerances(b, rel)
         for ra, rb, ua, ub in zip(a.rows, b.rows, a.last_digit, b.last_digit, strict=True):
-            for va, vb, da, db in zip(ra, rb, ua, ub, strict=True):
+            for tol, va, vb, da, db in zip(tolerances, ra, rb, ua, ub, strict=False):
                 if not math.isfinite(va):
                     return math.inf
                 worst = max(worst, abs(va - vb) / (tol + max(da, db)))
     return worst
+
+
+def read_sta(path):
+    """The attempts of a status file in file order, each (step, increment, attempt, converged,
+    iterations). ccx marks an abandoned attempt (a cutback, or the one that stops the run) with
+    a U after the attempt number."""
+    attempts = []
+    for line in open(path).read().splitlines()[2:]:
+        fields = line.split()
+        if fields:
+            step, increment, attempt, iterations = fields[:4]
+            attempts.append(
+                (
+                    int(step),
+                    int(increment),
+                    int(attempt.rstrip("U")),
+                    not attempt.endswith("U"),
+                    int(iterations),
+                )
+            )
+    return attempts
+
+
+def iteration_table(actual, reference):
+    """The attempts of both solvers (from read_sta) side by side with the first row that differs
+    marked, or one line saying that all rows match. None if neither run has a nonlinear step: a
+    linear step is one attempt of one iteration. Same text as tests/common/sta.rs."""
+    if all(a[1:] == (1, 1, True, 1) for a in actual + reference):
+        return None
+    if actual == reference:
+        return (
+            f"attempts and iterations (.sta): all {len(reference)} rows equal ccx 2.24's, "
+            "so the difference is not in the iterations"
+        )
+
+    def cell(row):
+        if row is None:
+            return f"{'-':>19}"
+        step, increment, attempt, converged, iterations = row
+        return f"{step:>4} {increment:>5} {attempt:>3}{' ' if converged else 'U'} {iterations:>4}"
+
+    heading = "step   inc att  itrs"
+    lines = [
+        "attempts and iterations (.sta; U: attempt abandoned):",
+        f"  {'ccx-rs':<19} | {'ccx 2.24':<19}",
+        f"  {heading:<19} | {heading:<19}",
+    ]
+    marked = False
+    for index in range(max(len(actual), len(reference))):
+        a = actual[index] if index < len(actual) else None
+        r = reference[index] if index < len(reference) else None
+        mark = ""
+        if a != r and not marked:
+            marked, mark = True, "  <-- first difference"
+        lines.append(f"  {cell(a)} | {cell(r)}{mark}")
+    return "\n".join(lines)
 
 
 def frd_field(blocks, name, step=1):

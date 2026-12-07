@@ -29,11 +29,27 @@ note = "Forces on DOFs 1-3 with OP=, AMPLITUDE= and TIME DELAY= (the amplitude i
 
 [items."*CONTROLS"]
 partial = true
-note = "PARAMETERS=TIME INCREMENTATION: the iteration and incrementation constants of a nonlinear step (i0 ir ip ic il ig ia, df dc dd; db, is, da, ds, dh and wg are read and act only in analyses ccx-rs does not support, db only with contact: as in ccx, an increment converging in more than il iterations leaves the next increment size unchanged). They hold from where the card appears (model or history data) until changed, as in ccx; a linear static step does not use them. RESET, FIELD, LINE SEARCH, other parameter sets and a card without PARAMETERS= act only in nonlinear steps in ccx: they are accepted with no effect in a deck without a nonlinear step and are errors in a deck with one."
+note = "PARAMETERS=TIME INCREMENTATION: the iteration and incrementation constants of a nonlinear step (i0 ir ip ic il ig ia, df dc dd, and da for the cutback of a *VISCO increment beyond CETOL; db, is, ds, dh and wg are read and act only in analyses ccx-rs does not support, db only with contact: as in ccx, an increment converging in more than il iterations leaves the next increment size unchanged). They hold from where the card appears (model or history data) until changed, as in ccx; a linear static step does not use them. RESET, FIELD, LINE SEARCH, other parameter sets and a card without PARAMETERS= act only in nonlinear steps in ccx: they are accepted with no effect in a deck without a nonlinear step and are errors in a deck with one."
+
+[items."*CREEP"]
+partial = true
+note = "The Norton law (the default, or LAW=NORTON) with its constants A, n, m at one temperature: the equivalent creep strain rate is A q^n t^m, with q the von Mises stress, or under a *PLASTIC with isotropic hardening the stress above the yield stress, and t the total time. On isotropic *ELASTIC, with or without a *PLASTIC before it in the material; small-strain without NLGEOM and finite-strain under NLGEOM, as in ccx. On orthotropic *ELASTIC (TYPE=ORTHO or ENGINEERING CONSTANTS), with or without a *PLASTIC before it in the material, which ccx integrates with another routine (ortho_plas.f, 20 state variables): it takes the logarithmic strain under NLGEOM, gives the CETOL criterion of *VISCO nothing and never asks for a smaller increment. The material creeps in *VISCO steps only: in a *STATIC step it is its elastic or plastic part, as in ccx. As in ccx the card makes every step nonlinear. The suite decks have creep without *PLASTIC (on orthotropic *ELASTIC) and after a *PLASTIC with isotropic hardening under NLGEOM (on isotropic *ELASTIC); hand-written decks compare the rest of what is accepted with ccx 2.24: creep without *PLASTIC on isotropic *ELASTIC without and under NLGEOM, creep after a *PLASTIC with isotropic hardening without NLGEOM and with kinematic and with combined hardening without and under NLGEOM on isotropic *ELASTIC, and on orthotropic *ELASTIC creep with an *ORIENTATION, creep under NLGEOM, and creep after a *PLASTIC with isotropic and with combined hardening under NLGEOM and with kinematic hardening without NLGEOM. LAW=USER and any other LAW, *CREEP on anisotropic *ELASTIC (as in ccx) and temperature tables are errors, and so is a nonpositive A or n, which ccx does not check on orthotropic *ELASTIC; orthotropic creep on a section with an *ORIENTATION is an error in a step under NLGEOM, where ccx applies the orientation twice."
+
+[items."*CYCLIC HARDENING"]
+partial = true
+note = "The isotropic part of combined hardening: the size of the yield surface against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain. As in ccx it must follow a *PLASTIC with HARDENING=COMBINED or KINEMATIC in its material, on isotropic or orthotropic *ELASTIC, and is an error after any other *PLASTIC. Temperature tables are errors."
+
+[items."*DEFORMATION PLASTICITY"]
+partial = true
+note = "The Ramberg-Osgood law from E, nu, yield stress, exponent and yield offset at one temperature. As in ccx the card makes every step nonlinear and switches NLGEOM on, and the law is evaluated at the logarithmic strain. Constants the law cannot be evaluated with (yield stress or yield offset not positive, exponent below 1) are an error. Temperature tables and the material in a *VISCO step are not supported."
 
 [items."*DENSITY"]
 partial = true
 note = "One constant value (used by GRAV and CENTRIF loads). No temperature dependence."
+
+[items."*DEPVAR"]
+partial = true
+note = "The number of state variables per integration point, one integer on one data line. As in ccx the largest value of the deck is the number of values every integration point and node gets in the SDV output, zeros beyond what its law keeps. A user material that keeps state variables (SINGLE_CRYSTAL 60, SINGLE_CRYSTAL_CREEP 24) needs the card in its own material with at least that value: a smaller value or no card is an error, where ccx does not check. Parameters are errors."
 
 [items."*DISTRIBUTION"]
 partial = true
@@ -49,15 +65,15 @@ note = "Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=; 
 
 [items."*EL FILE"]
 partial = true
-note = "Outputs S, E, ERR and NOE, with GLOBAL= and FREQUENCY=. No NSET, TIME POINTS or OUTPUT=."
+note = "Outputs S, E, ERR, NOE, PEEQ, PE, CEEQ and SDV, with GLOBAL= and FREQUENCY=. POSITION=AVERAGED AT NODES is accepted with a warning and has no effect, as in ccx 2.24, which does not know the parameter and writes values at the nodes in any case; any other POSITION= is an error. PEEQ is the equivalent plastic strain, a scalar (creep strain included), as in ccx, which writes its PEEQ for PE and CEEQ; in a deck without a plastic or creep material the request is dropped with a warning, as in ccx. SDV is the state variables of the material laws in ccx's number and order, extrapolated to the nodes like the stress; as in ccx every node gets as many as the material of the deck with the most has (the largest *DEPVAR, 60 with the user material SINGLE_CRYSTAL and 24 with SINGLE_CRYSTAL_CREEP, 20 with *PLASTIC or *CREEP on orthotropic *ELASTIC, 14 with *CREEP and 13 with *PLASTIC on isotropic *ELASTIC, 7 with *MOHR COULOMB, 1 with *DEFORMATION PLASTICITY), with zeros where a law has fewer. No NSET, TIME POINTS or OUTPUT=."
 
 [items."*EL PRINT"]
 partial = true
-note = "Outputs S, E, COORD and CENT, with ELSET=, GLOBAL= and FREQUENCY=. No TOTALS or TIME POINTS."
+note = "Outputs S, E, PEEQ, PE, CEEQ, SDV, COORD and CENT, with ELSET=, GLOBAL= and FREQUENCY=. SDV is the state variables of the material laws on one line per integration point, as many as on *EL FILE and always in global axes, as in ccx. PEEQ is the equivalent plastic strain, a scalar (creep strain included), as in ccx, which writes its PEEQ for PE and CEEQ; in a deck without a plastic or creep material the request is dropped with a warning, as in ccx. No TOTALS or TIME POINTS."
 
 [items."*ELASTIC"]
 partial = true
-note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature; as in ccx, constants 11-16 missing from the second ANISO line read as 0. No temperature tables."
+note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature; as in ccx, constants 11-16 missing from the second ANISO line read as 0. As in ccx an *ELASTIC after another card that gave the material a law (*PLASTIC, *USER MATERIAL, ...) replaces that law by linear elasticity, while the output keeps what the replaced card added: PEEQ and its number of state variables in SDV are still written, as zeros. No temperature tables."
 
 [items."*ELEMENT"]
 partial = true
@@ -67,9 +83,25 @@ note = "TYPE= one of the supported element types, with ELSET=. No PARENT=."
 partial = true
 note = "Translational DOFs 1-3, before the first *STEP only. No REMOVE or REMOVE ALL."
 
+[items."*HYPERELASTIC"]
+partial = true
+note = "NEO HOOKE (C10, D1) and OGDEN with N=1 (mu1, alpha1, D1), at one temperature. As in ccx the card makes every step nonlinear and switches NLGEOM on for every step, and a zero D1 is replaced by the value that gives a Poisson's ratio of 0.475, with a warning. ARRUDA-BOYCE, MOONEY-RIVLIN, POLYNOMIAL (ccx's default without a model), REDUCED POLYNOMIAL, VAN DER WAALS, YEOH, OGDEN with N=2 or N=3, temperature tables and the material in a *VISCO step are errors."
+
+[items."*HYPERFOAM"]
+partial = true
+note = "N=2 (mu1, alpha1, mu2, alpha2, nu1, nu2), at one temperature. As in ccx the card makes every step nonlinear and switches NLGEOM on for every step. N=1 (ccx's default without N=), N=3, temperature tables and the material in a *VISCO step are errors."
+
 [items."*NODE FILE"]
 partial = true
 note = "Outputs U and RF, with GLOBAL= and FREQUENCY=. No NSET, TIME POINTS or OUTPUT=."
+
+[items."*MOHR COULOMB"]
+partial = true
+note = "The friction angle and the dilation angle in degrees at one temperature, after the isotropic *ELASTIC of the material and followed by *MOHR COULOMB HARDENING. As in ccx the card makes every step nonlinear, under NLGEOM the law is evaluated at the logarithmic strain (no suite deck has that; a hand-written deck compares it with ccx 2.24), and the plastic strain is not kept from one increment to the next (ccx's routine never stores it), so that only the equivalent plastic strain carries the history, through the cohesion. Where the stress returns to the apex of the yield surface the tangent is ccx's, which has two wrong signs there (mohrcoulomb.f inverts a 3x3 matrix with them) and is not the derivative of the stress: such increments converge slowly or are cut back, as in ccx. A friction angle not between 0 and 90 degrees, a dilation angle not between -90 and 90 degrees, orthotropic or anisotropic *ELASTIC, temperature tables and the material in a *VISCO step are errors."
+
+[items."*MOHR COULOMB HARDENING"]
+partial = true
+note = "The cohesion against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain, after the *MOHR COULOMB of the material. Temperature tables are errors."
 
 [items."*NODE PRINT"]
 partial = true
@@ -78,6 +110,10 @@ note = "Outputs U and RF, with NSET=, TOTALS=, GLOBAL= and FREQUENCY=. No TIME P
 [items."*ORIENTATION"]
 partial = true
 note = "Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation, or by a *DISTRIBUTION (without an extra rotation). No SYSTEM=C or other DEFINITION."
+
+[items."*PLASTIC"]
+partial = true
+note = "On isotropic or orthotropic *ELASTIC: the stress against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain (ccx does not check the order). Isotropic hardening (the default, or HARDENING=ISOTROPIC), kinematic hardening (HARDENING=KINEMATIC or COMBINED, which ccx does not tell apart) and combined hardening (either of the two followed by *CYCLIC HARDENING). On isotropic *ELASTIC small-strain without NLGEOM and finite-strain under NLGEOM, as in ccx; as in ccx the card makes every step nonlinear, and without NLGEOM the back stress of kinematic and combined hardening moves against the plastic flow (incplas_lin.f), so that a reversed load does not yield early and the result depends on the increments. On orthotropic *ELASTIC (TYPE=ORTHO or ENGINEERING CONSTANTS) ccx integrates with another routine (ortho_plas.f, 20 state variables): it takes the logarithmic strain under NLGEOM, its yield surface moves with the plastic flow under kinematic and combined hardening, it never asks for a smaller increment, and its tangent is the one of the pass of its local iteration before the last, so the iterations of an increment are ccx's rather than those of a consistent tangent. Under NLGEOM the routine for isotropic *ELASTIC (incplas.f) falls back to a bracketing search when its Newton iteration fails; no deck reaches that search, so it is not compared with ccx. In a *VISCO step a *PLASTIC without *CREEP is accepted on isotropic *ELASTIC under NLGEOM only (a hand-written deck compares it). HARDENING=USER and JOHNSON COOK, *PLASTIC on anisotropic *ELASTIC (as in ccx) and temperature tables are errors; orthotropic plasticity on a section with an *ORIENTATION is an error in a step under NLGEOM, where ccx applies the orientation twice, and so is a *PLASTIC without *CREEP on isotropic *ELASTIC in a *VISCO step without NLGEOM, where ccx sizes the increments by a creep strain it never set."
 
 [items."*SECTION PRINT"]
 partial = true
@@ -89,7 +125,15 @@ note = "Initial increment and step time period, with ccx's defaults and checks, 
 
 [items."*STEP"]
 partial = true
-note = "NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. In a nonlinear step loads and prescribed displacements ramp linearly from their values at the end of the previous step, as in ccx (a newly prescribed DOF from where ccx starts it, also after OP=NEW and on transformed nodes). AMPLITUDE=STEP applies the full value of the step's load and boundary cards without an amplitude (body loads included) from the first increment; AMPLITUDE=RAMP is the default ramp. Pressures follow the deformed faces. A nonlinear step takes no PnNP or CENTRIF loads and no AMPLITUDE= on *DLOAD body loads yet. No PERTURBATION, other AMPLITUDE= values, SHOCK SMOOTHING or THERMAL NETWORK."
+note = "NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. In a nonlinear step loads and prescribed displacements ramp linearly from their values at the end of the previous step, as in ccx (a newly prescribed DOF from where ccx starts it, also after OP=NEW and on transformed nodes). AMPLITUDE=STEP applies the full value of the step's load and boundary cards without an amplitude (body loads included) from the first increment; AMPLITUDE=RAMP is the default ramp. Under NLGEOM pressures follow the deformed faces. As in ccx, a deck with a nonlinear material (*USER MATERIAL) solves every step by the nonlinear procedure; without NLGEOM such a step has small-strain kinematics and pressures on the undeformed faces. A nonlinear step takes no PnNP or CENTRIF loads and no AMPLITUDE= on *DLOAD body loads yet. No PERTURBATION, other AMPLITUDE= values, SHOCK SMOOTHING or THERMAL NETWORK."
+
+[items."*USER MATERIAL"]
+partial = true
+note = "CONSTANTS=n with the constants at one temperature, eight to a line as in ccx; a value after the last constant is the temperature and has no effect. The law is one of ccx's built-in laws, selected by the start of the material name as in ccx (umat_main.f). Built are LIN_ISO_EL (isotropic linear elasticity), ABAQUS and ABAQUSNL, CIARLET_EL (Ciarlet's compressible hyperelastic law from E and nu), UNDO_NLGEOM_LIN_ISO_EL and UNDO_NLGEOM_LIN_EL (linear elasticity of the Biot strain, which a rigid rotation under NLGEOM leaves at zero; the first isotropic and reporting the Biot strain as E, the second with 2, 9 or 21 constants in the order of *ELASTIC, along the section's *ORIENTATION; any other number of constants is an error), SINGLE_CRYSTAL and SINGLE_CRYSTAL_CREEP. SINGLE_CRYSTAL is viscoplastic slip of a cubic crystal on 12 octahedral and 6 cubic slip systems, with isotropic and kinematic hardening (21 constants: C1111, C1122, C1212, then K, n, c, d, phi, delta, r0, Q, b of the octahedral and of the cubic systems; 60 state variables: the plastic strain, then per system the isotropic hardening stress, the kinematic hardening stress and the accumulated slip); SINGLE_CRYSTAL_CREEP is power-law creep on the same systems (7 constants: C1111, C1122, C1212, then K, n of both families; 24 state variables: the creep strain and the accumulated slip per system), which creeps in *STATIC steps as well and gives the CETOL criterion of *VISCO nothing. The crystal axes are the section's *ORIENTATION; both split the strain they get additively, the Green-Lagrange strain under NLGEOM, as in ccx. Both need a *DEPVAR of at least their number of state variables and at least their number of constants. If SINGLE_CRYSTAL finds no slip in 100 passes of its local iteration the run stops, as in ccx; SINGLE_CRYSTAL_CREEP then asks for a quarter of the increment; no deck reaches that request, so it is not compared with ccx. ABAQUS and ABAQUSNL are ccx's interfaces for Abaqus-style routines (ABAQUSNL hands the routine the logarithmic strain) and run ccx's sample routine umat.f only: isotropic linear elasticity from E, nu; no other routine can be supplied. A name that selects another of ccx's built-in laws (ANISO_CREEP, COMPRESSION_ONLY, ELASTIC_FIBER, IDEAL_GAS, JOHNSONCOOK, LIN_EL_COROT, TENSION_ONLY) or none of them is an error: no user code is loaded (no USER routine, no @library). As in ccx the card makes every step nonlinear and switches NLGEOM off until a *STEP, NLGEOM. A card without data lines gives the material no law: as in ccx a following *ELASTIC is then its law, whatever the material's name; without one the deck is an error. TYPE=THERMAL, temperature tables and a user material in a *VISCO step are not supported."
+
+[items."*VISCO"]
+partial = true
+note = "A quasi-static step in which *CREEP materials creep: the data line, DIRECT and the automatic incrementation of *STATIC in a nonlinear step, and CETOL=, the largest creep strain an increment may add beyond what the creep rate at its start gives. An increment beyond it is cut back to 0.85 CETOL over that excess of its size (da of *CONTROLS) once it has taken four iterations (i0), and stops a DIRECT step. CETOL= must be positive on the first *VISCO and holds for later ones, as in ccx. Loads and prescribed displacements without an amplitude act at their full values from the start of the step, as in ccx; *STEP, AMPLITUDE=RAMP, which would ramp them, is an error. NLGEOM on the card does nothing: ccx 2.24 does not know the parameter there (viscos.f reads SOLVER=, DIRECT and CETOL=), warns and runs the step with the kinematics of its *STEP card, and so does ccx-rs, with a warning. CETOL limits only creep on isotropic *ELASTIC: creep on orthotropic *ELASTIC adds nothing to the criterion, as in ccx. The materials of a *VISCO step must be ones a deck compares with ccx 2.24 in such a step: *CREEP materials, linear elastic ones (a deck with only those and without NLGEOM solves the step as a linear static step, as ccx does) and, under NLGEOM, *PLASTIC without *CREEP on isotropic *ELASTIC. Any other material law in a *VISCO step is an error naming the material and the step (*DEFORMATION PLASTICITY, *HYPERELASTIC, *HYPERFOAM, *MOHR COULOMB, *USER MATERIAL, *PLASTIC without *CREEP on orthotropic *ELASTIC, and *PLASTIC without *CREEP on isotropic *ELASTIC without NLGEOM, where ccx sizes the increments by a creep strain it never set). Negative minimum or maximum increments are not supported."
 
 [items."*SURFACE"]
 partial = true
@@ -254,10 +298,38 @@ why = "This is a ccx 2.24 defect. A pressure added after all existing ones in th
 
 [[differences]]
 render = ["readme", "report"]
-what = "*STEP, NLGEOM=NO after an NLGEOM step"
-ccx = "Keeps its nonlinear procedure (Newton iterations) with small-strain elements."
-ccx_rs = "Rejects the card with a hard error; before any NLGEOM step, NLGEOM=NO is a linear step as in ccx."
+what = "*STEP, NLGEOM=NO after an NLGEOM step, or in a deck with *HYPERELASTIC or *HYPERFOAM"
+ccx = "Keeps its nonlinear procedure (Newton iterations) with small-strain elements; a rubber or foam law then takes the linear strain as its Green-Lagrange strain."
+ccx_rs = "Rejects the card with a hard error; before any NLGEOM step and without such a material, NLGEOM=NO is a step without NLGEOM as in ccx."
 why = "No suite deck needs the combination."
+
+[[differences]]
+render = ["readme", "report"]
+what = "*USER MATERIAL whose name selects no law"
+ccx = "Reads the card and stops at the first stress evaluation (\"no user material subroutine defined\"). A name starting with USER calls the routine umat_user.f, which is empty unless ccx was rebuilt with the user's code, and a name starting with @ loads a library."
+ccx_rs = "Stops when it reads the card, with an error naming the material and the line, also for USER and @ names and for the built-in laws ccx-rs does not have yet."
+why = "ccx-rs loads no user code, and check mode must be able to tell from the input alone whether a deck runs."
+
+[[differences]]
+render = ["readme", "report"]
+what = "*DEPVAR smaller than the state of a user material"
+ccx = "Does not check the value: SINGLE_CRYSTAL uses 60 state variables and SINGLE_CRYSTAL_CREEP 24, and with a smaller value, or without the card, the routine reads and writes past the end of the state array. *DEPVAR in any material raises the number for all of them."
+ccx_rs = "Stops when it reads the deck, naming the *DEPVAR, its value and the number the law keeps, or the user material without a *DEPVAR. The card must be in the material of the law."
+why = "An out-of-bounds write has no behaviour to follow."
+
+[[differences]]
+render = ["readme", "report"]
+what = "State of SINGLE_CRYSTAL at a point that slips in one iteration and not in the next"
+ccx = "The routine leaves the state array untouched when a point is elastic (umat_single_crystal.f), so a point that slipped in an earlier iteration of the increment and is elastic in the converged one keeps the state of that earlier iterate."
+ccx_rs = "Such a point keeps the state of the last converged increment."
+why = "The state of an abandoned iterate does not belong to the converged solution. This is read from ccx's source; the compared decks agree with ccx."
+
+[[differences]]
+render = ["readme", "report"]
+what = "Tangent of a point whose law asks for a smaller increment before the first iteration"
+ccx = "A law that cannot integrate a point returns without a tangent, and ccx goes on with the one left in memory by the point it evaluated before (resultsmech.f). At the displacements an attempt starts from this decides the first iteration. For the first point of the element with the lowest number it is what an earlier evaluation of all elements left in a variable that is not kept between calls."
+ccx_rs = "Takes the tangent of the point before in the same element, or of the last point of the element with the next lower number if it has the same material, as ccx does on one thread (tests/decks/mohr_coulomb_apex). The first point of the first element, and an element after one of another material, take the elastic tangent of the law."
+why = "Memory left from an earlier call has no behaviour to follow, and with several threads ccx splits the elements differently. In a probe with *MOHR COULOMB such an attempt was abandoned after 3 iterations in ccx-rs and after 4 in ccx 2.24, with the same increments and output; an attempt that converges could take another number of iterations and so change the next increment."
 
 [[differences]]
 render = ["readme", "report"]
@@ -268,10 +340,31 @@ why = "ccx-rs checks all input before it solves anything, so an unsupported or w
 
 [[differences]]
 render = ["readme", "report"]
+what = "Status and convergence files"
+ccx = "Writes the status file job.sta, with one row per attempt of an increment (step, increment, attempt, iterations, total, step and increment time; an abandoned attempt is marked U), and job.cvg, with the residuals of every iteration."
+ccx_rs = "Writes the same job.sta, also for linear steps (one attempt of one iteration each) and for a run stopped by an error. Writes no job.cvg."
+why = "The status file shows whether both solvers took the same iterations. It is a diagnostic: comparisons with ccx do not gate it."
+
+[[differences]]
+render = ["readme", "report"]
 what = "Run stamps"
 ccx = "Writes its version, local date and time, and compile time into the .frd header."
 ccx_rs = "Writes VERSION \"ccx-rs x.y.z\", UTC date and time, and a blank COMPILETIME."
 why = "The output identifies the program that wrote it. Comparisons skip these lines."
+
+[[differences]]
+render = ["readme", "report"]
+what = "*VISCO time period ccx only complains about"
+ccx = "Prints an error text for an initial increment or a step time that is not positive, or an initial increment above the step time, and goes on with those values."
+ccx_rs = "Stops with an error. An initial increment above the maximum increment is an error too."
+why = "ccx goes on with values its own message calls an error; ccx-rs does not guess what was meant."
+
+[[differences]]
+render = ["readme", "report"]
+what = "*PLASTIC without *CREEP in a *VISCO step without NLGEOM"
+ccx = "Its small-strain routine (incplas_lin.f) takes the creep strain error of the CETOL criterion for every material in a *VISCO step: for a material without *CREEP from a creep strain increment the routine never set and a 14th state variable the material does not have. The step runs, with cutbacks that depend on those values (39 attempts where 14 increments converge without the criterion, in the probe behind this entry)."
+ccx_rs = "Stops when it reads the deck, naming the material and the step. Under NLGEOM ccx takes the creep strain error of *CREEP materials only (incplas.f); there the step runs and takes ccx's increments (tests/decks/visco_plastic_nlgeom)."
+why = "Values ccx never set have no behaviour to follow."
 
 # ------------------------------------------------------------------ report-only entries
 
@@ -290,6 +383,21 @@ render = ["report"]
 title = "beampis: iterative solver"
 text = "beampis solves with SOLVER=ITERATIVE SCALING, which ccx 2.24 runs iteratively and ccx-rs directly. ccx stops within 2.3e-7 (displacements) and 1.3e-6 (stresses) relative of the direct solution, so the deck is gated with 1e-5 instead of 1e-6 relative (tests/suite/tolerances.txt, read by tests/ccx_test_suite.rs and bench/report.py)."
 
+[[tolerance_decisions]]
+render = ["report"]
+title = "Stress error estimate of round-off size"
+text = "The stress error estimate of the ERROR block (in percent) is a heuristic factor times the relative spread of a principal stress over the integration points of an element. Under uniform stress that spread is what the equilibrium and material iterations left of it (beamcr3: 4.6e-11 % in ccx 2.24, 4.3e-11 % in ccx-rs), which no two solvers share, and 1e-6 of it is unattainable. The ERROR block is therefore gated with 1e-6 max|ref| + 1e-12 + 1e-9 (tests/common/frd.rs, bench/outputs.py)."
+
+[[tolerance_decisions]]
+render = ["report"]
+title = "Increment times after a CETOL cutback"
+text = "The size of a *VISCO increment cut back by CETOL follows from the creep strains of the abandoned attempt, so it equals ccx's only as closely as the solution does; the times of all later increments inherit that. In the hand-written decks the times agree to 2e-9 relative (tests/decks/visco_creep_cetol), which the .frd shows in the last of its ten digits. The time of every written increment, of every deck and not only after a cutback, is therefore gated like a value: it passes if it differs from the reference time by at most 1e-6 of that time plus 1e-12, in the .frd as in the .dat block headers, instead of being compared as text; the step and increment numbers must be equal (tests/common/frd.rs, tests/common/dat.rs). The comparison of the benchmark report (bench/outputs.py) reads no times: it requires the same sequence of blocks."
+
+[[tolerance_decisions]]
+render = ["report"]
+title = "State variables component by component"
+text = "The components of an SDV block (.frd SDV, .dat internal state variables) are the state variables of a material law, quantities of different size: a hardening stress next to a slip. Against the largest value of the block the small ones would be compared with a tolerance far above 1e-6 of themselves. Every component is therefore gated with 1e-6 of its own largest reference value in the block plus 1e-12, which is stricter than the plain gate (tests/common/frd.rs, tests/common/dat.rs, bench/outputs.py)."
+
 [[comparison_notes]]
 render = ["report"]
 title = "beampic: excluded, iterative solver"
@@ -298,7 +406,7 @@ text = "beampic solves with SOLVER=ITERATIVE CHOLESKY, which ccx 2.24 runs itera
 [[comparison_notes]]
 render = ["report"]
 title = "Nonlinear steps: same increments, same gate"
-text = "A nonlinear step is compared increment by increment. ccx-rs must write the same increments as ccx 2.24 (same count, numbering and times), and every output block of every increment must pass the plain 1e-6 gate; there is no looser rule tied to ccx's convergence tolerance and no comparison of end-of-step results only. That requires both solvers to take the same number of iterations in every increment, which holds for all 12 in-scope NLGEOM suite decks: their largest gate ratio is 0.0028 (beamp2rotate, measured 2026-12-07). A deck that writes other increments is first treated as a ccx-rs bug and listed as an expected failure; it becomes an excluded deck only once the investigation shows both runs are correct. A deck that keeps the increments but cannot meet 1e-6 gets its own tolerance decision."
+text = "A nonlinear step is compared increment by increment. ccx-rs must write the same increments as ccx 2.24 (same count and numbering, times within the gate), and every output block of every increment must pass the plain 1e-6 gate; there is no looser rule tied to ccx's convergence tolerance and no comparison of end-of-step results only. That requires both solvers to take the same number of iterations in every increment, which holds for all 12 in-scope NLGEOM suite decks: their largest gate ratio is 0.0028 (beamp2rotate, measured 2026-12-07). A deck that writes other increments is first treated as a ccx-rs bug and listed as an expected failure; it becomes an excluded deck only once the investigation shows both runs are correct. A deck that keeps the increments but cannot meet 1e-6 gets its own tolerance decision. To tell the causes apart, every reference output includes ccx 2.24's status file (.sta), and a deck with a nonlinear step that fails the gate reports the attempts and iterations of both solvers side by side, with the first row that differs marked (tests/common/sta.rs, bench/outputs.py); if all rows match, the difference is round-off and not iterations. The status file itself is not gated."
 
 [[comparison_notes]]
 render = ["report"]

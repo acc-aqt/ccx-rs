@@ -293,8 +293,79 @@ fn benchmark_cantilever_c3d20r_n2_matches_ccx() {
 }
 
 #[test]
+fn a_nonlinear_material_without_nlgeom_is_solved_in_increments_with_small_strain_like_ccx() {
+    let name = "user_material_small_strain";
+    let run = common::run_stored_deck(name);
+    common::assert_run_matches_ccx(name, &run);
+    let reference = common::repo_path(&format!("tests/reference/{name}.sta"));
+    assert_eq!(run.sta_text(), std::fs::read_to_string(reference).unwrap());
+}
+
+#[test]
+fn stateless_user_materials_under_nlgeom_match_ccx_with_their_attempts_and_iterations() {
+    for name in [
+        "user_material_ciarlet_el",
+        "user_material_ciarlet_el_c3d8r",
+        "user_material_undo_nlgeom",
+    ] {
+        assert_deck_and_status_file_match_ccx(name);
+    }
+}
+
+#[test]
+fn rubber_and_foam_with_prescribed_displacements_take_the_iterations_of_ccx() {
+    assert_deck_and_status_file_match_ccx("hyperelastic_prescribed_displacement");
+}
+
+#[test]
+fn deformation_plasticity_switches_nlgeom_on_and_takes_the_iterations_of_ccx() {
+    assert_deck_and_status_file_match_ccx("deformation_plasticity_prescribed");
+}
+
+#[test]
+fn deformation_plasticity_scales_c3d8r_hourglass_control_by_its_tangent_like_ccx() {
+    assert_deck_and_status_file_match_ccx("deformation_plasticity_c3d8r");
+}
+
+#[test]
+fn the_equivalent_plastic_strain_prints_and_files_like_ccx_with_zero_for_an_elastic_element() {
+    assert_deck_and_status_file_match_ccx("plastic_peeq");
+}
+
+#[test]
+fn a_peeq_request_in_a_deck_without_a_plastic_material_is_dropped_like_ccx() {
+    common::assert_deck_matches_ccx("peeq_without_plasticity");
+}
+
+#[test]
+fn mohr_coulomb_matches_ccx_through_a_cutback_its_law_asks_for_and_a_prescribed_change() {
+    assert_deck_and_status_file_match_ccx("mohr_coulomb_small_strain");
+}
+
+#[test]
+fn mohr_coulomb_under_nlgeom_is_evaluated_at_the_logarithmic_strain_like_ccx() {
+    assert_deck_and_status_file_match_ccx("mohr_coulomb_nlgeom");
+}
+
+fn assert_deck_and_status_file_match_ccx(name: &str) {
+    let run = common::run_stored_deck(name);
+    common::assert_run_matches_ccx(name, &run);
+    let reference = common::repo_path(&format!("tests/reference/{name}.sta"));
+    assert_eq!(run.sta_text(), std::fs::read_to_string(reference).unwrap());
+}
+
+#[test]
 fn nlgeom_direct_increments_inherited_by_a_later_step_match_ccx_per_increment() {
     common::assert_deck_matches_ccx("nlgeom_direct_increments");
+}
+
+#[test]
+fn the_user_materials_abaqus_and_abaqusnl_at_finite_strain_match_ccx_per_increment() {
+    let name = "user_material_abaqus_finite_strain";
+    let run = common::run_stored_deck(name);
+    common::assert_run_matches_ccx(name, &run);
+    let reference = common::repo_path(&format!("tests/reference/{name}.sta"));
+    assert_eq!(run.sta_text(), std::fs::read_to_string(reference).unwrap());
 }
 
 #[test]
@@ -474,4 +545,175 @@ fn benchmark_cantilever_sections_c3d20r_n2_section_print_matches_ccx() {
 #[test]
 fn section_print_bar_c3d10_matches_ccx() {
     common::assert_deck_matches_ccx("section_print_bar_c3d10");
+}
+
+/// The attempts and iterations of ccx-rs on the stored deck `name` are those of ccx 2.24.
+fn assert_status_file_matches_ccx(name: &str) {
+    let run = common::run_stored_deck(name);
+    let reference = common::repo_path(&format!("tests/reference/{name}.sta"));
+    assert_eq!(run.sta_text(), std::fs::read_to_string(reference).unwrap());
+}
+
+#[test]
+fn plastic_loading_past_yield_unloading_and_reloading_matches_ccx_increment_for_increment() {
+    let name = "plastic_load_unload_reload";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn a_cutback_while_yielding_restarts_from_the_committed_plastic_state_like_ccx() {
+    let name = "plastic_cutback";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn kinematic_and_combined_hardening_yield_back_under_a_reversed_load_like_ccx() {
+    let name = "plastic_kinematic_and_combined";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn a_law_that_cannot_integrate_cuts_the_increment_back_until_the_minimum_like_ccx() {
+    let name = "plastic_law_cutback_fails";
+    common::assert_failing_deck_matches_ccx(
+        name,
+        &["*ERROR in step 1, increment 8: increment size smaller than minimum"],
+    );
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn a_law_that_cannot_integrate_stops_a_direct_step_like_ccx() {
+    let name = "plastic_law_cutback_direct_fails";
+    common::assert_failing_deck_matches_ccx(
+        name,
+        &["*ERROR in step 1, increment 2: a material law asked for a smaller increment"],
+    );
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn visco_increments_limited_by_cetol_match_ccx_increment_for_increment() {
+    let name = "visco_creep_cetol";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+    let reference = common::repo_path(&format!("tests/reference/{name}.sta"));
+    let attempts = common::sta::parse(&std::fs::read_to_string(reference).unwrap()).unwrap();
+    let cutbacks = attempts.iter().filter(|a| !a.converged).count();
+    assert_eq!((attempts.len(), cutbacks), (35, 7));
+}
+
+#[test]
+fn creep_above_a_yield_stress_under_nlgeom_takes_the_increments_of_ccx() {
+    let name = "visco_creep_plastic_nlgeom";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+/// ccx counts the equivalent plastic strain and the state variables of a law when it reads
+/// the card, and keeps both when a later `*ELASTIC` replaces the law.
+#[test]
+fn elastic_after_plastic_is_elastic_and_still_writes_peeq_and_sdv_like_ccx() {
+    let name = "elastic_after_plastic";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+/// At the apex ccx's tangent has two wrong signs, which decide how its attempts converge, and
+/// an attempt that starts with the law failing at the first point of an element goes on with
+/// the tangent of the last point of the element before.
+#[test]
+fn mohr_coulomb_returns_to_the_apex_take_the_attempts_and_iterations_of_ccx() {
+    let name = "mohr_coulomb_apex";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+/// Under NLGEOM ccx takes the creep strain error of `*CREEP` materials only (incplas.f), so
+/// a `*PLASTIC` material without `*CREEP` can be followed there.
+#[test]
+fn plastic_without_creep_in_visco_steps_under_nlgeom_takes_the_increments_of_ccx() {
+    let name = "visco_plastic_nlgeom";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+/// `*CREEP` without `*PLASTIC` under NLGEOM, after `*PLASTIC` without NLGEOM, and after a
+/// `*PLASTIC` with kinematic and with combined hardening, on isotropic and on orthotropic
+/// `*ELASTIC`: no suite deck has them, so these decks are what keeps them accepted.
+#[test]
+fn creep_beyond_the_suite_decks_takes_the_increments_of_ccx() {
+    for name in [
+        "visco_creep_nlgeom",
+        "visco_creep_plastic",
+        "visco_creep_kinematic",
+        "visco_creep_kinematic_nlgeom",
+        "visco_creep_combined",
+        "visco_creep_combined_nlgeom",
+        "ortho_kinematic_creep",
+        "ortho_combined_creep_nlgeom",
+    ] {
+        common::assert_deck_matches_ccx(name);
+        assert_status_file_matches_ccx(name);
+    }
+}
+
+#[test]
+fn visco_steps_of_a_linear_elastic_deck_are_linear_static_steps_like_ccx() {
+    let name = "visco_elastic";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn creep_on_oriented_orthotropic_elasticity_takes_the_increments_of_ccx() {
+    let name = "ortho_creep_oriented";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn creep_on_orthotropic_elasticity_under_nlgeom_takes_the_increments_of_ccx() {
+    let name = "ortho_creep_nlgeom";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+/// The isotropic `*PLASTIC` of the neighbouring element has 13 state variables, which the
+/// SDV block pads to the 20 of the orthotropic material.
+#[test]
+fn combined_hardening_on_oriented_orthotropic_elasticity_yields_back_like_ccx() {
+    let name = "ortho_plastic_combined_oriented";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+/// SINGLE_CRYSTAL in its crystal axes next to SINGLE_CRYSTAL_CREEP with an `*ORIENTATION`,
+/// without NLGEOM, slipping forwards and back: SDV in the `.dat` and the `.frd`, the 24
+/// state variables of the creep law padded to the 60 of the other.
+#[test]
+fn the_single_crystal_laws_slip_back_and_forth_like_ccx() {
+    let name = "single_crystal_two_laws";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn creep_after_plastic_on_orthotropic_elasticity_under_nlgeom_takes_the_increments_of_ccx() {
+    let name = "ortho_plastic_creep_nlgeom";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn a_direct_visco_increment_beyond_cetol_stops_like_ccx() {
+    let name = "visco_cetol_direct_fails";
+    common::assert_failing_deck_matches_ccx(
+        name,
+        &["*ERROR in step 1, increment 1: the creep strain error exceeds CETOL"],
+    );
+    assert_status_file_matches_ccx(name);
 }

@@ -359,6 +359,61 @@ fn nlgeom_deck(step_parameters: &str, static_card: &str, step: &str) -> String {
         .replace("*STATIC\n", &format!("{static_card}\n"))
 }
 
+/// The valid deck with the user material LIN_ISO_EL in place of `*ELASTIC`, and no NLGEOM.
+fn user_material_deck(step: &str) -> String {
+    deck("", step)
+        .replace("*ELASTIC\n", "*USER MATERIAL,CONSTANTS=2\n")
+        .replace("STEEL", "LIN_ISO_EL")
+}
+
+#[test]
+fn a_nonlinear_material_makes_a_step_without_nlgeom_nonlinear() {
+    let analysis = succeeded(solve_text("umat.inp", &user_material_deck("")));
+    let [Diagnostic::Warning(warning)] = analysis.diagnostics.as_slice() else {
+        panic!("expected one warning, got {:?}", analysis.diagnostics);
+    };
+    assert!(warning.contains("in a nonlinear step"), "{warning}");
+    let network_pressure = "*BOUNDARY\n1,2,2,1.\n*DLOAD\n1,P2NP,1\n";
+    assert_fails_with(
+        solve_text("umat.inp", &user_material_deck(network_pressure)),
+        &["unsupported pressure load (*DLOAD PnNP) in a nonlinear step"],
+    );
+}
+
+#[test]
+fn elastic_after_a_user_material_without_constants_is_the_law_in_a_nonlinear_step() {
+    // ccx elastics.f overwrites the material kind; the card still makes the step nonlinear.
+    let cards = "*USER MATERIAL,CONSTANTS=2\n*ELASTIC\n";
+    let replaced = deck("", "")
+        .replace("*ELASTIC\n", cards)
+        .replace("STEEL", "CIARLET_ELEL");
+    let replaced = succeeded(solve_text("umat.inp", &replaced));
+    let user = succeeded(solve_text("umat.inp", &user_material_deck("")));
+    assert_same_results(&replaced, &user);
+    let [Diagnostic::Warning(warning)] = replaced.diagnostics.as_slice() else {
+        panic!("expected one warning, got {:?}", replaced.diagnostics);
+    };
+    assert!(warning.contains("in a nonlinear step"), "{warning}");
+}
+
+#[test]
+fn a_user_material_without_nlgeom_gives_the_results_of_the_same_elastic_constants() {
+    let elastic = succeeded(solve_text("elastic.inp", &deck("", "")));
+    let user = succeeded(solve_text("umat.inp", &user_material_deck("")));
+    let (expected, actual) = (
+        &elastic.steps[0].result.displacements,
+        &user.steps[0].result.displacements,
+    );
+    let size = expected
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |m, v| m.max(v.abs()));
+    assert!(size > 0.0);
+    for (a, e) in actual.iter().flatten().zip(expected.iter().flatten()) {
+        assert!((a - e).abs() < 1e-9 * size, "{a} against {e}");
+    }
+}
+
 #[test]
 fn nlgeom_step_options_that_are_not_supported_yet_are_errors() {
     let network_pressure = "*BOUNDARY\n1,2,2,1.\n*DLOAD\n1,P2NP,1\n";
@@ -573,6 +628,77 @@ fn cload_time_delay_needs_an_amplitude_and_a_number() {
     }
 }
 
+/// The valid deck with the material `cards` in place of `*ELASTIC` (line 17) and a load the
+/// soft material carries.
+fn rubber_deck(cards: &str) -> String {
+    deck("", "")
+        .replace("*ELASTIC\n210000.,0.3\n", cards)
+        .replace("7,3,1.", "7,3,0.01")
+}
+
+#[test]
+fn hyperelastic_and_hyperfoam_switch_nlgeom_on_and_say_so() {
+    for (cards, keyword) in [
+        ("*HYPERELASTIC,NEO HOOKE\n1.92505,0.026\n", "*HYPERELASTIC"),
+        ("*HYPERFOAM,N=2\n2.,2.5,0.5,-2.,0.1,0.2\n", "*HYPERFOAM"),
+    ] {
+        let text = rubber_deck(cards);
+        let analysis = succeeded(solve_text("rubber.inp", &text));
+        let [Diagnostic::Info(notice), Diagnostic::Warning(_)] = analysis.diagnostics.as_slice()
+        else {
+            panic!(
+                "expected a notice and a warning: {:?}",
+                analysis.diagnostics
+            );
+        };
+        assert_eq!(
+            *notice,
+            format!(
+                " *INFO reading {keyword}: nonlinear geometric\n       effects are turned on\n"
+            )
+        );
+        assert_fails_with(
+            solve_text("rubber.inp", &text.replace("*STEP\n", "*STEP,NLGEOM=NO\n")),
+            &["unsupported NLGEOM=NO", "line 20 of rubber.inp"],
+        );
+    }
+}
+
+#[test]
+fn a_zero_hyperelastic_compressibility_is_replaced_as_in_ccx_with_a_warning() {
+    // 0.1 / mu1 and 0.1 / (2 C10)
+    for (zero, replaced) in [
+        (
+            "*HYPERELASTIC,OGDEN,N=1\n4.,2.163,0.\n",
+            "*HYPERELASTIC,OGDEN,N=1\n4.,2.163,0.025\n",
+        ),
+        (
+            "*HYPERELASTIC,NEO HOOKE\n2.\n",
+            "*HYPERELASTIC,NEO HOOKE\n2.,0.025\n",
+        ),
+    ] {
+        let analysis = succeeded(solve_text("rubber.inp", &rubber_deck(zero)));
+        let expected = succeeded(solve_text("rubber.inp", &rubber_deck(replaced)));
+        assert_same_results(&analysis, &expected);
+        let warning = analysis
+            .diagnostics
+            .iter()
+            .find_map(|diagnostic| match diagnostic {
+                Diagnostic::Warning(warning) if warning.contains("*HYPERELASTIC") => Some(warning),
+                _ => None,
+            })
+            .expect("a warning about the compressibility");
+        for needle in ["line 17 of rubber.inp", "D1 = 2.5000e-2", "0.475"] {
+            assert!(warning.contains(needle), "{warning}");
+        }
+        let silent = expected
+            .diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic, Diagnostic::Warning(w) if w.contains("D1")));
+        assert!(silent, "{:?}", expected.diagnostics);
+    }
+}
+
 #[test]
 fn nlgeom_no_before_any_nlgeom_step_is_a_linear_step() {
     let linear = succeeded(solve_text("linear.inp", &deck("", "")));
@@ -589,4 +715,50 @@ fn a_nonlinear_static_card_without_data_line_warns_that_ccx_uses_its_defaults() 
     };
     assert!(warning.contains("line 21 of defaults.inp"), "{warning}");
     assert!(warning.contains("one increment of 1"), "{warning}");
+}
+
+#[test]
+fn el_file_position_averaged_at_nodes_has_no_effect_and_warns_as_in_ccx() {
+    let plain = succeeded(solve_text("position.inp", &deck("", "*EL FILE\nS\n")));
+    let text = deck("", "*EL FILE, POSITION=AVERAGED AT NODES\nS\n");
+    let analysis = succeeded(solve_text("position.inp", &text));
+    assert_same_results(&analysis, &plain);
+    let [Diagnostic::Warning(warning)] = analysis.diagnostics.as_slice() else {
+        panic!("expected one warning, got {:?}", analysis.diagnostics);
+    };
+    for needle in [
+        "of position.inp",
+        "POSITION=AVERAGED AT NODES has no effect",
+    ] {
+        assert!(warning.contains(needle), "{warning}");
+    }
+}
+
+#[test]
+fn nlgeom_on_visco_has_no_effect_and_warns_as_in_ccx() {
+    let visco = |parameters: &str| {
+        let step = "*BOUNDARY\n5,3,3,0.001\n";
+        deck("", step).replace(
+            "*STATIC\n",
+            &format!("*VISCO,CETOL=1.e-4{parameters}\n1.,1.\n"),
+        )
+    };
+    let plain = succeeded(solve_text("visco.inp", &visco("")));
+    let analysis = succeeded(solve_text("visco.inp", &visco(",NLGEOM")));
+    assert_same_results(&analysis, &plain);
+    let [Diagnostic::Warning(warning)] = analysis.diagnostics.as_slice() else {
+        panic!("expected one warning, got {:?}", analysis.diagnostics);
+    };
+    for needle in ["of visco.inp", "*VISCO: NLGEOM has no effect"] {
+        assert!(warning.contains(needle), "{warning}");
+    }
+}
+
+#[test]
+fn el_file_position_at_the_integration_points_is_unsupported() {
+    let text = deck("", "*EL FILE, POSITION=INTEGRATION POINTS\nS\n");
+    assert_fails_with(
+        solve_text("position.inp", &text),
+        &["unsupported POSITION=INTEGRATIONPOINTS on *EL FILE"],
+    );
 }

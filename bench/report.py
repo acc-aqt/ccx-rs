@@ -215,13 +215,17 @@ def run_perf(results):
 
 
 def run_suite(results, suite_dir, ccx_rs):
-    """Every stored in-scope deck through ccx-rs, gated against its ccx 2.24 reference."""
+    """Every stored in-scope deck through ccx-rs, gated against its ccx 2.24 reference. A deck
+    with a nonlinear step that does not pass is followed by both solvers' iterations."""
     rows = []
     tolerances = read_tolerances(suite_dir / "tolerances.txt")
     for deck_dir in sorted(p for p in (suite_dir / "decks").iterdir() if p.is_dir()):
         rel = tolerances.get(deck_dir.name, outputs.REL)
-        rows.append(run_suite_deck(deck_dir, suite_dir / "reference", ccx_rs, rel))
-        print(f"  {rows[-1]['deck']:16} {rows[-1]['status']:5} gate ratio {rows[-1]['gate_ratio']}")
+        row, iterations = run_suite_deck(deck_dir, suite_dir / "reference", ccx_rs, rel)
+        rows.append(row)
+        print(f"  {row['deck']:16} {row['status']:5} gate ratio {row['gate_ratio']}")
+        if iterations:
+            print(iterations)
     write_rows(results / "suite.csv", rows)
 
 
@@ -237,6 +241,8 @@ def read_tolerances(path):
 
 
 def run_suite_deck(deck_dir, reference, ccx_rs, rel=outputs.REL):
+    """The suite.csv row of the deck, and for a deck that does not pass the iteration table of
+    outputs.iteration_table (None if it has no nonlinear step or a status file is missing)."""
     name = deck_dir.name
     with tempfile.TemporaryDirectory(prefix="ccx-rs-suite-") as tmp:
         work = Path(tmp) / name
@@ -250,7 +256,8 @@ def run_suite_deck(deck_dir, reference, ccx_rs, rel=outputs.REL):
         )
         seconds = (datetime.now() - start).total_seconds()
         if result.returncode != 0:
-            return {"deck": name, "status": "error", "gate_ratio": "", "seconds": f"{seconds:.3f}"}
+            row = {"deck": name, "status": "error", "gate_ratio": "", "seconds": f"{seconds:.3f}"}
+            return row, suite_iteration_table(work, reference, name)
         ratio = max(
             outputs.gate_ratio(
                 outputs.read_dat(work / f"{name}.dat"),
@@ -263,12 +270,23 @@ def run_suite_deck(deck_dir, reference, ccx_rs, rel=outputs.REL):
                 rel,
             ),
         )
-    return {
+        iterations = suite_iteration_table(work, reference, name) if ratio > 1.0 else None
+    row = {
         "deck": name,
         "status": "pass" if ratio <= 1.0 else "fail",
         "gate_ratio": f"{ratio:.3g}",
         "seconds": f"{seconds:.3f}",
     }
+    return row, iterations
+
+
+def suite_iteration_table(work, reference, name):
+    """Both solvers' attempts and iterations for a deck that did not pass; the status file is a
+    diagnostic and never decides the status."""
+    produced, stored = work / f"{name}.sta", reference / f"{name}.sta"
+    if not (produced.exists() and stored.exists()):
+        return None
+    return outputs.iteration_table(outputs.read_sta(produced), outputs.read_sta(stored))
 
 
 def write_rows(path, rows):

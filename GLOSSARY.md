@@ -47,9 +47,40 @@ One table of results in a `.dat` or `.frd` file, such as the displacements of a 
 The unit the gate compares.
 _Avoid_: section, table
 
+**Status file**:
+The `.sta` file of a job: one row per attempt of an increment, with its iterations. A cutback
+shows as an attempt number above 1. It is a diagnostic: the gate does not compare it.
+
 **Reference output**:
-The `.dat` and `.frd` files ccx 2.24 writes for a deck, stored for comparison.
+The `.dat` and `.frd` files ccx 2.24 writes for a deck, stored for comparison, together with its
+status file.
 _Avoid_: golden file, expected output
+
+## Materials
+
+**Integration point**:
+A point inside an element where the strain is evaluated and the material law is asked for the
+stress; the element's forces and stiffness are sums over its integration points. ccx-rs numbers
+them per element in ccx's order.
+_Avoid_: Gauss point, material point
+
+**Material law**:
+The rule that gives the stress and its tangent at an integration point from the deformation
+there, the state variables and the time. Linear elasticity (`*ELASTIC`) is one; every material
+has exactly one.
+_Avoid_: constitutive model, material model, material routine
+
+**State variable**:
+A number a material law keeps per integration point from one increment to the next, such as the
+equivalent plastic strain. The values of the last converged increment are committed; an
+iteration works on trial values, which a cutback discards.
+_Avoid_: internal variable, history variable, SDV (which is the output label)
+
+**User material**:
+A material defined by `*USER MATERIAL`. Its material law is one of ccx's built-in laws,
+selected by the start of the material's name (LIN_ISO_EL, ABAQUS, ...); ccx-rs loads no
+user-written code.
+_Avoid_: umat, user subroutine
 
 ## Coverage
 
@@ -135,8 +166,10 @@ _Avoid_: accuracy
 **Gate**:
 The tolerance for agreement: in every output block, the largest difference from the reference
 output is at most 1e-6 of the reference's largest value plus 1e-12, with identical block
-structure, as refined by the tolerance decisions. A run that writes other increments than the
-reference (another count, numbering or time) fails the gate.
+structure, as refined by the tolerance decisions. In a block of state variables (SDV) every
+component is held to 1e-6 of its own largest reference value. A run that writes other increments
+than the reference fails the gate: another count or numbering, or an increment time further from
+the reference time than 1e-6 of it plus 1e-12.
 _Avoid_: threshold, release gate
 
 **Tolerance decision**:

@@ -6,8 +6,10 @@
 mod cards;
 mod equations;
 mod history;
+mod hyperelastic;
 mod loads;
 mod materials;
+mod mohr_coulomb;
 mod requests;
 mod sets;
 mod source;
@@ -20,7 +22,7 @@ use std::rc::Rc;
 use crate::constraints::Equations;
 use crate::error::{Error, Result};
 use crate::material::Axes;
-use crate::model::{Model, Step};
+use crate::model::{ElementOutput, LawDefinition, Material, Model, PrintRequest, Step};
 use cards::{Card, DataLine};
 use history::StepHistory;
 use sets::SetKind;
@@ -208,8 +210,26 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*SURFACE", 40, DeckReader::read_surface),
     Keyword::ordered("*TRANSFORM", 50, DeckReader::read_transform),
     Keyword::ordered("*MATERIAL", 60, DeckReader::read_material),
+    Keyword::ordered("*CREEP", 60, DeckReader::read_creep),
+    Keyword::ordered("*CYCLICHARDENING", 60, DeckReader::read_cyclic_hardening),
     Keyword::ordered("*ELASTIC", 60, DeckReader::read_elastic),
+    Keyword::ordered(
+        "*DEFORMATIONPLASTICITY",
+        60,
+        DeckReader::read_deformation_plasticity,
+    ),
     Keyword::ordered("*DENSITY", 60, DeckReader::read_density),
+    Keyword::ordered("*DEPVAR", 60, DeckReader::read_depvar),
+    Keyword::ordered("*HYPERELASTIC", 60, DeckReader::read_hyperelastic),
+    Keyword::ordered("*HYPERFOAM", 60, DeckReader::read_hyperfoam),
+    Keyword::ordered("*MOHRCOULOMB", 60, DeckReader::read_mohr_coulomb),
+    Keyword::ordered(
+        "*MOHRCOULOMBHARDENING",
+        60,
+        DeckReader::read_mohr_coulomb_hardening,
+    ),
+    Keyword::ordered("*PLASTIC", 60, DeckReader::read_plastic),
+    Keyword::ordered("*USERMATERIAL", 60, DeckReader::read_user_material),
     Keyword::ordered("*DISTRIBUTION", 65, DeckReader::read_distribution),
     Keyword::ordered("*ORIENTATION", 70, DeckReader::read_orientation),
     Keyword::ordered("*AMPLITUDE", 80, DeckReader::read_amplitude),
@@ -218,6 +238,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
     Keyword::ordered("*STEP", 100, DeckReader::read_step),
     Keyword::ordered("*STATIC", 100, DeckReader::read_static),
+    Keyword::ordered("*VISCO", 100, DeckReader::read_visco),
     Keyword::ordered("*NOANALYSIS", 100, DeckReader::read_no_analysis),
     Keyword::ordered("*CLOAD", 100, DeckReader::read_cload),
     Keyword::ordered("*DLOAD", 100, DeckReader::read_dload),
@@ -297,9 +318,10 @@ struct Distribution {
 
 impl DeckReader {
     fn finish(self) -> Result<Deck> {
-        let steps = self.history.finish().map_err(Error::Model)?;
+        let mut steps = self.history.finish().map_err(Error::Model)?;
+        drop_equivalent_plastic_strain(&self.model, &mut steps, &self.diagnostics);
         if let Some(error) = self.nonlinear_only
-            && steps.iter().any(|step| step.nonlinear_geometry)
+            && steps.iter().any(Step::nonlinear)
         {
             return Err(error);
         }
@@ -307,11 +329,9 @@ impl DeckReader {
             let material = element.material.ok_or_else(|| {
                 Error::Model(format!("element {} has no *SOLID SECTION", element.id))
             })?;
-            if self.model.materials[material].elastic.is_none() {
-                let name = &self.model.materials[material].name;
-                return Err(Error::Model(format!("material {name} has no *ELASTIC")));
-            }
+            materials::check_law(&self.model.materials[material])?;
         }
+        materials::check_laws_in_steps(&self.model, &steps)?;
         let density_loads = steps.iter().flat_map(|step| {
             let gravity = step.gravity.keys().map(|id| (id, "GRAV"));
             gravity.chain(step.centrifugal.keys().map(|id| (id, "CENTRIF")))
@@ -332,6 +352,49 @@ impl DeckReader {
             steps,
             heading: Vec::new(),
         })
+    }
+}
+
+/// ccx calinput.f: without a material card that keeps an equivalent plastic strain (ccx
+/// `iplas`, set when the card is read and kept when a later card replaces the law), the
+/// requests for it are dropped with a warning.
+fn drop_equivalent_plastic_strain(model: &Model, steps: &mut [Step], diagnostics: &DiagnosticLog) {
+    let kept = model
+        .materials
+        .iter()
+        .flat_map(Material::laws_read)
+        .any(|law| {
+            matches!(
+                law,
+                LawDefinition::Creep(_)
+                    | LawDefinition::DeformationPlasticity(_)
+                    | LawDefinition::MohrCoulomb(_)
+                    | LawDefinition::OrthotropicPlastic(_)
+                    | LawDefinition::Plastic(_)
+            )
+        });
+    if kept {
+        return;
+    }
+    let requested = |print: &PrintRequest| {
+        matches!(
+            print,
+            PrintRequest::Element(print)
+                if print.output == ElementOutput::EquivalentPlasticStrain
+        )
+    };
+    let mut dropped = false;
+    for step in steps {
+        dropped |= step.files.equivalent_plastic_strain || step.prints.iter().any(requested);
+        step.files.equivalent_plastic_strain = false;
+        step.prints.retain(|print| !requested(print));
+    }
+    if dropped {
+        diagnostics.push(Diagnostic::Warning(
+            "the output of the equivalent plastic strain (PEEQ) is dropped: no material of the \
+             deck is plastic or creeps"
+                .to_string(),
+        ));
     }
 }
 

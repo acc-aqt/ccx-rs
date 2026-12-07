@@ -1,8 +1,17 @@
 use super::*;
-use crate::material::{LinearElastic, cross, isotropic};
+use crate::material::{LawFailure, LawInput, LinearElastic, MaterialResponse, cross, isotropic};
+const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 use crate::model::{IsotropicElastic, RotationAxis};
 
 const YOUNGS_MODULUS: f64 = 210_000.0;
+
+/// Linear elasticity `d` with the hourglass modulus the stiffness tests use.
+fn linear_elastic(d: ElasticityMatrix) -> LinearElastic {
+    LinearElastic {
+        d,
+        hourglass_modulus: YOUNGS_MODULUS,
+    }
+}
 
 fn steel() -> ElasticityMatrix {
     isotropic(IsotropicElastic {
@@ -306,8 +315,8 @@ fn integration_point_coordinates_follow_the_isoparametric_mapping() {
 }
 
 fn large(kind: ElementType, coords: &[[f64; 3]], u: &[f64]) -> ElementState {
-    let law = LinearElastic(steel());
-    element_state(kind, Kinematics::Large, coords, u, &law, YOUNGS_MODULUS).unwrap()
+    let law = linear_elastic(steel());
+    element_state(kind, coords, u, &Evaluation::new(&law, Kinematics::Large)).unwrap()
 }
 
 fn max_abs(values: &[f64]) -> f64 {
@@ -415,8 +424,8 @@ fn small_kinematics_give_the_linear_stiffness_and_forces() {
 }
 
 fn small(kind: ElementType, coords: &[[f64; 3]], u: &[f64], d: &ElasticityMatrix) -> ElementState {
-    let law = LinearElastic(*d);
-    element_state(kind, Kinematics::Small, coords, u, &law, YOUNGS_MODULUS).unwrap()
+    let law = linear_elastic(*d);
+    element_state(kind, coords, u, &Evaluation::new(&law, Kinematics::Small)).unwrap()
 }
 
 /// A linear displacement field u = G x gives the engineering strain of sym(G) at every point,
@@ -527,9 +536,9 @@ fn deformed(coords: &[[f64; 3]]) -> Vec<f64> {
 
 #[test]
 fn tangent_is_the_derivative_of_the_internal_forces() {
-    let law = LinearElastic(anisotropic_elasticity());
+    let law = linear_elastic(anisotropic_elasticity());
     let evaluate = |kind, coords: &[[f64; 3]], u: &[f64]| {
-        element_state(kind, Kinematics::Large, coords, u, &law, YOUNGS_MODULUS).unwrap()
+        element_state(kind, coords, u, &Evaluation::new(&law, Kinematics::Large)).unwrap()
     };
     for kind in ElementType::ALL {
         let (coords, _) = element(kind, 0.15);
@@ -557,5 +566,298 @@ fn tangent_is_the_derivative_of_the_internal_forces() {
                 );
             }
         }
+    }
+}
+
+/// A law that hands back what it was given: the stress is the displacement gradient `F - I`
+/// (its symmetric part's six components) plus the committed stress, the first state variable
+/// counts the increments and the second is the total time.
+struct Echo;
+
+impl MaterialLaw for Echo {
+    fn state_variables(&self) -> usize {
+        2
+    }
+
+    fn evaluate(
+        &self,
+        input: &LawInput<'_>,
+        state: &mut [f64],
+    ) -> Result<MaterialResponse, LawFailure> {
+        let f = &input.deformation_gradient;
+        let gradient = [
+            f[0][0] - 1.0,
+            f[1][1] - 1.0,
+            f[2][2] - 1.0,
+            f[0][1],
+            f[0][2],
+            f[1][2],
+        ];
+        state[0] = input.committed.state[0] + 1.0;
+        state[1] = input.time.total;
+        Ok(MaterialResponse {
+            stress: std::array::from_fn(|i| gradient[i] + input.committed.stress[i]),
+            tangent: [[0.0; 6]; 6],
+        })
+    }
+}
+
+/// The displacements of the homogeneous displacement gradient `gradient`.
+fn homogeneous(coords: &[[f64; 3]], gradient: [[f64; 3]; 3]) -> Vec<f64> {
+    coords
+        .iter()
+        .flat_map(|x| gradient.map(|row| (0..3).map(|j| row[j] * x[j]).sum::<f64>()))
+        .collect()
+}
+
+#[test]
+fn a_law_receives_the_deformation_gradient_the_time_and_the_committed_point_of_each_point() {
+    let gradient = [[0.01, 0.02, 0.03], [0.0, -0.02, 0.04], [0.0, 0.0, 0.05]];
+    let expected = [0.01, -0.02, 0.05, 0.02, 0.03, 0.04];
+    for kind in ElementType::ALL {
+        let (coords, _) = element(kind, 0.1);
+        let u = homogeneous(&coords, gradient);
+        let mut evaluation = Evaluation::new(&Echo, Kinematics::Small);
+        evaluation.time.total = 3.5;
+        let first = element_state(kind, &coords, &u, &evaluation).unwrap();
+        for point in &first.points {
+            for (actual, expected) in point.stress.iter().zip(expected) {
+                assert!((actual - expected).abs() < 1e-12, "{kind:?}: {point:?}");
+            }
+            assert_eq!(point.state, [1.0, 3.5], "{kind:?}");
+        }
+        evaluation.committed = Some(&first.points);
+        let second = element_state(kind, &coords, &u, &evaluation).unwrap();
+        for point in &second.points {
+            for (actual, expected) in point.stress.iter().zip(expected) {
+                assert!(
+                    (actual - 2.0 * expected).abs() < 1e-12,
+                    "{kind:?}: {point:?}"
+                );
+            }
+            assert_eq!(point.state, [2.0, 3.5], "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn a_linear_first_iteration_takes_the_tangent_at_the_start_and_the_stress_of_the_change() {
+    use crate::material::tangent_check::input_at;
+    use crate::model::Hyperelastic;
+
+    // A law whose tangent changes with the strain.
+    let law = Hyperelastic::NeoHooke {
+        c10: 1.92505,
+        d1: 0.026,
+    };
+    let start = [[0.1, 0.02, 0.0], [0.0, -0.05, 0.03], [0.01, 0.0, 0.08]];
+    let change = [[0.02, 0.0, 0.01], [0.03, 0.01, 0.0], [0.0, -0.02, 0.04]];
+    // Engineering shear; `quadratic` adds the terms of the Green-Lagrange strain.
+    let strain = |g: [[f64; 3]; 3], quadratic: f64| {
+        let component = |i: usize, j: usize| {
+            let products: f64 = (0..3).map(|k| g[k][i] * g[k][j]).sum();
+            g[i][j] + g[j][i] + quadratic * products
+        };
+        [
+            component(0, 0) / 2.0,
+            component(1, 1) / 2.0,
+            component(2, 2) / 2.0,
+            component(0, 1),
+            component(0, 2),
+            component(1, 2),
+        ]
+    };
+    let tangent = law
+        .evaluate(&input_at(strain(start, 1.0), Kinematics::Small), &mut [])
+        .unwrap()
+        .tangent;
+    let change_strain = strain(change, 0.0);
+    let expected = tangent.map(|row| {
+        row.iter()
+            .zip(&change_strain)
+            .map(|(a, b)| a * b)
+            .sum::<f64>()
+    });
+    for kind in ElementType::ALL {
+        let (coords, _) = element(kind, 0.1);
+        let displacements_at_start = homogeneous(&coords, start);
+        let evaluation = Evaluation {
+            response: Response::Elastic,
+            linear_from: Some(&displacements_at_start),
+            ..Evaluation::new(&law, Kinematics::Small)
+        };
+        let u = homogeneous(&coords, change);
+        let state = element_state(kind, &coords, &u, &evaluation).unwrap();
+        for point in &state.points {
+            for (actual, expected) in point.stress.iter().zip(expected) {
+                assert!((actual - expected).abs() < 1e-11, "{kind:?}: {point:?}");
+            }
+        }
+    }
+}
+
+/// A law that cannot integrate a strain above its limit: it asks for a cutback by a factor
+/// that falls with the strain, or stops the run.
+struct Limited {
+    stops: bool,
+}
+
+impl MaterialLaw for Limited {
+    fn evaluate(
+        &self,
+        input: &LawInput<'_>,
+        _state: &mut [f64],
+    ) -> Result<MaterialResponse, LawFailure> {
+        let strain = input.strain[0];
+        let elastic = linear_elastic(steel()).evaluate(input, &mut [])?;
+        if strain <= 0.01 {
+            return Ok(elastic);
+        }
+        Err(if self.stops {
+            LawFailure::Stop("no solution".to_string())
+        } else {
+            LawFailure::CutBack {
+                factor: 0.0025 / strain,
+                response: Box::new(elastic),
+            }
+        })
+    }
+}
+
+#[test]
+fn an_element_reports_the_smallest_cutback_its_laws_ask_for() {
+    let law = Limited { stops: false };
+    let evaluation = Evaluation::new(&law, Kinematics::Small);
+    let (coords, _) = element(ElementType::C3D8, 0.0);
+    let stretch = |strain: f64| {
+        let mut gradient = [[0.0; 3]; 3];
+        gradient[0][0] = strain;
+        homogeneous(&coords, gradient)
+    };
+    let within = element_state(ElementType::C3D8, &coords, &stretch(0.005), &evaluation).unwrap();
+    assert_eq!(within.cut_back, None);
+    // A strain growing along x: the point with the largest strain asks for the smallest factor.
+    let u: Vec<f64> = coords
+        .iter()
+        .flat_map(|x| [0.05 * (x[0] - SHIFT[0]).powi(2), 0.0, 0.0])
+        .collect();
+    let beyond = element_state(ElementType::C3D8, &coords, &u, &evaluation).unwrap();
+    let largest = beyond
+        .points
+        .iter()
+        .fold(0.0_f64, |m, point| m.max(point.strain[0]));
+    assert!(largest > 0.01);
+    let factor = beyond.cut_back.expect("a cutback request");
+    assert!((factor - 0.0025 / largest).abs() < 1e-12, "{factor}");
+    assert_eq!(beyond.points.len(), 8);
+}
+
+/// A law with half the stiffness of steel that cannot integrate a strain above its limit: it
+/// then asks for a cutback and gives the response of steel meanwhile.
+struct SoftUntilItsLimit;
+
+impl MaterialLaw for SoftUntilItsLimit {
+    fn evaluate(
+        &self,
+        input: &LawInput<'_>,
+        _state: &mut [f64],
+    ) -> Result<MaterialResponse, LawFailure> {
+        let elastic = linear_elastic(steel()).evaluate(input, &mut [])?;
+        if input.strain[0] > 0.01 {
+            return Err(LawFailure::CutBack {
+                factor: 0.25,
+                response: Box::new(elastic),
+            });
+        }
+        Ok(MaterialResponse {
+            stress: elastic.stress.map(|s| 0.5 * s),
+            tangent: elastic.tangent.map(|row| row.map(|c| 0.5 * c)),
+        })
+    }
+}
+
+#[test]
+fn a_point_whose_law_asks_for_a_cutback_takes_the_tangent_of_the_point_before_it() {
+    let law = SoftUntilItsLimit;
+    let evaluation = Evaluation::new(&law, Kinematics::Small);
+    let (coords, _) = element(ElementType::C3D8, 0.0);
+    // A strain growing along x: some points are beyond the limit, and the first is not.
+    let u: Vec<f64> = coords
+        .iter()
+        .flat_map(|x| [0.05 * (x[0] - SHIFT[0]).powi(2), 0.0, 0.0])
+        .collect();
+    let state = element_state(ElementType::C3D8, &coords, &u, &evaluation).unwrap();
+    let beyond: Vec<bool> = state.points.iter().map(|p| p.strain[0] > 0.01).collect();
+    assert!(!beyond[0] && beyond.contains(&true), "{beyond:?}");
+    assert_eq!(state.cut_back, Some(0.25));
+    // So the tangent of the element is the one of the soft law at every point.
+    let steel = stiffness(ElementType::C3D8, &coords, &steel(), 0.0).unwrap();
+    for (actual, steel) in state.tangent.values.iter().zip(&steel.values) {
+        assert!((actual - 0.5 * steel).abs() < 1e-9 * YOUNGS_MODULUS);
+    }
+}
+
+#[test]
+fn a_first_point_whose_law_asks_for_a_cutback_takes_the_tangent_handed_to_the_element() {
+    let law = SoftUntilItsLimit;
+    let (coords, _) = element(ElementType::C3D8, 0.0);
+    // Every point is beyond the limit, so each goes on with the tangent of the one before.
+    let mut gradient = [[0.0; 3]; 3];
+    gradient[0][0] = 0.02;
+    let u = homogeneous(&coords, gradient);
+    let quarter = steel().map(|row| row.map(|c| 0.25 * c));
+    let evaluation = Evaluation {
+        previous_tangent: Some(&quarter),
+        ..Evaluation::new(&law, Kinematics::Small)
+    };
+    let state = element_state(ElementType::C3D8, &coords, &u, &evaluation).unwrap();
+    assert_eq!(state.cut_back, Some(0.25));
+    let steel = stiffness(ElementType::C3D8, &coords, &steel(), 0.0).unwrap();
+    for (actual, steel) in state.tangent.values.iter().zip(&steel.values) {
+        assert!((actual - 0.25 * steel).abs() < 1e-9 * YOUNGS_MODULUS);
+    }
+}
+
+#[test]
+fn a_law_that_stops_the_run_fails_the_element_with_its_message() {
+    let law = Limited { stops: true };
+    let evaluation = Evaluation::new(&law, Kinematics::Small);
+    let (coords, _) = element(ElementType::C3D8, 0.0);
+    let mut gradient = [[0.0; 3]; 3];
+    gradient[0][0] = 0.02;
+    let u = homogeneous(&coords, gradient);
+    let error = element_state(ElementType::C3D8, &coords, &u, &evaluation)
+        .err()
+        .expect("the element fails");
+    assert_eq!(error, "no solution");
+}
+
+#[test]
+fn the_linear_first_iteration_keeps_the_stress_of_a_law_that_undoes_nlgeom() {
+    // A rigid turn as the displacement change: its linear strain is not zero, so the tangent
+    // times that strain gives forces, while the stress of the law is zero (ccx nlgeom_undo).
+    let turn = rotation([0.0, 0.0, 1.0], 0.3);
+    let gradient = std::array::from_fn(|i| std::array::from_fn(|j| turn[i][j] - IDENTITY[i][j]));
+    let constants = [YOUNGS_MODULUS, 0.3];
+    let undoing = crate::material::user::law("UNDO_NLGEOM_LIN_ISO_EL", &constants).unwrap();
+    let plain = crate::material::user::law("LIN_ISO_EL", &constants).unwrap();
+    for kind in ElementType::ALL {
+        let (coords, _) = element(kind, 0.1);
+        let u = homogeneous(&coords, gradient);
+        let undeformed = vec![0.0; u.len()];
+        let forces = |law: &dyn MaterialLaw| {
+            let evaluation = Evaluation {
+                response: Response::Elastic,
+                linear_from: Some(&undeformed),
+                ..Evaluation::new(law, Kinematics::Small)
+            };
+            element_state(kind, &coords, &u, &evaluation)
+                .unwrap()
+                .forces
+        };
+        let scale = max_abs(&forces(plain.as_ref()));
+        assert!(scale > 1.0, "{kind:?}: {scale}");
+        let kept = max_abs(&forces(undoing.as_ref()));
+        assert!(kept < 1e-9 * scale, "{kind:?}: {kept} against {scale}");
     }
 }

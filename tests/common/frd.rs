@@ -56,6 +56,11 @@ impl FrdResult {
             .expect("increment number")
     }
 
+    /// The `100CL` line around its time field, which [`compare_increments`] holds to the gate.
+    fn cl_line_without_time(&self) -> (&str, &str) {
+        (&self.cl_line[..12], &self.cl_line[24..])
+    }
+
     /// Step time from the `100CL` line.
     pub fn time(&self) -> f64 {
         self.cl_line[12..24].trim().parse().expect("time value")
@@ -187,10 +192,35 @@ impl<'a> Cursor<'a> {
         while self.peek().is_some_and(|l| l.starts_with(" -1")) {
             let line_number = self.at + 1;
             let line = self.next()?;
-            rows.push(parse_row(line).map_err(|e| format!("line {line_number}: {e}"))?);
+            let mut row = parse_row(line).map_err(|e| format!("line {line_number}: {e}"))?;
+            let mut last = row.values.len();
+            // A block of more than six components continues on `-2` lines of up to six.
+            while self.peek().is_some_and(|l| l.starts_with(" -2")) {
+                let line_number = self.at + 1;
+                let line = self.next()?;
+                let more = parse_continuation(line, last)
+                    .map_err(|e| format!("line {line_number}: {e}"))?;
+                last = more.len();
+                row.values.extend(more);
+            }
+            rows.push(row);
         }
         Ok(rows)
     }
+}
+
+/// Most values on one line of a result row.
+const VALUES_PER_LINE: usize = 6;
+
+/// The values of a `-2` line, which continues a line of `before` values.
+fn parse_continuation(line: &str, before: usize) -> Result<Vec<f64>, String> {
+    if before != VALUES_PER_LINE {
+        return Err(format!("-2 line after a line of {before} values: {line:?}"));
+    }
+    if line.get(3..13) != Some("          ") {
+        return Err(format!("-2 line without ten blanks: {line:?}"));
+    }
+    parse_values(line)
 }
 
 fn parse_row(line: &str) -> Result<FrdRow, String> {
@@ -202,11 +232,20 @@ fn parse_row(line: &str) -> Result<FrdRow, String> {
     if format!("{node:>10}") != id_text {
         return Err(format!("node id not %10d: {line:?}"));
     }
+    let values = parse_values(line)?;
+    Ok(FrdRow { node, values })
+}
+
+/// The `%12.5E` columns after the 13-character start of a `-1` or `-2` line.
+fn parse_values(line: &str) -> Result<Vec<f64>, String> {
     let rest = &line[13..];
-    if rest.is_empty() || !rest.len().is_multiple_of(VALUE_WIDTH) {
+    if rest.is_empty()
+        || !rest.len().is_multiple_of(VALUE_WIDTH)
+        || rest.len() > VALUES_PER_LINE * VALUE_WIDTH
+    {
         return Err(format!("values are not %12.5E columns: {line:?}"));
     }
-    let values = (0..rest.len() / VALUE_WIDTH)
+    (0..rest.len() / VALUE_WIDTH)
         .map(|k| {
             let token = &rest[k * VALUE_WIDTH..(k + 1) * VALUE_WIDTH];
             if !is_e12_5(token) {
@@ -217,8 +256,7 @@ fn parse_row(line: &str) -> Result<FrdRow, String> {
                 .parse::<f64>()
                 .map_err(|_| format!("bad number {token:?}"))
         })
-        .collect::<Result<_, _>>()?;
-    Ok(FrdRow { node, values })
+        .collect()
 }
 
 /// C `%12.5E`: ` 1.23457E-04` or `-1.23457E+04`.
@@ -271,7 +309,7 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
             actual.node_header, reference.node_header
         ));
     }
-    compare_rows(&actual.nodes, &reference.nodes, relative)
+    compare_rows(&actual.nodes, &reference.nodes, relative, 0.0, false)
         .map_err(|e| format!("node block: {e}"))?;
     if actual.elements != reference.elements {
         return Err(format!(
@@ -280,7 +318,7 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
             reference.elements.join("\n")
         ));
     }
-    compare_increments(actual, reference)?;
+    compare_increments(actual, reference, relative)?;
     if actual.result_names() != reference.result_names() {
         return Err(format!(
             "result blocks {:?}\n reference {:?}",
@@ -301,10 +339,12 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
             b.increment(),
             b.name()
         );
-        for (la, lb) in [(&a.step_line, &b.step_line), (&a.cl_line, &b.cl_line)] {
-            if la != lb {
-                return Err(format!("{context}: {la:?} vs reference {lb:?}"));
-            }
+        if a.step_line != b.step_line || a.cl_line_without_time() != b.cl_line_without_time() {
+            return Err(format!(
+                "{context}: {:?} vs reference {:?}",
+                (&a.step_line, &a.cl_line),
+                (&b.step_line, &b.cl_line)
+            ));
         }
         if a.definition != b.definition {
             return Err(format!(
@@ -312,13 +352,23 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
                 a.definition, b.definition
             ));
         }
-        compare_rows(&a.rows, &b.rows, relative).map_err(|e| format!("{context}: {e}"))?;
+        let by_component = b.name() == STATE_VARIABLES;
+        compare_rows(
+            &a.rows,
+            &b.rows,
+            relative,
+            noise_floor(b.name()),
+            by_component,
+        )
+        .map_err(|e| format!("{context}: {e}"))?;
     }
     Ok(())
 }
 
-/// Same written increments (step, increment number) in the same order, with the same times.
-fn compare_increments(actual: &FrdFile, reference: &FrdFile) -> Result<(), String> {
+/// Same written increments (step, increment number) in the same order, at times within the
+/// gate: an increment size that follows from the solution (a `CETOL` cutback) equals ccx's
+/// only as closely as the solution does.
+fn compare_increments(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(), String> {
     let increments = |f: &FrdFile| {
         let mut list: Vec<(usize, usize, f64)> = Vec::new();
         for r in &f.results {
@@ -341,7 +391,7 @@ fn compare_increments(actual: &FrdFile, reference: &FrdFile) -> Result<(), Strin
         ));
     }
     for (&(step, increment, a), &(_, _, b)) in actual.iter().zip(&reference) {
-        if a != b {
+        if (a - b).abs() > gate_tolerance(relative, b.abs()) {
             return Err(format!(
                 "step {step}, increment {increment}: time {a} vs reference {b}"
             ));
@@ -350,7 +400,28 @@ fn compare_increments(actual: &FrdFile, reference: &FrdFile) -> Result<(), Strin
     Ok(())
 }
 
-fn compare_rows(actual: &[FrdRow], reference: &[FrdRow], relative: f64) -> Result<(), String> {
+/// What a block may differ by on top of the gate. The stress error estimate (in percent) is a
+/// heuristic factor times the relative spread of a principal stress over the integration
+/// points of an element; under uniform stress that spread is what the iterations left of it,
+/// which no two solvers share.
+fn noise_floor(block: &str) -> f64 {
+    if block == "ERROR" { 1e-9 } else { 0.0 }
+}
+
+/// The block of `*EL FILE` SDV. Its components are the state variables of the material laws,
+/// quantities of different size (a hardening stress next to a slip), so each component is
+/// gated against its own largest reference value.
+const STATE_VARIABLES: &str = "SDV";
+
+/// The gate on the rows of a block, against the largest reference value of the block or,
+/// `by_component`, of each component.
+fn compare_rows(
+    actual: &[FrdRow],
+    reference: &[FrdRow],
+    relative: f64,
+    floor: f64,
+    by_component: bool,
+) -> Result<(), String> {
     let ids = |rows: &[FrdRow]| -> Vec<(usize, usize)> {
         rows.iter().map(|r| (r.node, r.values.len())).collect()
     };
@@ -361,13 +432,21 @@ fn compare_rows(actual: &[FrdRow], reference: &[FrdRow], relative: f64) -> Resul
             ids(reference)
         ));
     }
-    let max_ref = reference
-        .iter()
-        .flat_map(|r| &r.values)
-        .fold(0.0_f64, |m, v| m.max(v.abs()));
-    let tolerance = gate_tolerance(relative, max_ref);
+    let scales = match by_component {
+        true => reference.iter().map(|r| r.values.len()).max().unwrap_or(0),
+        false => 1,
+    };
+    let scale_of = |component: usize| if by_component { component } else { 0 };
+    let mut max_ref = vec![0.0_f64; scales];
+    for row in reference {
+        for (component, value) in row.values.iter().enumerate() {
+            let scale = scale_of(component);
+            max_ref[scale] = max_ref[scale].max(value.abs());
+        }
+    }
     for (ra, rb) in actual.iter().zip(reference) {
-        for (va, vb) in ra.values.iter().zip(&rb.values) {
+        for (component, (va, vb)) in ra.values.iter().zip(&rb.values).enumerate() {
+            let tolerance = gate_tolerance(relative, max_ref[scale_of(component)]) + floor;
             let excess = (va - vb).abs() - last_digit_unit(*va).max(last_digit_unit(*vb));
             if excess > tolerance {
                 return Err(format!(

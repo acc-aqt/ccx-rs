@@ -4,8 +4,8 @@
 
 use super::face::{self, QUAD_GAUSS_2X2, TRI_GAUSS_3};
 use super::isoparametric::{self, Point, Shape};
-use super::{BodyForce, ElementState, ElementStiffness, Kinematics};
-use crate::material::{ElasticityMatrix, MaterialLaw};
+use super::{BodyForce, ElementState, ElementStiffness, Evaluation};
+use crate::material::ElasticityMatrix;
 
 /// ccx gauss3d8 / weight3d8 literals: 3-point triangle rule (fastest) times 3-point Gauss
 /// in zeta.
@@ -119,12 +119,11 @@ pub fn stiffness(coords: &[[f64; 3]], d: &ElasticityMatrix) -> Result<ElementSti
 }
 
 pub fn element_state(
-    kinematics: Kinematics,
+    evaluation: &Evaluation<'_>,
     coords: &[[f64; 3]],
     u: &[f64],
-    law: &dyn MaterialLaw,
 ) -> Result<ElementState, String> {
-    isoparametric::element_state(&Wedge15, &RULE, kinematics, coords, u, law)
+    isoparametric::element_state(&Wedge15, &RULE, evaluation, coords, u)
 }
 
 pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {

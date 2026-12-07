@@ -4,8 +4,8 @@
 use super::c3d8::{self, Hex8, NODES};
 use super::face::QUAD_GAUSS_1;
 use super::isoparametric::{self, Shape};
-use super::{BodyForce, ElementState, ElementStiffness, Kinematics};
-use crate::material::{ElasticityMatrix, MaterialLaw};
+use super::{BodyForce, ElementState, ElementStiffness, Evaluation};
+use crate::material::ElasticityMatrix;
 
 const SIZE: usize = 3 * NODES;
 
@@ -94,31 +94,27 @@ pub fn stiffness(
 
 /// Mean-gradient forces and tangent (ccx resultsmech.f, e_c3d.f) plus the
 /// hourglass stiffness and the hourglass forces of the total displacements (hgforce.f), both
-/// on the reference geometry.
+/// on the reference geometry and scaled by the law's hourglass modulus at the point.
 pub fn element_state(
-    kinematics: Kinematics,
+    evaluation: &Evaluation<'_>,
     coords: &[[f64; 3]],
     u: &[f64],
-    law: &dyn MaterialLaw,
-    hourglass_modulus: f64,
 ) -> Result<ElementState, String> {
     let (gradient, volume) = mean_gradient(coords)?;
-    let mut state = ElementState {
-        forces: vec![0.0; SIZE],
-        tangent: ElementStiffness {
-            size: SIZE,
-            values: vec![0.0; SIZE * SIZE],
-        },
-        points: Vec::with_capacity(1),
-    };
-    isoparametric::add_point(&mut state, kinematics, &gradient, volume, 1.0, u, law);
+    let mut state = isoparametric::empty_state(NODES, 1);
+    let tangent = isoparametric::add_point(&mut state, evaluation, &gradient, volume, 1.0, u)?;
     isoparametric::mirror_upper_blocks(&mut state.tangent.values, SIZE);
-    let hourglass = hourglass_stiffness(coords, &gradient, volume, hourglass_modulus);
+    let modulus = evaluation.law.hourglass_modulus(&tangent);
+    let hourglass = hourglass_stiffness(coords, &gradient, volume, modulus);
     add_hourglass(&mut state.tangent.values, &hourglass);
+    // resultsmech.f hands hgforce.f all displacements, also in a linear first iteration, where
+    // `u` is their change only.
+    let start = |dof: usize| evaluation.linear_from.map_or(0.0, |start| start[dof]);
     for (a, row) in hourglass.iter().enumerate() {
         for (bn, value) in row.iter().enumerate() {
             for j in 0..3 {
-                state.forces[3 * a + j] += value * u[3 * bn + j];
+                let dof = 3 * bn + j;
+                state.forces[3 * a + j] += value * (u[dof] + start(dof));
             }
         }
     }

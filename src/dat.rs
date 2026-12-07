@@ -187,12 +187,19 @@ fn write_element_print(
     let title = match request.output {
         ElementOutput::Stress => "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
         ElementOutput::Strain => "strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)",
+        // ccx's format has no blank before `for set` here (printout.f).
+        ElementOutput::EquivalentPlasticStrain => "equivalent plastic strain (elem, integ.pnt.,pe)",
+        ElementOutput::StateVariables => "internal state variables (elem, integ.pnt.,values)",
         ElementOutput::Coordinates => "global coordinates (elem, integ.pnt.,x,y,z)",
         ElementOutput::Centrifugal => "centrifugal force(element,omega square)",
     };
+    let blank = match request.output {
+        ElementOutput::EquivalentPlasticStrain => "",
+        _ => " ",
+    };
     writeln!(
         out,
-        "\n {title} for set {} and time {}\n",
+        "\n {title}{blank}for set {} and time {}\n",
         request.set,
         e14_7(time)
     )
@@ -205,6 +212,10 @@ fn write_element_print(
         ElementOutput::Strain => {
             write_point_tensors(out, model, request, ids, result, |p| p.strain)
         }
+        ElementOutput::EquivalentPlasticStrain => {
+            write_equivalent_plastic_strains(out, model, ids, result)
+        }
+        ElementOutput::StateVariables => write_state_variables(out, model, ids, result),
         ElementOutput::Coordinates => write_point_coordinates(out, model, ids),
         ElementOutput::Centrifugal => write_centrifugal_speeds(out, step, ids),
     }
@@ -242,6 +253,35 @@ fn write_point_tensors(
                 e13_6_columns(&values)
             )
             .unwrap();
+        }
+    }
+}
+
+/// printoutint.f: the equivalent plastic strain of each integration point.
+fn write_equivalent_plastic_strains(
+    out: &mut String,
+    model: &Model,
+    ids: &[usize],
+    result: &StepResult,
+) {
+    for &id in ids {
+        let points = &result.integration_points[model.element_index[&id]];
+        for (index, point) in points.iter().enumerate() {
+            let value = point.equivalent_plastic_strain();
+            writeln!(out, "{id:>10} {:>3}{}", index + 1, e13_6_columns(&[value])).unwrap();
+        }
+    }
+}
+
+/// printoutint.f: every state variable of the model for each integration point on one line,
+/// zero where the law of the point keeps fewer.
+fn write_state_variables(out: &mut String, model: &Model, ids: &[usize], result: &StepResult) {
+    let count = material::state_variables(model);
+    for &id in ids {
+        let points = &result.integration_points[model.element_index[&id]];
+        for (index, point) in points.iter().enumerate() {
+            let values: Vec<f64> = (0..count).map(|i| point.state_variable(i)).collect();
+            writeln!(out, "{id:>10} {:>3}{}", index + 1, e13_6_columns(&values)).unwrap();
         }
     }
 }
@@ -327,18 +367,20 @@ pub fn e13_6(value: f64) -> String {
 
 /// Fortran `e14.7` (no scale factor): `0.1000000E+01`, right-aligned in 14 columns.
 pub fn e14_7(value: f64) -> String {
+    format!("{:>14}", fortran_e(value, 7))
+}
+
+/// Fortran `e` editing without scale factor and with `digits` decimals: `0.1000000E+01`.
+pub fn fortran_e(value: f64, digits: usize) -> String {
     if value == 0.0 {
-        return format!("{:>14}", "0.0000000E+00");
+        return format!("0.{:0<digits$}E+00", "");
     }
-    let text = format!("{:.6E}", value.abs());
+    let text = format!("{:.*E}", digits - 1, value.abs());
     let (mantissa, exponent) = text.split_once('E').expect("exponent form");
     let exponent: i32 = exponent.parse::<i32>().expect("integer exponent") + 1;
     let digits = mantissa.replace('.', "");
     let sign = if value < 0.0 { "-" } else { "" };
-    format!(
-        "{:>14}",
-        format!("{sign}0.{digits}{}", fortran_exponent(exponent))
-    )
+    format!("{sign}0.{digits}{}", fortran_exponent(exponent))
 }
 
 /// gfortran drops the `E` when the exponent needs three digits.

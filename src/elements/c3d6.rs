@@ -4,8 +4,8 @@
 
 use super::face::{self, QUAD_GAUSS_1, TRI_GAUSS_1};
 use super::isoparametric::{self, Point, Shape};
-use super::{BodyForce, ElementState, ElementStiffness, Kinematics};
-use crate::material::{ElasticityMatrix, MaterialLaw};
+use super::{BodyForce, ElementState, ElementStiffness, Evaluation};
+use crate::material::ElasticityMatrix;
 
 /// ccx gauss3d7 / weight3d7 literals: triangle centroid at zeta = -+1/sqrt(3).
 const RULE: [Point; 2] = {
@@ -58,12 +58,11 @@ pub fn stiffness(coords: &[[f64; 3]], d: &ElasticityMatrix) -> Result<ElementSti
 }
 
 pub fn element_state(
-    kinematics: Kinematics,
+    evaluation: &Evaluation<'_>,
     coords: &[[f64; 3]],
     u: &[f64],
-    law: &dyn MaterialLaw,
 ) -> Result<ElementState, String> {
-    isoparametric::element_state(&Wedge6, &RULE, kinematics, coords, u, law)
+    isoparametric::element_state(&Wedge6, &RULE, evaluation, coords, u)
 }
 
 pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {
