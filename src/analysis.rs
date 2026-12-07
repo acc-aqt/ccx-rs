@@ -771,11 +771,10 @@ mod tests {
         outcomes
     }
 
-    /// A solver that counts the systems it is given, per kind.
+    /// A solver that notes of every system it is given whether it is unsymmetric.
     struct Counting {
         solver: FaerCholesky,
-        symmetric: std::cell::Cell<usize>,
-        unsymmetric: std::cell::Cell<usize>,
+        unsymmetric: std::cell::RefCell<Vec<bool>>,
     }
 
     impl LinearSolver for Counting {
@@ -785,7 +784,7 @@ mod tests {
             rhs: &[f64],
             times: &mut PhaseTimes,
         ) -> std::result::Result<Vec<f64>, SolverError> {
-            self.symmetric.set(self.symmetric.get() + 1);
+            self.unsymmetric.borrow_mut().push(false);
             self.solver.solve(matrix, rhs, times)
         }
 
@@ -795,7 +794,7 @@ mod tests {
             rhs: &[f64],
             times: &mut PhaseTimes,
         ) -> std::result::Result<Vec<f64>, SolverError> {
-            self.symmetric.set(self.symmetric.get() + 1);
+            self.unsymmetric.borrow_mut().push(false);
             self.solver.solve_indefinite(matrix, rhs, times)
         }
 
@@ -805,24 +804,31 @@ mod tests {
             rhs: &[f64],
             times: &mut PhaseTimes,
         ) -> std::result::Result<Vec<f64>, SolverError> {
-            self.unsymmetric.set(self.unsymmetric.get() + 1);
+            self.unsymmetric.borrow_mut().push(true);
             self.solver.solve_unsymmetric(matrix, rhs, times)
         }
     }
 
-    /// How many symmetric and how many unsymmetric systems a deck in tests/decks is solved
-    /// with.
-    fn systems_of(name: &str) -> (usize, usize) {
+    /// Of every system a deck in tests/decks is solved with, in order, whether it is
+    /// unsymmetric.
+    fn solves_of(name: &str) -> Vec<bool> {
         let path = format!("{}/tests/decks/{name}.inp", env!("CARGO_MANIFEST_DIR"));
         let source = input::DeckSource::file_system();
         let deck = input::read_deck(&source, &path, &mut Vec::new()).unwrap();
         let solver = Counting {
             solver: FaerCholesky::new(1),
-            symmetric: Default::default(),
             unsymmetric: Default::default(),
         };
         run_steps(&deck, &solver, &mut PhaseTimes::default(), |_| Ok(())).unwrap();
-        (solver.symmetric.get(), solver.unsymmetric.get())
+        solver.unsymmetric.into_inner()
+    }
+
+    /// How many symmetric and how many unsymmetric systems a deck in tests/decks is solved
+    /// with.
+    fn systems_of(name: &str) -> (usize, usize) {
+        let solves = solves_of(name);
+        let unsymmetric = solves.iter().filter(|&&unsymmetric| unsymmetric).count();
+        (solves.len() - unsymmetric, unsymmetric)
     }
 
     #[test]
@@ -849,6 +855,15 @@ mod tests {
         let (symmetric, unsymmetric) = systems_of("contact_n2s_partial_opening");
         assert!(symmetric > 0);
         assert_eq!(unsymmetric, 0);
+    }
+
+    #[test]
+    fn the_solver_follows_the_interaction_from_tied_to_friction_and_back_step_by_step() {
+        // The iterations of the status file of ccx: 4 in step 1 and 4 in step 4, where the
+        // surfaces are tied; 9 in step 2 and 11 in step 3, where they have friction and
+        // contact elements from the first iteration on.
+        let expected = [vec![false; 4], vec![true; 20], vec![false; 4]].concat();
+        assert_eq!(solves_of("contact_change_surface_behavior"), expected);
     }
 
     #[test]
