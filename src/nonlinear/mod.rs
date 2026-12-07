@@ -231,6 +231,7 @@ pub fn solve_step(
             reattempt,
             linear_start,
             direct: incrementation.direct,
+            line_search: incrementation.controls.line_search,
         };
         let Iterated {
             outcome,
@@ -327,9 +328,6 @@ const LAST_NODE_TO_SURFACE_REGENERATION: usize = 8;
 /// ccx `delcon`: the relative change of the number of surface-to-surface contact elements
 /// up to which an iteration may converge.
 const CONTACT_COUNT_TOLERANCE: f64 = 0.001;
-
-/// ccx `sminls` and `smaxls`: the limits of the line search factor.
-const LINE_SEARCH_LIMITS: (f64, f64) = (0.25, 1.01);
 
 /// The convergence check and the increment sizes of a step, from its controls.
 /// `average_force` is the one the previous nonlinear step ended with; `contact` is the
@@ -434,6 +432,8 @@ struct Equilibrium<'a> {
     linear_start: bool,
     /// Whether the step has fixed increments (DIRECT).
     direct: bool,
+    /// The smallest and the largest factor of the line search.
+    line_search: (f64, f64),
 }
 
 /// How the equilibrium iterations of an attempt ended.
@@ -562,7 +562,8 @@ impl Equilibrium<'_> {
                 let along = |residual: &[f64]| -> f64 {
                     correction.iter().zip(residual).map(|(c, r)| c * r).sum()
                 };
-                let factor = line_search_factor(along(&rhs), along(&full_residual));
+                let factor =
+                    line_search_factor(along(&rhs), along(&full_residual), self.line_search);
                 for dx in &mut correction {
                     *dx *= factor;
                 }
@@ -618,9 +619,9 @@ impl Equilibrium<'_> {
 }
 
 /// ccx nonlingeo.c: the factor of the line search from the work of the residual along the
-/// correction before it (`before`) and after the whole of it (`after`).
-fn line_search_factor(before: f64, after: f64) -> f64 {
-    let (smallest, largest) = LINE_SEARCH_LIMITS;
+/// correction before it (`before`) and after the whole of it (`after`), within its `limits`.
+fn line_search_factor(before: f64, after: f64, limits: (f64, f64)) -> f64 {
+    let (smallest, largest) = limits;
     if (before - after).abs() < 1e-30 {
         return 1.0;
     }
@@ -920,6 +921,17 @@ fn max_abs(values: &[f64]) -> f64 {
 mod tests {
     use super::*;
     use crate::elements::ElementStiffness;
+
+    #[test]
+    fn the_line_search_factor_stays_within_the_limits_of_the_controls() {
+        // The residual along the correction falls from 1 to -1: it vanishes halfway.
+        assert_eq!(line_search_factor(1.0, -1.0, (0.25, 1.01)), 0.5);
+        assert_eq!(line_search_factor(1.0, -9.0, (0.25, 1.01)), 0.25);
+        assert_eq!(line_search_factor(1.0, 0.5, (0.25, 1.01)), 1.01);
+        // changefric and fricloop: both limits 1.
+        assert_eq!(line_search_factor(1.0, -1.0, (1.0, 1.0)), 1.0);
+        assert_eq!(line_search_factor(1.0, 0.5, (1.0, 1.0)), 1.0);
+    }
 
     fn state(cut_back: Option<f64>) -> ElementState {
         ElementState {

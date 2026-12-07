@@ -555,6 +555,14 @@ impl StepHistory {
         }
     }
 
+    /// `*CONTROLS, PARAMETERS=LINE SEARCH` (controlss.f): the smallest and the largest factor
+    /// of the line search; a `None` keeps the current value.
+    pub fn line_search(&mut self, smallest: Option<f64>, largest: Option<f64>) {
+        let limits = &mut self.controls.line_search;
+        limits.0 = smallest.unwrap_or(limits.0);
+        limits.1 = largest.unwrap_or(limits.1);
+    }
+
     /// `*NO ANALYSIS`, which like ccx noanalysiss.f resets the step time period to 1.
     pub fn no_analysis_procedure(&mut self) -> Result<(), String> {
         let open = self

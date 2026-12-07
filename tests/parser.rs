@@ -485,8 +485,8 @@ fn controls_other_than_time_incrementation_are_errors_in_a_deck_with_a_nonlinear
             "unsupported *CONTROLS PARAMETERS=FIELD in a deck with a nonlinear step",
         ),
         (
-            "*CONTROLS,PARAMETERS=LINE SEARCH\n",
-            "unsupported *CONTROLS PARAMETERS=LINESEARCH in a deck with a nonlinear step",
+            "*CONTROLS,PARAMETERS=CONTACT\n0.001,0.1,100,60\n",
+            "unsupported *CONTROLS PARAMETERS=CONTACT in a deck with a nonlinear step",
         ),
         (
             "*CONTROLS,RESET\n",
@@ -504,6 +504,37 @@ fn controls_other_than_time_incrementation_are_errors_in_a_deck_with_a_nonlinear
         assert_fails_with(
             solve_text("controls.inp", &text),
             &[message, "line 20 of controls.inp"],
+        );
+    }
+}
+
+#[test]
+fn line_search_controls_are_read_in_a_deck_with_a_nonlinear_step() {
+    // ccx runs its line search with surface-to-surface contact only.
+    let plain = succeeded(solve_text(
+        "plain.inp",
+        &nlgeom_deck(",NLGEOM", "*STATIC", ""),
+    ));
+    let controls = "*CONTROLS,PARAMETERS=LINE SEARCH\n,1.,1.,\n";
+    let text = nlgeom_deck(",NLGEOM", "*STATIC", controls);
+    let analysis = succeeded(solve_text("controls.inp", &text));
+    assert_same_results(&analysis, &plain);
+}
+
+#[test]
+fn line_search_controls_take_one_line_of_five_numbers() {
+    for (data, message) in [
+        (
+            "4,0.25,1.01,1.,1.,3.\n",
+            "field 6 is beyond the five fields",
+        ),
+        ("4,0.25\n4,0.25\n", "takes at most one data line"),
+        ("4,X\n", "controls.inp"),
+    ] {
+        let card = format!("*CONTROLS,PARAMETERS=LINE SEARCH\n{data}");
+        assert_fails_with(
+            solve_text("controls.inp", &deck(&card, "")),
+            &[message, "controls.inp"],
         );
     }
 }

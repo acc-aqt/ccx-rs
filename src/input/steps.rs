@@ -320,9 +320,10 @@ impl DeckReader {
             .map_err(|message| card.error(message))
     }
 
-    /// `*CONTROLS`: only `PARAMETERS=TIME INCREMENTATION`, with up to two data lines of
-    /// eight fields; a blank field keeps the current value. Any other `*CONTROLS` card only
-    /// acts in a nonlinear step: it is an error if the deck has one (see `finish`).
+    /// `*CONTROLS`: `PARAMETERS=TIME INCREMENTATION`, with up to two data lines of eight
+    /// fields, and `PARAMETERS=LINE SEARCH`; a blank field keeps the current value. Any other
+    /// `*CONTROLS` card only acts in a nonlinear step: it is an error if the deck has one (see
+    /// `finish`).
     pub(super) fn read_controls(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["PARAMETERS", "RESET"])?;
         let unsupported = if card.params.iter().any(|p| p.name == "RESET") {
@@ -330,6 +331,7 @@ impl DeckReader {
         } else {
             match card.param("PARAMETERS") {
                 Some("TIMEINCREMENTATION") => None,
+                Some("LINESEARCH") => return self.read_line_search_controls(card),
                 Some(other) => Some(format!("unsupported *CONTROLS PARAMETERS={other}")),
                 None => Some("*CONTROLS without PARAMETERS=".to_string()),
             }
@@ -365,6 +367,41 @@ impl DeckReader {
             }
         }
         self.history.time_incrementation(integers, reals);
+        Ok(())
+    }
+
+    /// `*CONTROLS, PARAMETERS=LINE SEARCH` with one line `nls, smallest factor, largest
+    /// factor, fls, etls`. ccx 2.24 names the second and third field the other way round
+    /// (controlss.f) and uses them as read here (nonlingeo.c); the other three do not act in
+    /// its line search of penalty contact.
+    fn read_line_search_controls(&mut self, card: &Card) -> Result<()> {
+        if let Some(extra) = card.data.get(1) {
+            return Err(
+                extra.error("*CONTROLS, PARAMETERS=LINE SEARCH takes at most one data line")
+            );
+        }
+        let Some(line) = card.data.first() else {
+            return Ok(());
+        };
+        if let Some(index) = line
+            .fields
+            .iter()
+            .skip(5)
+            .position(|field| !field.is_empty())
+        {
+            return Err(line.error(format!(
+                "*CONTROLS: field {} is beyond the five fields of the line",
+                index + 6
+            )));
+        }
+        let mut values = [None; 5];
+        for (index, slot) in values.iter_mut().enumerate() {
+            if !line.field(index).is_empty() {
+                *slot = Some(line.real(index)?);
+            }
+        }
+        let [_nls, smallest, largest, _fls, _etls] = values;
+        self.history.line_search(smallest, largest);
         Ok(())
     }
 
@@ -494,5 +531,53 @@ pub(super) fn op_param(card: &Card) -> Result<Op> {
         None | Some("MOD") => Ok(Op::Mod),
         Some("NEW") => Ok(Op::New),
         Some(other) => Err(card.error(format!("unsupported OP={other}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::input::{DeckSource, read_deck};
+    use crate::model::Step;
+
+    fn steps_of(step_cards: [&str; 2]) -> Vec<Step> {
+        let step = |cards: &str| format!("*STEP,NLGEOM\n*STATIC\n{cards}*END STEP\n");
+        let deck = format!(
+            "*NODE\n1,0,0,0\n{}{}",
+            step(step_cards[0]),
+            step(step_cards[1])
+        );
+        let source = DeckSource::in_memory([("job.inp", deck.as_str())]);
+        let deck = read_deck(&source, "job.inp", &mut Vec::new()).expect("deck reads");
+        deck.steps
+    }
+
+    #[test]
+    fn line_search_controls_set_the_limits_of_the_line_search_factor_from_their_step_on() {
+        // ccx controlss.f and nonlingeo.c: field 2 is the lower limit, field 3 the upper one.
+        let limits = |cards| -> Vec<(f64, f64)> {
+            let steps = steps_of(cards);
+            let limits = steps
+                .iter()
+                .map(|step| step.incrementation.controls.line_search);
+            limits.collect()
+        };
+
+        assert_eq!(limits(["", ""]), [(0.25, 1.01), (0.25, 1.01)]);
+        assert_eq!(
+            limits(["", "*CONTROLS,PARAMETERS=LINE SEARCH\n,1.,1.,\n"]),
+            [(0.25, 1.01), (1.0, 1.0)]
+        );
+        assert_eq!(
+            limits(["*CONTROLS,PARAMETERS=LINE SEARCH\n4,0.5\n", ""]),
+            [(0.5, 1.01), (0.5, 1.01)]
+        );
+        assert_eq!(
+            limits(["*CONTROLS,PARAMETERS=LINE SEARCH\n,,2.,1.,0.5\n", ""]),
+            [(0.25, 2.0), (0.25, 2.0)]
+        );
+        assert_eq!(
+            limits(["*CONTROLS,PARAMETERS=LINE SEARCH\n", ""]),
+            [(0.25, 1.01), (0.25, 1.01)]
+        );
     }
 }

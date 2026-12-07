@@ -749,6 +749,9 @@ pub struct Controls {
     /// `*VISCO, CETOL=`: the largest creep strain error an increment of a `*VISCO` step may
     /// have (ccx `ctrl(40)`); not positive until a `*VISCO` card gives it.
     pub cetol: f64,
+    /// The smallest and the largest factor the line search of surface-to-surface contact
+    /// scales a correction by (ccx `sminls`, `smaxls`).
+    pub line_search: (f64, f64),
 }
 
 impl Default for Controls {
@@ -775,6 +778,7 @@ impl Default for Controls {
             qa0: 0.0,
             qau: 0.0,
             cetol: -1.0,
+            line_search: (0.25, 1.01),
         }
     }
 }
