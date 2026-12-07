@@ -855,6 +855,27 @@ fn node_to_surface_contact_keeps_its_spring_energies_over_two_steps_like_ccx() {
     assert_contact_deck_matches_ccx("contact_n2s_two_steps");
 }
 
+/// Friction of a node-to-surface pair over three steps: the slave nodes stick, then slide,
+/// and some lift off, so the friction state of a node is carried over increments and steps.
+#[test]
+fn a_block_on_a_node_to_surface_pair_that_sticks_and_then_slides_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_friction_block");
+}
+
+/// The block moved forth and back within a step: slave nodes that slid stick again and
+/// slide the other way.
+#[test]
+fn a_block_on_a_node_to_surface_pair_that_slides_forth_and_back_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_friction_back");
+}
+
+/// Friction of a node-to-surface pair with NLGEOM between six-node and eight-node faces on
+/// an exponential pressure-overclosure.
+#[test]
+fn friction_of_a_node_to_surface_pair_under_nlgeom_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_friction_nlgeom");
+}
+
 #[test]
 fn node_to_surface_contact_that_diverges_in_every_attempt_stops_like_ccx() {
     let name = "contact_n2s_cutbacks_fails";

@@ -4,18 +4,21 @@
 //! Every slave node stands for a part of the slave faces around it. Whenever the contact
 //! elements are made, each slave node looks for the master face it lies in front of and
 //! gets a contact element with it unless it is too far away.
+//!
+//! With `*FRICTION` every slave node has a state (what it is displaced by tangentially and
+//! what of that it slid), which it keeps whether it has a contact element or not.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use super::element::PointState;
 use super::master::Master;
-use super::node_element::{NodeContact, Spring};
+use super::node_element::{Friction, NodeContact, Spring};
 use super::{ContactElement, IncrementTime, face_nodes, position, projection, surface_faces};
 use crate::analysis::ContactElementResult;
 use crate::elements::{FaceShape, face_sample};
 use crate::material::dot;
-use crate::model::{Model, NodeId};
+use crate::model::{self, Model, NodeId};
 
 /// A face that gives slave nodes their area.
 struct SlaveFace {
@@ -53,6 +56,8 @@ struct Element {
 /// A contact pair: its master surface, its slave nodes and the faces they take area from.
 struct Pair {
     behavior: Spring,
+    /// `*FRICTION` of the surface interaction.
+    friction: Option<model::Friction>,
     master: Master,
     faces: Vec<SlaveFace>,
     /// The slave nodes in ascending order.
@@ -74,6 +79,25 @@ pub(crate) struct NodeToSurface {
     /// energy of the n-th slave node for the n-th contact element, and never resets it
     /// (nonlingeo.c zeroes `ener` where the first step with contact starts).
     energies: RefCell<Vec<f64>>,
+    /// Per slave node of all pairs, the state variables of friction at the start of the
+    /// increment (ccx `xstateini`).
+    start: Vec<PointState>,
+    /// The same when the elements were last evaluated with one at that node (ccx `xstate`).
+    /// As in ccx a node keeps its state while it has no contact element, also the one of an
+    /// iteration that was not the last of its increment, and takes it up when it gets an
+    /// element again.
+    states: RefCell<Vec<PointState>>,
+    /// Whether the step has had a contact element of a pair with friction (ccx `nasym`).
+    unsymmetric: bool,
+}
+
+/// What node-to-surface contact keeps per slave node from one step to the next.
+#[derive(Debug, Default)]
+pub(crate) struct NodeCommitted {
+    /// The spring energies, which ccx keeps for the whole job.
+    energies: Vec<f64>,
+    /// The state variables of friction.
+    states: Vec<PointState>,
 }
 
 /// ccx tiefaccont.f: the share of a face's area that goes to its node `local`. On faces with
@@ -194,13 +218,18 @@ fn slave_nodes(shares: HashMap<NodeId, Vec<(usize, f64)>>) -> Vec<SlaveNode> {
 }
 
 impl NodeToSurface {
-    /// The node-to-surface pairs of `model`; `energies` are the spring energies the last
-    /// step ended with, none before the first step.
-    pub fn new(model: &Model, mut energies: Vec<f64>) -> Self {
+    /// The node-to-surface pairs of `model` with what the last step ended with, nothing
+    /// before the first step.
+    pub fn new(model: &Model, committed: NodeCommitted) -> Self {
+        let NodeCommitted {
+            mut energies,
+            mut states,
+        } = committed;
         let mut pairs: Vec<Pair> = Vec::new();
         let mut first_node = 0;
         for pair in &model.contact_pairs {
-            let Some(behavior) = model.surface_interactions[pair.interaction].behavior else {
+            let interaction = &model.surface_interactions[pair.interaction];
+            let Some(behavior) = interaction.behavior else {
                 unreachable!("the reader checks the behaviour of the interaction of a pair");
             };
             // ccx looks for a surface of nodes first, then for one of element faces.
@@ -211,6 +240,7 @@ impl NodeToSurface {
             let count = nodes.len();
             pairs.push(Pair {
                 behavior: Spring::of(behavior),
+                friction: interaction.friction,
                 master: Master::new(surface_faces(model, &pair.master)),
                 faces,
                 nodes,
@@ -219,26 +249,53 @@ impl NodeToSurface {
             first_node += count;
         }
         energies.resize(first_node, 0.0);
+        states.resize(first_node, PointState::default());
         NodeToSurface {
             pairs,
             started: false,
             elements: Vec::new(),
             energies: RefCell::new(energies),
+            start: states.clone(),
+            states: RefCell::new(states),
+            unsymmetric: false,
         }
     }
 
-    /// The spring energies per slave node, for the next step.
-    pub fn into_energies(self) -> Vec<f64> {
-        self.energies.into_inner()
+    /// What the next step takes over.
+    pub fn into_committed(self) -> NodeCommitted {
+        NodeCommitted {
+            energies: self.energies.into_inner(),
+            states: self.states.into_inner(),
+        }
+    }
+
+    /// Whether the tangent of the step is to be solved as an unsymmetric matrix: as in ccx
+    /// from the moment the step has a contact element of a pair with friction, to its end.
+    /// From then on ccx also leaves the tangent of every contact element as it is, without
+    /// taking the mean with its transpose.
+    pub fn unsymmetric(&self) -> bool {
+        self.unsymmetric
     }
 
     /// Starts an attempt of an increment from the displacements `u` of the end of the last
     /// one. ccx keeps a penetration it finds at the very start of the first step, takes it
     /// off in proportion to what is left of the step during the first attempt of the first
-    /// increment, and drops it at the start of every other attempt.
-    pub fn start_increment(&mut self, model: &Model, u: &[[f64; 3]], time: IncrementTime) {
+    /// increment, and drops it at the start of every other attempt. A `reattempt` after a
+    /// cutback starts from the friction state the abandoned attempt started from.
+    pub fn start_increment(
+        &mut self,
+        model: &Model,
+        u: &[[f64; 3]],
+        time: IncrementTime,
+        reattempt: bool,
+    ) {
         let first = time.first_step && !self.started;
         self.started = true;
+        if reattempt {
+            self.states.get_mut().clone_from(&self.start);
+        } else {
+            self.start.clone_from(self.states.get_mut());
+        }
         for slave in self.pairs.iter_mut().flat_map(|pair| &mut pair.nodes) {
             slave.initial_penetration = 0.0;
         }
@@ -299,6 +356,7 @@ impl NodeToSurface {
                 if clearance > reach {
                     continue;
                 }
+                self.unsymmetric |= pair.friction.is_some();
                 self.elements.push(Element {
                     pair: pair_index,
                     slave: index,
@@ -339,15 +397,30 @@ impl NodeToSurface {
                     .map(|&node| position(model, u, node))
                     .collect();
                 let point = position(model, u, slave.node);
+                let slot = pair.first_node + element.slave;
+                let friction = pair.friction.map(|friction| Friction {
+                    coefficient: friction.coefficient,
+                    stick_slope: friction.stick_slope,
+                    undeformed: (face.nodes.iter())
+                        .chain([&slave.node])
+                        .map(|&node| model.node(node).expect("validated node"))
+                        .collect(),
+                    start: self.start[slot],
+                });
                 let mut contact = NodeContact {
                     master_shape: face.shape,
                     area: element.area.get(),
                     penetration: slave.initial_penetration * (1.0 - time.end),
                     behavior: pair.behavior,
+                    friction,
                 };
                 contact.area = contact.area_at(&master, point);
                 element.area.set(contact.area);
-                let state = contact.state(&master, point);
+                let state = if self.unsymmetric {
+                    contact.unsymmetrized(&master, point)
+                } else {
+                    contact.state(&master, point)
+                };
                 ContactElement {
                     nodes: face.nodes.iter().copied().chain([slave.node]).collect(),
                     forces: state.forces,
@@ -362,19 +435,24 @@ impl NodeToSurface {
                         normal: [0.0; 3],
                         area: contact.area,
                         clearance: state.clearance,
-                        slip: [0.0; 2],
+                        slip: state.slip,
                         pressure: state.pressure,
-                        shear: [0.0; 2],
+                        shear: state.shear,
                         energy: state.energy,
                     },
-                    state: PointState::default(),
+                    state: state.point,
                 }
             })
             .collect();
         let mut energies = self.energies.borrow_mut();
+        let mut states = self.states.borrow_mut();
         for (element, evaluated) in self.elements.iter().zip(&elements) {
-            let position = self.pairs[element.pair].first_node + element.slave;
+            let pair = &self.pairs[element.pair];
+            let position = pair.first_node + element.slave;
             energies[position] = evaluated.result.energy;
+            if pair.friction.is_some() {
+                states[position] = evaluated.state;
+            }
         }
         for (element, &energy) in elements.iter_mut().zip(energies.iter()) {
             element.result.energy = energy;

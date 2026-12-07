@@ -3,7 +3,7 @@ upper one resting on the lower one, joined by a surface-to-surface contact pair,
 node-to-surface pair in the decks contact_n2s_* (#149). Every deck asks for contact output
 (#145), with the variable names and parameters spread over the decks.
 The contact_tied decks (#146) tie the blocks and shear them; the contact_friction_* decks
-(#150) have friction.
+(#150) and the contact_n2s_friction_* decks (#151) have friction.
 
 Usage: python3 scripts/gen_contact_decks.py tests/decks   (then scripts/regenerate_references.py)
 """
@@ -310,11 +310,26 @@ def deck(
     return "\n".join(out) + "\n"
 
 
-def friction_deck(comment, lower, upper, steps, step="*STEP", poisson="0.", friction="0.2,1.e5"):
-    """A block pressed onto a base by the pressure 100 on its top and moved along x at its top
+def friction_deck(
+    comment,
+    lower,
+    upper,
+    steps,
+    step="*STEP",
+    poisson="0.",
+    friction="0.2,1.e5",
+    node_to_surface=False,
+    behavior=("*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", "1.e7,3."),
+    pressure="100.",
+    amplitude=None,
+):
+    """A block pressed onto a base by `pressure` on its top and moved along x at its top
     (#150). The base (master) is held at its bottom, the block (slave) in y at its top.
     `steps` are (lines of the *STATIC card, displacement of the top along x at the end of the
-    step); the pressure is put on in the first one."""
+    step); the pressure is put on in the first one. With `node_to_surface` (#151) the pair
+    is one, with the pressure-overclosure `behavior`, and the deck asks for no CF.
+    `amplitude` are the data lines of an *AMPLITUDE that the displacement of the top follows
+    in every step but the first."""
     out = [f"** {line}" for line in comment]
     out += mesh([lower, upper])
     out += node_set("LOWBOT", lower.nodes_where(bottom))
@@ -325,22 +340,32 @@ def friction_deck(comment, lower, upper, steps, step="*STEP", poisson="0.", fric
     out += surface("SLAVE", upper.faces_where(bottom))
     out += surface("MASTER", lower.faces_where(lower.top))
     out += ["*SURFACE INTERACTION,NAME=SI"]
-    out += ["*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", "1.e7"]
+    if node_to_surface:
+        out += behavior
+    else:
+        out += ["*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", "1.e7"]
     out += ["*FRICTION", friction]
-    out += ["*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE", "SLAVE,MASTER"]
+    pair = "NODE TO SURFACE" if node_to_surface else "SURFACE TO SURFACE"
+    out += [f"*CONTACT PAIR,INTERACTION=SI,TYPE={pair}", "SLAVE,MASTER"]
+    if amplitude:
+        out += ["*AMPLITUDE,NAME=FORTHBACK", *amplitude]
     for number, (static, shift) in enumerate(steps):
         out += [step, *static]
         if number == 0:
             top_faces = upper.faces_where(upper.top)
-            out += ["*DLOAD", *(f"{element},P{face},100." for element, face in top_faces)]
+            out += ["*DLOAD", *(f"{element},P{face},{pressure}" for element, face in top_faces)]
             out += ["*NODE PRINT,NSET=UPTOP,TOTALS=ONLY", "RF"]
             out += ["*NODE PRINT,NSET=NALL", "U"]
             out += ["*EL PRINT,ELSET=EALL", "S"]
-            out += ["*CONTACT PRINT", "CDIS,CSTR"]
-            out += ["*CONTACT PRINT,SLAVE=SLAVE,MASTER=MASTER", "CF"]
+            if node_to_surface:
+                out += ["*CONTACT PRINT,TOTALS=YES", "CDIS,CSTR,CELS"]
+            else:
+                out += ["*CONTACT PRINT", "CDIS,CSTR"]
+                out += ["*CONTACT PRINT,SLAVE=SLAVE,MASTER=MASTER", "CF"]
             out += ["*NODE FILE", "U,RF", "*EL FILE", "S", "*CONTACT FILE", "CDIS,CSTR"]
         if shift is not None:
-            out += ["*BOUNDARY", f"UPTOP,1,1,{shift}"]
+            followed = ",AMPLITUDE=FORTHBACK" if amplitude and number > 0 else ""
+            out += [f"*BOUNDARY{followed}", f"UPTOP,1,1,{shift}"]
         out += ["*END STEP"]
     return "\n".join(out) + "\n"
 
@@ -548,8 +573,66 @@ def decks():
     yield from node_to_surface_decks()
 
 
+def node_to_surface_friction_decks():
+    """The decks of node-to-surface contact with friction (#151)."""
+    yield (
+        "contact_n2s_friction_block",
+        friction_deck(
+            [
+                "The deck contact_friction_block with a node-to-surface pair: the block sticks",
+                "(steps 1 and 2) and slides (step 3). Slave nodes at the far edge lift off",
+                "while it slides.",
+            ],
+            Block("C3D8", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
+            Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (3, 3, 1), 101, 101),
+            [
+                (("*STATIC",), "5.e-5"),
+                (("*STATIC",), "1.5e-4"),
+                (("*STATIC", "0.2,1."), "1.5e-3"),
+            ],
+            node_to_surface=True,
+        ),
+    )
+    yield (
+        "contact_n2s_friction_back",
+        friction_deck(
+            [
+                "The block of contact_n2s_friction_block, pressed on in step 1 and in step 2",
+                "moved forth until it slides and back again, along an amplitude: its slave",
+                "nodes stick again when the top turns round and then slide the other way,",
+                "in ten increments of the same size.",
+                "The top turns round within a step: an increment that starts a step from a",
+                "sliding state has its first tangent decided by round-off.",
+            ],
+            Block("C3D8", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
+            Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (3, 3, 1), 101, 101),
+            [(("*STATIC",), "5.e-5"), (("*STATIC,DIRECT", "0.1,1."), "1.")],
+            node_to_surface=True,
+            amplitude=("0.,5.e-5,0.4,8.e-4,1.,-7.e-4",),
+        ),
+    )
+    yield (
+        "contact_n2s_friction_nlgeom",
+        friction_deck(
+            [
+                "The deck contact_friction_nlgeom with a node-to-surface pair and an",
+                "exponential pressure-overclosure: the nodes of the six-node slave faces slide",
+                "on eight-node master faces, and the slip turns from node to node.",
+            ],
+            Block("C3D20", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
+            Block("C3D10", (0, 0, 0.5), (1, 1, 0.5), (2, 2, 1), 201, 101),
+            [(("*STATIC", "0.5,1."), None), (("*STATIC", "0.25,1."), "1.e-3")],
+            step="*STEP,NLGEOM",
+            poisson="0.3",
+            node_to_surface=True,
+            behavior=("*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=EXPONENTIAL", "1.e-3,1."),
+        ),
+    )
+
+
 def node_to_surface_decks():
     """The decks of node-to-surface contact (#149)."""
+    yield from node_to_surface_friction_decks()
     node_to_surface = {"pair": "NODE TO SURFACE"}
     linear = ["*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", "1.e7,3."]
     exponential = ["*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=EXPONENTIAL", "0.01,1."]

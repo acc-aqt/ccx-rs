@@ -34,7 +34,7 @@ pub(crate) use adjust::adjust_slave_nodes;
 pub(crate) use element::tangential_directions;
 use element::{ContactPoint, PointState, Stick};
 use master::Master;
-use node_to_surface::NodeToSurface;
+use node_to_surface::{NodeCommitted, NodeToSurface};
 pub(crate) use output::nodal_values;
 
 use crate::analysis::ContactElementResult;
@@ -134,9 +134,8 @@ pub(crate) struct Committed {
     /// start from (ccx `pslavsurfold` and `xstate`). Empty before the first increment and
     /// where no contact pair has points with a state.
     points: Vec<Vec<FacePoints>>,
-    /// The spring energies of node-to-surface contact per slave node, which ccx keeps for
-    /// the whole job.
-    node_energies: Vec<f64>,
+    /// What node-to-surface contact keeps per slave node.
+    nodes: NodeCommitted,
 }
 
 /// The slave integration points of a slave face, by their natural coordinates, and their
@@ -211,8 +210,8 @@ impl Contact {
     /// The contact pairs of `model`, if it has any, with what the last step left of them.
     pub fn new(model: &Model, committed: Committed) -> Option<Self> {
         if model.node_to_surface_contact() {
-            let energies = committed.node_energies;
-            Some(Contact::NodeToSurface(NodeToSurface::new(model, energies)))
+            let contact = NodeToSurface::new(model, committed.nodes);
+            Some(Contact::NodeToSurface(contact))
         } else {
             SurfaceToSurface::new(model, committed).map(Contact::SurfaceToSurface)
         }
@@ -237,7 +236,7 @@ impl Contact {
     ) -> Result<()> {
         match self {
             Contact::NodeToSurface(contact) => {
-                contact.start_increment(model, u, time);
+                contact.start_increment(model, u, time, reattempt);
                 Ok(())
             }
             Contact::SurfaceToSurface(contact) => {
@@ -264,7 +263,7 @@ impl Contact {
     /// Whether the tangent of the step is to be solved as an unsymmetric matrix.
     pub fn unsymmetric(&self) -> bool {
         match self {
-            Contact::NodeToSurface(_) => false,
+            Contact::NodeToSurface(contact) => contact.unsymmetric(),
             Contact::SurfaceToSurface(contact) => contact.unsymmetric(),
         }
     }
@@ -286,7 +285,7 @@ impl Contact {
     }
 
     /// Keeps the state of the contact points of a converged increment. Node-to-surface
-    /// contact without friction has none.
+    /// contact keeps the state of its slave nodes whenever its elements are evaluated.
     pub fn commit(&mut self, elements: &[ContactElement]) {
         match self {
             Contact::NodeToSurface(_) => {}
@@ -298,7 +297,7 @@ impl Contact {
     pub fn into_committed(self) -> Committed {
         match self {
             Contact::NodeToSurface(contact) => Committed {
-                node_energies: contact.into_energies(),
+                nodes: contact.into_committed(),
                 ..Committed::default()
             },
             Contact::SurfaceToSurface(contact) => contact.into_committed(),

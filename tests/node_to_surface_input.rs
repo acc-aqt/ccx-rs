@@ -251,7 +251,7 @@ fn a_deck_with_both_formulations_is_unsupported() {
 }
 
 #[test]
-fn a_tied_behaviour_and_friction_are_unsupported_for_node_to_surface() {
+fn a_tied_behaviour_is_unsupported_for_node_to_surface() {
     let tied = "*SURFACE INTERACTION,NAME=SI\n\
                 *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED\n1.e7\n\
                 *FRICTION\n1.e30,1.e6\n";
@@ -259,14 +259,15 @@ fn a_tied_behaviour_and_friction_are_unsupported_for_node_to_surface() {
         solve_text("tied.inp", &deck(&format!("{SLAVE}{tied}{PAIR}"))),
         &["PRESSURE-OVERCLOSURE=TIED needs TYPE=SURFACE TO SURFACE"],
     );
+}
+
+#[test]
+fn friction_is_in_scope_for_node_to_surface_with_either_pressure_overclosure() {
+    let friction = "*FRICTION\n0.2,1.e5\n";
+    let linear = format!("{INTERACTION}{friction}");
+    assert_check_passes("linear", &deck(&format!("{SLAVE}{linear}{PAIR}")));
     let exponential = "*SURFACE INTERACTION,NAME=SI\n\
-                       *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=EXPONENTIAL\n0.01,10.\n\
-                       *FRICTION\n0.2,1.e5\n";
-    assert_fails_with(
-        solve_text(
-            "friction.inp",
-            &deck(&format!("{SLAVE}{exponential}{PAIR}")),
-        ),
-        &["*FRICTION with TYPE=NODE TO SURFACE is not supported"],
-    );
+                       *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=EXPONENTIAL\n0.01,10.\n";
+    let exponential = format!("{exponential}{friction}");
+    assert_check_passes("exponential", &deck(&format!("{SLAVE}{exponential}{PAIR}")));
 }

@@ -842,6 +842,16 @@ mod tests {
     }
 
     #[test]
+    fn node_to_surface_contact_with_friction_is_solved_as_unsymmetric_systems() {
+        // Twenty-five iterations in all (the status file of ccx).
+        assert_eq!(systems_of("contact_n2s_friction_block"), (0, 25));
+        // Without friction the tangent of its contact elements is made symmetric.
+        let (symmetric, unsymmetric) = systems_of("contact_n2s_partial_opening");
+        assert!(symmetric > 0);
+        assert_eq!(unsymmetric, 0);
+    }
+
+    #[test]
     fn a_model_assembled_into_the_unsymmetric_matrix_gives_the_symmetric_displacements() {
         let path = format!(
             "{}/tests/decks/cantilever_c3d8_n4.inp",

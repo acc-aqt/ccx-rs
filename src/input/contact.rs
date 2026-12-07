@@ -200,12 +200,7 @@ impl DeckReader {
             }
             _ => {}
         }
-        check_behavior(
-            card,
-            formulation,
-            behavior.expect("checked above"),
-            friction.is_some(),
-        )?;
+        check_behavior(card, formulation, behavior.expect("checked above"))?;
         let adjust = self.adjust_of(card)?;
         if card.data.is_empty() {
             return Err(
@@ -279,12 +274,11 @@ fn exponential_behavior(card: &Card) -> Result<PressureOverclosure> {
     })
 }
 
-/// What a formulation takes of a pressure-overclosure and of `*FRICTION`.
+/// What a formulation takes of a pressure-overclosure.
 fn check_behavior(
     card: &Card,
     formulation: ContactFormulation,
     behavior: PressureOverclosure,
-    friction: bool,
 ) -> Result<()> {
     match (formulation, behavior) {
         // ccx has no tied behaviour in its node-to-surface contact: such a pair would carry
@@ -292,9 +286,6 @@ fn check_behavior(
         (ContactFormulation::NodeToSurface, PressureOverclosure::Tied { .. }) => {
             Err(card
                 .error("PRESSURE-OVERCLOSURE=TIED needs TYPE=SURFACE TO SURFACE on *CONTACT PAIR"))
-        }
-        (ContactFormulation::NodeToSurface, _) if friction => {
-            Err(card.error("*FRICTION with TYPE=NODE TO SURFACE is not supported"))
         }
         (ContactFormulation::SurfaceToSurface, PressureOverclosure::Exponential { .. }) => {
             Err(card.error(

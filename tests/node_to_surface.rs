@@ -4,7 +4,7 @@ mod common;
 
 use std::f64::consts::PI;
 
-use common::in_memory::{solve_text, succeeded};
+use common::in_memory::{solve_stored_deck, solve_text, succeeded};
 
 /// Two unit cubes of E = 210000 and nu = 0.3 that cannot widen, the upper one resting on the
 /// lower one through a node-to-surface pair and pressed down by the pressure `{PRESSURE}` on
@@ -114,4 +114,122 @@ fn a_block_pressed_on_another_penetrates_it_as_the_linear_law_says() {
     let analysis = pressed_cubes(behavior, 0.75 * 1e7 * eps);
 
     assert_carries(&analysis, 0.75 * 1e7 * eps, -eps);
+}
+
+/// The decks contact_n2s_friction_*: the friction coefficient and the stick slope of their
+/// `*FRICTION`, and the first node of the block, which lies on the base.
+const FRICTION_COEFFICIENT: f64 = 0.2;
+const STICK_SLOPE: f64 = 1.0e5;
+const FIRST_BLOCK_NODE: usize = 101;
+/// ccx ends the iterations of an increment once the largest residual force is below 0.5 % of
+/// the average force, so that is how well the forces of a converged increment balance.
+const BALANCE: f64 = 5e-3;
+
+/// What the stored deck `name` gives at the end of step `step` (from 1): the force along x
+/// that holds the top of the block, and the contact elements.
+fn friction_block(name: &str, step: usize) -> (f64, Vec<ccx_rs::ContactElementResult>) {
+    let analysis = succeeded(solve_stored_deck(name));
+    let result = &analysis.steps[step - 1].result;
+    // Of the block only the nodes of its top are held along x.
+    let holding = (result.forces.iter().skip(FIRST_BLOCK_NODE))
+        .map(|force| force[0])
+        .sum();
+    (holding, result.contact.clone())
+}
+
+/// The force along x the contact elements take from the block (the master normal is +z, so
+/// the first tangent is the x axis), and the friction coefficient times the normal forces
+/// of the slave nodes. A slave node that is still open pulls with the tension of the
+/// linear pressure-overclosure, and as in ccx its friction limit is that of this force.
+fn shear_and_limit(elements: &[ccx_rs::ContactElementResult]) -> (f64, f64) {
+    let shear = elements.iter().map(|e| e.shear[0] * e.area).sum();
+    let limit = (elements.iter())
+        .map(|e| FRICTION_COEFFICIENT * e.pressure.abs() * e.area)
+        .sum();
+    (shear, limit)
+}
+
+/// The stick/slip test of surface-to-surface contact (tests/contact.rs) with a
+/// node-to-surface pair: a block pressed onto a base and pulled sideways by less than
+/// friction can hold sticks. The shear stress of a slave node that sticks is the stick
+/// slope times its tangential displacement, and together the nodes hold what pulls at the
+/// top of the block.
+#[test]
+fn a_block_on_slave_nodes_pulled_sideways_below_the_friction_limit_sticks() {
+    let (holding, elements) = friction_block("contact_n2s_friction_block", 2);
+
+    let (shear, limit) = shear_and_limit(&elements);
+    assert!(holding > 1.0, "the top is pulled: {holding}");
+    assert!(holding < 0.5 * limit, "{holding} of {limit}");
+    assert!(
+        (holding - shear).abs() < BALANCE * holding,
+        "{holding} at the top, {shear} in the contact"
+    );
+    assert_eq!(elements.len(), 16);
+    for element in &elements {
+        let limit = FRICTION_COEFFICIENT * element.pressure.abs();
+        let size = element.shear[0].hypot(element.shear[1]);
+        assert!(size < limit, "{element:?}");
+        for (shear, slip) in element.shear.iter().zip(element.slip) {
+            assert!(
+                (shear - STICK_SLOPE * slip).abs() < 1e-9 * size,
+                "{element:?}"
+            );
+        }
+    }
+}
+
+/// Pulled further the block slides: every slave node carries the friction coefficient times
+/// its normal force against the motion, however far the block is moved.
+#[test]
+fn a_block_on_slave_nodes_pulled_sideways_slides_at_the_friction_coefficient_times_the_normal_force()
+ {
+    let (holding, elements) = friction_block("contact_n2s_friction_block", 3);
+
+    let (shear, limit) = shear_and_limit(&elements);
+    assert!(
+        (holding - shear).abs() < BALANCE * limit,
+        "{holding} vs {shear}"
+    );
+    assert!(
+        (holding - limit).abs() < BALANCE * limit,
+        "{holding} vs {limit}"
+    );
+    for element in &elements {
+        let limit = FRICTION_COEFFICIENT * element.pressure.abs();
+        let [shear, across] = element.shear;
+        assert!(shear > 0.0, "{element:?}");
+        assert!(
+            (shear.hypot(across) - limit).abs() < 1e-6 * limit,
+            "{element:?}"
+        );
+        // It slid: the spring holds only a part of the displacement.
+        assert!(element.slip[0] > 1.05 * limit / STICK_SLOPE, "{element:?}");
+    }
+}
+
+/// Moved back, the block slides the other way with the same force: the slave nodes remember
+/// what they slid from one increment to the next.
+#[test]
+fn a_block_on_slave_nodes_pulled_back_slides_the_other_way() {
+    let (holding, elements) = friction_block("contact_n2s_friction_back", 2);
+
+    let (shear, limit) = shear_and_limit(&elements);
+    assert!(
+        (holding - shear).abs() < BALANCE * limit,
+        "{holding} vs {shear}"
+    );
+    assert!(
+        (holding + limit).abs() < BALANCE * limit,
+        "{holding} vs {limit}"
+    );
+    for element in &elements {
+        let limit = FRICTION_COEFFICIENT * element.pressure.abs();
+        let [shear, across] = element.shear;
+        assert!(shear < 0.0, "{element:?}");
+        assert!(
+            (shear.hypot(across) - limit).abs() < 1e-6 * limit,
+            "{element:?}"
+        );
+    }
 }
