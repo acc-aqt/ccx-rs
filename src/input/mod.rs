@@ -403,8 +403,10 @@ impl DeckReader {
                 )));
             }
         }
+        let mut model = self.model;
+        crate::contact::adjust_slave_nodes(&mut model);
         Ok(Deck {
-            model: self.model,
+            model,
             equations: self.equations,
             steps,
             heading: Vec::new(),

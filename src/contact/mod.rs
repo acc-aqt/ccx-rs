@@ -7,6 +7,7 @@
 //! element is one such point with a clearance that is not positive. The elements are made
 //! anew in every iteration from the pairing of the increment.
 
+mod adjust;
 mod element;
 mod master;
 mod output;
@@ -15,6 +16,7 @@ mod projection;
 
 use std::cell::RefCell;
 
+pub(crate) use adjust::adjust_slave_nodes;
 use element::ContactPoint;
 use master::Master;
 pub(crate) use output::nodal_values;
@@ -108,7 +110,9 @@ pub(crate) struct ContactElement {
 
 /// A slave integration point of the current increment.
 struct Point {
-    /// Index of its slave face.
+    /// Index of its contact pair.
+    pair: usize,
+    /// Index of its slave face in the pair.
     face: usize,
     natural: [f64; 2],
     pairing: Option<Pairing>,
@@ -117,7 +121,7 @@ struct Point {
 /// The master face opposite a slave integration point, as found at the start of the
 /// increment.
 struct Pairing {
-    /// Index of the master face.
+    /// Index of the master face in the pair.
     face: usize,
     natural: [f64; 2],
     normal: [f64; 3],
@@ -128,12 +132,33 @@ struct Pairing {
     initial_penetration: f64,
 }
 
-/// The contact pair of a model during a step.
-pub(crate) struct Contact {
+/// A contact pair: the faces of its slave surface and its master surface.
+struct Pair {
     slope: f64,
     slave: Vec<SurfaceFace>,
     master: Master,
-    /// The slave integration points of the increment.
+}
+
+/// The faces of the surface `name` of `model`.
+fn surface_faces(model: &Model, name: &str) -> Vec<SurfaceFace> {
+    model.surfaces[name]
+        .iter()
+        .map(|&(id, face)| {
+            let element = &model.elements[model.element_index[&id]];
+            let nodes = face_nodes(element.kind, face);
+            SurfaceFace {
+                nodes: nodes.iter().map(|&n| element.nodes[n]).collect(),
+                shape: element.kind.spec().faces[face - 1].shape,
+                code: 10 * id + face,
+            }
+        })
+        .collect()
+}
+
+/// The contact pairs of a model during a step.
+pub(crate) struct Contact {
+    pairs: Vec<Pair>,
+    /// The slave integration points of the increment, pair by pair in deck order.
     points: Vec<Point>,
     /// The points that have a contact element, in point order.
     elements: Vec<usize>,
@@ -145,31 +170,27 @@ pub(crate) struct Contact {
 }
 
 impl Contact {
-    /// The contact pair of `model`, if it has one.
+    /// The contact pairs of `model`, if it has any.
     pub fn new(model: &Model) -> Option<Self> {
-        let pair = model.contact_pairs.first()?;
-        let interaction = &model.surface_interactions[pair.interaction];
-        let Some(PressureOverclosure::Linear { slope }) = interaction.behavior else {
-            unreachable!("the reader checks that the interaction of a pair has a behaviour");
-        };
-        let faces = |surface: &str| -> Vec<SurfaceFace> {
-            model.surfaces[surface]
-                .iter()
-                .map(|&(id, face)| {
-                    let element = &model.elements[model.element_index[&id]];
-                    let nodes = face_nodes(element.kind, face);
-                    SurfaceFace {
-                        nodes: nodes.iter().map(|&n| element.nodes[n]).collect(),
-                        shape: element.kind.spec().faces[face - 1].shape,
-                        code: 10 * id + face,
-                    }
-                })
-                .collect()
-        };
-        Some(Contact {
-            slope,
-            slave: faces(&pair.slave),
-            master: Master::new(faces(&pair.master)),
+        let pairs: Vec<Pair> = model
+            .contact_pairs
+            .iter()
+            .map(|pair| {
+                let interaction = &model.surface_interactions[pair.interaction];
+                let Some(PressureOverclosure::Linear { slope }) = interaction.behavior else {
+                    unreachable!(
+                        "the reader checks that the interaction of a pair has a behaviour"
+                    );
+                };
+                Pair {
+                    slope,
+                    slave: surface_faces(model, &pair.slave),
+                    master: Master::new(surface_faces(model, &pair.master)),
+                }
+            })
+            .collect();
+        (!pairs.is_empty()).then(|| Contact {
+            pairs,
             points: Vec::new(),
             elements: Vec::new(),
             energies: RefCell::default(),
@@ -186,21 +207,32 @@ impl Contact {
         time: IncrementTime,
     ) -> Result<()> {
         let position = |node: NodeId| position(model, u, node);
-        let planes = self.master.planes(position);
         self.points.clear();
         self.elements.clear();
-        for (index, face) in self.slave.iter().enumerate() {
+        let planes: Vec<_> = (self.pairs.iter())
+            .map(|pair| pair.master.planes(position))
+            .collect();
+        let slave_faces = self
+            .pairs
+            .iter()
+            .enumerate()
+            .flat_map(|(pair_index, pair)| {
+                let faces = pair.slave.iter().enumerate();
+                faces.map(move |(index, face)| (pair_index, pair, index, face))
+            });
+        for (pair_index, pair, index, face) in slave_faces {
+            let (master, planes) = (&pair.master, &planes[pair_index]);
             let nodes: Vec<[f64; 3]> = face.nodes.iter().map(|&n| position(n)).collect();
-            let points = points::slave_points(face, &self.master, &planes, &position)
+            let points = points::slave_points(face, master, planes, &position)
                 .map_err(|message| Error::Model(format!("contact: {message}")))?;
             for point in points {
                 let on_slave = face_sample(face.shape, &nodes, point.natural, 1.0);
                 let area = dot(on_slave.normal, on_slave.normal).sqrt() * point.weight;
                 // The tolerance lets structures that fit exactly at their borders be found.
-                let facing = planes.facing(&self.master, on_slave.position, 1e-3 * area.sqrt());
+                let facing = planes.facing(master, on_slave.position, 1e-3 * area.sqrt());
                 let pairing = facing.map(|triangle| {
-                    let master_face = self.master.triangles[triangle].face;
-                    let face = &self.master.faces[master_face];
+                    let master_face = master.triangles[triangle].face;
+                    let face = &master.faces[master_face];
                     let nodes: Vec<[f64; 3]> = face.nodes.iter().map(|&n| position(n)).collect();
                     let projection = projection::project(face.shape, &nodes, on_slave.position);
                     let normal =
@@ -212,7 +244,7 @@ impl Contact {
                     if time.first_step {
                         if clearance < 0.0 {
                             initial_penetration = clearance / (1.0 - time.start);
-                        } else if clearance < 1.0 / self.slope {
+                        } else if clearance < 1.0 / pair.slope {
                             clearance = 0.0;
                         }
                     }
@@ -230,6 +262,7 @@ impl Contact {
                     self.elements.push(self.points.len());
                 }
                 self.points.push(Point {
+                    pair: pair_index,
                     face: index,
                     natural: point.natural,
                     pairing: pairing.map(|(pairing, _)| pairing),
@@ -282,9 +315,10 @@ impl Contact {
                 let (master, slave) = self.faces_of(model, u, index);
                 let state = point.state(&master, &slave);
                 let slave_point = &self.points[index];
+                let pair = &self.pairs[slave_point.pair];
                 let pairing = slave_point.pairing.as_ref().expect("paired");
-                let slave_face = &self.slave[slave_point.face];
-                let nodes = self.master.faces[pairing.face]
+                let slave_face = &pair.slave[slave_point.face];
+                let nodes = pair.master.faces[pairing.face]
                     .nodes
                     .iter()
                     .chain(&slave_face.nodes)
@@ -319,16 +353,17 @@ impl Contact {
 
     fn contact_point(&self, index: usize, time: IncrementTime) -> Option<ContactPoint> {
         let point = &self.points[index];
+        let pair = &self.pairs[point.pair];
         let pairing = point.pairing.as_ref()?;
         Some(ContactPoint {
-            slave_shape: self.slave[point.face].shape,
+            slave_shape: pair.slave[point.face].shape,
             slave_natural: point.natural,
-            master_shape: self.master.faces[pairing.face].shape,
+            master_shape: pair.master.faces[pairing.face].shape,
             master_natural: pairing.natural,
             normal: pairing.normal,
             area: pairing.area,
             penetration: pairing.initial_penetration * (1.0 - time.end),
-            slope: self.slope,
+            slope: pair.slope,
         })
     }
 
@@ -340,6 +375,7 @@ impl Contact {
         index: usize,
     ) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
         let point = &self.points[index];
+        let pair = &self.pairs[point.pair];
         let pairing = point.pairing.as_ref().expect("a paired point");
         let positions = |face: &SurfaceFace| -> Vec<[f64; 3]> {
             face.nodes
@@ -348,8 +384,8 @@ impl Contact {
                 .collect()
         };
         (
-            positions(&self.master.faces[pairing.face]),
-            positions(&self.slave[point.face]),
+            positions(&pair.master.faces[pairing.face]),
+            positions(&pair.slave[point.face]),
         )
     }
 }
