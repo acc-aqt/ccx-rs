@@ -129,15 +129,11 @@ impl DeckReader {
         let (labels, _) = file_labels(card, &supported, &["GLOBAL", "FREQUENCY", "POSITION"])?;
         // ccx noelfiles.f does not know the parameter and warns; its .frd holds values at the
         // nodes whatever the deck asks for.
-        match card.param("POSITION") {
-            None => {}
-            Some("AVERAGEDATNODES") => self.diagnostics.push(card.warning(
-                "*EL FILE: POSITION=AVERAGED AT NODES has no effect, as in ccx 2.24, which does \
-                 not recognize the parameter",
-            )),
-            Some(other) => {
-                return Err(card.error(format!("unsupported POSITION={other} on *EL FILE")));
-            }
+        if card.params.iter().any(|p| p.name == "POSITION") {
+            self.diagnostics.push(card.warning(
+                "*EL FILE: POSITION= has no effect, as in ccx 2.24, which does not recognize the \
+                 parameter: the .frd file holds values at the nodes",
+            ));
         }
         let labels = labels
             .iter()
