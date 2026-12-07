@@ -126,14 +126,14 @@ impl DeckReader {
     pub(super) fn read_element_file(&mut self, card: &Card) -> Result<()> {
         let supported = [&["S", "E", "PEEQ", "SDV", "ERR", "NOE"], CONVERTED_TO_PEEQ].concat();
         let (labels, _) = file_labels(card, &supported, &["GLOBAL", "FREQUENCY", "POSITION"])?;
-        // ccx noelfiles.f does not know the parameter and ignores it with a warning; its
-        // .frd holds values at the nodes whatever the deck asks for.
+        // ccx noelfiles.f does not know the parameter and warns; its .frd holds values at the
+        // nodes whatever the deck asks for.
         match card.param("POSITION") {
             None => {}
-            Some(position @ "AVERAGEDATNODES") => self.diagnostics.push(card.warning(format!(
-                "*EL FILE: POSITION={position} is ignored as in ccx 2.24, which does not \
-                 recognize the parameter"
-            ))),
+            Some("AVERAGEDATNODES") => self.diagnostics.push(card.warning(
+                "*EL FILE: POSITION=AVERAGED AT NODES has no effect, as in ccx 2.24, which does \
+                 not recognize the parameter",
+            )),
             Some(other) => {
                 return Err(card.error(format!("unsupported POSITION={other} on *EL FILE")));
             }

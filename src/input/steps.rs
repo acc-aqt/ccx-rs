@@ -91,11 +91,9 @@ impl DeckReader {
     pub(super) fn read_visco(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["SOLVER", "DIRECT", "CETOL", "NLGEOM"])?;
         if card.params.iter().any(|p| p.name == "NLGEOM") {
-            self.diagnostics.push(
-                card.warning(
-                    "*VISCO: NLGEOM is ignored as in ccx 2.24, which reads it on *STEP only",
-                ),
-            );
+            self.diagnostics.push(card.warning(
+                "*VISCO: NLGEOM has no effect, as in ccx 2.24, which reads it on *STEP only",
+            ));
         }
         let cetol = card
             .param("CETOL")

@@ -555,7 +555,10 @@ fn a_material_with_neither_elastic_nor_another_law_is_an_error() {
     let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
     assert_fails_with(
         solve_text("nolaw.inp", &deck),
-        &["material STEEL has no law"],
+        &[
+            "material STEEL has no law",
+            "*DEFORMATION PLASTICITY, *ELASTIC, *HYPERELASTIC, *HYPERFOAM or *USER MATERIAL",
+        ],
     );
 }
 
@@ -701,7 +704,7 @@ fn mohr_coulomb_data_ccx_rs_cannot_use_is_an_error() {
         ),
         (
             "*MOHR COULOMB\n20.,0.\n*MOHR COULOMB HARDENING\n10.,0.1\n20.,0.1\n",
-            "the plastic strains of *MOHRCOULOMBHARDENING must increase",
+            "the plastic strains of *MOHR COULOMB HARDENING must increase",
         ),
         (
             "*MOHR COULOMB,DEPENDENCIES=1\n20.,0.\n*MOHR COULOMB HARDENING\n10.,0.\n",
@@ -761,7 +764,7 @@ fn cyclic_hardening_needs_a_plastic_card_without_an_isotropic_curve_before_it() 
 #[test]
 fn a_cyclic_hardening_curve_ccx_rs_cannot_use_is_an_error() {
     for (lines, message) in [
-        ("", "*CYCLICHARDENING needs at least one data line"),
+        ("", "*CYCLIC HARDENING needs at least one data line"),
         (
             "800.,0.,20.\n700.,0.,100.\n",
             "temperature tables are unsupported",

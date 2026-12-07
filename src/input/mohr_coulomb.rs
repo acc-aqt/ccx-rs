@@ -58,7 +58,7 @@ impl DeckReader {
                 card.error("*MOHR COULOMB HARDENING must follow the *MOHR COULOMB of its material")
             );
         };
-        mohr_coulomb.cohesion = read_hardening_curve(card)?;
+        mohr_coulomb.cohesion = read_hardening_curve(card, "*MOHR COULOMB HARDENING")?;
         self.history.nonlinear_material(None);
         Ok(())
     }

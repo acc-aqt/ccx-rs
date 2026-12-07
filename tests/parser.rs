@@ -718,7 +718,7 @@ fn a_nonlinear_static_card_without_data_line_warns_that_ccx_uses_its_defaults() 
 }
 
 #[test]
-fn el_file_position_averaged_at_nodes_is_ignored_with_a_warning_as_in_ccx() {
+fn el_file_position_averaged_at_nodes_has_no_effect_and_warns_as_in_ccx() {
     let plain = succeeded(solve_text("position.inp", &deck("", "*EL FILE\nS\n")));
     let text = deck("", "*EL FILE, POSITION=AVERAGED AT NODES\nS\n");
     let analysis = succeeded(solve_text("position.inp", &text));
@@ -726,7 +726,30 @@ fn el_file_position_averaged_at_nodes_is_ignored_with_a_warning_as_in_ccx() {
     let [Diagnostic::Warning(warning)] = analysis.diagnostics.as_slice() else {
         panic!("expected one warning, got {:?}", analysis.diagnostics);
     };
-    for needle in ["of position.inp", "POSITION=AVERAGEDATNODES is ignored"] {
+    for needle in [
+        "of position.inp",
+        "POSITION=AVERAGED AT NODES has no effect",
+    ] {
+        assert!(warning.contains(needle), "{warning}");
+    }
+}
+
+#[test]
+fn nlgeom_on_visco_has_no_effect_and_warns_as_in_ccx() {
+    let visco = |parameters: &str| {
+        let step = "*BOUNDARY\n5,3,3,0.001\n";
+        deck("", step).replace(
+            "*STATIC\n",
+            &format!("*VISCO,CETOL=1.e-4{parameters}\n1.,1.\n"),
+        )
+    };
+    let plain = succeeded(solve_text("visco.inp", &visco("")));
+    let analysis = succeeded(solve_text("visco.inp", &visco(",NLGEOM")));
+    assert_same_results(&analysis, &plain);
+    let [Diagnostic::Warning(warning)] = analysis.diagnostics.as_slice() else {
+        panic!("expected one warning, got {:?}", analysis.diagnostics);
+    };
+    for needle in ["of visco.inp", "*VISCO: NLGEOM has no effect"] {
         assert!(warning.contains(needle), "{warning}");
     }
 }

@@ -332,8 +332,8 @@ impl DeckReader {
             if self.model.materials[material].law.is_none() {
                 let name = &self.model.materials[material].name;
                 return Err(Error::Model(format!(
-                    "material {name} has no law (no *DEFORMATION PLASTICITY, *ELASTIC or \
-                     *USER MATERIAL)"
+                    "material {name} has no law: none of *DEFORMATION PLASTICITY, *ELASTIC, \
+                     *HYPERELASTIC, *HYPERFOAM or *USER MATERIAL with its constants"
                 )));
             }
             if let Some(LawDefinition::User(_)) = &self.model.materials[material].law

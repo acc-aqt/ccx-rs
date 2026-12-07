@@ -251,7 +251,7 @@ impl DeckReader {
         if !isotropic.is_empty() {
             return Err(card.error(MISPLACED));
         }
-        *isotropic = read_hardening_curve(card)?;
+        *isotropic = read_hardening_curve(card, "*CYCLIC HARDENING")?;
         Ok(())
     }
 
@@ -598,7 +598,7 @@ fn read_hardening(
     card: &Card,
     kinematic: bool,
 ) -> Result<(Vec<HardeningPoint>, Vec<HardeningPoint>)> {
-    let curve = read_hardening_curve(card)?;
+    let curve = read_hardening_curve(card, "*PLASTIC")?;
     Ok(if kinematic {
         (Vec::new(), curve)
     } else {
@@ -607,9 +607,8 @@ fn read_hardening(
 }
 
 /// The data lines `stress, equivalent plastic strain[, temperature]` of a hardening curve at
-/// one temperature, by increasing plastic strain.
-pub(super) fn read_hardening_curve(card: &Card) -> Result<Vec<HardeningPoint>> {
-    let keyword = &card.keyword;
+/// one temperature, by increasing plastic strain. `keyword` names the card in messages.
+pub(super) fn read_hardening_curve(card: &Card, keyword: &str) -> Result<Vec<HardeningPoint>> {
     let Some(first) = card.data.first() else {
         return Err(card.error(format!("{keyword} needs at least one data line")));
     };
