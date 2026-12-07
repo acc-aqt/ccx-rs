@@ -3,7 +3,7 @@ upper one resting on the lower one, joined by a surface-to-surface contact pair,
 node-to-surface pair in the decks contact_n2s_* (#149). Every deck asks for contact output
 (#145), with the variable names and parameters spread over the decks.
 The contact_tied decks (#146) tie the blocks and shear them; the contact_friction_* decks
-(#150) have friction.
+(#150) have friction; the contact_change_* decks (#152) change the interaction in a step.
 
 Usage: python3 scripts/gen_contact_decks.py tests/decks   (then scripts/regenerate_references.py)
 """
@@ -310,11 +310,22 @@ def deck(
     return "\n".join(out) + "\n"
 
 
-def friction_deck(comment, lower, upper, steps, step="*STEP", poisson="0.", friction="0.2,1.e5"):
+def friction_deck(
+    comment,
+    lower,
+    upper,
+    steps,
+    step="*STEP",
+    poisson="0.",
+    friction="0.2,1.e5",
+    behavior="LINEAR",
+    step_cards=None,
+):
     """A block pressed onto a base by the pressure 100 on its top and moved along x at its top
     (#150). The base (master) is held at its bottom, the block (slave) in y at its top.
     `steps` are (lines of the *STATIC card, displacement of the top along x at the end of the
-    step); the pressure is put on in the first one."""
+    step); the pressure is put on in the first one. `step_cards` are further cards per step
+    number (from 0), put after its *STATIC card."""
     out = [f"** {line}" for line in comment]
     out += mesh([lower, upper])
     out += node_set("LOWBOT", lower.nodes_where(bottom))
@@ -325,11 +336,11 @@ def friction_deck(comment, lower, upper, steps, step="*STEP", poisson="0.", fric
     out += surface("SLAVE", upper.faces_where(bottom))
     out += surface("MASTER", lower.faces_where(lower.top))
     out += ["*SURFACE INTERACTION,NAME=SI"]
-    out += ["*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", "1.e7"]
+    out += [f"*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE={behavior}", "1.e7"]
     out += ["*FRICTION", friction]
     out += ["*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE", "SLAVE,MASTER"]
     for number, (static, shift) in enumerate(steps):
-        out += [step, *static]
+        out += [step, *static, *(step_cards or {}).get(number, ())]
         if number == 0:
             top_faces = upper.faces_where(upper.top)
             out += ["*DLOAD", *(f"{element},P{face},100." for element, face in top_faces)]
@@ -378,6 +389,72 @@ def decks():
             [(("*STATIC", "0.5,1."), None), (("*STATIC", "0.25,1."), "1.e-3")],
             step="*STEP,NLGEOM",
             poisson="0.3",
+        ),
+    )
+    yield (
+        "contact_change_friction",
+        friction_deck(
+            [
+                "The block of contact_friction_block slides at 0.2 times the normal force",
+                "(step 1); *CHANGE FRICTION raises the friction coefficient to 0.4 and the",
+                "block is moved on until it slides again (step 2); a second *CHANGE FRICTION",
+                "lowers it to 0.1 with a softer stick slope and the block is moved on (step",
+                "3). *CONTROLS, PARAMETERS=LINE SEARCH narrows the line search factor to",
+                "between 0.5 and 0.8 in step 1 and widens it to between 0.1 and 1.5 from",
+                "step 2 on.",
+            ],
+            Block("C3D8", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
+            Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (3, 3, 1), 101, 101),
+            [
+                (("*STATIC", "0.25,1."), "1.5e-3"),
+                (("*STATIC", "0.25,1."), "4.e-3"),
+                (("*STATIC", "0.25,1."), "5.e-3"),
+            ],
+            step_cards={
+                0: ("*CONTROLS,PARAMETERS=LINE SEARCH", ",0.5,0.8"),
+                1: (
+                    "*CONTROLS,PARAMETERS=LINE SEARCH",
+                    "4,0.1,1.5,1.,1.",
+                    "*CHANGE FRICTION,INTERACTION=SI",
+                    "*FRICTION",
+                    "0.4,1.e5",
+                ),
+                2: ("*CHANGE FRICTION,INTERACTION=SI", "*FRICTION", "0.3,1.e5", "0.1,5.e4"),
+            },
+        ),
+    )
+    yield (
+        "contact_change_surface_behavior",
+        friction_deck(
+            [
+                "The block of contact_friction_block is tied to the base and its top moved",
+                "along x (step 1). *CHANGE SURFACE BEHAVIOR makes the pressure-overclosure",
+                "linear, with the friction coefficient 0.2 of the interaction: the block",
+                "slides back to where friction can hold it (step 2) and is moved on (step",
+                "3). A second *CHANGE SURFACE BEHAVIOR ties the surfaces again where they",
+                "are and the block is moved back to where it started (step 4).",
+            ],
+            Block("C3D8", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
+            Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (3, 3, 1), 101, 101),
+            [
+                (("*STATIC", "0.5,1."), "1.5e-3"),
+                (("*STATIC", "0.25,1."), None),
+                (("*STATIC", "0.25,1."), "3.e-3"),
+                (("*STATIC", "0.5,1."), "0."),
+            ],
+            behavior="TIED",
+            step_cards={
+                1: (
+                    "*CHANGE SURFACE BEHAVIOR,INTERACTION=SI",
+                    "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR",
+                    "1.e7",
+                ),
+                3: (
+                    "*CHANGE SURFACE BEHAVIOR,INTERACTION=SI",
+                    "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED",
+                    "2.e7",
+                ),
+            },
         ),
     )
     yield (

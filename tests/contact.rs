@@ -642,3 +642,57 @@ fn a_block_pulled_back_slides_the_other_way() {
         assert!(shear.hypot(across) < (1.0 + 1e-6) * limit, "{element:?}");
     }
 }
+
+/// The force along x that holds the top of the block of a friction deck at the end of each
+/// step.
+fn holding_forces(deck: &str) -> Vec<f64> {
+    let analysis = succeeded(solve_stored_deck(deck));
+    let top = node_set(deck, "UPTOP");
+    let steps = analysis.steps.iter();
+    steps
+        .map(|step| top.iter().map(|&node| step.result.forces[node][0]).sum())
+        .collect()
+}
+
+/// `*CHANGE FRICTION` holds from its step on: the sliding block is held by the friction
+/// coefficient of the step times the normal force, 0.2 in step 1, 0.4 in step 2 and 0.1 in
+/// step 3.
+#[test]
+fn a_sliding_block_is_held_by_the_friction_coefficient_of_the_step() {
+    let holding = holding_forces("contact_change_friction");
+
+    assert_eq!(holding.len(), 3);
+    for (holding, coefficient) in holding.iter().zip([0.2, 0.4, 0.1]) {
+        let limit = coefficient * NORMAL_FORCE;
+        assert!(
+            (holding - limit).abs() < BALANCE * limit,
+            "{holding} vs {limit}"
+        );
+    }
+}
+
+/// `*CHANGE SURFACE BEHAVIOR` holds from its step on. Tied, the block is held beyond what
+/// friction could hold (step 1); made linear with the friction coefficient 0.2 it slides back
+/// until friction holds it (step 2) and slides on when it is moved on (step 3); tied again
+/// where it is, it is held against the way back with a force that friction could not give
+/// (step 4).
+#[test]
+fn a_tied_block_slides_once_its_surface_behaviour_is_linear_and_holds_again_when_tied() {
+    let holding = holding_forces("contact_change_surface_behavior");
+
+    let limit = FRICTION_COEFFICIENT * NORMAL_FORCE;
+    let [tied, released, sliding, tied_again] = holding[..] else {
+        panic!("expected four steps, got {holding:?}");
+    };
+    assert!(tied > 2.0 * limit, "{tied}");
+    // The points stop sliding back at or just below what friction holds.
+    assert!(
+        released > 0.98 * limit && released < (1.0 + BALANCE) * limit,
+        "{released} vs {limit}"
+    );
+    assert!(
+        (sliding - limit).abs() < BALANCE * limit,
+        "{sliding} vs {limit}"
+    );
+    assert!(tied_again < -2.0 * limit, "{tied_again}");
+}

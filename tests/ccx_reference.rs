@@ -755,6 +755,21 @@ fn friction_under_nlgeom_matches_ccx() {
     assert_contact_deck_matches_ccx("contact_friction_nlgeom");
 }
 
+/// `*CHANGE FRICTION` raises and then lowers the friction coefficient of a sliding block, and
+/// `*CONTROLS, PARAMETERS=LINE SEARCH` narrows and then widens the line search factor: ccx
+/// scales corrections by 0.8 in step 1 and by more than 1.01 from step 2 on.
+#[test]
+fn friction_and_line_search_limits_changed_between_steps_match_ccx() {
+    assert_contact_deck_matches_ccx("contact_change_friction");
+}
+
+/// `*CHANGE SURFACE BEHAVIOR` turns tied surfaces into surfaces with friction and back: the
+/// state of the contact points goes from one behaviour to the other.
+#[test]
+fn a_pressure_overclosure_changed_between_steps_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_change_surface_behavior");
+}
+
 #[test]
 fn two_c3d8_blocks_with_matching_meshes_press_on_each_other_like_ccx() {
     assert_contact_deck_matches_ccx("contact_c3d8_matching");
