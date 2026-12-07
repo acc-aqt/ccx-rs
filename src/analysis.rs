@@ -28,11 +28,14 @@ pub struct StepResult {
 }
 
 /// Components xx, yy, zz, xy, xz, yz, global axes.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct IntegrationPointResult {
     pub stress: [f64; 6],
     /// Tensor shear components (ccx `eei`), not engineering shear.
     pub strain: [f64; 6],
+    /// The state variables of the point's material law, in ccx's order for that law (ccx
+    /// `xstate`); empty for a law without state.
+    pub state: Vec<f64>,
 }
 
 /// One written increment of a step of the deck (a linear step has one).
@@ -615,8 +618,8 @@ pub(crate) fn element_state(
     .map_err(|e| element_error(element, e))
 }
 
-/// Output values of an integration point: the Cauchy stress, and the strain with tensor shear
-/// (ccx `eei`).
+/// Output values of an integration point: the Cauchy stress, the strain with tensor shear
+/// (ccx `eei`) and the law's state variables.
 fn output_point(point: &PointState) -> IntegrationPointResult {
     let mut strain = point.strain;
     for shear in &mut strain[3..] {
@@ -625,6 +628,7 @@ fn output_point(point: &PointState) -> IntegrationPointResult {
     IntegrationPointResult {
         stress: point.cauchy,
         strain,
+        state: point.state.clone(),
     }
 }
 
