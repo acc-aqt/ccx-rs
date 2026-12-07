@@ -34,10 +34,9 @@ pub(crate) fn nodal_values(model: &Model, elements: &[ContactElementResult]) -> 
             at_nodes[local] = std::array::from_fn(|k| (at_nodes[a][k] + at_nodes[b][k]) / 2.0);
         }
         for (&node, value) in element.nodes.iter().zip(at_nodes) {
-            // ccx stores the two shear stresses in each other's place.
-            let [open, slip1, slip2, pressure, shear1, shear2] = value;
-            let stored = [open, slip1, slip2, pressure, shear2, shear1];
-            for (sum, v) in sums[node].iter_mut().zip(stored) {
+            // ccx stores the two shear stresses in each other's place and writes the block
+            // in the component order of a tensor (frd.c `icomptensor`), which swaps them back.
+            for (sum, v) in sums[node].iter_mut().zip(value) {
                 *sum += v;
             }
             counts[node] += 1;
