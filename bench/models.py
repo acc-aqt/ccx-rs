@@ -127,7 +127,7 @@ def render_deformation_gif(benchmark, plots, cgx):
     case = media_case(benchmark)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        _, frd = accuracy.run_solver(CCX_RS, case, work)
+        _, frd, _ = accuracy.run_solver(CCX_RS, case, work)
         size = model_picture.model_size(model_picture.parse_deck(case.deck).nodes)
         factors = deformation_factors(_max_displacement(frd), size)
         script = deformation_script(media.cgx_camera, factors, _round_up(_max_von_mises(frd)))
@@ -195,7 +195,7 @@ def render_refinement_gif(benchmark, plots, labels, cgx):
         solved = {}
         for level in labels:
             case = BENCHMARKS[benchmark].case("C3D8", level)
-            _, frd = accuracy.run_solver(CCX_RS, case, work / f"level_{level}")
+            _, frd, _ = accuracy.run_solver(CCX_RS, case, work / f"level_{level}")
             elements = len(model_picture.parse_deck(case.deck).elements)
             solved[level] = SolvedLevel(elements, _max_von_mises(frd))
         frames = []

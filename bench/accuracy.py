@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -125,19 +126,21 @@ def run_solver(exe, case, workdir):
     workdir.mkdir(parents=True, exist_ok=True)
     (workdir / "job.inp").write_text(case.deck)
     env = dict(os.environ, OMP_NUM_THREADS="1")
+    started = time.perf_counter()
     result = subprocess.run(
         [str(exe), "-i", "job"], cwd=workdir, env=env, capture_output=True, text=True
     )
+    seconds = time.perf_counter() - started
     if result.returncode != 0:
         raise RuntimeError(
             f"{exe} failed on {case.name}:\n{result.stdout[-2000:]}{result.stderr[-2000:]}"
         )
-    return outputs.read_dat(workdir / "job.dat"), outputs.read_frd(workdir / "job.frd")
+    return outputs.read_dat(workdir / "job.dat"), outputs.read_frd(workdir / "job.frd"), seconds
 
 
 def evaluate(benchmark, case, ccx_rs, ccx, work):
-    dat_rs, frd_rs = run_solver(ccx_rs, case, work / case.name / "ccx-rs")
-    dat_cx, frd_cx = run_solver(ccx, case, work / case.name / "ccx")
+    dat_rs, frd_rs, seconds_rs = run_solver(ccx_rs, case, work / case.name / "ccx-rs")
+    dat_cx, frd_cx, seconds_cx = run_solver(ccx, case, work / case.name / "ccx")
     mismatch = outputs.compare(dat_rs, dat_cx) or outputs.compare(frd_rs, frd_cx)
     ratio = max(outputs.gate_ratio(dat_rs, dat_cx), outputs.gate_ratio(frd_rs, frd_cx))
     shutil.rmtree(work / case.name)
@@ -162,6 +165,8 @@ def evaluate(benchmark, case, ccx_rs, ccx, work):
                 "outputs_agree": mismatch is None,
                 "gate_ratio": f"{ratio:.3g}",
                 "mismatch": mismatch or "",
+                "seconds_ccx_rs": f"{seconds_rs:.3g}",
+                "seconds_ccx": f"{seconds_cx:.3g}",
             }
         )
     return rows
