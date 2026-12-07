@@ -120,6 +120,9 @@ fn an_attempt_that_starts_with_a_law_asking_for_a_cutback_takes_the_iterations_o
 
 /// Every increment of a nonlinear step has a row with its iterations. A cutback is an attempt
 /// above 1; an abandoned attempt is marked `U`, also the one that stops the run.
+///
+/// contact_repetitive_pattern is left out off aarch64, where the ccx 2.24 reference was made:
+/// the iteration at which its attempt that never settles is abandoned depends on round-off.
 #[test]
 fn every_hand_written_deck_writes_the_status_file_of_ccx() {
     let mut names: Vec<String> = std::fs::read_dir(common::repo_path("tests/decks"))
@@ -127,6 +130,7 @@ fn every_hand_written_deck_writes_the_status_file_of_ccx() {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|e| e == "inp"))
         .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
+        .filter(|name| cfg!(target_arch = "aarch64") || name != "contact_repetitive_pattern")
         .collect();
     names.sort();
     let differing: Vec<String> = names
