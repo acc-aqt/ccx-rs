@@ -585,6 +585,11 @@ text = "The rule that lets an increment diverge when contact elements come and g
 
 [[comparison_notes]]
 render = ["report"]
+title = "contact_n2s_cutbacks_fails: compared on arm64 only"
+text = "When an increment is abandoned for good, ccx writes its last iterate and the residual forces of that iterate to the .frd, whatever the deck asks for, and ccx-rs does the same. In contact_n2s_cutbacks_fails every attempt of the last increment diverges, so those residual forces depend on round-off: on arm64, where the ccx 2.24 reference was made, they pass the gate, on x86-64 one value of the FORC block differs by 2e-5 of itself. The test of the deck (tests/ccx_reference.rs) is therefore compiled on aarch64 only; the gate is unchanged there. The other decks that end in a failure write the same blocks and pass on both platforms."
+
+[[comparison_notes]]
+render = ["report"]
 title = "metalforming: in scope without being a target deck"
 text = "The 19 contact decks of spec #134 were target decks. metalforming (a sheet between a punch and a die: node-to-surface contact with friction, *PLASTIC and *AMPLITUDE) was not among them: it came into scope as a side effect when friction of node-to-surface contact was supported, as the 20th contact deck of the suite. It passes the gate with the attempts and iterations of ccx 2.24 and counts towards coverage like any in-scope deck."
 

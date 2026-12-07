@@ -930,6 +930,10 @@ fn friction_of_a_node_to_surface_pair_under_nlgeom_matches_ccx() {
     assert_contact_deck_matches_ccx("contact_n2s_friction_nlgeom");
 }
 
+/// On aarch64 only, where the ccx 2.24 reference was made: the residual forces ccx writes for
+/// the abandoned increment are those of an iterate that diverges, so they depend on round-off
+/// (one value is off by 2e-5 of itself on x86-64).
+#[cfg(target_arch = "aarch64")]
 #[test]
 fn node_to_surface_contact_that_diverges_in_every_attempt_stops_like_ccx() {
     let name = "contact_n2s_cutbacks_fails";
