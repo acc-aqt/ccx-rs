@@ -744,6 +744,10 @@ fn cyclic_hardening_needs_a_plastic_card_without_an_isotropic_curve_before_it() 
          *CYCLIC HARDENING\n800.,0.\n",
         "*ELASTIC\n210000.,0.3\n*PLASTIC,HARDENING=COMBINED\n800.,0.\n\
          *CYCLIC HARDENING\n800.,0.\n*CYCLIC HARDENING\n800.,0.\n",
+        "*ELASTIC,TYPE=ORTHO\n500.,157.2,400.,157.2,157.2,300.,126.2,126.2\n126.2\n\
+         *PLASTIC\n800.,0.\n*CYCLIC HARDENING\n800.,0.\n",
+        "*ELASTIC,TYPE=ORTHO\n500.,157.2,400.,157.2,157.2,300.,126.2,126.2\n126.2\n\
+         *CREEP\n1.e-10,5.,0.\n*CYCLIC HARDENING\n800.,0.\n",
     ] {
         let mesh = mesh_with_material("STEEL", cards);
         let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
@@ -774,13 +778,14 @@ fn a_cyclic_hardening_curve_ccx_rs_cannot_use_is_an_error() {
 }
 
 #[test]
-fn plastic_needs_isotropic_elastic_before_it_in_its_material() {
+fn plastic_needs_isotropic_or_orthotropic_elastic_before_it_in_its_material() {
     for (cards, message) in [
         ("*PLASTIC\n800.,0.\n", "*PLASTIC must follow the *ELASTIC"),
         (
-            "*ELASTIC,TYPE=ORTHO\n500.,157.2,400.,157.2,157.2,300.,126.2,126.2\n126.2\n\
+            "*ELASTIC,TYPE=ANISO\n500.,157.2,400.,157.2,157.2,300.,0.,0.\n\
+             0.,126.2,0.,0.,0.,0.,126.2,0.\n0.,0.,0.,0.,126.2\n\
              *PLASTIC\n800.,0.\n",
-            "*PLASTIC on *ELASTIC, TYPE=ORTHO or ANISO is not supported",
+            "*PLASTIC on *ELASTIC, TYPE=ANISO is not supported",
         ),
     ] {
         let mesh = mesh_with_material("STEEL", cards);

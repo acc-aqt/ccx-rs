@@ -767,22 +767,24 @@ mod tests {
     }
 
     /// The local iteration of the Norton law takes enough passes for the lag of the tangent
-    /// to vanish.
+    /// to vanish, without a yield stress and above one.
     #[test]
     fn the_tangent_is_the_derivative_of_the_stress_when_creeping() {
         let axes = rotated();
-        let law = law(
-            ORTHOTROPIC,
-            no_yield_stress(),
-            Vec::new(),
-            norton(1e-14, 5.0),
-            Some(&axes),
-        );
-        let (_, crept) = evaluate(&law, STRAIN.map(|value| 0.6 * value), &VIRGIN, true);
-        assert!(crept[0] > 1e-4, "{crept:?}");
-        for committed in [VIRGIN, crept] {
-            let input = input(STRAIN, &committed, true);
-            assert_tangent_is_the_stress_derivative(&law, &input, 1e-6);
+        for isotropic in [no_yield_stress(), hardening()] {
+            let law = law(
+                ORTHOTROPIC,
+                isotropic,
+                Vec::new(),
+                norton(1e-14, 5.0),
+                Some(&axes),
+            );
+            let (_, crept) = evaluate(&law, STRAIN.map(|value| 0.6 * value), &VIRGIN, true);
+            assert!(crept[0] > 1e-4, "{crept:?}");
+            for committed in [VIRGIN, crept] {
+                let input = input(STRAIN, &committed, true);
+                assert_tangent_is_the_stress_derivative(&law, &input, 1e-6);
+            }
         }
     }
 

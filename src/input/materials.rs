@@ -162,10 +162,10 @@ impl DeckReader {
         Ok(())
     }
 
-    /// `*PLASTIC` (ccx plastics.f) on the isotropic `*ELASTIC` of the material: lines
-    /// `yield stress, equivalent plastic strain[, temperature]` at one temperature. They are
-    /// the isotropic hardening curve, or with `HARDENING=KINEMATIC` or `COMBINED` (which ccx
-    /// does not tell apart) the kinematic one. The card makes every step nonlinear.
+    /// `*PLASTIC` (ccx plastics.f) on the isotropic or orthotropic `*ELASTIC` of the material:
+    /// lines `yield stress, equivalent plastic strain[, temperature]` at one temperature. They
+    /// are the isotropic hardening curve, or with `HARDENING=KINEMATIC` or `COMBINED` (which
+    /// ccx does not tell apart) the kinematic one. The card makes every step nonlinear.
     pub(super) fn read_plastic(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["HARDENING"])?;
         let kinematic = match card.param("HARDENING") {
@@ -180,26 +180,30 @@ impl DeckReader {
             .materials
             .last_mut()
             .ok_or_else(|| card.error("*PLASTIC outside *MATERIAL"))?;
-        let elastic = match material.law {
-            Some(LawDefinition::Elastic(Elastic::Isotropic(elastic))) => elastic,
-            Some(LawDefinition::Elastic(_)) => {
-                return Err(
-                    card.error("*PLASTIC on *ELASTIC, TYPE=ORTHO or ANISO is not supported")
-                );
+        let law = match material.law {
+            Some(LawDefinition::Elastic(Elastic::Isotropic(elastic))) => {
+                let (isotropic, kinematic) = read_hardening(card, kinematic)?;
+                LawDefinition::Plastic(Plastic {
+                    elastic,
+                    isotropic,
+                    kinematic,
+                })
+            }
+            Some(LawDefinition::Elastic(Elastic::Orthotropic(elastic))) => {
+                let (isotropic, kinematic) = read_hardening(card, kinematic)?;
+                LawDefinition::OrthotropicPlastic(OrthotropicPlastic {
+                    elastic,
+                    isotropic,
+                    kinematic,
+                    creep: None,
+                })
+            }
+            Some(LawDefinition::Elastic(Elastic::Anisotropic(_))) => {
+                return Err(card.error("*PLASTIC on *ELASTIC, TYPE=ANISO is not supported"));
             }
             _ => return Err(card.error("*PLASTIC must follow the *ELASTIC of its material")),
         };
-        let curve = read_hardening_curve(card)?;
-        let (isotropic, kinematic) = if kinematic {
-            (Vec::new(), curve)
-        } else {
-            (curve, Vec::new())
-        };
-        material.law = Some(LawDefinition::Plastic(Plastic {
-            elastic,
-            isotropic,
-            kinematic,
-        }));
+        material.law = Some(law);
         self.history.nonlinear_material(None);
         Ok(())
     }
@@ -208,25 +212,28 @@ impl DeckReader {
     /// material whose `*PLASTIC` gave the kinematic one, which makes its hardening combined.
     /// As in ccx that is `HARDENING=KINEMATIC` as well as `COMBINED`.
     pub(super) fn read_cyclic_hardening(&mut self, card: &Card) -> Result<()> {
+        const MISPLACED: &str =
+            "*CYCLIC HARDENING must follow the *PLASTIC, HARDENING=COMBINED of its material";
         card.check_params(&[])?;
         let material = self
             .model
             .materials
             .last_mut()
             .ok_or_else(|| card.error("*CYCLIC HARDENING outside *MATERIAL"))?;
-        match &mut material.law {
-            Some(LawDefinition::Plastic(plastic)) if plastic.isotropic.is_empty() => {
-                plastic.isotropic = read_hardening_curve(card)?;
-                Ok(())
-            }
-            _ => Err(card.error(
-                "*CYCLIC HARDENING must follow the *PLASTIC, HARDENING=COMBINED of its material",
-            )),
+        let isotropic = match &mut material.law {
+            Some(LawDefinition::Plastic(plastic)) => &mut plastic.isotropic,
+            Some(LawDefinition::OrthotropicPlastic(plastic)) => &mut plastic.isotropic,
+            _ => return Err(card.error(MISPLACED)),
+        };
+        if !isotropic.is_empty() {
+            return Err(card.error(MISPLACED));
         }
+        *isotropic = read_hardening_curve(card)?;
+        Ok(())
     }
 
-    /// `*CREEP` (ccx creeps.f) with the Norton law on the isotropic `*ELASTIC` of the
-    /// material, after its `*PLASTIC` if it has one: one line `A, n, m[, temperature]`.
+    /// `*CREEP` (ccx creeps.f) with the Norton law on the isotropic or orthotropic `*ELASTIC`
+    /// of the material, after its `*PLASTIC` if it has one: one line `A, n, m[, temperature]`.
     /// Without `*PLASTIC` the material gets ccx's yield stress of zero. The card makes every
     /// step nonlinear.
     pub(super) fn read_creep(&mut self, card: &Card) -> Result<()> {
@@ -254,6 +261,12 @@ impl DeckReader {
                 plastic: plastic.clone(),
                 norton: read_norton(card)?,
             }),
+            Some(LawDefinition::OrthotropicPlastic(plastic)) if plastic.creep.is_none() => {
+                LawDefinition::OrthotropicPlastic(OrthotropicPlastic {
+                    creep: Some(read_norton(card)?),
+                    ..plastic.clone()
+                })
+            }
             Some(LawDefinition::Elastic(Elastic::Isotropic(elastic))) => {
                 LawDefinition::Creep(Creep {
                     plastic: Plastic {
@@ -495,6 +508,19 @@ fn read_user_constants(card: &Card, count: usize) -> Result<Vec<f64>> {
 /// The most points of a hardening curve ccx keeps as they are (plcopy.f resamples a longer
 /// curve).
 const HARDENING_POINTS: usize = 200;
+
+/// The curve of a `*PLASTIC` card as `(isotropic, kinematic)`: one of the two is empty.
+fn read_hardening(
+    card: &Card,
+    kinematic: bool,
+) -> Result<(Vec<HardeningPoint>, Vec<HardeningPoint>)> {
+    let curve = read_hardening_curve(card)?;
+    Ok(if kinematic {
+        (Vec::new(), curve)
+    } else {
+        (curve, Vec::new())
+    })
+}
 
 /// The data lines `stress, equivalent plastic strain[, temperature]` of a hardening curve at
 /// one temperature, by increasing plastic strain.
