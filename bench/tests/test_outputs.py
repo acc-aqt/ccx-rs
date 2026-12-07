@@ -139,6 +139,84 @@ def test_section_print_parts_are_blocks_named_after_their_surface(tmp_path):
     assert s2.ids == [()] and s2.rows[0][2] == 7.0
 
 
+INCREMENT_1 = (
+    "\n                        S T E P       1\n\n\n"
+    "                                INCREMENT     1\n\n"
+)
+
+
+def test_contact_print_blocks_are_read_with_their_ids(tmp_path):
+    # ccx 2.24 on the suite decks friction1 (CDIS) and contactenergy (CELS), trimmed.
+    (tmp_path / "a.dat").write_text(
+        INCREMENT_1
+        + "\n relative contact displacement (slave node,normal,tang1,tang2) for all contact"
+        " elements and time 0.1000000E+01\n\n"
+        "       126 -1.363436E-05  4.791598E-05  4.788053E-05\n"
+        "\n contact spring energy (slave element+face,energy) for all contact elements and"
+        " time 0.1000000E+01\n\n"
+        "         2          3  1.125006E-06\n"
+        "         2          3  6.296991E-07\n"
+        "\n total contact spring energy for time  0.1000000E+01\n\n"
+        "        2.000010E-05\n"
+    )
+    cdis, cels, total = read_dat(tmp_path / "a.dat")
+    assert cdis.title == (
+        "relative contact displacement (slave node,normal,tang1,tang2) for all contact elements"
+    )
+    assert cdis.ids == [(126,)] and cdis.rows == [[-1.363436e-5, 4.791598e-5, 4.788053e-5]]
+    assert cels.ids == [(2, 3), (2, 3)] and cels.rows == [[1.125006e-6], [6.296991e-7]]
+    assert total.title == "total contact spring energy"
+    assert total.ids == [()] and total.rows == [[2.000010e-5]]
+
+
+def test_contact_force_statistics_parts_are_blocks_named_after_their_pair(tmp_path):
+    # ccx 2.24 on the suite deck contact5.
+    (tmp_path / "a.dat").write_text(
+        INCREMENT_1 + "\n total force (fx,fy,fz) for set NFIX and time  0.1000000E+01\n\n"
+        "        3.026943E-01  6.054093E-01  2.500000E+01\n"
+        "\n\n statistics for slave set SSLAV, master set SMAST and time  0.1000000E+01\n\n"
+        "   total surface force (fx,fy,fz) and moment about the origin (mx,my,mz)\n\n"
+        "    3.026943E-01  6.054093E-01  2.500000E+01  1.209191E+01 -1.229596E+01"
+        "  1.513575E-01\n\n"
+        "   center of gravity and mean normal\n\n"
+        "    4.999820E-01  4.999640E-01  9.998468E-01  1.477360E-18  1.230919E-17"
+        " -1.000000E+00\n\n"
+        "   moment about the center of gravity(mx,my,mz)\n\n"
+        "    1.981246E-01 -9.905948E-02  1.115596E-10\n\n"
+        "   area,  normal force (+ = tension) and shear force (size)\n\n"
+        "    2.500000E-01 -2.500000E+01  6.768635E-01\n"
+    )
+    blocks = read_dat(tmp_path / "a.dat")
+    pair = "statistics for slave set SSLAV, master set SMAST"
+    assert [b.title for b in blocks] == [
+        "total force (fx,fy,fz) for set NFIX",
+        pair,
+        f"{pair}: total surface force (fx,fy,fz) and moment about the origin (mx,my,mz)",
+        f"{pair}: center of gravity and mean normal",
+        f"{pair}: moment about the center of gravity(mx,my,mz)",
+        f"{pair}: area,  normal force (+ = tension) and shear force (size)",
+    ]
+    assert blocks[-1].ids == [()] and blocks[-1].rows == [[0.25, -25.0, 0.6768635]]
+
+
+def test_the_frd_contact_block_gates_displacements_and_stresses_separately():
+    # ccx 2.24 on the suite deck cubes: COPEN, CSLIP1, CSLIP2, CPRESS, CSHEAR1, CSHEAR2.
+    title = "step 1 CONTACT"
+    row = [-1.00327e-5, 1.60949e-5, 1.30036e-17, 100.327, 1.60949, 1.30040e-12]
+    reference = [block(title, [row])]
+    assert compare([block(title, [row])], reference) is None
+    # A clearance of 1e-5 next to a pressure of 100: 1e-6 of the largest relative
+    # displacement, not of the pressure.
+    clearance = [block(title, [[-1.00427e-5, *row[1:]]])]
+    assert "CONTACT" in compare(clearance, reference)
+    assert gate_ratio(clearance, reference) > 1.0
+    pressure = [block(title, [[*row[:3], 100.337, *row[4:]]])]
+    assert "CONTACT" in compare(pressure, reference)
+    # A shear stress of round-off size is gated against the largest stress.
+    noise = [block(title, [[*row[:5], -2.71051e-13]])]
+    assert compare(noise, reference) is None
+
+
 STA_HEADER = (
     "SUMMARY OF JOB INFORMATION\n"
     "  STEP      INC     ATT  ITRS     TOT TIME     STEP TIME      INC TIME\n"

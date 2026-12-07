@@ -1,6 +1,7 @@
 """Read .dat/.frd result blocks and compare two solvers' outputs with the spec accuracy gate:
 per block, max|a-b| <= 1e-6*max|b| + 1e-12 (+ 1e-9 in the .frd ERROR block; per component in an
-SDV block), plus structural equality (same blocks, same rows).
+SDV block; relative displacements and stresses apart in the .frd CONTACT block), plus structural
+equality (same blocks, same rows).
 .frd values carry 6 significant digits, so one unit in the last printed digit is also allowed
 (same rule as tests/common/frd.rs). The status file (.sta) is read only to explain a failure: it
 is not gated."""
@@ -24,16 +25,24 @@ def _tolerances(block, rel):
     rel times the largest value of the block. In an SDV block (.frd SDV, .dat internal state
     variables) the columns are the state variables of the material laws, quantities of
     different size (a hardening stress next to a slip), so each is gated against its own
-    largest value."""
+    largest value. The .frd CONTACT block has the relative displacements (COPEN, CSLIP1,
+    CSLIP2) and the stresses (CPRESS, CSHEAR1, CSHEAR2), which the .dat file has in two blocks:
+    each triple is gated against its own largest value."""
     width = max((len(row) for row in block.rows), default=0)
     if block.title.endswith(" SDV") or block.title.startswith("internal state variables"):
-        scales = [
-            max(abs(row[column]) for row in block.rows if column < len(row))
-            for column in range(width)
-        ]
+        columns_per_scale = 1
+    elif block.title.endswith(" CONTACT"):
+        columns_per_scale = 3
     else:
-        scales = [max((abs(v) for row in block.rows for v in row), default=0.0)] * width
-    return [rel * scale + _absolute(block.title) for scale in scales]
+        columns_per_scale = max(width, 1)
+    scales = [
+        max(abs(v) for row in block.rows for v in row[first : first + columns_per_scale])
+        for first in range(0, width, columns_per_scale)
+    ]
+    return [
+        rel * scales[column // columns_per_scale] + _absolute(block.title)
+        for column in range(width)
+    ]
 
 
 @dataclass
@@ -45,8 +54,11 @@ class Block:
 
 
 def read_dat(path):
-    """Blocks in file order. Title = header line without the 'and time ...' tail; each part of
-    a *SECTION PRINT section is a block titled 'statistics for surface set S: <part>'."""
+    """Blocks in file order. Title = header line without the 'and time ...' tail ('for time
+    ...' in the total of the contact spring energy, which names no set); each part of a
+    *SECTION PRINT section is a block titled 'statistics for surface set S: <part>', each part
+    of the *CONTACT PRINT CF statistics of a contact pair one titled 'statistics for slave set
+    S, master set M: <part>'."""
     blocks = []
     statistics = None
     for line in open(path):
@@ -66,11 +78,12 @@ def read_dat(path):
         try:
             values = [float(t) for t in tokens]
         except ValueError:
-            title = re.sub(r"\s+and time.*$", "", text)
+            title = re.sub(r"\s+(and|for) time.*$", "", text)
             if title != text:
-                statistics = title if title.startswith("statistics for surface set") else None
+                statistics = title if title.startswith(STATISTICS_HEADERS) else None
             elif statistics:
-                # A *SECTION PRINT part: one row under a subheading without set or time.
+                # A part of a statistics section: one row under a subheading without set or
+                # time.
                 title = f"{statistics}: {title}"
             blocks.append(Block(title))
             continue
@@ -87,6 +100,10 @@ def read_dat(path):
     return blocks
 
 
+# The headers of the statistics sections of *SECTION PRINT and of *CONTACT PRINT CF.
+STATISTICS_HEADERS = ("statistics for surface set", "statistics for slave set")
+
+
 def _is_number(token):
     try:
         float(token)
@@ -97,8 +114,9 @@ def _is_number(token):
 
 def _id_columns(title, tokens):
     # Integration-point blocks (stresses, strains, equivalent plastic strain, state variables)
-    # print "element point value..."; the others "node value..." or "element value...".
-    if "integ.pnt." in title and re.fullmatch(r"\d+", tokens[1]):
+    # print "element point value...", the contact spring energy of a slave face "element face
+    # value..."; the others "node value..." or "element value...".
+    if ("integ.pnt." in title or "element+face" in title) and re.fullmatch(r"\d+", tokens[1]):
         return 2
     return 1
 
