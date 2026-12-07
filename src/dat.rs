@@ -189,6 +189,7 @@ fn write_element_print(
         ElementOutput::Strain => "strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)",
         // ccx's format has no blank before `for set` here (printout.f).
         ElementOutput::EquivalentPlasticStrain => "equivalent plastic strain (elem, integ.pnt.,pe)",
+        ElementOutput::StateVariables => "internal state variables (elem, integ.pnt.,values)",
         ElementOutput::Coordinates => "global coordinates (elem, integ.pnt.,x,y,z)",
         ElementOutput::Centrifugal => "centrifugal force(element,omega square)",
     };
@@ -214,6 +215,7 @@ fn write_element_print(
         ElementOutput::EquivalentPlasticStrain => {
             write_equivalent_plastic_strains(out, model, ids, result)
         }
+        ElementOutput::StateVariables => write_state_variables(out, model, ids, result),
         ElementOutput::Coordinates => write_point_coordinates(out, model, ids),
         ElementOutput::Centrifugal => write_centrifugal_speeds(out, step, ids),
     }
@@ -267,6 +269,19 @@ fn write_equivalent_plastic_strains(
         for (index, point) in points.iter().enumerate() {
             let value = point.equivalent_plastic_strain();
             writeln!(out, "{id:>10} {:>3}{}", index + 1, e13_6_columns(&[value])).unwrap();
+        }
+    }
+}
+
+/// printoutint.f: every state variable of the model for each integration point on one line,
+/// zero where the law of the point keeps fewer.
+fn write_state_variables(out: &mut String, model: &Model, ids: &[usize], result: &StepResult) {
+    let count = material::state_variables(model);
+    for &id in ids {
+        let points = &result.integration_points[model.element_index[&id]];
+        for (index, point) in points.iter().enumerate() {
+            let values: Vec<f64> = (0..count).map(|i| point.state_variable(i)).collect();
+            writeln!(out, "{id:>10} {:>3}{}", index + 1, e13_6_columns(&values)).unwrap();
         }
     }
 }

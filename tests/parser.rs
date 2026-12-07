@@ -716,3 +716,26 @@ fn a_nonlinear_static_card_without_data_line_warns_that_ccx_uses_its_defaults() 
     assert!(warning.contains("line 21 of defaults.inp"), "{warning}");
     assert!(warning.contains("one increment of 1"), "{warning}");
 }
+
+#[test]
+fn el_file_position_averaged_at_nodes_is_ignored_with_a_warning_as_in_ccx() {
+    let plain = succeeded(solve_text("position.inp", &deck("", "*EL FILE\nS\n")));
+    let text = deck("", "*EL FILE, POSITION=AVERAGED AT NODES\nS\n");
+    let analysis = succeeded(solve_text("position.inp", &text));
+    assert_same_results(&analysis, &plain);
+    let [Diagnostic::Warning(warning)] = analysis.diagnostics.as_slice() else {
+        panic!("expected one warning, got {:?}", analysis.diagnostics);
+    };
+    for needle in ["of position.inp", "POSITION=AVERAGEDATNODES is ignored"] {
+        assert!(warning.contains(needle), "{warning}");
+    }
+}
+
+#[test]
+fn el_file_position_at_the_integration_points_is_unsupported() {
+    let text = deck("", "*EL FILE, POSITION=INTEGRATION POINTS\nS\n");
+    assert_fails_with(
+        solve_text("position.inp", &text),
+        &["unsupported POSITION=INTEGRATIONPOINTS on *EL FILE"],
+    );
+}

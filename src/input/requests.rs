@@ -63,6 +63,7 @@ impl DeckReader {
                             .push(card.warning(converted_to_peeq(label)));
                         ElementOutput::EquivalentPlasticStrain
                     }
+                    "SDV" => ElementOutput::StateVariables,
                     "COORD" => ElementOutput::Coordinates,
                     "CENT" => ElementOutput::Centrifugal,
                     other => {
@@ -107,7 +108,7 @@ impl DeckReader {
 
     pub(super) fn read_node_file(&mut self, card: &Card) -> Result<()> {
         // ccx noelfiles.f defaults to global axes; the setting belongs to each label.
-        let (labels, global) = file_labels(card, &["U", "RF"])?;
+        let (labels, global) = file_labels(card, &["U", "RF"], &["GLOBAL", "FREQUENCY"])?;
         let labels = labels
             .iter()
             .map(|label| match label.as_str() {
@@ -124,7 +125,19 @@ impl DeckReader {
 
     pub(super) fn read_element_file(&mut self, card: &Card) -> Result<()> {
         let supported = [&["S", "E", "PEEQ", "SDV", "ERR", "NOE"], CONVERTED_TO_PEEQ].concat();
-        let (labels, _) = file_labels(card, &supported)?;
+        let (labels, _) = file_labels(card, &supported, &["GLOBAL", "FREQUENCY", "POSITION"])?;
+        // ccx noelfiles.f does not know the parameter and ignores it with a warning; its
+        // .frd holds values at the nodes whatever the deck asks for.
+        match card.param("POSITION") {
+            None => {}
+            Some(position @ "AVERAGEDATNODES") => self.diagnostics.push(card.warning(format!(
+                "*EL FILE: POSITION={position} is ignored as in ccx 2.24, which does not \
+                 recognize the parameter"
+            ))),
+            Some(other) => {
+                return Err(card.error(format!("unsupported POSITION={other} on *EL FILE")));
+            }
+        }
         let labels = labels
             .iter()
             .map(|label| match label.as_str() {
@@ -198,9 +211,13 @@ fn converted_to_peeq(label: &str) -> String {
 }
 
 /// Output labels of a `*NODE FILE` / `*EL FILE` card, each one of `supported`, and its
-/// `GLOBAL=` setting (default YES).
-fn file_labels(card: &Card, supported: &[&str]) -> Result<(Vec<String>, bool)> {
-    card.check_params(&["GLOBAL", "FREQUENCY"])?;
+/// `GLOBAL=` setting (default YES). `parameters` are the ones the card may carry.
+fn file_labels(
+    card: &Card,
+    supported: &[&str],
+    parameters: &[&str],
+) -> Result<(Vec<String>, bool)> {
+    card.check_params(parameters)?;
     let global = global_param(card, true)?;
     let mut labels = Vec::new();
     for data in &card.data {

@@ -412,6 +412,9 @@ pub enum ElementOutput {
     /// PEEQ or PE: the equivalent plastic strain, the first state variable of the law. ccx writes
     /// this one scalar for PEEQ, PE, CE and CEEQ alike (elprints.f).
     EquivalentPlasticStrain,
+    /// SDV: all state variables of each integration point ([`crate::material::state_variables`]
+    /// of them).
+    StateVariables,
     /// COORD: global coordinates of the integration points.
     Coordinates,
     /// CENT: the element's centrifugal speed squared, one row per element.

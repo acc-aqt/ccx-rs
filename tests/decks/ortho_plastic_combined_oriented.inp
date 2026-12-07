@@ -2,7 +2,7 @@
 ** with rotated elastic constants): combined hardening from HARDENING=KINEMATIC and
 ** *CYCLIC HARDENING. The neighbouring element has *PLASTIC on isotropic elasticity, whose
 ** 13 state variables ccx pads with zeros to the 20 of the orthotropic material in the SDV
-** block. Step 1 stretches the block past yield, step 2 pushes it back until it yields in
+** output of the .dat and the .frd. Step 1 stretches the block past yield, step 2 pushes it back until it yields in
 ** reverse, step 3 adds a pressure.
 *NODE,NSET=NALL
 101,0.0,0.0,0.0
@@ -58,10 +58,10 @@ TIP,1,1,0.01
 *NODE PRINT,NSET=NALL
 U,RF
 *EL PRINT,ELSET=EALL
-S,E,PEEQ
+S,E,PEEQ,SDV
 *NODE FILE
 U,RF
-*EL FILE
+*EL FILE,POSITION=AVERAGED AT NODES
 S,E,PEEQ,SDV
 *END STEP
 *STEP,INC=100
