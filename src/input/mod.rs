@@ -210,6 +210,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*MATERIAL", 60, DeckReader::read_material),
     Keyword::ordered("*ELASTIC", 60, DeckReader::read_elastic),
     Keyword::ordered("*DENSITY", 60, DeckReader::read_density),
+    Keyword::ordered("*USERMATERIAL", 60, DeckReader::read_user_material),
     Keyword::ordered("*DISTRIBUTION", 65, DeckReader::read_distribution),
     Keyword::ordered("*ORIENTATION", 70, DeckReader::read_orientation),
     Keyword::ordered("*AMPLITUDE", 80, DeckReader::read_amplitude),
@@ -299,7 +300,7 @@ impl DeckReader {
     fn finish(self) -> Result<Deck> {
         let steps = self.history.finish().map_err(Error::Model)?;
         if let Some(error) = self.nonlinear_only
-            && steps.iter().any(|step| step.nonlinear_geometry)
+            && steps.iter().any(Step::nonlinear)
         {
             return Err(error);
         }
@@ -307,9 +308,11 @@ impl DeckReader {
             let material = element.material.ok_or_else(|| {
                 Error::Model(format!("element {} has no *SOLID SECTION", element.id))
             })?;
-            if self.model.materials[material].elastic.is_none() {
+            if self.model.materials[material].law.is_none() {
                 let name = &self.model.materials[material].name;
-                return Err(Error::Model(format!("material {name} has no *ELASTIC")));
+                return Err(Error::Model(format!(
+                    "material {name} has no law (no *ELASTIC and no *USER MATERIAL)"
+                )));
             }
         }
         let density_loads = steps.iter().flat_map(|step| {

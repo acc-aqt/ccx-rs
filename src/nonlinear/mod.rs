@@ -1,10 +1,15 @@
 //! The nonlinear static procedure (ccx nonlingeo.c): the step is divided into increments, and
-//! each increment is solved by Newton-Raphson iterations on the total Lagrangian element
-//! states, checked for equilibrium as ccx checks it (checkconvergence.c).
+//! each increment is solved by Newton-Raphson iterations on the element states, checked for
+//! equilibrium as ccx checks it (checkconvergence.c). With NLGEOM the element states are total
+//! Lagrangian; without it (a deck with a nonlinear material) they are small-strain.
 //!
 //! Loads and prescribed displacements go linearly from their values at the end of the previous
 //! step to their values at the end of this step, or follow their amplitude (ccx tempload.f).
-//! Face pressures follow the deformed faces.
+//! With NLGEOM face pressures follow the deformed faces.
+//!
+//! Each integration point keeps the values of the last converged increment (committed); a
+//! material law is evaluated from them in every iteration, so an attempt that is cut back
+//! leaves nothing behind.
 
 mod control;
 
@@ -12,11 +17,12 @@ use std::collections::BTreeMap;
 
 use control::{Convergence, StepSize, Verdict};
 
-use crate::analysis::{self, Attempt, StepResult};
+use crate::analysis::{self, Attempt, Iterate, StepResult};
 use crate::constraints::DofMap;
-use crate::elements::{ElementState, Kinematics};
+use crate::elements::{ElementState, Kinematics, PointState};
 use crate::error::{Error, Result};
 use crate::input::Deck;
+use crate::material::{Response, Time};
 use crate::model::{AmplitudeValue, Dof, ElementId, Model, NodeId, Step};
 use crate::solver::LinearSolver;
 use crate::timing::{PhaseTimes, timed};
@@ -42,6 +48,9 @@ pub struct Carry {
     average_force: f64,
     /// Per transformed node with SPCs, the values of its extra node, by local direction.
     extra_nodes: BTreeMap<NodeId, [f64; 3]>,
+    /// The integration points at the end of the last nonlinear step, per element in model
+    /// order (ccx `sti`, `eme`, `xstate`); `None` before the first one.
+    points: Option<Vec<Vec<PointState>>>,
 }
 
 impl Carry {
@@ -123,6 +132,12 @@ pub fn solve_step(
         increment,
         message: message.to_string(),
     };
+    let kinematics = if step.nonlinear_geometry {
+        Kinematics::Large
+    } else {
+        Kinematics::Small
+    };
+    let mut committed = carry.points.take();
     let mut increment = 0;
     let mut unwritten = 0;
     let mut velocity: Option<Vec<[f64; 3]>> = None;
@@ -163,24 +178,41 @@ pub fn solve_step(
         // displacements change, the first iteration is linear, with the internal forces of the
         // prescribed change only: ccx adds them to `f`, which a static step starts at zero, so
         // also in a later step the forces of the previous displacements are left out.
+        // ccx evaluates that iteration with `ielas=1`: the elastic response of every law.
         let linear_start = increment == 1 && ramp.prescribed_change(fraction) > 1e-5;
+        let iterate = Iterate {
+            kinematics,
+            response: Response::Full,
+            time: Time {
+                step: fraction * period,
+                total: total_time,
+                increment: increment_time,
+            },
+        };
+        let committed_points = committed.as_deref();
         let mut states = if linear_start {
             let change: Vec<[f64; 3]> = trial
                 .iter()
                 .zip(&u)
                 .map(|(t, u)| std::array::from_fn(|i| t[i] - u[i]))
                 .collect();
-            element_states(deck, Kinematics::Small, &change)?
+            let linear = Iterate {
+                kinematics: Kinematics::Small,
+                response: Response::Elastic,
+                ..iterate
+            };
+            element_states(deck, &change, &linear, committed_points)?
         } else {
-            element_states(deck, Kinematics::Large, &trial)?
+            element_states(deck, &trial, &iterate, committed_points)?
         };
         let attempt = sizes.cutbacks + 1;
         let mut iteration = 1;
         let outcome = loop {
-            // ccx e_c3d.f: pressures act on the geometry the tangent is assembled at, so they
-            // lag one iteration and add no load stiffness; on the reference geometry in the
-            // linear first iteration.
-            let geometry = (!(linear_start && iteration == 1)).then_some(trial.as_slice());
+            // ccx e_c3d.f: under NLGEOM pressures act on the geometry the tangent is assembled
+            // at, so they lag one iteration and add no load stiffness; on the reference
+            // geometry in the linear first iteration and without NLGEOM.
+            let follows = kinematics == Kinematics::Large && !(linear_start && iteration == 1);
+            let geometry = follows.then_some(trial.as_slice());
             let external = ramp.external_at(model, fraction, geometry);
             let (matrix, rhs) = timed(&mut times.assemble, || {
                 analysis::assemble_states(model, &dofs, &states, &external)
@@ -191,7 +223,7 @@ pub fn solve_step(
             }
             trial = dofs.displacements(&unknowns, model.nodes.len());
             states = timed(&mut times.recovery, || {
-                element_states(deck, Kinematics::Large, &trial)
+                element_states(deck, &trial, &iterate, committed_points)
             })?;
             let residual = analysis::residual(model, &dofs, &states, &external);
             let average_force = average_force(&states);
@@ -202,6 +234,7 @@ pub fn solve_step(
                 max_abs(&correction),
                 average_force,
             );
+            let verdict = law_cut_back(verdict, &states, incrementation.direct);
             let failed = |message| Outcome::Failed(message, residual);
             match verdict {
                 Verdict::Continue => iteration += 1,
@@ -262,8 +295,32 @@ pub fn solve_step(
                 result: analysis::result_from_states(model, &dofs, trial, &states),
             }))?;
         }
+        // The converged points are what the laws start the next increment from.
+        committed = Some(states.into_iter().map(|state| state.points).collect());
     }
+    carry.points = committed;
     Ok(u)
+}
+
+/// ccx checkconvergence.c: unless the iteration converged or stopped the run, a law that asks
+/// for a smaller increment (`pnewdt`) has the increment cut back at once by its factor, in
+/// place of what the equilibrium check decided; with DIRECT the run stops.
+fn law_cut_back(verdict: Verdict, states: &[ElementState], direct: bool) -> Verdict {
+    let requested = states
+        .iter()
+        .filter_map(|state| state.cut_back)
+        .reduce(f64::min);
+    match requested {
+        Some(_) if matches!(verdict, Verdict::Converged | Verdict::Stop(_)) => verdict,
+        Some(_) if direct => {
+            Verdict::Stop("a material law asked for a smaller increment in a DIRECT step")
+        }
+        Some(factor) => Verdict::CutBack {
+            reason: "requested by a material law",
+            factor,
+        },
+        None => verdict,
+    }
 }
 
 /// How an attempt of an increment ended.
@@ -454,15 +511,23 @@ fn ramp_start(previous: Option<&Step>, step: &Step) -> Step {
     start
 }
 
+/// The state of every element at `displacements`, from its points at the start of the
+/// increment (`committed`, per element in model order; `None`: undeformed).
 fn element_states(
     deck: &Deck,
-    kinematics: Kinematics,
     displacements: &[[f64; 3]],
+    iterate: &Iterate,
+    committed: Option<&[Vec<PointState>]>,
 ) -> Result<Vec<ElementState>> {
-    deck.model
+    let model = &deck.model;
+    model
         .elements
         .iter()
-        .map(|element| analysis::element_state(&deck.model, element, kinematics, displacements))
+        .enumerate()
+        .map(|(index, element)| {
+            let points = committed.map(|points| points[index].as_slice());
+            analysis::element_state(model, element, displacements, iterate, points)
+        })
         .collect()
 }
 
@@ -477,4 +542,56 @@ fn average_force(states: &[ElementState]) -> f64 {
 
 fn max_abs(values: &[f64]) -> f64 {
     values.iter().fold(0.0, |m, v| m.max(v.abs()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::elements::ElementStiffness;
+
+    fn state(cut_back: Option<f64>) -> ElementState {
+        ElementState {
+            forces: Vec::new(),
+            tangent: ElementStiffness {
+                size: 0,
+                values: Vec::new(),
+            },
+            points: Vec::new(),
+            cut_back,
+        }
+    }
+
+    #[test]
+    fn a_law_asking_for_a_cutback_cuts_an_unconverged_iteration_back_by_the_smallest_factor() {
+        let states = [state(None), state(Some(0.25)), state(Some(0.1))];
+        let verdict = law_cut_back(Verdict::Continue, &states, false);
+        assert!(matches!(verdict, Verdict::CutBack { factor, .. } if factor == 0.1));
+        let diverged = Verdict::CutBack {
+            reason: "divergence",
+            factor: 0.5,
+        };
+        let verdict = law_cut_back(diverged, &states, false);
+        assert!(matches!(verdict, Verdict::CutBack { factor, .. } if factor == 0.1));
+    }
+
+    #[test]
+    fn a_law_asking_for_a_cutback_stops_a_direct_step() {
+        let verdict = law_cut_back(Verdict::Continue, &[state(Some(0.25))], true);
+        assert!(matches!(verdict, Verdict::Stop(_)));
+    }
+
+    #[test]
+    fn a_cutback_request_changes_nothing_once_the_iteration_converged_or_stopped() {
+        let states = [state(Some(0.25))];
+        for verdict in [
+            Verdict::Converged,
+            Verdict::Stop("too many iterations needed"),
+        ] {
+            assert_eq!(law_cut_back(verdict.clone(), &states, false), verdict);
+        }
+        assert_eq!(
+            law_cut_back(Verdict::Continue, &[state(None)], false),
+            Verdict::Continue
+        );
+    }
 }

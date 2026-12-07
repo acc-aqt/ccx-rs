@@ -293,6 +293,15 @@ fn benchmark_cantilever_c3d20r_n2_matches_ccx() {
 }
 
 #[test]
+fn a_nonlinear_material_without_nlgeom_is_solved_in_increments_with_small_strain_like_ccx() {
+    let name = "user_material_small_strain";
+    let run = common::run_stored_deck(name);
+    common::assert_run_matches_ccx(name, &run);
+    let reference = common::repo_path(&format!("tests/reference/{name}.sta"));
+    assert_eq!(run.sta_text(), std::fs::read_to_string(reference).unwrap());
+}
+
+#[test]
 fn nlgeom_direct_increments_inherited_by_a_later_step_match_ccx_per_increment() {
     common::assert_deck_matches_ccx("nlgeom_direct_increments");
 }

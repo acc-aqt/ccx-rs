@@ -1,4 +1,21 @@
-use crate::model::{AnisotropicConstants, Elastic, IsotropicElastic, OrthotropicConstants};
+//! Material laws (one module per law, behind the interface of `law`) and the elasticity and
+//! orientation helpers they share.
+
+mod law;
+mod lin_iso_el;
+mod linear_elastic;
+#[cfg(test)]
+pub mod tangent_check;
+pub mod user;
+
+pub use law::{
+    Committed, Kinematics, LawFailure, LawInput, MaterialLaw, MaterialResponse, Response, Time,
+};
+pub use linear_elastic::LinearElastic;
+
+use crate::model::{
+    AnisotropicConstants, Elastic, IsotropicElastic, LawDefinition, Material, OrthotropicConstants,
+};
 
 /// 6x6 elasticity matrix, strain order xx, yy, zz, xy, xz, yz with engineering shear.
 pub type ElasticityMatrix = [[f64; 6]; 6];
@@ -9,29 +26,14 @@ pub type Axes = [[f64; 3]; 3];
 /// Voigt index pairs in component order xx, yy, zz, xy, xz, yz.
 const PAIRS: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)];
 
-/// Stress and tangent `dS/dE` of a material at an integration point.
-pub struct MaterialResponse {
-    pub stress: [f64; 6],
-    pub tangent: ElasticityMatrix,
-}
-
-/// A material law (ccx mechmodel.f): the strain state at an integration point in (strain order
-/// xx, yy, zz, xy, xz, yz with engineering shear), stress and tangent out.
-pub trait MaterialLaw {
-    fn evaluate(&self, strain: &[f64; 6]) -> MaterialResponse;
-}
-
-/// Linear elasticity with `D` in global axes (ccx linel.f): `stress = D · strain`. With the
-/// Green-Lagrange strain under NLGEOM this is the St. Venant-Kirchhoff material and the stress
-/// is the second Piola-Kirchhoff stress.
-pub struct LinearElastic(pub ElasticityMatrix);
-
-impl MaterialLaw for LinearElastic {
-    fn evaluate(&self, strain: &[f64; 6]) -> MaterialResponse {
-        let d = &self.0;
-        MaterialResponse {
-            stress: d.map(|row| row.iter().zip(strain).map(|(a, b)| a * b).sum()),
-            tangent: *d,
+/// The law of `material` for an element with the material axes `orientation` (ccx
+/// mechmodel.f: the dispatch on the material kind). The reader has checked that the material
+/// has a law.
+pub fn law_of(material: &Material, orientation: Option<&Axes>) -> Box<dyn MaterialLaw> {
+    match material.law.as_ref().expect("validated law") {
+        LawDefinition::Elastic(elastic) => Box::new(LinearElastic::of(elastic, orientation)),
+        LawDefinition::User(user) => {
+            user::law(&material.name, &user.constants).expect("validated user material")
         }
     }
 }

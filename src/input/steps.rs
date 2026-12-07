@@ -100,7 +100,7 @@ impl DeckReader {
                 Ok([data.real(0)?, data.real(1)?, data.real(2)?, data.real(3)?])
             })
             .transpose()?;
-        if data.is_none() && self.history.nonlinear_geometry() {
+        if data.is_none() && self.history.nonlinear() {
             self.diagnostics.push(card.warning(
                 "*STATIC without a data line in a nonlinear step: one increment of 1 in a step \
                  time period of 1 (ccx's defaults)",

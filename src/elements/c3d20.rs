@@ -4,8 +4,8 @@
 
 use super::face::{self, FacePoint, QUAD_GAUSS_2X2, QUAD_GAUSS_3X3};
 use super::isoparametric::{self, Point, Shape};
-use super::{BodyForce, ElementState, ElementStiffness, Kinematics, c3d8};
-use crate::material::{ElasticityMatrix, MaterialLaw};
+use super::{BodyForce, ElementState, ElementStiffness, Evaluation, c3d8};
+use crate::material::ElasticityMatrix;
 
 const NODES: usize = 20;
 
@@ -149,18 +149,16 @@ pub fn stiffness(
 
 pub fn element_state(
     integration: Integration,
-    kinematics: Kinematics,
+    evaluation: &Evaluation<'_>,
     coords: &[[f64; 3]],
     u: &[f64],
-    law: &dyn MaterialLaw,
 ) -> Result<ElementState, String> {
     isoparametric::element_state(
         &Hex20,
         &integration_points(integration),
-        kinematics,
+        evaluation,
         coords,
         u,
-        law,
     )
 }
 

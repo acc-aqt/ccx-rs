@@ -209,8 +209,11 @@ pub struct StepHistory {
     output_frequency: Option<usize>,
     /// Sum of the periods of the finished steps.
     total_time: f64,
-    /// Set by the first `*STEP, NLGEOM` and kept for every later step (ccx steps.f).
+    /// Set by the first `*STEP, NLGEOM` and kept for every later step (ccx steps.f); a
+    /// material card may set or reset it before the first step.
     nonlinear_geometry: bool,
+    /// A material card made every step nonlinear (ccx `iperturb(1)=3`).
+    nonlinear_material: bool,
     finished: Vec<Step>,
     /// The card kinds seen since the last `*STEP` (before the first one: in the model part).
     kinds_seen: Vec<CardKind>,
@@ -333,9 +336,22 @@ impl StepHistory {
         Ok(())
     }
 
-    /// True once a step has had NLGEOM: the open step and every later one are nonlinear.
-    pub fn nonlinear_geometry(&self) -> bool {
-        self.nonlinear_geometry
+    /// True if the open step and every later one are solved by the nonlinear procedure: a
+    /// step has had NLGEOM, or the deck has a nonlinear material.
+    pub fn nonlinear(&self) -> bool {
+        self.nonlinear_geometry || self.nonlinear_material
+    }
+
+    /// A material card that makes every step of the deck nonlinear (ccx's material readers
+    /// set `iperturb(1)=3`). With `nlgeom`, the card also switches geometric nonlinearity on
+    /// (`Some(true)`: ccx hyperelastics.f, hyperfoams.f, deformationplasticitys.f) or off
+    /// (`Some(false)`: usermaterials.f) for the steps to come; a later `*STEP, NLGEOM`
+    /// switches it on again. Material cards are read before the first step.
+    pub fn nonlinear_material(&mut self, nlgeom: Option<bool>) {
+        self.nonlinear_material = true;
+        if let Some(nlgeom) = nlgeom {
+            self.nonlinear_geometry = nlgeom;
+        }
     }
 
     /// `*STATIC` with ccx's defaults and checks (statics.f). Returns ccx's warnings.
@@ -669,6 +685,7 @@ impl StepHistory {
             procedure,
             time_period: step_time,
             nonlinear_geometry: self.nonlinear_geometry,
+            nonlinear_material: self.nonlinear_material,
             incrementation: Incrementation {
                 controls: self.controls,
                 ..open.incrementation
@@ -691,7 +708,7 @@ impl StepHistory {
             files: self.files,
             output_frequency: self.output_frequency.unwrap_or(1),
         };
-        if self.nonlinear_geometry {
+        if self.nonlinear() {
             self.check_nonlinear_loads(&step, step_amplitude)?;
         }
         self.loads.freeze_step_amplitudes(step_time);

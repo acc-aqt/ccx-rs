@@ -1,0 +1,58 @@
+//! `*USER MATERIAL`: ccx's built-in laws, selected by the start of the material name (ccx
+//! umat_main.f). No user code is loaded.
+
+use super::MaterialLaw;
+use super::lin_iso_el::LinIsoEl;
+
+/// Builds a law from the constants of the card, or says why they do not fit it.
+type Build = fn(&[f64]) -> Result<Box<dyn MaterialLaw>, String>;
+
+/// The name prefixes of umat_main.f in the order it tests them (ABAQUSNL before ABAQUS,
+/// SINGLE_CRYSTAL_CREEP before SINGLE_CRYSTAL), each with the law ccx-rs has for it. A ticket
+/// that adds a law fills in its own line.
+const BUILT_IN_LAWS: [(&str, Option<Build>); 16] = [
+    ("ABAQUSNL", None),
+    ("ABAQUS", None),
+    ("ANISO_CREEP", None),
+    ("CIARLET_EL", None),
+    ("COMPRESSION_ONLY", None),
+    ("ELASTIC_FIBER", None),
+    ("JOHNSONCOOK", None),
+    ("LIN_EL_COROT", None),
+    (
+        "LIN_ISO_EL",
+        Some(|constants| boxed(LinIsoEl::new(constants))),
+    ),
+    ("IDEAL_GAS", None),
+    ("SINGLE_CRYSTAL_CREEP", None),
+    ("SINGLE_CRYSTAL", None),
+    ("TENSION_ONLY", None),
+    ("USER", None),
+    ("UNDO_NLGEOM_LIN_EL", None),
+    ("UNDO_NLGEOM_LIN_ISO_EL", None),
+];
+
+fn boxed<L: MaterialLaw + 'static>(law: Result<L, String>) -> Result<Box<dyn MaterialLaw>, String> {
+    law.map(|law| Box::new(law) as Box<dyn MaterialLaw>)
+}
+
+/// The built-in law the material name `name` (uppercase) selects, with the `constants` of its
+/// `*USER MATERIAL` card. Fails with a message naming the material if the name selects no
+/// built-in law, one ccx-rs does not have, or the constants do not fit the law.
+pub fn law(name: &str, constants: &[f64]) -> Result<Box<dyn MaterialLaw>, String> {
+    let selected = BUILT_IN_LAWS
+        .iter()
+        .find(|(prefix, _)| name.starts_with(prefix));
+    match selected {
+        Some((_, Some(build))) => {
+            build(constants).map_err(|message| format!("user material {name}: {message}"))
+        }
+        Some((prefix, None)) => Err(format!(
+            "unsupported user material {name}: the built-in law {prefix} is not supported"
+        )),
+        None => Err(format!(
+            "unsupported user material {name}: its name selects no built-in law, and user \
+             code is not loaded"
+        )),
+    }
+}

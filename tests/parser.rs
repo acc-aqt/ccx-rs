@@ -359,6 +359,45 @@ fn nlgeom_deck(step_parameters: &str, static_card: &str, step: &str) -> String {
         .replace("*STATIC\n", &format!("{static_card}\n"))
 }
 
+/// The valid deck with the user material LIN_ISO_EL in place of `*ELASTIC`, and no NLGEOM.
+fn user_material_deck(step: &str) -> String {
+    deck("", step)
+        .replace("*ELASTIC\n", "*USER MATERIAL,CONSTANTS=2\n")
+        .replace("STEEL", "LIN_ISO_EL")
+}
+
+#[test]
+fn a_nonlinear_material_makes_a_step_without_nlgeom_nonlinear() {
+    let analysis = succeeded(solve_text("umat.inp", &user_material_deck("")));
+    let [Diagnostic::Warning(warning)] = analysis.diagnostics.as_slice() else {
+        panic!("expected one warning, got {:?}", analysis.diagnostics);
+    };
+    assert!(warning.contains("in a nonlinear step"), "{warning}");
+    let network_pressure = "*BOUNDARY\n1,2,2,1.\n*DLOAD\n1,P2NP,1\n";
+    assert_fails_with(
+        solve_text("umat.inp", &user_material_deck(network_pressure)),
+        &["unsupported pressure load (*DLOAD PnNP) in a nonlinear step"],
+    );
+}
+
+#[test]
+fn a_user_material_without_nlgeom_gives_the_results_of_the_same_elastic_constants() {
+    let elastic = succeeded(solve_text("elastic.inp", &deck("", "")));
+    let user = succeeded(solve_text("umat.inp", &user_material_deck("")));
+    let (expected, actual) = (
+        &elastic.steps[0].result.displacements,
+        &user.steps[0].result.displacements,
+    );
+    let size = expected
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |m, v| m.max(v.abs()));
+    assert!(size > 0.0);
+    for (a, e) in actual.iter().flatten().zip(expected.iter().flatten()) {
+        assert!((a - e).abs() < 1e-9 * size, "{a} against {e}");
+    }
+}
+
 #[test]
 fn nlgeom_step_options_that_are_not_supported_yet_are_errors() {
     let network_pressure = "*BOUNDARY\n1,2,2,1.\n*DLOAD\n1,P2NP,1\n";

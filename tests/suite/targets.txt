@@ -20,7 +20,6 @@ beampik         epic D #123: *PLASTIC, combined hardening
 beampiso        epic D #123: *PLASTIC, isotropic hardening
 beampkin        epic D #123: *PLASTIC, kinematic hardening
 beampl          epic D #123: *DEFORMATION PLASTICITY
-beamu           epic D #123: *USER MATERIAL
 largerot2       epic D #123: *USER MATERIAL
 largerot4       epic D #123: *USER MATERIAL
 largerot5       epic D #123: *USER MATERIAL

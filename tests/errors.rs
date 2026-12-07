@@ -451,3 +451,74 @@ fn el_print_totals_and_time_points_are_unsupported() {
         );
     }
 }
+
+/// `MESH` with the material `name` defined by `cards` in place of the steel `*ELASTIC`; the
+/// first of `cards` is on line 13.
+fn mesh_with_material(name: &str, cards: &str) -> String {
+    MESH.replace("*ELASTIC\n210000.,0.3\n", cards)
+        .replace("STEEL", name)
+}
+
+#[test]
+fn a_user_material_whose_name_selects_no_built_in_law_names_the_material_and_its_line() {
+    let mesh = mesh_with_material("MY_OWN_LAW", "*USER MATERIAL,CONSTANTS=2\n210000.,0.3\n");
+    let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+    assert_fails_with(
+        solve_text("umat.inp", &deck),
+        &[
+            "user material MY_OWN_LAW",
+            "selects no built-in law",
+            "line 13 of umat.inp",
+        ],
+    );
+}
+
+#[test]
+fn a_user_material_selecting_a_built_in_law_ccx_rs_lacks_names_the_law() {
+    let mesh = mesh_with_material(
+        "COMPRESSION_ONLY_1",
+        "*USER MATERIAL,CONSTANTS=2\n210000.,0.3\n",
+    );
+    let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+    assert_fails_with(
+        solve_text("umat.inp", &deck),
+        &[
+            "user material COMPRESSION_ONLY_1",
+            "built-in law COMPRESSION_ONLY is not supported",
+            "line 13",
+        ],
+    );
+}
+
+#[test]
+fn a_user_material_with_fewer_constants_than_its_law_needs_is_an_error() {
+    let mesh = mesh_with_material("LIN_ISO_EL", "*USER MATERIAL,CONSTANTS=1\n210000.\n");
+    let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+    assert_fails_with(
+        solve_text("umat.inp", &deck),
+        &["LIN_ISO_EL needs the two constants E, nu", "line 13"],
+    );
+}
+
+#[test]
+fn a_user_material_with_a_temperature_table_is_unsupported() {
+    let mesh = mesh_with_material(
+        "LIN_ISO_EL",
+        "*USER MATERIAL,CONSTANTS=2\n210000.,0.3,0.\n200000.,0.3,100.\n",
+    );
+    let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+    assert_fails_with(
+        solve_text("umat.inp", &deck),
+        &["temperature tables are unsupported", "line 13"],
+    );
+}
+
+#[test]
+fn a_material_with_neither_elastic_nor_another_law_is_an_error() {
+    let mesh = mesh_with_material("STEEL", "*DENSITY\n7.8e-9\n");
+    let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+    assert_fails_with(
+        solve_text("nolaw.inp", &deck),
+        &["material STEEL has no law"],
+    );
+}

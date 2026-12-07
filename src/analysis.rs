@@ -5,13 +5,13 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::constraints::{Affine, DofMap, Equations};
 use crate::elements::{
-    self, BodyForce, ElementState, ElementStiffness, Kinematics, PointState, Rotation,
+    self, BodyForce, ElementState, ElementStiffness, Evaluation, Kinematics, PointState, Rotation,
 };
 use crate::error::{Error, Result};
 use crate::input::Deck;
-use crate::material::{self, ElasticityMatrix, LinearElastic};
+use crate::material::{self, Axes, LinearElastic, Response, Time};
 use crate::model::{
-    Dof, Elastic, Element, ElementId, Model, NodeId, Procedure, Step, to_global, to_local,
+    Dof, Element, ElementId, LawDefinition, Model, NodeId, Procedure, Step, to_global, to_local,
 };
 use crate::nonlinear;
 use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
@@ -93,7 +93,8 @@ pub enum StepEvent<'a> {
 
 /// Solves the deck's steps in order, reporting each step's start and written increments to
 /// `on_event`, and adding the time per solution phase to `times`. A step solves linearly,
-/// or by the nonlinear procedure where ccx would use its nonlinear driver (NLGEOM). Stops at
+/// or by the nonlinear procedure where ccx would use its nonlinear driver (NLGEOM, or a deck
+/// with a nonlinear material). Stops at
 /// the first error, from a step or from `on_event`, and after a `*NO ANALYSIS` step. The deck
 /// itself is not changed.
 pub fn run_steps(
@@ -114,7 +115,7 @@ pub fn run_steps(
         on_event(StepEvent::Started(number, step))?;
         let resolved = fixed.resolve(&deck.model, step);
         let step = resolved.as_ref().unwrap_or(step);
-        let displacements = if step.nonlinear_geometry {
+        let displacements = if step.nonlinear() {
             let start = nonlinear::StepStart {
                 number,
                 total_time,
@@ -396,7 +397,7 @@ fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<StepResult>
     let states = model
         .elements
         .iter()
-        .map(|element| element_state(model, element, Kinematics::Small, &displacements))
+        .map(|element| element_state(model, element, &displacements, &Iterate::LINEAR, None))
         .collect::<Result<Vec<_>>>()?;
     Ok(result_from_states(model, dofs, displacements, &states))
 }
@@ -533,39 +534,27 @@ pub(crate) fn element_coords(model: &Model, element: &Element) -> Vec<[f64; 3]> 
         .collect()
 }
 
-/// Elasticity of the element's material in global axes (rotated by its orientation, if any).
-pub fn element_elasticity(model: &Model, element: &Element) -> ElasticityMatrix {
-    let elastic = model.material_of(element).elastic;
-    let local = material::elasticity(&elastic.expect("validated elastic"));
-    match element.orientation {
-        Some(index) => material::rotate_to_global(&local, &model.orientations[index].axes),
-        None => local,
-    }
+/// The material axes of the element's `*ORIENTATION`.
+fn element_orientation<'a>(model: &'a Model, element: &Element) -> Option<&'a Axes> {
+    element
+        .orientation
+        .map(|index| &model.orientations[index].axes)
 }
 
 fn element_error(element: &Element, message: String) -> Error {
     Error::Model(format!("element {}: {message}", element.id))
 }
 
-/// ccx `stiff(1)`, the first stored elastic constant: E for isotropic material, else
-/// D1111 of the elasticity `d` in global axes.
-fn hourglass_modulus(model: &Model, element: &Element, d: &ElasticityMatrix) -> f64 {
-    match model
-        .material_of(element)
-        .elastic
-        .as_ref()
-        .expect("validated elastic")
-    {
-        Elastic::Isotropic(isotropic) => isotropic.youngs_modulus,
-        Elastic::Orthotropic(_) | Elastic::Anisotropic(_) => d[0][0],
-    }
-}
-
+/// The stiffness of an element in a linear step, whose materials are all linear elastic: no
+/// other law reaches the direct path.
 fn element_stiffness(model: &Model, element: &Element) -> Result<ElementStiffness> {
-    let d = element_elasticity(model, element);
+    let Some(LawDefinition::Elastic(elastic)) = &model.material_of(element).law else {
+        unreachable!("a linear step has linear-elastic materials only");
+    };
+    let law = LinearElastic::of(elastic, element_orientation(model, element));
     let coords = element_coords(model, element);
-    let hourglass = hourglass_modulus(model, element, &d);
-    elements::stiffness(element.kind, &coords, &d, hourglass).map_err(|e| element_error(element, e))
+    elements::stiffness(element.kind, &coords, &law.d, law.hourglass_modulus)
+        .map_err(|e| element_error(element, e))
 }
 
 fn element_displacements(element: &Element, displacements: &[[f64; 3]]) -> Vec<f64> {
@@ -576,23 +565,52 @@ fn element_displacements(element: &Element, displacements: &[[f64; 3]]) -> Vec<f
         .collect()
 }
 
+/// What a procedure hands to every element when it evaluates them at given displacements.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Iterate {
+    pub kinematics: Kinematics,
+    pub response: Response,
+    pub time: Time,
+}
+
+impl Iterate {
+    /// The recovery of a linear step.
+    const LINEAR: Self = Iterate {
+        kinematics: Kinematics::Small,
+        response: Response::Full,
+        time: Time {
+            step: 0.0,
+            total: 0.0,
+            increment: 0.0,
+        },
+    };
+}
+
 /// ccx resultsmech.f: the element's internal forces (ccx `fn`) and integration-point states
-/// at the nodal displacements, with its linear-elastic material.
+/// at the nodal displacements, from the law of its material. `committed` are its points at
+/// the start of the increment (`None`: undeformed).
 pub(crate) fn element_state(
     model: &Model,
     element: &Element,
-    kinematics: Kinematics,
     displacements: &[[f64; 3]],
+    iterate: &Iterate,
+    committed: Option<&[PointState]>,
 ) -> Result<ElementState> {
-    let d = element_elasticity(model, element);
-    let hourglass = hourglass_modulus(model, element, &d);
+    let orientation = element_orientation(model, element);
+    let law = material::law_of(model.material_of(element), orientation);
+    let evaluation = Evaluation {
+        law: law.as_ref(),
+        kinematics: iterate.kinematics,
+        response: iterate.response,
+        time: iterate.time,
+        orientation,
+        committed,
+    };
     elements::element_state(
         element.kind,
-        kinematics,
         &element_coords(model, element),
         &element_displacements(element, displacements),
-        &LinearElastic(d),
-        hourglass,
+        &evaluation,
     )
     .map_err(|e| element_error(element, e))
 }

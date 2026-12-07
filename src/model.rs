@@ -119,11 +119,42 @@ pub enum Elastic {
     Anisotropic(AnisotropicConstants),
 }
 
+/// `*USER MATERIAL`: the constants of the card. The law is one of ccx's built-in laws,
+/// selected by the start of the material's name (see `material::user`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UserMaterial {
+    pub constants: Vec<f64>,
+}
+
+/// What defines the law of a material: the data of the card that set ccx's material kind
+/// (`nelcon(1)`) last. A card that builds on another one (as `*PLASTIC` on `*ELASTIC`) takes
+/// the other's data into its own variant.
+#[derive(Debug, Clone)]
+pub enum LawDefinition {
+    /// `*ELASTIC`: linear elasticity.
+    Elastic(Elastic),
+    /// `*USER MATERIAL`.
+    User(UserMaterial),
+}
+
 #[derive(Debug, Clone)]
 pub struct Material {
     pub name: String,
-    pub elastic: Option<Elastic>,
+    /// `None` until a card defines the law; the reader rejects an element whose material
+    /// has none.
+    pub law: Option<LawDefinition>,
     pub density: Option<f64>,
+}
+
+impl Material {
+    /// A material with no law and no density yet.
+    pub fn new(name: String) -> Self {
+        Material {
+            name,
+            law: None,
+            density: None,
+        }
+    }
 }
 
 /// Rectangular material axes (ccx transformatrix.f): columns of `axes` are the local unit
@@ -530,9 +561,12 @@ pub struct Step {
     pub procedure: Procedure,
     /// Step time period of `*STATIC` (output time).
     pub time_period: f64,
-    /// Solved by the nonlinear procedure (ccx nonlingeo): `*STEP, NLGEOM` on this step or an
-    /// earlier one.
+    /// Geometric nonlinearity (ccx `iperturb(2)=1`): `*STEP, NLGEOM` on this step or an
+    /// earlier one. Without it the kinematics are small-strain.
     pub nonlinear_geometry: bool,
+    /// The deck has a card that makes every step nonlinear (ccx `iperturb(1)=3`): a material
+    /// card other than `*ELASTIC` and `*DENSITY`.
+    pub nonlinear_material: bool,
     /// Increments of a nonlinear step; unused by a linear one.
     pub incrementation: Incrementation,
     /// SPCs active in the step with their end-of-step values (amplitudes applied).
@@ -560,4 +594,12 @@ pub struct Step {
     /// for the last increment of the step (ccx jout: one value for the job, set by the last
     /// `FREQUENCY=n` on a print or file card read so far; default 1).
     pub output_frequency: usize,
+}
+
+impl Step {
+    /// Solved by the nonlinear procedure, in increments and iterations (ccx nonlingeo.c),
+    /// and not by the direct linear static step.
+    pub fn nonlinear(&self) -> bool {
+        self.nonlinear_geometry || self.nonlinear_material
+    }
 }

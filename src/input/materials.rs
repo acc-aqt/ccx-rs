@@ -1,13 +1,13 @@
-//! The material cards: `*MATERIAL`, `*ELASTIC`, `*DENSITY`, `*DISTRIBUTION`, `*ORIENTATION`
-//! and `*SOLID SECTION`, and `*TRANSFORM`, which reads the same rectangular axes.
+//! The material cards: `*MATERIAL`, `*ELASTIC`, `*USER MATERIAL`, `*DENSITY`, `*DISTRIBUTION`,
+//! `*ORIENTATION` and `*SOLID SECTION`, and `*TRANSFORM`, which reads the same rectangular axes.
 
 use super::cards::{Card, DataLine};
 use super::{DeckReader, Distribution};
 use crate::error::Result;
 use crate::material::{self, Axes};
 use crate::model::{
-    AnisotropicConstants, Elastic, IsotropicElastic, Material, Orientation, Transform,
-    TransformKind,
+    AnisotropicConstants, Elastic, IsotropicElastic, LawDefinition, Material, Orientation,
+    Transform, TransformKind, UserMaterial,
 };
 
 impl DeckReader {
@@ -59,11 +59,29 @@ impl DeckReader {
         if self.model.materials.iter().any(|m| m.name == name) {
             return Err(card.error(format!("material {name} is defined twice")));
         }
-        self.model.materials.push(Material {
-            name,
-            elastic: None,
-            density: None,
-        });
+        self.model.materials.push(Material::new(name));
+        Ok(())
+    }
+
+    /// `*USER MATERIAL, CONSTANTS=n` (ccx usermaterials.f): the constants eight to a line. The
+    /// start of the material's name selects one of ccx's built-in laws; a name that selects
+    /// none is an error, as no user code is loaded. The card makes every step nonlinear and
+    /// resets NLGEOM, as in ccx.
+    pub(super) fn read_user_material(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["CONSTANTS"])?;
+        let count = card.required_param("CONSTANTS")?;
+        let count: usize = count
+            .parse()
+            .map_err(|_| card.error(format!("CONSTANTS={count} is not a nonnegative integer")))?;
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*USER MATERIAL outside *MATERIAL"))?;
+        let constants = read_user_constants(card, count)?;
+        material::user::law(&material.name, &constants).map_err(|message| card.error(message))?;
+        material.law = Some(LawDefinition::User(UserMaterial { constants }));
+        self.history.nonlinear_material(Some(false));
         Ok(())
     }
 
@@ -89,7 +107,7 @@ impl DeckReader {
             .materials
             .last_mut()
             .ok_or_else(|| card.error("*ELASTIC outside *MATERIAL"))?;
-        material.elastic = Some(elastic);
+        material.law = Some(LawDefinition::Elastic(elastic));
         Ok(())
     }
 
@@ -268,6 +286,34 @@ impl DeckReader {
         }
         Ok(())
     }
+}
+
+/// The `count` constants of `*USER MATERIAL` (ccx usermaterials.f): `count / 8 + 1` lines of
+/// eight values, the value after the last constant being the temperature (so a count that is
+/// a multiple of eight ends with a line holding the temperature alone).
+fn read_user_constants(card: &Card, count: usize) -> Result<Vec<f64>> {
+    let lines = count / 8 + 1;
+    if card.data.len() != lines {
+        return Err(card.error(format!(
+            "*USER MATERIAL, CONSTANTS={count} needs {lines} data line(s), eight values to a \
+             line (temperature tables are unsupported)"
+        )));
+    }
+    let mut constants = Vec::with_capacity(count);
+    for (index, line) in card.data.iter().enumerate() {
+        let expected = (count - 8 * index).min(8);
+        // The last line may end with the temperature.
+        let allowed = if index + 1 == lines { expected + 1 } else { 8 };
+        if line.fields.len() < expected || line.fields.len() > allowed {
+            return Err(line.error(format!(
+                "expected {expected} constants of *USER MATERIAL on this line"
+            )));
+        }
+        for field in 0..expected {
+            constants.push(line.real(field)?);
+        }
+    }
+    Ok(constants)
 }
 
 /// `*ELASTIC` (TYPE=ISO): one line `E, nu[, T]`.
