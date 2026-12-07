@@ -179,6 +179,53 @@ fn orthotropic_plasticity_with_an_orientation_is_in_scope_without_nlgeom() {
     assert!(run.succeeded(), "stderr:\n{}", run.stderr);
 }
 
+/// No deck compares these laws in a `*VISCO` step with ccx, so they are not accepted there.
+#[test]
+fn a_law_no_deck_checks_in_a_visco_step_is_out_of_scope() {
+    for (cards, law) in [
+        (
+            "*DEFORMATION PLASTICITY\n210000.,0.3,800.,12.,0.4\n",
+            "*DEFORMATION PLASTICITY",
+        ),
+        ("*HYPERELASTIC,NEO HOOKE\n80.,0.002\n", "*HYPERELASTIC"),
+        ("*HYPERFOAM,N=2\n0.16,2.,0.012,-2.,0.,0.\n", "*HYPERFOAM"),
+        (
+            "*ELASTIC\n21000.,0.26\n*MOHR COULOMB\n25.,5.\n*MOHR COULOMB HARDENING\n10.,0.\n",
+            "*MOHR COULOMB",
+        ),
+        (
+            "*USER MATERIAL,CONSTANTS=2\n210000.,0.3\n",
+            "*USER MATERIAL",
+        ),
+        (
+            &format!("{ORTHO}*PLASTIC\n200.,0.\n"),
+            "*PLASTIC on orthotropic *ELASTIC",
+        ),
+    ] {
+        let deck = deck_with_material(cards, VISCO_AFTER_STATIC).replace("STEEL", "LIN_ISO_EL_1");
+        assert_out_of_scope(
+            "visco",
+            &deck,
+            &["material LIN_ISO_EL_1", law, "in a *VISCO step", "step 2"],
+        );
+    }
+}
+
+#[test]
+fn creep_and_linear_elasticity_are_in_scope_in_a_visco_step() {
+    for cards in [
+        "*ELASTIC\n210000.,0.3\n",
+        "*ELASTIC\n210000.,0.3\n*CREEP\n1.e-10,5.,0.\n",
+        "*ELASTIC\n210000.,0.3\n*PLASTIC,HARDENING=KINEMATIC\n200.,0.\n*CREEP\n1.e-10,5.,0.\n",
+        &format!("{ORTHO}*CREEP\n1.e-10,5.,0.\n"),
+        &format!("{ORTHO}*PLASTIC\n200.,0.\n*CREEP\n1.e-10,5.,0.\n"),
+    ] {
+        let deck = deck_with_material(cards, VISCO_AFTER_STATIC);
+        let run = common::run_deck_with_args("visco", &deck, &["--check"]);
+        assert!(run.succeeded(), "{cards}: {}", run.stderr);
+    }
+}
+
 #[test]
 fn plastic_without_creep_in_a_visco_step_under_nlgeom_is_in_scope() {
     let steps = VISCO_AFTER_STATIC.replace("*STEP\n", "*STEP,NLGEOM\n");

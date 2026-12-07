@@ -641,6 +641,33 @@ fn plastic_without_creep_in_visco_steps_under_nlgeom_takes_the_increments_of_ccx
     assert_status_file_matches_ccx(name);
 }
 
+/// `*CREEP` without `*PLASTIC` under NLGEOM, after `*PLASTIC` without NLGEOM, and after a
+/// `*PLASTIC` with kinematic and with combined hardening, on isotropic and on orthotropic
+/// `*ELASTIC`: no suite deck has them, so these decks are what keeps them accepted.
+#[test]
+fn creep_beyond_the_suite_decks_takes_the_increments_of_ccx() {
+    for name in [
+        "visco_creep_nlgeom",
+        "visco_creep_plastic",
+        "visco_creep_kinematic",
+        "visco_creep_kinematic_nlgeom",
+        "visco_creep_combined",
+        "visco_creep_combined_nlgeom",
+        "ortho_kinematic_creep",
+        "ortho_combined_creep_nlgeom",
+    ] {
+        common::assert_deck_matches_ccx(name);
+        assert_status_file_matches_ccx(name);
+    }
+}
+
+#[test]
+fn visco_steps_of_a_linear_elastic_deck_are_linear_static_steps_like_ccx() {
+    let name = "visco_elastic";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
 #[test]
 fn creep_on_oriented_orthotropic_elasticity_takes_the_increments_of_ccx() {
     let name = "ortho_creep_oriented";

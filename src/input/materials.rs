@@ -548,6 +548,15 @@ fn unsupported_in_step(
             "ccx 2.24 sizes the increments of such a step by a creep strain increment it \
              never set",
         )),
+        // Checked against ccx 2.24 in *VISCO steps by suite or hand-written decks: linear
+        // elasticity, Norton creep on isotropic and on orthotropic elasticity, and under
+        // NLGEOM plasticity without creep.
+        LawDefinition::Elastic(_) | LawDefinition::Creep(_) | LawDefinition::Plastic(_) => None,
+        LawDefinition::OrthotropicPlastic(plastic) if plastic.creep.is_some() => None,
+        _ if visco => Some((
+            "in a *VISCO step",
+            "no deck compares this law in a *VISCO step with ccx 2.24",
+        )),
         _ => None,
     }
 }
