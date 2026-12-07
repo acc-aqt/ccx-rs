@@ -139,7 +139,7 @@ pub(super) fn add_point(
         }
     }
     state.points.push(PointState {
-        strain,
+        strain: law.reported_strain(&input),
         stress,
         cauchy: if large { cauchy(&f, &stress) } else { stress },
         deformation_gradient: f,

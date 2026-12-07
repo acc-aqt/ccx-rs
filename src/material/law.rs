@@ -24,7 +24,13 @@ pub enum Response {
     /// The law's stress and consistent tangent, and its new state.
     Full,
     /// The elastic stress and tangent, with the state left as committed (ccx `ielas=1`): the
-    /// linear first iteration of an increment whose prescribed displacements change.
+    /// linear first iteration of an increment whose prescribed displacements change. The
+    /// point is then evaluated at the displacement change: its strain is the linear strain of
+    /// the change and its deformation gradient `I` plus the gradient of the change, where ccx
+    /// (resultsmech.f) hands its routines the Green-Lagrange strain at the start of the
+    /// increment and the deformation gradient of the total displacements, and then replaces
+    /// the stress by the tangent times the linear strain of the change. A law for which that
+    /// differs gets ccx's values from the committed deformation gradient.
     Elastic,
 }
 
@@ -134,6 +140,13 @@ pub trait MaterialLaw {
         input: &LawInput<'_>,
         state: &mut [f64],
     ) -> Result<MaterialResponse, LawFailure>;
+
+    /// The strain the point reports and keeps as committed (ccx `eloc`), engineering shear:
+    /// the strain it was handed, unless the law works with another strain measure and ccx's
+    /// routine overwrites it.
+    fn reported_strain(&self, input: &LawInput<'_>) -> [f64; 6] {
+        input.strain
+    }
 
     /// The modulus of C3D8R hourglass control from the tangent the law returned (ccx
     /// `stiff(1)` in hgforce.f and hgstiffness.f): its first component.

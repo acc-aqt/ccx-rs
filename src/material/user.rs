@@ -2,7 +2,9 @@
 //! umat_main.f). No user code is loaded.
 
 use super::MaterialLaw;
+use super::ciarlet_el::CiarletEl;
 use super::lin_iso_el::LinIsoEl;
+use super::undo_nlgeom::{UndoNlgeomLinEl, UndoNlgeomLinIsoEl};
 
 /// Builds a law from the constants of the card, or says why they do not fit it.
 type Build = fn(&[f64]) -> Result<Box<dyn MaterialLaw>, String>;
@@ -14,7 +16,10 @@ const BUILT_IN_LAWS: [(&str, Option<Build>); 16] = [
     ("ABAQUSNL", None),
     ("ABAQUS", None),
     ("ANISO_CREEP", None),
-    ("CIARLET_EL", None),
+    (
+        "CIARLET_EL",
+        Some(|constants| boxed(CiarletEl::new(constants))),
+    ),
     ("COMPRESSION_ONLY", None),
     ("ELASTIC_FIBER", None),
     ("JOHNSONCOOK", None),
@@ -28,8 +33,14 @@ const BUILT_IN_LAWS: [(&str, Option<Build>); 16] = [
     ("SINGLE_CRYSTAL", None),
     ("TENSION_ONLY", None),
     ("USER", None),
-    ("UNDO_NLGEOM_LIN_EL", None),
-    ("UNDO_NLGEOM_LIN_ISO_EL", None),
+    (
+        "UNDO_NLGEOM_LIN_EL",
+        Some(|constants| boxed(UndoNlgeomLinEl::new(constants))),
+    ),
+    (
+        "UNDO_NLGEOM_LIN_ISO_EL",
+        Some(|constants| boxed(UndoNlgeomLinIsoEl::new(constants))),
+    ),
 ];
 
 fn boxed<L: MaterialLaw + 'static>(law: Result<L, String>) -> Result<Box<dyn MaterialLaw>, String> {

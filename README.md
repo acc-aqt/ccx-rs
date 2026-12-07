@@ -42,7 +42,7 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**55 of 643 CalculiX test decks** (8.6%) pass the gate against ccx 2.24 (56 in scope, 1 excluded, 0 expected failures).
+**59 of 643 CalculiX test decks** (9.2%) pass the gate against ccx 2.24 (60 in scope, 1 excluded, 0 expected failures).
 
 Supported: 2 of 20 analysis procedures, 8 of 68 element types and 32 of 155 keywords (23 of these items partially; 17 more keywords are accepted but have no effect).
 
@@ -302,7 +302,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 32 of 155 keyw
 | `*UNCOUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 1 | 0 |
 | `*USE REFINED MESH` | Not supported |  | 1 | 1 |
 | `*USER ELEMENT` | Not supported |  | 9 | 0 |
-| `*USER MATERIAL` | Partial | CONSTANTS=n with the constants at one temperature, eight to a line as in ccx. The law is one of ccx's built-in laws, selected by the start of the material name as in ccx (umat_main.f); only LIN_ISO_EL (isotropic linear elasticity) is built. A name that selects another of ccx's built-in laws (ABAQUS, ABAQUSNL, ANISO_CREEP, CIARLET_EL, COMPRESSION_ONLY, ELASTIC_FIBER, IDEAL_GAS, JOHNSONCOOK, LIN_EL_COROT, SINGLE_CRYSTAL, SINGLE_CRYSTAL_CREEP, TENSION_ONLY, UNDO_NLGEOM_LIN_EL, UNDO_NLGEOM_LIN_ISO_EL) or none of them is an error: no user code is loaded (no USER routine, no @library). As in ccx the card makes every step nonlinear and switches NLGEOM off until a \*STEP, NLGEOM. A card without data lines (to be followed by \*ELASTIC), TYPE=THERMAL and temperature tables are not supported. | 20 | — |
+| `*USER MATERIAL` | Partial | CONSTANTS=n with the constants at one temperature, eight to a line as in ccx; a value after the last constant is the temperature and has no effect. The law is one of ccx's built-in laws, selected by the start of the material name as in ccx (umat_main.f). Built are LIN_ISO_EL (isotropic linear elasticity), CIARLET_EL (Ciarlet's compressible hyperelastic law from E and nu), UNDO_NLGEOM_LIN_ISO_EL and UNDO_NLGEOM_LIN_EL (linear elasticity of the Biot strain, which a rigid rotation under NLGEOM leaves at zero; the first isotropic and reporting the Biot strain as E, the second with 2, 9 or 21 constants in the order of \*ELASTIC, along the section's \*ORIENTATION; any other number of constants is an error). A name that selects another of ccx's built-in laws (ABAQUS, ABAQUSNL, ANISO_CREEP, COMPRESSION_ONLY, ELASTIC_FIBER, IDEAL_GAS, JOHNSONCOOK, LIN_EL_COROT, SINGLE_CRYSTAL, SINGLE_CRYSTAL_CREEP, TENSION_ONLY) or none of them is an error: no user code is loaded (no USER routine, no @library). As in ccx the card makes every step nonlinear and switches NLGEOM off until a \*STEP, NLGEOM. A card without data lines gives the material no law: as in ccx a following \*ELASTIC is then its law, whatever the material's name; without one the deck is an error. TYPE=THERMAL and temperature tables are not supported. | 20 | — |
 | `*USER SECTION` | Not supported |  | 6 | 0 |
 | `*VALUES AT INFINITY` | Not supported |  | 1 | 0 |
 | `*VIEWFACTOR` | Not supported |  | 2 | 0 |

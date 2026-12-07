@@ -1,11 +1,13 @@
 //! Material laws (one module per law, behind the interface of `law`) and the elasticity and
 //! orientation helpers they share.
 
+mod ciarlet_el;
 mod law;
 mod lin_iso_el;
 mod linear_elastic;
 #[cfg(test)]
 pub mod tangent_check;
+mod undo_nlgeom;
 pub mod user;
 
 pub use law::{

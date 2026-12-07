@@ -302,6 +302,21 @@ fn a_nonlinear_material_without_nlgeom_is_solved_in_increments_with_small_strain
 }
 
 #[test]
+fn stateless_user_materials_under_nlgeom_match_ccx_with_their_attempts_and_iterations() {
+    for name in [
+        "user_material_ciarlet_el",
+        "user_material_ciarlet_el_c3d8r",
+        "user_material_undo_nlgeom",
+    ] {
+        let run = common::run_stored_deck(name);
+        common::assert_run_matches_ccx(name, &run);
+        let reference = common::repo_path(&format!("tests/reference/{name}.sta"));
+        let reference = std::fs::read_to_string(reference).unwrap();
+        assert_eq!(run.sta_text(), reference, "{name}");
+    }
+}
+
+#[test]
 fn nlgeom_direct_increments_inherited_by_a_later_step_match_ccx_per_increment() {
     common::assert_deck_matches_ccx("nlgeom_direct_increments");
 }
