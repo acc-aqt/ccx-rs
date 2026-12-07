@@ -198,7 +198,7 @@ fn pressure_on_every_face_balances_like_a_closed_surface() {
     for kind in ElementType::all() {
         let (coords, volume) = element(kind, 0.0);
         let mut moment = [[0.0; 3]; 3];
-        for face in 1..=kind.face_count() {
+        for face in 1..=kind.spec().faces.len() {
             let forces = pressure_forces(kind, &coords, face, pressure);
             for (f, x) in forces.chunks(3).zip(&coords) {
                 for i in 0..3 {

@@ -2,7 +2,7 @@
 //! (gauss3d3) and 3x3 face pressure (gauss2d3); C3D20R uses 2x2x2 (gauss3d2) without
 //! hourglass control and 2x2 face pressure (gauss2d2) (e_c3d.f).
 
-use super::face::{self, FacePoint, QUAD_GAUSS_2X2, QUAD_GAUSS_3X3};
+use super::face::{self, Face};
 use super::isoparametric::{self, Point, Shape};
 use super::{BodyForce, ElementState, ElementStiffness, Evaluation, c3d8};
 use crate::material::ElasticityMatrix;
@@ -40,16 +40,6 @@ const NATURAL: [[f64; 3]; NODES] = [
     [-1.0, 1.0, 0.0],
 ];
 
-/// Face node tables (ccx e_c3d.f `ifaceq`, 0-based): corners, then midsides; outward normal.
-pub(super) const FACES: [[usize; 8]; 6] = [
-    [3, 2, 1, 0, 10, 9, 8, 11],
-    [4, 5, 6, 7, 12, 13, 14, 15],
-    [0, 1, 5, 4, 8, 17, 12, 16],
-    [1, 2, 6, 5, 9, 18, 13, 17],
-    [2, 3, 7, 6, 10, 19, 14, 18],
-    [3, 0, 4, 7, 11, 16, 15, 19],
-];
-
 struct Hex20;
 
 impl Shape for Hex20 {
@@ -79,13 +69,6 @@ fn integration_points(integration: Integration) -> Vec<Point> {
         }
     }
     points
-}
-
-pub(super) fn face_points(integration: Integration) -> &'static [FacePoint] {
-    match integration {
-        Integration::Full => &QUAD_GAUSS_3X3,
-        Integration::Reduced => &QUAD_GAUSS_2X2,
-    }
 }
 
 /// Index of the natural coordinate that is zero for a midside node.
@@ -162,16 +145,9 @@ pub fn element_state(
     )
 }
 
-pub fn pressure_forces(
-    integration: Integration,
-    coords: &[[f64; 3]],
-    face: usize,
-    pressure: f64,
-) -> Vec<f64> {
-    let nodes = FACES[face - 1];
-    let face_coords = nodes.map(|n| coords[n]);
-    let face_forces = face::quad8_pressure(&face_coords, pressure, face_points(integration));
-    face::scatter(NODES, &nodes, &face_forces)
+pub fn pressure_forces(coords: &[[f64; 3]], face: &Face, pressure: f64) -> Vec<f64> {
+    let face_forces = face::quad8_pressure(&face.coords(coords), pressure, face.points);
+    face::scatter(NODES, face.nodes, &face_forces)
 }
 
 pub fn body_forces(

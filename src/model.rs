@@ -9,18 +9,6 @@ use crate::material::Axes;
 pub type NodeId = usize;
 pub type ElementId = usize;
 
-impl ElementType {
-    /// Number of faces addressable by `Pn` / `Sn` labels (ccx face numbering).
-    pub fn face_count(self) -> usize {
-        match self {
-            ElementType::C3D8 | ElementType::C3D8R => 6,
-            ElementType::C3D4 | ElementType::C3D10 => 4,
-            ElementType::C3D6 | ElementType::C3D15 => 5,
-            ElementType::C3D20 | ElementType::C3D20R => 6,
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct Element {
     pub id: ElementId,

@@ -146,6 +146,23 @@ pub enum FaceShape {
     Quad8,
 }
 
+/// A face of an element type.
+#[derive(Debug, Clone, Copy)]
+pub struct Face {
+    /// Element-local nodes in face-table order (outward normal).
+    pub nodes: &'static [usize],
+    pub shape: FaceShape,
+    /// The integration rule of a pressure on the face; section prints use it too.
+    pub points: &'static [FacePoint],
+}
+
+impl Face {
+    /// The coordinates of the face's `N` nodes, in face-table order.
+    pub fn coords<const N: usize>(&self, coords: &[[f64; 3]]) -> [[f64; 3]; N] {
+        std::array::from_fn(|i| coords[self.nodes[i]])
+    }
+}
+
 /// Face shape functions and their (xi, eta) derivatives at one point.
 fn shape_functions(shape: FaceShape, xi: f64, eta: f64) -> (Vec<f64>, Vec<[f64; 2]>) {
     match shape {

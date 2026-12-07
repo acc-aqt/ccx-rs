@@ -1,5 +1,10 @@
 //! The fixed facts of each element type, one descriptor per type.
 
+use super::face::{
+    Face, FacePoint, FaceShape, QUAD_GAUSS_1, QUAD_GAUSS_2X2, QUAD_GAUSS_3X3, TRI_GAUSS_1,
+    TRI_GAUSS_3,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementType {
     C3D8,
@@ -22,7 +27,93 @@ pub struct ElementSpec {
     pub nodes: usize,
     /// Number of corner (vertex) nodes; they come first in the node list.
     pub vertices: usize,
+    /// The faces addressable by `Pn` / `Sn` labels, in ccx face order.
+    pub faces: &'static [Face],
 }
+
+/// Faces of one shape and one pressure rule from their node tables.
+const fn faces<const NODES: usize, const FACES: usize>(
+    tables: &'static [[usize; NODES]; FACES],
+    shape: FaceShape,
+    points: &'static [FacePoint],
+) -> [Face; FACES] {
+    let mut faces = [Face {
+        nodes: &[],
+        shape,
+        points,
+    }; FACES];
+    let mut index = 0;
+    while index < FACES {
+        faces[index].nodes = &tables[index];
+        index += 1;
+    }
+    faces
+}
+
+/// Face node tables (ccx e_c3d.f `ifaceq`, `ifacet`, `ifacew`, 0-based): corners, then
+/// midside nodes, ordered for an outward normal.
+const HEX8_FACES: [[usize; 4]; 6] = [
+    [3, 2, 1, 0],
+    [4, 5, 6, 7],
+    [0, 1, 5, 4],
+    [1, 2, 6, 5],
+    [2, 3, 7, 6],
+    [3, 0, 4, 7],
+];
+const HEX20_FACES: [[usize; 8]; 6] = [
+    [3, 2, 1, 0, 10, 9, 8, 11],
+    [4, 5, 6, 7, 12, 13, 14, 15],
+    [0, 1, 5, 4, 8, 17, 12, 16],
+    [1, 2, 6, 5, 9, 18, 13, 17],
+    [2, 3, 7, 6, 10, 19, 14, 18],
+    [3, 0, 4, 7, 11, 16, 15, 19],
+];
+const TET4_FACES: [[usize; 3]; 4] = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]];
+const TET10_FACES: [[usize; 6]; 4] = [
+    [0, 2, 1, 6, 5, 4],
+    [0, 1, 3, 4, 8, 7],
+    [1, 2, 3, 5, 9, 8],
+    [0, 3, 2, 7, 9, 6],
+];
+
+/// The pressure rules are those of ccx e_c3d.f: gauss2d2 for C3D8 and C3D20R, gauss2d1 for
+/// C3D8R, gauss2d3 for C3D20, gauss2d4 for C3D4 and gauss2d5 for C3D10.
+const C3D8_FACES: [Face; 6] = faces(&HEX8_FACES, FaceShape::Quad4, &QUAD_GAUSS_2X2);
+const C3D8R_FACES: [Face; 6] = faces(&HEX8_FACES, FaceShape::Quad4, &QUAD_GAUSS_1);
+const C3D20_FACES: [Face; 6] = faces(&HEX20_FACES, FaceShape::Quad8, &QUAD_GAUSS_3X3);
+const C3D20R_FACES: [Face; 6] = faces(&HEX20_FACES, FaceShape::Quad8, &QUAD_GAUSS_2X2);
+const C3D4_FACES: [Face; 4] = faces(&TET4_FACES, FaceShape::Tri3, &TRI_GAUSS_1);
+const C3D10_FACES: [Face; 4] = faces(&TET10_FACES, FaceShape::Tri6, &TRI_GAUSS_3);
+
+/// A wedge has triangles as faces 1-2 and quads as faces 3-5. C3D6: gauss2d4 and gauss2d1.
+const C3D6_FACES: [Face; 5] = {
+    let [bottom, top] = faces(&[[0, 2, 1], [3, 4, 5]], FaceShape::Tri3, &TRI_GAUSS_1);
+    let [a, b, c] = faces(
+        &[[0, 1, 4, 3], [1, 2, 5, 4], [3, 5, 2, 0]],
+        FaceShape::Quad4,
+        &QUAD_GAUSS_1,
+    );
+    [bottom, top, a, b, c]
+};
+
+/// C3D15: gauss2d5 on the triangles and gauss2d2 on the quads.
+const C3D15_FACES: [Face; 5] = {
+    let [bottom, top] = faces(
+        &[[0, 2, 1, 8, 7, 6], [3, 4, 5, 9, 10, 11]],
+        FaceShape::Tri6,
+        &TRI_GAUSS_3,
+    );
+    let [a, b, c] = faces(
+        &[
+            [0, 1, 4, 3, 6, 13, 9, 12],
+            [1, 2, 5, 4, 7, 14, 10, 13],
+            [3, 5, 2, 0, 11, 14, 8, 12],
+        ],
+        FaceShape::Quad8,
+        &QUAD_GAUSS_2X2,
+    );
+    [bottom, top, a, b, c]
+};
 
 /// Every supported element type, by node count.
 static SPECS: [ElementSpec; 8] = [
@@ -31,48 +122,56 @@ static SPECS: [ElementSpec; 8] = [
         label: "C3D4",
         nodes: 4,
         vertices: 4,
+        faces: &C3D4_FACES,
     },
     ElementSpec {
         kind: ElementType::C3D6,
         label: "C3D6",
         nodes: 6,
         vertices: 6,
+        faces: &C3D6_FACES,
     },
     ElementSpec {
         kind: ElementType::C3D8,
         label: "C3D8",
         nodes: 8,
         vertices: 8,
+        faces: &C3D8_FACES,
     },
     ElementSpec {
         kind: ElementType::C3D8R,
         label: "C3D8R",
         nodes: 8,
         vertices: 8,
+        faces: &C3D8R_FACES,
     },
     ElementSpec {
         kind: ElementType::C3D10,
         label: "C3D10",
         nodes: 10,
         vertices: 4,
+        faces: &C3D10_FACES,
     },
     ElementSpec {
         kind: ElementType::C3D15,
         label: "C3D15",
         nodes: 15,
         vertices: 6,
+        faces: &C3D15_FACES,
     },
     ElementSpec {
         kind: ElementType::C3D20,
         label: "C3D20",
         nodes: 20,
         vertices: 8,
+        faces: &C3D20_FACES,
     },
     ElementSpec {
         kind: ElementType::C3D20R,
         label: "C3D20R",
         nodes: 20,
         vertices: 8,
+        faces: &C3D20R_FACES,
     },
 ];
 

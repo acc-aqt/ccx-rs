@@ -18,7 +18,6 @@ mod tet;
 
 use c3d20::Integration;
 pub use face::FaceSample;
-use face::{FacePoint, FaceShape, QUAD_GAUSS_1, QUAD_GAUSS_2X2, TRI_GAUSS_1, TRI_GAUSS_3};
 pub use spec::ElementType;
 
 pub use crate::material::Kinematics;
@@ -171,7 +170,7 @@ pub fn element_state(
 }
 
 /// Consistent nodal forces (node-major, `3 * nodes`) of a uniform `pressure` on `face`
-/// (1-based ccx face number, checked against `ElementType::face_count` by the reader).
+/// (1-based ccx face number, checked against the type's faces by the reader).
 /// Positive pressure pushes into the element; the face is where `coords` puts it (reference
 /// or current geometry).
 pub fn pressure_forces(
@@ -180,6 +179,7 @@ pub fn pressure_forces(
     face: usize,
     pressure: f64,
 ) -> Vec<f64> {
+    let face = &kind.spec().faces[face - 1];
     match kind {
         ElementType::C3D8 => c3d8::pressure_forces(coords, face, pressure),
         ElementType::C3D8R => c3d8r::pressure_forces(coords, face, pressure),
@@ -187,8 +187,8 @@ pub fn pressure_forces(
         ElementType::C3D10 => tet::pressure_forces(Tet::Quadratic, coords, face, pressure),
         ElementType::C3D6 => c3d6::pressure_forces(coords, face, pressure),
         ElementType::C3D15 => c3d15::pressure_forces(coords, face, pressure),
-        ElementType::C3D20 => c3d20::pressure_forces(Integration::Full, coords, face, pressure),
-        ElementType::C3D20R => c3d20::pressure_forces(Integration::Reduced, coords, face, pressure),
+        ElementType::C3D20 => c3d20::pressure_forces(coords, face, pressure),
+        ElementType::C3D20R => c3d20::pressure_forces(coords, face, pressure),
     }
 }
 
@@ -238,30 +238,10 @@ pub fn face_samples(
     coords: &[[f64; 3]],
     face: usize,
 ) -> (&'static [usize], Vec<FaceSample>) {
-    let (nodes, shape, points): (&'static [usize], FaceShape, &[FacePoint]) = match kind {
-        ElementType::C3D8 => (&c3d8::FACES[face - 1], FaceShape::Quad4, &QUAD_GAUSS_2X2),
-        ElementType::C3D8R => (&c3d8::FACES[face - 1], FaceShape::Quad4, &QUAD_GAUSS_1),
-        ElementType::C3D20 | ElementType::C3D20R => {
-            let integration = match kind {
-                ElementType::C3D20 => Integration::Full,
-                _ => Integration::Reduced,
-            };
-            let points = c3d20::face_points(integration);
-            (&c3d20::FACES[face - 1], FaceShape::Quad8, points)
-        }
-        ElementType::C3D4 => (&tet::FACES[face - 1][..3], FaceShape::Tri3, &TRI_GAUSS_1),
-        ElementType::C3D10 => (&tet::FACES[face - 1], FaceShape::Tri6, &TRI_GAUSS_3),
-        ElementType::C3D6 if face <= 2 => {
-            (&c3d6::TRIANGLES[face - 1], FaceShape::Tri3, &TRI_GAUSS_1)
-        }
-        ElementType::C3D6 => (&c3d6::QUADS[face - 3], FaceShape::Quad4, &QUAD_GAUSS_1),
-        ElementType::C3D15 if face <= 2 => {
-            (&c3d15::TRIANGLES[face - 1], FaceShape::Tri6, &TRI_GAUSS_3)
-        }
-        ElementType::C3D15 => (&c3d15::QUADS[face - 3], FaceShape::Quad8, &QUAD_GAUSS_2X2),
-    };
-    let face_coords: Vec<[f64; 3]> = nodes.iter().map(|&n| coords[n]).collect();
-    (nodes, face::samples(shape, &face_coords, points))
+    let face = &kind.spec().faces[face - 1];
+    let face_coords: Vec<[f64; 3]> = face.nodes.iter().map(|&n| coords[n]).collect();
+    let samples = face::samples(face.shape, &face_coords, face.points);
+    (face.nodes, samples)
 }
 
 /// Consistent nodal forces (node-major, `3 * nodes`) of a body force, evaluated at the
