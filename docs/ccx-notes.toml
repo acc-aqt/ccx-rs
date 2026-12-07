@@ -580,6 +580,11 @@ text = "ccx's rules for the iterations of surface-to-surface contact that no sui
 
 [[comparison_notes]]
 render = ["report"]
+title = "contact_repetitive_pattern: compared on arm64 only"
+text = "The rule that lets an increment diverge when contact elements come and go with the same residuals fires only in an attempt that never settles. The iteration at which that attempt is abandoned therefore depends on round-off: on arm64, where the ccx 2.24 reference was made, ccx-rs abandons it after the 57 iterations of ccx, on x86-64 after 55. The converged increments agree on both. The test of contact_repetitive_pattern (tests/ccx_reference.rs) is therefore compiled on aarch64 only; the gate and the status file comparison are unchanged there. The rule keeps its unit tests (src/nonlinear/control.rs) on every platform."
+
+[[comparison_notes]]
+render = ["report"]
 title = "metalforming: in scope without being a target deck"
 text = "The 19 contact decks of spec #134 were target decks. metalforming (a sheet between a punch and a die: node-to-surface contact with friction, *PLASTIC and *AMPLITUDE) was not among them: it came into scope as a side effect when friction of node-to-surface contact was supported, as the 20th contact deck of the suite. It passes the gate with the attempts and iterations of ccx 2.24 and counts towards coverage like any in-scope deck."
 
