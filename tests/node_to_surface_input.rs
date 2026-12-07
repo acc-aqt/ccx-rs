@@ -212,3 +212,61 @@ fn a_surface_of_nodes_is_no_master_surface_and_no_slave_surface_of_surface_to_su
         &["slave surface SLAVE is not a surface of element faces"],
     );
 }
+
+#[test]
+fn adjust_and_small_sliding_are_unsupported_for_node_to_surface() {
+    for (parameter, needle) in [
+        (
+            ",ADJUST=0.01",
+            "ADJUST= with TYPE=NODE TO SURFACE is not supported",
+        ),
+        (
+            ",SMALL SLIDING",
+            "SMALL SLIDING with TYPE=NODE TO SURFACE is not supported",
+        ),
+    ] {
+        let pair = PAIR.replace("\nSLAVE", &format!("{parameter}\nSLAVE"));
+        assert_fails_with(
+            solve_text("pair.inp", &deck(&format!("{SLAVE}{INTERACTION}{pair}"))),
+            &[needle, &format!("line {} of pair.inp", CONTACT_LINE + 7)],
+        );
+    }
+}
+
+#[test]
+fn a_deck_with_both_formulations_is_unsupported() {
+    // ccx solves every pair with the formulation of the last card.
+    let faces = "*SURFACE,NAME=FACES\n2,S1\n";
+    let other = "*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE\nFACES,MASTER\n";
+    assert_fails_with(
+        solve_text(
+            "mixed.inp",
+            &deck(&format!("{SLAVE}{faces}{INTERACTION}{PAIR}{other}")),
+        ),
+        &[
+            "*CONTACT PAIR cards with different TYPE= in one deck are not supported",
+            &format!("line {} of mixed.inp", CONTACT_LINE + 11),
+        ],
+    );
+}
+
+#[test]
+fn a_tied_behaviour_and_friction_are_unsupported_for_node_to_surface() {
+    let tied = "*SURFACE INTERACTION,NAME=SI\n\
+                *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED\n1.e7\n\
+                *FRICTION\n1.e30,1.e6\n";
+    assert_fails_with(
+        solve_text("tied.inp", &deck(&format!("{SLAVE}{tied}{PAIR}"))),
+        &["PRESSURE-OVERCLOSURE=TIED needs TYPE=SURFACE TO SURFACE"],
+    );
+    let exponential = "*SURFACE INTERACTION,NAME=SI\n\
+                       *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=EXPONENTIAL\n0.01,10.\n\
+                       *FRICTION\n0.2,1.e5\n";
+    assert_fails_with(
+        solve_text(
+            "friction.inp",
+            &deck(&format!("{SLAVE}{exponential}{PAIR}")),
+        ),
+        &["*FRICTION with TYPE=NODE TO SURFACE is not supported"],
+    );
+}
