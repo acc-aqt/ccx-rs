@@ -767,6 +767,76 @@ mod tests {
         outcomes
     }
 
+    /// A solver that counts the systems it is given, per kind.
+    struct Counting {
+        solver: FaerCholesky,
+        symmetric: std::cell::Cell<usize>,
+        unsymmetric: std::cell::Cell<usize>,
+    }
+
+    impl LinearSolver for Counting {
+        fn solve(
+            &self,
+            matrix: SymmetricMatrix,
+            rhs: &[f64],
+            times: &mut PhaseTimes,
+        ) -> std::result::Result<Vec<f64>, SolverError> {
+            self.symmetric.set(self.symmetric.get() + 1);
+            self.solver.solve(matrix, rhs, times)
+        }
+
+        fn solve_indefinite(
+            &self,
+            matrix: SymmetricMatrix,
+            rhs: &[f64],
+            times: &mut PhaseTimes,
+        ) -> std::result::Result<Vec<f64>, SolverError> {
+            self.symmetric.set(self.symmetric.get() + 1);
+            self.solver.solve_indefinite(matrix, rhs, times)
+        }
+
+        fn solve_unsymmetric(
+            &self,
+            matrix: UnsymmetricMatrix,
+            rhs: &[f64],
+            times: &mut PhaseTimes,
+        ) -> std::result::Result<Vec<f64>, SolverError> {
+            self.unsymmetric.set(self.unsymmetric.get() + 1);
+            self.solver.solve_unsymmetric(matrix, rhs, times)
+        }
+    }
+
+    /// How many symmetric and how many unsymmetric systems a deck in tests/decks is solved
+    /// with.
+    fn systems_of(name: &str) -> (usize, usize) {
+        let path = format!("{}/tests/decks/{name}.inp", env!("CARGO_MANIFEST_DIR"));
+        let source = input::DeckSource::file_system();
+        let deck = input::read_deck(&source, &path, &mut Vec::new()).unwrap();
+        let solver = Counting {
+            solver: FaerCholesky::new(1),
+            symmetric: Default::default(),
+            unsymmetric: Default::default(),
+        };
+        run_steps(&deck, &solver, &mut PhaseTimes::default(), |_| Ok(())).unwrap();
+        (solver.symmetric.get(), solver.unsymmetric.get())
+    }
+
+    #[test]
+    fn contact_without_friction_and_tied_contact_are_solved_as_symmetric_systems() {
+        for name in ["contact_c3d8_nonmatching", "contact_tied"] {
+            let (symmetric, unsymmetric) = systems_of(name);
+            assert!(symmetric > 0, "{name}");
+            assert_eq!(unsymmetric, 0, "{name}");
+        }
+    }
+
+    #[test]
+    fn contact_with_friction_is_solved_as_unsymmetric_systems_once_it_has_an_element() {
+        // Fifteen iterations in all (the status file of ccx). The surfaces touch from the
+        // start, so already the first one has contact elements.
+        assert_eq!(systems_of("contact_friction_block"), (0, 15));
+    }
+
     #[test]
     fn a_model_assembled_into_the_unsymmetric_matrix_gives_the_symmetric_displacements() {
         let path = format!(

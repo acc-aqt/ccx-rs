@@ -417,6 +417,24 @@ fn nlgeom_and_tied_contact_decks_take_the_attempts_and_iterations_of_ccx() {
     }
 }
 
+/// Surface-to-surface contact with friction: a block sheared over two steps, with the
+/// statistics of the contact force (contact5), and two cubes pressed together and sheared in
+/// one increment (cubes).
+#[test]
+fn friction_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["contact5", "cubes"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
 /// beamcr's first attempt exceeds `CETOL` and is cut back by the creep criterion.
 #[test]
 fn beamcr_takes_the_attempts_and_iterations_of_ccx() {
