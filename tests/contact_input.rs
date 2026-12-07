@@ -247,10 +247,7 @@ fn contact_keywords_outside_the_scope_stay_unsupported_keywords() {
             "*CLEARANCE",
         ),
         ("*CONTACT DAMPING\n0.1\n", "*CONTACTDAMPING"),
-        (
-            "*CHANGE FRICTION,INTERACTION=SI\n",
-            "*CHANGEFRICTION",
-        ),
+        ("*CHANGE FRICTION,INTERACTION=SI\n", "*CHANGEFRICTION"),
     ] {
         assert_fails_with(
             solve_text(
