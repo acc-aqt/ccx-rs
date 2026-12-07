@@ -454,9 +454,13 @@ pub enum ContactOutput {
     Stress,
     /// CELS: the energy of the contact spring.
     SpringEnergy,
+    /// CF: the statistics of the contact force of one contact pair (an index into
+    /// `Model::contact_pairs`), named on the card by `SLAVE=` and `MASTER=`.
+    Force { pair: usize },
 }
 
-/// One output of a `*CONTACT PRINT` card: a row per contact element of the model.
+/// One output of a `*CONTACT PRINT` card: a row per contact element of the model, or the
+/// force statistics of a contact pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContactPrint {
     pub output: ContactOutput,

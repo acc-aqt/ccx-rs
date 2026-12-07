@@ -158,12 +158,18 @@ impl DeckReader {
         self.add_request(card, Request::ElementFile(labels))
     }
 
-    /// `*CONTACT PRINT` (ccx contactprints.f): CDIS, CSTR and CELS for every contact element.
+    /// `*CONTACT PRINT` (ccx contactprints.f): CDIS, CSTR and CELS for every contact element,
+    /// and CF for the contact pair whose surfaces `SLAVE=` and `MASTER=` name.
     /// ccx reads the first four characters of a label; the names it documents are accepted.
     pub(super) fn read_contact_print(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["TOTALS", "FREQUENCY"])?;
+        card.check_params(&["TOTALS", "FREQUENCY", "SLAVE", "MASTER"])?;
         self.check_contact_pair(card, "*CONTACT PRINT")?;
         let totals = totals_param(card)?;
+        let surfaces = (card.param("SLAVE"), card.param("MASTER"));
+        let pair =
+            self.model.contact_pairs.iter().position(|pair| {
+                surfaces == (Some(pair.slave.as_str()), Some(pair.master.as_str()))
+            });
         let mut prints = Vec::new();
         for data in &card.data {
             for label in data.fields.iter().filter(|f| !f.is_empty()) {
@@ -171,6 +177,11 @@ impl DeckReader {
                     "CDIS" | "CDISP" => ContactOutput::Displacement,
                     "CSTR" | "CSTRE" | "CSTRESS" => ContactOutput::Stress,
                     "CELS" => ContactOutput::SpringEnergy,
+                    "CF" => ContactOutput::Force {
+                        pair: pair.ok_or_else(|| {
+                            data.error("*CONTACT PRINT: no existing contact pair defined")
+                        })?,
+                    },
                     other => {
                         return Err(
                             data.error(format!("unsupported *CONTACT PRINT output {other}"))
@@ -493,6 +504,44 @@ mod contact_tests {
     }
 
     #[test]
+    fn contact_print_reads_the_force_statistics_of_the_pair_named_by_slave_and_master() {
+        let steps = steps(deck_with(
+            "*CONTACT PRINT,SLAVE=SLAVE,MASTER=MASTER\nCF,CSTR",
+        ));
+
+        assert_eq!(
+            contact_prints(&steps[0]),
+            [
+                (ContactOutput::Force { pair: 0 }, Totals::No),
+                (ContactOutput::Stress, Totals::No)
+            ]
+        );
+    }
+
+    #[test]
+    fn force_statistics_need_the_surfaces_of_a_contact_pair_as_in_ccx() {
+        for card in [
+            "*CONTACT PRINT\nCF",
+            "*CONTACT PRINT,SLAVE=SLAVE\nCF",
+            "*CONTACT PRINT,MASTER=MASTER\nCF",
+            "*CONTACT PRINT,SLAVE=MASTER,MASTER=SLAVE\nCF",
+            "*CONTACT PRINT,SLAVE=SLAVE,MASTER=NONE\nCF",
+        ] {
+            let error = read_error(deck_with(card));
+
+            assert!(
+                error.contains("*CONTACT PRINT: no existing contact pair defined"),
+                "{card}: {error}"
+            );
+            let line = CARD_LINE + 1;
+            assert!(
+                error.contains(&format!("line {line} of job.inp")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
     fn the_longer_variable_names_ccx_accepts_are_the_same_outputs() {
         let print = steps(deck_with(
             "*CONTACT PRINT\nCDISP,CSTRE,CSTRESS\n*CONTACT FILE\nCDISP",
@@ -589,7 +638,6 @@ mod contact_tests {
     #[test]
     fn contact_outputs_ccx_rs_does_not_write_are_errors_naming_label_and_line() {
         for (card, label) in [
-            ("*CONTACT PRINT", "CF"),
             ("*CONTACT PRINT", "CFN"),
             ("*CONTACT PRINT", "CFS"),
             ("*CONTACT PRINT", "CNUM"),
@@ -616,7 +664,6 @@ mod contact_tests {
     #[test]
     fn contact_card_parameters_ccx_rs_does_not_handle_are_errors() {
         for (card, parameter) in [
-            ("*CONTACT PRINT,SLAVE=SLAVE,MASTER=MASTER\nCDIS", "SLAVE"),
             ("*CONTACT PRINT,NSET=NALL\nCDIS", "NSET"),
             ("*CONTACT PRINT,TIME POINTS=T1\nCDIS", "TIMEPOINTS"),
             ("*CONTACT PRINT,GLOBAL=YES\nCDIS", "GLOBAL"),
