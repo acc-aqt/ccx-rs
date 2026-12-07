@@ -114,7 +114,7 @@ pub enum StepEvent<'a> {
 /// Solves the deck's steps in order, reporting each step's start and written increments to
 /// `on_event`, and adding the time per solution phase to `times`. A step solves linearly,
 /// or by the nonlinear procedure where ccx would use its nonlinear driver (NLGEOM, or a deck
-/// with a nonlinear material). Stops at
+/// with a nonlinear material or a contact pair). Stops at
 /// the first error, from a step or from `on_event`, and after a `*NO ANALYSIS` step. The deck
 /// itself is not changed.
 pub fn run_steps(

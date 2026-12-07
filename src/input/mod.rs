@@ -72,13 +72,38 @@ pub fn read_deck(
     path: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Deck> {
+    read_deck_as(source, path, Trigger::Deck, diagnostics)
+}
+
+/// What sends the steps of a deck to the nonlinear procedure.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Trigger {
+    /// What the deck says: NLGEOM, a nonlinear material.
+    Deck,
+    /// Also a contact pair the deck does not have: the deck is read as if `*CONTACT PAIR`
+    /// were among its model cards.
+    ContactPair,
+}
+
+/// [`read_deck`] with the steps sent to the nonlinear procedure by `trigger`.
+pub fn read_deck_as(
+    source: &DeckSource,
+    path: &str,
+    trigger: Trigger,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<Deck> {
     let log = DiagnosticLog::default();
-    let deck = read_logged_deck(source, path, &log);
+    let deck = read_logged_deck(source, path, trigger, &log);
     diagnostics.extend(log.take());
     deck
 }
 
-fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Result<Deck> {
+fn read_logged_deck(
+    source: &DeckSource,
+    path: &str,
+    trigger: Trigger,
+    log: &DiagnosticLog,
+) -> Result<Deck> {
     let mut heading = Vec::new();
     let mut seen_step = false;
     let mut cards = Vec::new();
@@ -112,6 +137,9 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         diagnostics: log.clone(),
         nonlinear_only: None,
     };
+    if trigger == Trigger::ContactPair {
+        reader.history.contact_pair();
+    }
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
     }
