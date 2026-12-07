@@ -92,6 +92,9 @@ pub struct ElementState {
     /// The largest contribution of a point to the creep criterion of a `*VISCO` step (ccx
     /// `depvisc`); zero without creep.
     pub creep_error: f64,
+    /// The tangent the law gave at the last point: what ccx goes on with at a point whose
+    /// law asks for a cutback (see [`Evaluation::previous_tangent`]).
+    pub law_tangent: Option<ElasticityMatrix>,
 }
 
 /// How an element is evaluated: its law and what the procedure hands to every integration
@@ -115,6 +118,11 @@ pub struct Evaluation<'a> {
     /// law is evaluated at the Green-Lagrange strain of the start, and its stress is replaced
     /// by its tangent times the linear strain of the change.
     pub linear_from: Option<&'a [f64]>,
+    /// The law tangent of the point ccx evaluated before the first point of this element:
+    /// the last point of the element with the next smaller number, when the procedure
+    /// evaluates all elements. ccx's laws return without a tangent when they ask for a
+    /// cutback, and resultsmech.f goes on with the one left from the point before.
+    pub previous_tangent: Option<&'a ElasticityMatrix>,
 }
 
 impl<'a> Evaluation<'a> {
@@ -131,6 +139,7 @@ impl<'a> Evaluation<'a> {
             orientation: None,
             committed: None,
             linear_from: None,
+            previous_tangent: None,
         }
     }
 }

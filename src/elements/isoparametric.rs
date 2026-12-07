@@ -41,19 +41,9 @@ pub fn element_state(
     u: &[f64],
 ) -> Result<ElementState, String> {
     let mut state = empty_state(coords.len(), rule.len());
-    let mut previous = None;
     for &(point, weight) in rule {
         let (dn, det) = global_derivatives(coords, &shape.derivatives(point))?;
-        let tangent = add_point(
-            &mut state,
-            evaluation,
-            &dn,
-            det,
-            weight,
-            u,
-            previous.as_ref(),
-        )?;
-        previous = Some(tangent);
+        add_point(&mut state, evaluation, &dn, det, weight, u)?;
     }
     mirror_upper_blocks(&mut state.tangent.values, 3 * coords.len());
     Ok(state)
@@ -71,6 +61,7 @@ pub(super) fn empty_state(nodes: usize, points: usize) -> ElementState {
         points: Vec::with_capacity(points),
         cut_back: None,
         creep_error: 0.0,
+        law_tangent: None,
     }
 }
 
@@ -79,10 +70,10 @@ pub(super) fn empty_state(nodes: usize, points: usize) -> ElementState {
 /// `B^T C B`, and under large deformation `B = B(F)` plus the initial-stress part
 /// `dN_a S dN_b I`. Returns the law's tangent at the point. A law that asks for a cutback
 /// adds its request and the stress it gives meanwhile, with the state left as committed and
-/// with the tangent of the element's point before, `previous`: ccx's laws return without a
-/// tangent, and resultsmech.f goes on with the one left from the point it evaluated last
-/// (for the first point of an element, here the tangent the law gives). A law that stops the
-/// run is the error. In a linear first iteration (`Evaluation::linear_from`) `u` is the
+/// with the tangent of the point before: ccx's laws return without a tangent, and
+/// resultsmech.f goes on with the one left from the point it evaluated last. For the first
+/// point of an element that is [`Evaluation::previous_tangent`], and without one the tangent
+/// the law gives. A law that stops the run is the error. In a linear first iteration (`Evaluation::linear_from`) `u` is the
 /// change of the displacements.
 pub(super) fn add_point(
     state: &mut ElementState,
@@ -91,7 +82,6 @@ pub(super) fn add_point(
     det: f64,
     weight: f64,
     u: &[f64],
-    previous: Option<&ElasticityMatrix>,
 ) -> Result<ElasticityMatrix, String> {
     let f = deformation_gradient(dn, u);
     let large = evaluation.kinematics == Kinematics::Large;
@@ -115,6 +105,7 @@ pub(super) fn add_point(
         None => (strain, f),
     };
     let law = evaluation.law;
+    let previous = state.law_tangent.as_ref().or(evaluation.previous_tangent);
     let committed = evaluation
         .committed
         .map(|points| &points[state.points.len()]);
@@ -180,6 +171,7 @@ pub(super) fn add_point(
                 (0..6).map(|m| ba[m][i] * stress[m]).sum::<f64>() * det * weight;
         }
     }
+    state.law_tangent = Some(tangent);
     state.points.push(PointState {
         strain: law.reported_strain(&input),
         stress,

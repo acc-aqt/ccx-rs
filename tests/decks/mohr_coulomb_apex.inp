@@ -1,0 +1,59 @@
+** *MOHR COULOMB at the apex of its yield surface, without NLGEOM: two distorted C3D8 are
+** stretched along x by a prescribed displacement and sheared by a load until points return
+** to the apex with all three planes active. There ccx inverts the 3x3 matrix of its tangent
+** with two wrong signs (mohrcoulomb.f, b(1,3) and b(3,1)), so attempts converge slowly and
+** are abandoned after up to nine iterations; others are abandoned because the law asks for
+** a smaller increment. In increment 15 the law cannot return the stress at the first point
+** of element 30 at the displacements the attempt starts from: ccx goes on with the tangent
+** of the last point of element 20. The amplitude ends the step before the run fails with
+** too many cutbacks. PEEQ in the .dat and the .frd of every increment.
+*NODE,NSET=NALL
+101,0.0,0.0,0.0
+103,0.0,0.0,1.0
+105,0.0,1.0,0.0
+107,0.0,1.0,1.0
+109,1.0,0.0,0.0
+111,1.1,0.0,1.0
+113,1.0,1.0,0.0
+115,1.0,1.0,1.0
+117,2.0,0.0,0.0
+119,2.0,0.0,1.0
+121,2.0,1.0,0.0
+123,2.1,1.05,0.95
+*ELEMENT,TYPE=C3D8,ELSET=EALL
+20,109,117,121,113,111,119,123,115
+30,101,109,113,105,103,111,115,107
+*NSET,NSET=FIX
+101,103,105,107
+*NSET,NSET=TIP
+117,119,121,123
+*BOUNDARY
+FIX,1,3
+*MATERIAL,NAME=SOIL
+*ELASTIC
+21000.,0.26
+*MOHR COULOMB
+25.,5.
+*MOHR COULOMB HARDENING
+10.,0.
+30.,0.5
+30.,1.
+*SOLID SECTION,ELSET=EALL,MATERIAL=SOIL
+*AMPLITUDE,NAME=RAMP
+0.,0.,1.,1.
+*STEP,INC=100
+*STATIC
+0.25,0.8
+*BOUNDARY,AMPLITUDE=RAMP
+TIP,1,1,0.004
+*CLOAD,AMPLITUDE=RAMP
+TIP,2,2.
+*NODE PRINT,NSET=NALL
+U
+*EL PRINT,ELSET=EALL
+S,PEEQ
+*NODE FILE
+U
+*EL FILE
+S,PEEQ
+*END STEP

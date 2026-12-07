@@ -102,8 +102,7 @@ pub fn element_state(
 ) -> Result<ElementState, String> {
     let (gradient, volume) = mean_gradient(coords)?;
     let mut state = isoparametric::empty_state(NODES, 1);
-    let tangent =
-        isoparametric::add_point(&mut state, evaluation, &gradient, volume, 1.0, u, None)?;
+    let tangent = isoparametric::add_point(&mut state, evaluation, &gradient, volume, 1.0, u)?;
     isoparametric::mirror_upper_blocks(&mut state.tangent.values, SIZE);
     let modulus = evaluation.law.hourglass_modulus(&tangent);
     let hourglass = hourglass_stiffness(coords, &gradient, volume, modulus);

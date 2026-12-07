@@ -218,9 +218,16 @@ impl MohrCoulomb {
         let a = padded(n, |i, j| {
             dot(active[i].normal, active[j].return_direction) + dk * dm * dfiso
         });
-        let (adjugate, det) = adjugate(&a);
+        let (mut adjugate, det) = adjugate(&a);
         if n == 3 && det.abs() < 1e-30 {
             return Err(cut_back());
+        }
+        if n == 3 {
+            // mohrcoulomb.f inverts the matrix of the apex with the wrong sign in b(1,3) and
+            // b(3,1), so its tangent there is not the derivative of its stress; the
+            // iterations of an increment follow from it.
+            adjugate[0][2] = -adjugate[0][2];
+            adjugate[2][0] = -adjugate[2][0];
         }
         let mut dsde = [[0.0; 6]; 6];
         for (p, row) in dsde.iter_mut().enumerate().take(3) {

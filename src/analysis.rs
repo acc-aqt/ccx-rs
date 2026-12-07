@@ -9,7 +9,7 @@ use crate::elements::{
 };
 use crate::error::{Error, Result};
 use crate::input::Deck;
-use crate::material::{self, Axes, LinearElastic, Response, Time};
+use crate::material::{self, Axes, ElasticityMatrix, LinearElastic, Response, Time};
 use crate::model::{
     Dof, Element, ElementId, LawDefinition, Model, NodeId, Procedure, Step, to_global, to_local,
 };
@@ -414,7 +414,7 @@ fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<StepResult>
     let states = model
         .elements
         .iter()
-        .map(|element| element_state(model, element, &displacements, &Iterate::LINEAR, None))
+        .map(|element| element_state(model, element, &displacements, &Iterate::LINEAR, None, None))
         .collect::<Result<Vec<_>>>()?;
     Ok(result_from_states(model, dofs, displacements, &states))
 }
@@ -613,13 +613,15 @@ impl Iterate<'_> {
 
 /// ccx resultsmech.f: the element's internal forces (ccx `fn`) and integration-point states
 /// at the nodal displacements, from the law of its material. `committed` are its points at
-/// the start of the increment (`None`: undeformed).
+/// the start of the increment (`None`: undeformed), `previous_tangent` the law tangent of the
+/// point evaluated before its first one (see `Evaluation::previous_tangent`).
 pub(crate) fn element_state(
     model: &Model,
     element: &Element,
     displacements: &[[f64; 3]],
     iterate: &Iterate<'_>,
     committed: Option<&[PointState]>,
+    previous_tangent: Option<&ElasticityMatrix>,
 ) -> Result<ElementState> {
     let orientation = element_orientation(model, element);
     let law = material::law_of(model.material_of(element), orientation);
@@ -635,6 +637,7 @@ pub(crate) fn element_state(
         orientation,
         committed,
         linear_from: linear_from.as_deref(),
+        previous_tangent,
     };
     elements::element_state(
         element.kind,

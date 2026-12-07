@@ -798,6 +798,27 @@ fn a_point_whose_law_asks_for_a_cutback_takes_the_tangent_of_the_point_before_it
 }
 
 #[test]
+fn a_first_point_whose_law_asks_for_a_cutback_takes_the_tangent_handed_to_the_element() {
+    let law = SoftUntilItsLimit;
+    let (coords, _) = element(ElementType::C3D8, 0.0);
+    // Every point is beyond the limit, so each goes on with the tangent of the one before.
+    let mut gradient = [[0.0; 3]; 3];
+    gradient[0][0] = 0.02;
+    let u = homogeneous(&coords, gradient);
+    let quarter = steel().map(|row| row.map(|c| 0.25 * c));
+    let evaluation = Evaluation {
+        previous_tangent: Some(&quarter),
+        ..Evaluation::new(&law, Kinematics::Small)
+    };
+    let state = element_state(ElementType::C3D8, &coords, &u, &evaluation).unwrap();
+    assert_eq!(state.cut_back, Some(0.25));
+    let steel = stiffness(ElementType::C3D8, &coords, &steel(), 0.0).unwrap();
+    for (actual, steel) in state.tangent.values.iter().zip(&steel.values) {
+        assert!((actual - 0.25 * steel).abs() < 1e-9 * YOUNGS_MODULUS);
+    }
+}
+
+#[test]
 fn a_law_that_stops_the_run_fails_the_element_with_its_message() {
     let law = Limited { stops: true };
     let evaluation = Evaluation::new(&law, Kinematics::Small);

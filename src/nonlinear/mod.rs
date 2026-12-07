@@ -542,6 +542,11 @@ fn ramp_start(previous: Option<&Step>, step: &Step) -> Step {
 
 /// The state of every element at `displacements`, from its points at the start of the
 /// increment (`committed`, per element in model order; `None`: undeformed).
+///
+/// The elements are evaluated by increasing number, as ccx does on one thread, and each is
+/// handed the law tangent of the last point of the element before it if that has the same
+/// material: what a point whose law asks for a cutback goes on with (resultsmech.f). The
+/// first element gets none: ccx has there what an earlier evaluation left in memory.
 fn element_states(
     deck: &Deck,
     displacements: &[[f64; 3]],
@@ -549,15 +554,28 @@ fn element_states(
     committed: Option<&[Vec<PointState>]>,
 ) -> Result<Vec<ElementState>> {
     let model = &deck.model;
-    model
-        .elements
-        .iter()
-        .enumerate()
-        .map(|(index, element)| {
-            let points = committed.map(|points| points[index].as_slice());
-            analysis::element_state(model, element, displacements, iterate, points)
-        })
-        .collect()
+    let mut by_number: Vec<usize> = (0..model.elements.len()).collect();
+    by_number.sort_by_key(|&index| model.elements[index].id);
+    let mut states: Vec<Option<ElementState>> = model.elements.iter().map(|_| None).collect();
+    let mut before: Option<usize> = None;
+    for index in by_number {
+        let element = &model.elements[index];
+        let previous_tangent = before
+            .filter(|&before| model.elements[before].material == element.material)
+            .and_then(|before| states[before].as_ref()?.law_tangent.as_ref());
+        let points = committed.map(|points| points[index].as_slice());
+        let state = analysis::element_state(
+            model,
+            element,
+            displacements,
+            iterate,
+            points,
+            previous_tangent,
+        )?;
+        states[index] = Some(state);
+        before = Some(index);
+    }
+    Ok(states.into_iter().flatten().collect())
 }
 
 /// ccx `qa[3]` (`depvisc`): the largest creep strain error of an integration point.
@@ -596,6 +614,7 @@ mod tests {
             points: Vec::new(),
             cut_back,
             creep_error: 0.0,
+            law_tangent: None,
         }
     }
 

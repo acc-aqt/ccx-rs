@@ -613,6 +613,16 @@ fn creep_above_a_yield_stress_under_nlgeom_takes_the_increments_of_ccx() {
     assert_status_file_matches_ccx(name);
 }
 
+/// At the apex ccx's tangent has two wrong signs, which decide how its attempts converge, and
+/// an attempt that starts with the law failing at the first point of an element goes on with
+/// the tangent of the last point of the element before.
+#[test]
+fn mohr_coulomb_returns_to_the_apex_take_the_attempts_and_iterations_of_ccx() {
+    let name = "mohr_coulomb_apex";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
 /// Under NLGEOM ccx takes the creep strain error of `*CREEP` materials only (incplas.f), so
 /// a `*PLASTIC` material without `*CREEP` can be followed there.
 #[test]
