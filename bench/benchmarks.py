@@ -497,10 +497,6 @@ class Hertz(Benchmark):
 
     def levels(self, kind):
         # Fewer than three cells across the contact radius leave too few nodes for the line.
-        if kind == "C3D6":
-            # n = 16 ends with tension in the contact area: ccx appends a zero-size increment,
-            # which ccx-rs does not have yet (#148).
-            return [8, 12]
         return [4, 6, 8] if kind in meshing.QUADRATIC else [8, 12, 16]
 
     def exact(self):
