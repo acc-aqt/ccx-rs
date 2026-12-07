@@ -29,7 +29,8 @@ use logarithmic_total::AtLogarithmicStrain;
 use orthotropic_plastic::OrthotropicPlastic;
 
 use crate::model::{
-    AnisotropicConstants, Elastic, IsotropicElastic, LawDefinition, Material, OrthotropicConstants,
+    AnisotropicConstants, Elastic, IsotropicElastic, LawDefinition, Material, Model,
+    OrthotropicConstants,
 };
 
 /// 6x6 elasticity matrix, strain order xx, yy, zz, xy, xz, yz with engineering shear.
@@ -64,6 +65,18 @@ pub fn law_of(material: &Material, orientation: Option<&Axes>) -> Box<dyn Materi
             user::law(&material.name, &user.constants).expect("validated user material")
         }
     }
+}
+
+/// The number of state variables ccx keeps and writes for every integration point of `model`
+/// (ccx `nstate_`): the largest count over the laws of all its materials, used or not.
+pub fn state_variables(model: &Model) -> usize {
+    model
+        .materials
+        .iter()
+        .filter(|material| material.law.is_some())
+        .map(|material| law_of(material, None).state_variables())
+        .max()
+        .unwrap_or(0)
 }
 
 /// Elasticity matrix in the material axes.

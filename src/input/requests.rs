@@ -123,7 +123,7 @@ impl DeckReader {
     }
 
     pub(super) fn read_element_file(&mut self, card: &Card) -> Result<()> {
-        let supported = [&["S", "E", "PEEQ", "ERR", "NOE"], CONVERTED_TO_PEEQ].concat();
+        let supported = [&["S", "E", "PEEQ", "SDV", "ERR", "NOE"], CONVERTED_TO_PEEQ].concat();
         let (labels, _) = file_labels(card, &supported)?;
         let labels = labels
             .iter()
@@ -131,6 +131,7 @@ impl DeckReader {
                 "S" => ElementFileLabel::Stress,
                 "E" => ElementFileLabel::Strain,
                 "PEEQ" => ElementFileLabel::EquivalentPlasticStrain,
+                "SDV" => ElementFileLabel::StateVariables,
                 "ERR" => ElementFileLabel::StressError,
                 "NOE" => ElementFileLabel::NoStressError,
                 label => {

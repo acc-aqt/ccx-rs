@@ -97,6 +97,8 @@ pub enum ElementFileLabel {
     Strain,
     /// `PEEQ` or `PE`.
     EquivalentPlasticStrain,
+    /// `SDV`.
+    StateVariables,
     /// `ERR`.
     StressError,
     /// `NOE`: turns the stress error estimate off.
@@ -706,6 +708,7 @@ impl StepHistory {
                     self.files.stress = false;
                     self.files.strain = false;
                     self.files.equivalent_plastic_strain = false;
+                    self.files.state_variables = false;
                     self.files.stress_error = false;
                 }
                 let files = &mut self.files;
@@ -719,6 +722,7 @@ impl StepHistory {
                         ElementFileLabel::EquivalentPlasticStrain => {
                             files.equivalent_plastic_strain = true;
                         }
+                        ElementFileLabel::StateVariables => files.state_variables = true,
                         ElementFileLabel::StressError => files.stress_error = true,
                         ElementFileLabel::NoStressError => files.stress_error = false,
                     }

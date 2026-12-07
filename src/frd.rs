@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use crate::analysis::{IntegrationPointResult, StepResult};
 use crate::elements;
 use crate::error_estimator;
+use crate::material;
 use crate::model::{ElementType, Model, Step, to_local};
 
 /// The `.frd` file being built: header and mesh first, then per-step result blocks.
@@ -80,6 +81,19 @@ impl FrdWriter {
             });
             let strain: Vec<f64> = strain.iter().map(|value| value[0]).collect();
             self.write_scalar_block(step_number, time, "PE", "PE", &strain);
+        }
+        if files.state_variables {
+            let components: Vec<Vec<f64>> = (0..material::state_variables(model))
+                .map(|index| {
+                    nodal_average(model, result, |p| {
+                        [p.state_variable(index), 0.0, 0.0, 0.0, 0.0, 0.0]
+                    })
+                    .iter()
+                    .map(|value| value[0])
+                    .collect()
+                })
+                .collect();
+            self.write_state_block(step_number, time, &components);
         }
         if files.stress_error {
             let error = error_estimator::stress_error(model, result);
@@ -304,6 +318,26 @@ impl FrdWriter {
         writeln!(out, " -5  {component:<8}{:>5}{:>5}{:>5}{:>5}", 1, 1, 0, 0).unwrap();
         for &node in &self.used_nodes {
             writeln!(out, " -1{node:>10}{}", e12_5_columns(&[values[node]])).unwrap();
+        }
+        writeln!(out, " -3").unwrap();
+    }
+
+    /// SDV block (`SDV1..`): the state variables, one list of nodal values per variable. A
+    /// node's values continue on ` -2` records after every six.
+    fn write_state_block(&mut self, step_number: usize, time: f64, components: &[Vec<f64>]) {
+        self.write_block_header(step_number, time);
+        let out = &mut self.out;
+        writeln!(out, " -4  SDV       {:>3}    1", components.len()).unwrap();
+        for number in 1..=components.len() {
+            writeln!(out, " -5  SDV{number:<3}      1    1    0    0").unwrap();
+        }
+        for &node in &self.used_nodes {
+            let values: Vec<f64> = components.iter().map(|values| values[node]).collect();
+            let mut record = format!(" -1{node:>10}");
+            for line in values.chunks(6) {
+                writeln!(out, "{record}{}", e12_5_columns(line)).unwrap();
+                record = format!(" -2{:10}", "");
+            }
         }
         writeln!(out, " -3").unwrap();
     }

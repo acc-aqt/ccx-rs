@@ -204,8 +204,8 @@ pub struct Creep {
     pub norton: Norton,
 }
 
-/// Norton `*CREEP` on `*ELASTIC, TYPE=ORTHO` or `ENGINEERING CONSTANTS` (ccx material kind
-/// -54): orthotropic elasticity with von Mises plasticity and creep.
+/// `*PLASTIC`, Norton `*CREEP` or both on `*ELASTIC, TYPE=ORTHO` or `ENGINEERING CONSTANTS`
+/// (ccx material kind -54): orthotropic elasticity with von Mises plasticity and creep.
 #[derive(Debug, Clone)]
 pub struct OrthotropicPlastic {
     pub elastic: OrthotropicConstants,
@@ -246,7 +246,7 @@ pub enum LawDefinition {
     Hyperfoam(Hyperfoam),
     /// `*MOHR COULOMB`.
     MohrCoulomb(MohrCoulomb),
-    /// `*CREEP` on orthotropic `*ELASTIC`.
+    /// `*PLASTIC` or `*CREEP` on orthotropic `*ELASTIC`.
     OrthotropicPlastic(OrthotropicPlastic),
     /// `*PLASTIC`.
     Plastic(Plastic),
@@ -443,7 +443,7 @@ pub enum PrintRequest {
 }
 
 /// `.frd` output requests. ccx writes the blocks in a fixed order (DISP, STRESS,
-/// TOSTRAIN, FORC, PE, ERROR), independent of the request order.
+/// TOSTRAIN, FORC, PE, SDV, ERROR), independent of the request order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FileRequests {
     /// `*NODE FILE` U.
@@ -460,6 +460,8 @@ pub struct FileRequests {
     pub strain: bool,
     /// `*EL FILE` PEEQ or PE: the equivalent plastic strain (PE block).
     pub equivalent_plastic_strain: bool,
+    /// `*EL FILE` SDV: the state variables of the material laws (SDV block).
+    pub state_variables: bool,
     /// The stress error estimate (ERROR block): `*EL FILE` ERR, also turned on by S and off
     /// by NOE, label by label (ccx noelfiles.f).
     pub stress_error: bool,

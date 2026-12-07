@@ -42,7 +42,13 @@ impl IntegrationPointResult {
     /// The equivalent plastic strain (ccx output PEEQ): the first state variable of every
     /// law that keeps one, zero for a law without state.
     pub fn equivalent_plastic_strain(&self) -> f64 {
-        self.state.first().copied().unwrap_or(0.0)
+        self.state_variable(0)
+    }
+
+    /// State variable `index` (from 0) as ccx writes it: zero where the point's law has fewer
+    /// state variables than the model ([`crate::material::state_variables`]).
+    pub fn state_variable(&self, index: usize) -> f64 {
+        self.state.get(index).copied().unwrap_or(0.0)
     }
 }
 
