@@ -7,8 +7,6 @@ same `.dat` and `.frd` result files. It covers static analysis with solid elemen
 geometrically nonlinear (NLGEOM). Its output is checked against ccx 2.24 on CalculiX's own test
 decks, on analytical solutions and on NAFEMS benchmarks.
 
-ccx-rs is also a demo project, developed by an AI-agent [software factory](AGENTS.md#software-factory).
-
 ## Build
 
 ccx-rs needs a stable Rust toolchain (edition 2024).
