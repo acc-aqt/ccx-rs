@@ -204,6 +204,17 @@ pub struct Creep {
     pub norton: Norton,
 }
 
+/// Norton `*CREEP` on `*ELASTIC, TYPE=ORTHO` or `ENGINEERING CONSTANTS` (ccx material kind
+/// -54): orthotropic elasticity with von Mises plasticity and creep.
+#[derive(Debug, Clone)]
+pub struct OrthotropicPlastic {
+    pub elastic: OrthotropicConstants,
+    /// The hardening curves, as on [`Plastic`]; a yield stress of zero without plasticity.
+    pub isotropic: Vec<HardeningPoint>,
+    pub kinematic: Vec<HardeningPoint>,
+    pub creep: Option<Norton>,
+}
+
 /// `*DEFORMATION PLASTICITY`: the constants of the Ramberg-Osgood law
 /// `E eps = sigma + alpha (|sigma| / sigma0)^(n-1) sigma`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -235,6 +246,8 @@ pub enum LawDefinition {
     Hyperfoam(Hyperfoam),
     /// `*MOHR COULOMB`.
     MohrCoulomb(MohrCoulomb),
+    /// `*CREEP` on orthotropic `*ELASTIC`.
+    OrthotropicPlastic(OrthotropicPlastic),
     /// `*PLASTIC`.
     Plastic(Plastic),
     /// `*USER MATERIAL`.

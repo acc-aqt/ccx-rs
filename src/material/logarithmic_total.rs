@@ -8,8 +8,9 @@
 //! state only, not on a strain increment.
 //!
 //! The material axes of an `*ORIENTATION` are handed to the law unchanged; ccx's own rotation
-//! of the strain into them and of the stress and tangent back is not built (no law that goes
-//! through here has directions yet).
+//! of the strain into them and of the stress and tangent back is not built: the one law with
+//! directions that goes through here ([`super::orthotropic_plastic`]) stops the run when it has
+//! material axes.
 
 use super::logarithmic::Stretch;
 use super::{Kinematics, LawFailure, LawInput, MaterialLaw, MaterialResponse};

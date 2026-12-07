@@ -524,21 +524,21 @@ impl MaterialLaw for Plastic {
 
 /// The hardening curves of a material (ccx `plconloc`). `HARDENING=KINEMATIC` and `COMBINED`
 /// fill the kinematic curve, `*CYCLIC HARDENING` adds the isotropic one to it.
-struct Hardening {
-    isotropic: Vec<HardeningPoint>,
-    kinematic: Vec<HardeningPoint>,
+pub(super) struct Hardening {
+    pub(super) isotropic: Vec<HardeningPoint>,
+    pub(super) kinematic: Vec<HardeningPoint>,
 }
 
 impl Hardening {
     /// The yield stress at the equivalent plastic strain `ep`, with the stresses of the
     /// curves scaled by `scale`, and its slope inside the curve (see [`lookup`]). Without an
     /// isotropic curve it is the first stress of the kinematic one.
-    fn isotropic(&self, ep: f64, scale: f64) -> (f64, Option<f64>) {
+    pub(super) fn isotropic(&self, ep: f64, scale: f64) -> (f64, Option<f64>) {
         Self::value(&self.isotropic, &self.kinematic, ep, scale)
     }
 
     /// The stress that drives the back stress, likewise.
-    fn kinematic(&self, ep: f64, scale: f64) -> (f64, Option<f64>) {
+    pub(super) fn kinematic(&self, ep: f64, scale: f64) -> (f64, Option<f64>) {
         Self::value(&self.kinematic, &self.isotropic, ep, scale)
     }
 

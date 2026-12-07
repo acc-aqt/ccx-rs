@@ -11,6 +11,7 @@ mod linear_elastic;
 mod logarithmic;
 pub mod logarithmic_total;
 mod mohr_coulomb;
+mod orthotropic_plastic;
 mod plastic;
 mod rubber;
 #[cfg(test)]
@@ -25,6 +26,7 @@ pub use law::{
 };
 pub use linear_elastic::LinearElastic;
 use logarithmic_total::AtLogarithmicStrain;
+use orthotropic_plastic::OrthotropicPlastic;
 
 use crate::model::{
     AnisotropicConstants, Elastic, IsotropicElastic, LawDefinition, Material, OrthotropicConstants,
@@ -53,6 +55,9 @@ pub fn law_of(material: &Material, orientation: Option<&Axes>) -> Box<dyn Materi
         LawDefinition::Hyperfoam(hyperfoam) => Box::new(*hyperfoam),
         LawDefinition::MohrCoulomb(mohr_coulomb) => {
             Box::new(mohr_coulomb::MohrCoulomb::new(mohr_coulomb))
+        }
+        LawDefinition::OrthotropicPlastic(plastic) => {
+            Box::new(OrthotropicPlastic::of(plastic, orientation))
         }
         LawDefinition::Plastic(plastic) => Box::new(plastic::Plastic::new(plastic)),
         LawDefinition::User(user) => {
