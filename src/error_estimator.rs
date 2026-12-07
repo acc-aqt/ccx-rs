@@ -6,7 +6,8 @@
 //! elements) and converted into a stress error in percent by a per-element-type heuristic.
 
 use crate::analysis::StepResult;
-use crate::model::{ElementType, Model};
+use crate::elements::ErrorHeuristic;
+use crate::model::Model;
 
 /// Estimated stress error in percent, indexed by node id (zero for unused nodes). Midside
 /// nodes get the mean of their edge corners, element by element (later elements win).
@@ -20,8 +21,9 @@ pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
     }
     let mut error = vec![0.0_f64; model.nodes.len()];
     for element in &model.elements {
-        for &node in &element.nodes[..element.kind.spec().vertices] {
-            let estimate = error_percent(element.kind, relative_spread[node]);
+        let spec = element.kind.spec();
+        for &node in &element.nodes[..spec.vertices] {
+            let estimate = spec.error_heuristic.percent(relative_spread[node]);
             error[node] = error[node].max(estimate);
         }
     }
@@ -35,35 +37,23 @@ pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
     error
 }
 
-/// Heuristic conversion of the relative spread into a stress error (%).
-fn error_percent(kind: ElementType, spread: f64) -> f64 {
-    match kind {
-        ElementType::C3D8 => {
-            if spread <= 0.157 {
-                31.847 * spread
-            } else {
-                85.324 * spread - 8.396
-            }
-        }
-        // errorestimator.f has no heuristic for C3D8R (and its single point has no spread).
-        ElementType::C3D8R => 0.0,
-        ElementType::C3D10 => 30.0 * spread,
-        ElementType::C3D4 => 0.0,
-        ElementType::C3D15 => 46.189 * spread,
-        // errorestimator.f has a C3D6 heuristic for thermal errors only.
-        ElementType::C3D6 => 0.0,
-        ElementType::C3D20 => {
-            if spread <= 0.26 {
-                5.115 * spread
-            } else {
-                27.792 * spread - 5.895
-            }
-        }
-        ElementType::C3D20R => {
-            if spread <= 0.18 {
-                20.278 * spread
-            } else {
-                74.318 * spread - 9.727
+impl ErrorHeuristic {
+    /// The stress error (%) of the relative spread.
+    fn percent(&self, spread: f64) -> f64 {
+        match *self {
+            ErrorHeuristic::None => 0.0,
+            ErrorHeuristic::Linear(slope) => slope * spread,
+            ErrorHeuristic::Bilinear {
+                knee,
+                low_slope,
+                high_slope,
+                high_offset,
+            } => {
+                if spread <= knee {
+                    low_slope * spread
+                } else {
+                    high_slope * spread - high_offset
+                }
             }
         }
     }

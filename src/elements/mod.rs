@@ -18,7 +18,7 @@ mod tet;
 
 use c3d20::Integration;
 pub use face::FaceSample;
-pub use spec::ElementType;
+pub use spec::{ElementType, ErrorHeuristic};
 
 pub use crate::material::Kinematics;
 use crate::material::{Axes, ElasticityMatrix, MaterialLaw, Response, Time, dot};

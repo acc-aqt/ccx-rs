@@ -36,6 +36,24 @@ pub struct ElementSpec {
     /// Midside nodes as pairs of element-local corner indices (0-based), in node order after
     /// the corners; empty for linear elements.
     pub midside_edges: &'static [[usize; 2]],
+    pub error_heuristic: ErrorHeuristic,
+}
+
+/// How ccx errorestimator.f converts the relative spread of the dominant principal stress
+/// over an element's integration points into a stress error in percent.
+#[derive(Debug, Clone, Copy)]
+pub enum ErrorHeuristic {
+    /// No estimate: the error is zero.
+    None,
+    /// `slope * spread`.
+    Linear(f64),
+    /// `low_slope * spread` up to `knee`, `high_slope * spread - high_offset` above it.
+    Bilinear {
+        knee: f64,
+        low_slope: f64,
+        high_slope: f64,
+        high_offset: f64,
+    },
 }
 
 /// Faces of one shape and one pressure rule from their node tables.
@@ -167,6 +185,8 @@ static SPECS: [ElementSpec; 8] = [
         frd_code: 3,
         frd_node_order: &[0, 1, 2, 3],
         midside_edges: &[],
+        // One integration point, so the spread is always zero.
+        error_heuristic: ErrorHeuristic::None,
     },
     ElementSpec {
         kind: ElementType::C3D6,
@@ -177,6 +197,8 @@ static SPECS: [ElementSpec; 8] = [
         frd_code: 2,
         frd_node_order: &[0, 1, 2, 3, 4, 5],
         midside_edges: &[],
+        // errorestimator.f has a C3D6 heuristic for thermal errors only.
+        error_heuristic: ErrorHeuristic::None,
     },
     ElementSpec {
         kind: ElementType::C3D8,
@@ -187,6 +209,12 @@ static SPECS: [ElementSpec; 8] = [
         frd_code: 1,
         frd_node_order: &[0, 1, 2, 3, 4, 5, 6, 7],
         midside_edges: &[],
+        error_heuristic: ErrorHeuristic::Bilinear {
+            knee: 0.157,
+            low_slope: 31.847,
+            high_slope: 85.324,
+            high_offset: 8.396,
+        },
     },
     ElementSpec {
         kind: ElementType::C3D8R,
@@ -197,6 +225,8 @@ static SPECS: [ElementSpec; 8] = [
         frd_code: 1,
         frd_node_order: &[0, 1, 2, 3, 4, 5, 6, 7],
         midside_edges: &[],
+        // errorestimator.f has no heuristic for C3D8R (and its single point has no spread).
+        error_heuristic: ErrorHeuristic::None,
     },
     ElementSpec {
         kind: ElementType::C3D10,
@@ -207,6 +237,7 @@ static SPECS: [ElementSpec; 8] = [
         frd_code: 6,
         frd_node_order: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
         midside_edges: &TET10_MIDSIDE_EDGES,
+        error_heuristic: ErrorHeuristic::Linear(30.0),
     },
     ElementSpec {
         kind: ElementType::C3D15,
@@ -218,6 +249,7 @@ static SPECS: [ElementSpec; 8] = [
         // frd.c: nodes 1..9,13 | 14,15,10,11,12
         frd_node_order: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11],
         midside_edges: &WEDGE15_MIDSIDE_EDGES,
+        error_heuristic: ErrorHeuristic::Linear(46.189),
     },
     ElementSpec {
         kind: ElementType::C3D20,
@@ -228,6 +260,12 @@ static SPECS: [ElementSpec; 8] = [
         frd_code: 4,
         frd_node_order: &HEX20_FRD_ORDER,
         midside_edges: &HEX20_MIDSIDE_EDGES,
+        error_heuristic: ErrorHeuristic::Bilinear {
+            knee: 0.26,
+            low_slope: 5.115,
+            high_slope: 27.792,
+            high_offset: 5.895,
+        },
     },
     ElementSpec {
         kind: ElementType::C3D20R,
@@ -238,6 +276,12 @@ static SPECS: [ElementSpec; 8] = [
         frd_code: 4,
         frd_node_order: &HEX20_FRD_ORDER,
         midside_edges: &HEX20_MIDSIDE_EDGES,
+        error_heuristic: ErrorHeuristic::Bilinear {
+            knee: 0.18,
+            low_slope: 20.278,
+            high_slope: 74.318,
+            high_offset: 9.727,
+        },
     },
 ];
 
