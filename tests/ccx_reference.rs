@@ -938,6 +938,14 @@ fn benchmark_hertz_c3d20_n4_sphere_on_a_flat_takes_the_iterations_of_ccx() {
     assert_contact_deck_matches_ccx("hertz_c3d20_n4");
 }
 
+/// Two concentric cylinders in frictionless contact on a curved interface, with meshes that
+/// do not match around it: once with the inner and once with the outer one as the slave.
+#[test]
+fn benchmark_concentric_cylinders_c3d20_n4_take_the_iterations_of_ccx() {
+    assert_contact_deck_matches_ccx("concentric_cylinders_c3d20_n4");
+    assert_contact_deck_matches_ccx("concentric_cylinders_outer_slave_c3d20_n4");
+}
+
 #[test]
 fn tied_blocks_sheared_and_lifted_over_two_steps_match_ccx() {
     assert_contact_deck_matches_ccx("contact_tied");

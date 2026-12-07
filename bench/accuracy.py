@@ -55,6 +55,13 @@ _CONTACT_SURFACE_STRESS = (
     "{1} (30k DOF, the finest level). ccx 2.24 gives the same values, and the quadratic "
     "elements meet the limit"
 )
+_SPOT_CONTACT = (
+    "linear {0}: flat faces, so a polygon of 4n sides lies in one of 5n and the two touch near "
+    "the corners only. The contact stress has rows for the points in contact alone, which carry "
+    "a multiple of the mean pressure: their mean is {1} high at n=64 (220k DOF, the finest "
+    "level), falling at rate 1. The resultant of the contact pressure is within 0.01% there. "
+    "ccx 2.24 gives the same values, and the quadratic elements meet the limit"
+)
 EXCEPTIONS = {
     ("cantilever", "C3D4", "tip_deflection"): _LOCKING.format("tetrahedra"),
     ("cantilever", "C3D4", "root_stress"): _LOCKING.format("tetrahedra"),
@@ -108,6 +115,11 @@ EXCEPTIONS = {
             ("C3D4", "1.17%", 150),
             ("C3D6", "1.30%", 170),
         )
+    },
+    **{
+        (benchmark, kind, "contact_pressure"): _SPOT_CONTACT.format(kind, high)
+        for benchmark in ("concentric_cylinders", "concentric_cylinders_outer_slave")
+        for kind, high in (("C3D8", "227%"), ("C3D8R", "188%"), ("C3D4", "230%"), ("C3D6", "227%"))
     },
     **{
         ("hertz", kind, quantity): _CONTACT_SURFACE_STRESS.format(kind, what)

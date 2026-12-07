@@ -370,6 +370,69 @@ fn c3d8_lame_cylinder_converges_toward_the_closed_form() {
     );
 }
 
+/// Two concentric cylinders (1 <= r <= 1.5 and 1.5 <= r <= 2, E = 210000, nu = 0.3) in
+/// frictionless contact, the inner one under p = 2000 on its bore: one Lamé cylinder from
+/// r = 1 to r = 2, with A = p a^2 / (c^2 - a^2) = 2000/3 and B = A c^2 = 4 A. The contact
+/// pressure is -sr(1.5) = B/2.25 - A, the hoop stress at the bore A + B and the radial
+/// displacement of the outer surface (1 + nu)/E (0.4 A c + B/c).
+const CYLINDERS_A: f64 = 2000.0 / 3.0;
+const CYLINDERS_CONTACT_PRESSURE: f64 = CYLINDERS_A * (4.0 / 2.25 - 1.0);
+const CYLINDERS_HOOP_BORE: f64 = 5.0 * CYLINDERS_A;
+const CYLINDERS_UR_OUTER: f64 = 1.3 / 210_000.0 * (0.8 + 2.0) * CYLINDERS_A;
+
+/// Relative errors of the concentric-cylinder deck `name` at level 4: the mean of the
+/// contact stress over the slave integration points, the contact pressure from the forces
+/// that hold the outer cylinder on x = 0 and y = 0 (a uniform pressure on the quarter of
+/// the interface pushes it with pressure x radius x thickness along x and along y), the
+/// hoop stress at the bore and the radial displacement of the outer surface.
+fn concentric_cylinders(name: &str) -> [f64; 4] {
+    let out = run(name);
+    let contact = out.dat.block(
+        0,
+        "contact stress (slave element+face,press,tang1,tang2)",
+        common::dat::ALL_CONTACT_ELEMENTS,
+    );
+    let pressure =
+        contact.rows.iter().map(|row| row.values[0]).sum::<f64>() / contact.rows.len() as f64;
+    let held = |set: &str, axis: usize| {
+        let total = out.dat.block(0, "total force (fx,fy,fz)", set);
+        total.rows[0].values[axis].abs()
+    };
+    let thickness = 0.5 / 4.0;
+    let resultant = (held("OUTERX0", 0) + held("OUTERY0", 1)) / (2.0 * 1.5 * thickness);
+    let (_, _, hoop) = polar_means(&out, 1.0);
+    let (ur, _, _) = polar_means(&out, 2.0);
+    [
+        relative_error(pressure, CYLINDERS_CONTACT_PRESSURE),
+        relative_error(resultant, CYLINDERS_CONTACT_PRESSURE),
+        relative_error(hoop, CYLINDERS_HOOP_BORE),
+        relative_error(ur, CYLINDERS_UR_OUTER),
+    ]
+}
+
+/// The pair behaves as one cylinder whichever of the two carries the slave surface. The
+/// penalty (slope 1e9) leaves the pressure 2.5e-5 low; the curved faces of the two meshes
+/// differ by 1e-5, so the contact stress scatters from point to point at this level.
+#[test]
+fn two_concentric_cylinders_in_contact_have_the_stresses_of_one_lame_cylinder() {
+    for name in [
+        "concentric_cylinders_c3d20_n4",
+        "concentric_cylinders_outer_slave_c3d20_n4",
+    ] {
+        let [pressure, resultant, hoop, ur] = concentric_cylinders(name);
+        assert!(
+            pressure.abs() < 0.04,
+            "{name}: contact pressure error {pressure}"
+        );
+        assert!(
+            resultant.abs() < 1e-4,
+            "{name}: resultant error {resultant}"
+        );
+        assert!(hoop.abs() < 0.005, "{name}: hoop stress error {hoop}");
+        assert!(ur.abs() < 1e-4, "{name}: displacement error {ur}");
+    }
+}
+
 /// Hertz contact of a sphere (R = 10) on a flat of the same material (E = 210000, nu = 0.3)
 /// under F = 15: with E* = E / (2 (1 - nu^2)), a^3 = 3 F R / (4 E*) and
 /// p0 = 3 F / (2 pi a^2).

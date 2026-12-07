@@ -57,6 +57,8 @@ MEDIA = {
 
 SKIPPED = {
     "cantilever_sections": "same model as cantilever (one extra print request)",
+    "concentric_cylinders": "same shape as lame, in two bodies",
+    "concentric_cylinders_outer_slave": "same shape as lame, in two bodies",
     "elastica_cantilever": "NLGEOM: the deformation GIF scales a linear displacement field",
     "hertz": "the contact zone is a tenth of the side of the model: the media would not show it",
     "inflated_cylinder": "NLGEOM: the deformation GIF scales a linear displacement field",
