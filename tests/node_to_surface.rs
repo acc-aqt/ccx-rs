@@ -85,8 +85,7 @@ fn assert_carries(analysis: &ccx_rs::Analysis, pressure: f64, clearance: f64) {
         );
     }
     let expected = -2.0 * pressure / CONSTRAINED_MODULUS + clearance;
-    for node in 15..=18 {
-        let top = result.displacements[node][2];
+    for top in [15, 16, 17, 18].map(|node| result.displacements[node][2]) {
         assert!(
             (top - expected).abs() < TOLERANCE * expected.abs(),
             "{top:e} vs {expected:e}"
