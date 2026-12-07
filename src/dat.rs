@@ -3,11 +3,11 @@
 
 use std::fmt::Write as _;
 
-use crate::analysis::{self, IntegrationPointResult, StepResult};
+use crate::analysis::{self, ContactElementResult, IntegrationPointResult, StepResult};
 use crate::material::{self, cross, dot};
 use crate::model::{
-    ElementOutput, ElementPrint, Model, NodeOutput, NodePrint, PrintRequest, SectionPrint, Step,
-    Totals, to_local,
+    ContactOutput, ContactPrint, ElementOutput, ElementPrint, Model, NodeOutput, NodePrint,
+    PrintRequest, SectionPrint, Step, Totals, to_local,
 };
 use crate::{elements, frd};
 
@@ -45,6 +45,7 @@ pub fn write_increment(
                 write_element_print(out, model, request, time, step, result);
             }
             PrintRequest::Section(section) => sections.push(section),
+            PrintRequest::Contact(request) => write_contact_print(out, request, time, result),
         }
     }
     write_section_prints(out, model, &sections, time, result);
@@ -259,6 +260,39 @@ fn write_internal_energies(
             "\n total internal energy for set {set} and time {time}\n"
         )
         .unwrap();
+        writeln!(out, "      {}", e13_6_columns(&[total])).unwrap();
+    }
+}
+
+/// printout.f, printoutelem.f for surface-to-surface contact: one row per contact element,
+/// named by the element and the face of its slave face, so the rows of a face share their
+/// ids. CELS has a total as ELSE has; with TOTALS=ONLY ccx prints nothing for CDIS and CSTR.
+fn write_contact_print(out: &mut String, request: &ContactPrint, time: f64, result: &StepResult) {
+    let time = e14_7(time);
+    let (title, values): (_, fn(&ContactElementResult) -> Vec<f64>) = match request.output {
+        ContactOutput::Displacement => (
+            "relative contact displacement (slave element+face,normal,tang1,tang2)",
+            |e| vec![e.clearance, e.slip[0], e.slip[1]],
+        ),
+        ContactOutput::Stress => (
+            "contact stress (slave element+face,press,tang1,tang2)",
+            |e| vec![e.pressure, e.shear[0], e.shear[1]],
+        ),
+        ContactOutput::SpringEnergy => ("contact spring energy (slave element+face,energy)", |e| {
+            vec![e.energy]
+        }),
+    };
+    if request.totals != Totals::Only {
+        // ccx's format has no blank between `time` and the field.
+        writeln!(out, "\n {title} for all contact elements and time{time}\n").unwrap();
+        for element in &result.contact {
+            let ids = format!("{:>10} {:>10}", element.element, element.face);
+            writeln!(out, "{ids}{}", e13_6_columns(&values(element))).unwrap();
+        }
+    }
+    if request.output == ContactOutput::SpringEnergy && request.totals != Totals::No {
+        let total: f64 = result.contact.iter().map(|element| element.energy).sum();
+        writeln!(out, "\n total contact spring energy for time {time}\n").unwrap();
         writeln!(out, "      {}", e13_6_columns(&[total])).unwrap();
     }
 }

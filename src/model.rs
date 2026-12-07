@@ -434,18 +434,40 @@ pub struct SectionPrint {
     pub surface: String,
 }
 
-/// `.dat` print requests; ccx keeps all requests in one list (prlab) and writes node and
-/// element prints in that order, then the section prints in theirs (printout.f, then
+/// What `*CONTACT PRINT` prints per contact element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactOutput {
+    /// CDIS: the clearance and the relative tangential displacements.
+    Displacement,
+    /// CSTR: the contact pressure and the shear stresses.
+    Stress,
+    /// CELS: the energy of the contact spring.
+    SpringEnergy,
+}
+
+/// One output of a `*CONTACT PRINT` card: a row per contact element of the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContactPrint {
+    pub output: ContactOutput,
+    /// `TOTALS=`: for [`ContactOutput::SpringEnergy`] the total over the contact elements,
+    /// after the rows (`Yes`) or in their place (`Only`). The other outputs have no total:
+    /// ccx prints them the same with `Yes` and not at all with `Only` (printout.f).
+    pub totals: Totals,
+}
+
+/// `.dat` print requests; ccx keeps all requests in one list (prlab) and writes node, element
+/// and contact prints in that order, then the section prints in theirs (printout.f, then
 /// printoutface.f).
 #[derive(Debug, Clone)]
 pub enum PrintRequest {
     Node(NodePrint),
     Element(ElementPrint),
     Section(SectionPrint),
+    Contact(ContactPrint),
 }
 
 /// `.frd` output requests. ccx writes the blocks in a fixed order (DISP, STRESS,
-/// TOSTRAIN, FORC, PE, SDV, ERROR), independent of the request order.
+/// TOSTRAIN, FORC, PE, SDV, CONTACT, ERROR), independent of the request order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FileRequests {
     /// `*NODE FILE` U.
@@ -467,6 +489,8 @@ pub struct FileRequests {
     /// The stress error estimate (ERROR block): `*EL FILE` ERR, also turned on by S and off
     /// by NOE, label by label (ccx noelfiles.f).
     pub stress_error: bool,
+    /// `*CONTACT FILE` CDIS or CSTR: either one asks for the whole CONTACT block.
+    pub contact: bool,
 }
 
 /// The analysis a step runs: its procedure card.

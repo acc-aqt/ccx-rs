@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 
 use crate::analysis::{IntegrationPointResult, StepResult};
+use crate::contact;
 use crate::elements;
 use crate::error_estimator;
 use crate::material;
@@ -81,6 +82,10 @@ impl FrdWriter {
             });
             let strain: Vec<f64> = strain.iter().map(|value| value[0]).collect();
             self.write_scalar_block(step_number, time, "PE", "PE", &strain);
+        }
+        if files.contact {
+            let values = contact::nodal_values(model, &result.contact);
+            self.write_contact_block(step_number, time, &values);
         }
         if files.state_variables {
             let components: Vec<Vec<f64>> = (0..material::state_variables(model))
@@ -321,6 +326,20 @@ impl FrdWriter {
         writeln!(out, " -5  {component:<8}{:>5}{:>5}{:>5}{:>5}", 1, 1, 0, 0).unwrap();
         for &node in &self.used_nodes {
             writeln!(out, " -1{node:>10}{}", e12_5_columns(&[values[node]])).unwrap();
+        }
+        writeln!(out, " -3").unwrap();
+    }
+
+    /// CONTACT block: clearance, slips, pressure and shear stresses at the nodes.
+    fn write_contact_block(&mut self, step_number: usize, time: f64, values: &[[f64; 6]]) {
+        self.write_block_header(step_number, time);
+        let out = &mut self.out;
+        writeln!(out, " -4  CONTACT     6    1").unwrap();
+        for name in ["COPEN", "CSLIP1", "CSLIP2", "CPRESS", "CSHEAR1", "CSHEAR2"] {
+            writeln!(out, " -5  {name:<8}    1    1    0    0").unwrap();
+        }
+        for &node in &self.used_nodes {
+            writeln!(out, " -1{node:>10}{}", e12_5_columns(&values[node])).unwrap();
         }
         writeln!(out, " -3").unwrap();
     }

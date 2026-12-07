@@ -9,7 +9,7 @@ use std::sync::Arc;
 use super::loads::{Amplitudes, BodyLoadKind, BodyLoadSlots, LoadDatabase};
 use super::{Diagnostic, DiagnosticLog};
 use crate::model::{
-    Amplitude, AmplitudeValues, Controls, Dof, ElementId, ElementPrint, FileRequests,
+    Amplitude, AmplitudeValues, ContactPrint, Controls, Dof, ElementId, ElementPrint, FileRequests,
     Incrementation, LoadAmplitude, NodeId, NodeOutput, NodePrint, PrintRequest, Procedure,
     RotationAxis, SectionPrint, Step,
 };
@@ -86,6 +86,11 @@ pub enum Request {
     },
     ElementFile(Vec<ElementFileLabel>),
     SectionPrint(Vec<SectionPrint>),
+    ContactPrint(Vec<ContactPrint>),
+    /// `*CONTACT FILE`; `block`: a label asks for the CONTACT block.
+    ContactFile {
+        block: bool,
+    },
 }
 
 /// A `*EL FILE` label.
@@ -117,6 +122,8 @@ enum CardKind {
     NodeFile,
     ElementFile,
     SectionPrint,
+    ContactPrint,
+    ContactFile,
 }
 
 impl CardKind {
@@ -131,6 +138,8 @@ impl CardKind {
             CardKind::NodeFile => "*NODEFILE",
             CardKind::ElementFile => "*ELFILE",
             CardKind::SectionPrint => "*SECTIONPRINT",
+            CardKind::ContactPrint => "*CONTACTPRINT",
+            CardKind::ContactFile => "*CONTACTFILE",
         }
     }
 
@@ -166,6 +175,8 @@ impl Request {
             },
             Request::ElementFile(_) => Request::ElementFile(Vec::new()),
             Request::SectionPrint(_) => Request::SectionPrint(Vec::new()),
+            Request::ContactPrint(_) => Request::ContactPrint(Vec::new()),
+            Request::ContactFile { .. } => Request::ContactFile { block: false },
         }
     }
 
@@ -176,6 +187,8 @@ impl Request {
             Request::NodeFile { .. } => CardKind::NodeFile,
             Request::ElementFile(_) => CardKind::ElementFile,
             Request::SectionPrint(_) => CardKind::SectionPrint,
+            Request::ContactPrint(_) => CardKind::ContactPrint,
+            Request::ContactFile { .. } => CardKind::ContactFile,
         }
     }
 }
@@ -692,6 +705,17 @@ impl StepHistory {
                         self.prints.push(PrintRequest::Section(print));
                     }
                 }
+            }
+            Request::ContactPrint(prints) => {
+                if replace {
+                    self.prints
+                        .retain(|p| !matches!(p, PrintRequest::Contact(_)));
+                }
+                self.prints
+                    .extend(prints.into_iter().map(PrintRequest::Contact));
+            }
+            Request::ContactFile { block } => {
+                self.files.contact = block || (self.files.contact && !replace);
             }
             Request::NodeFile { labels, local } => {
                 if replace {

@@ -9,6 +9,7 @@
 
 mod element;
 mod master;
+mod output;
 mod points;
 mod projection;
 
@@ -16,6 +17,7 @@ use std::cell::RefCell;
 
 use element::ContactPoint;
 use master::Master;
+pub(crate) use output::nodal_values;
 
 use crate::analysis::ContactElementResult;
 

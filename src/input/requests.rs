@@ -1,11 +1,14 @@
-//! The output request cards: `*NODE PRINT`, `*EL PRINT`, `*SECTION PRINT`, `*NODE FILE`,
-//! `*EL FILE` and `*OUTPUT`.
+//! The output request cards: `*NODE PRINT`, `*EL PRINT`, `*SECTION PRINT`, `*CONTACT PRINT`,
+//! `*NODE FILE`, `*EL FILE`, `*CONTACT FILE` and `*OUTPUT`.
 
 use super::DeckReader;
 use super::cards::Card;
 use super::history::{ElementFileLabel, Request};
 use crate::error::Result;
-use crate::model::{ElementOutput, ElementPrint, NodeOutput, NodePrint, SectionPrint, Totals};
+use crate::model::{
+    ContactOutput, ContactPrint, ElementOutput, ElementPrint, NodeOutput, NodePrint, SectionPrint,
+    Totals,
+};
 
 impl DeckReader {
     pub(super) fn read_node_print(&mut self, card: &Card) -> Result<()> {
@@ -155,6 +158,58 @@ impl DeckReader {
         self.add_request(card, Request::ElementFile(labels))
     }
 
+    /// `*CONTACT PRINT` (ccx contactprints.f): CDIS, CSTR and CELS for every contact element.
+    /// ccx reads the first four characters of a label; the names it documents are accepted.
+    pub(super) fn read_contact_print(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["TOTALS", "FREQUENCY"])?;
+        self.check_contact_pair(card, "*CONTACT PRINT")?;
+        let totals = totals_param(card)?;
+        let mut prints = Vec::new();
+        for data in &card.data {
+            for label in data.fields.iter().filter(|f| !f.is_empty()) {
+                let output = match label.as_str() {
+                    "CDIS" | "CDISP" => ContactOutput::Displacement,
+                    "CSTR" | "CSTRE" | "CSTRESS" => ContactOutput::Stress,
+                    "CELS" => ContactOutput::SpringEnergy,
+                    other => {
+                        return Err(
+                            data.error(format!("unsupported *CONTACT PRINT output {other}"))
+                        );
+                    }
+                };
+                prints.push(ContactPrint { output, totals });
+            }
+        }
+        self.add_request(card, Request::ContactPrint(prints))
+    }
+
+    /// `*CONTACT FILE` (ccx noelfiles.f): CDIS and CSTR, each of which asks for the whole
+    /// CONTACT block.
+    pub(super) fn read_contact_file(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["FREQUENCY"])?;
+        self.check_contact_pair(card, "*CONTACT FILE")?;
+        let mut block = false;
+        for data in &card.data {
+            for label in data.fields.iter().filter(|f| !f.is_empty()) {
+                if !CONTACT_FILE_LABELS.contains(&label.as_str()) {
+                    return Err(data.error(format!("unsupported *CONTACT FILE output {label}")));
+                }
+                block = true;
+            }
+        }
+        self.add_request(card, Request::ContactFile { block })
+    }
+
+    /// Without a contact pair ccx writes headers without rows; ccx-rs does not.
+    fn check_contact_pair(&self, card: &Card, name: &str) -> Result<()> {
+        if self.model.contact_pairs.is_empty() {
+            return Err(card.error(format!(
+                "{name} in a deck without a *CONTACT PAIR is not supported"
+            )));
+        }
+        Ok(())
+    }
+
     /// Adds a print or file card's requests, honouring its `FREQUENCY=` (ccx nodeprints.f,
     /// elprints.f, noelfiles.f): n > 0 sets the output frequency of the job, 0 skips the
     /// card's data lines, and a negative value is ignored.
@@ -196,6 +251,8 @@ impl DeckReader {
         Ok(frequency)
     }
 }
+
+const CONTACT_FILE_LABELS: &[&str] = &["CDIS", "CDISP", "CSTR", "CSTRE", "CSTRESS"];
 
 /// The labels of `*EL PRINT` and `*EL FILE` that ccx converts into PEEQ with a warning
 /// (elprints.f, noelfiles.f).
@@ -369,5 +426,266 @@ mod tests {
             );
             assert!(error.contains("line 24 of job.inp"), "{error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod contact_tests {
+    use crate::input::{DeckSource, read_deck};
+    use crate::model::{ContactOutput, PrintRequest, Step, Totals};
+
+    /// Two C3D8 cubes on top of each other with a surface-to-surface contact pair and a step
+    /// holding `cards`.
+    fn deck_with(cards: &str) -> String {
+        format!(
+            "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n5,0,0,1\n6,1,0,1\n7,1,1,1\n\
+             8,0,1,1\n11,0,0,1\n12,1,0,1\n13,1,1,1\n14,0,1,1\n15,0,0,2\n16,1,0,2\n17,1,1,2\n\
+             18,0,1,2\n*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n\
+             2,11,12,13,14,15,16,17,18\n*MATERIAL,NAME=STEEL\n*ELASTIC\n210000.,0.3\n\
+             *SOLID SECTION,ELSET=EALL,MATERIAL=STEEL\n*SURFACE,NAME=SLAVE\n2,S1\n\
+             *SURFACE,NAME=MASTER\n1,S2\n*SURFACE INTERACTION,NAME=SI\n\
+             *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1.e7\n\
+             *CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE\nSLAVE,MASTER\n*BOUNDARY\n\
+             1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n{cards}\n*END STEP\n"
+        )
+    }
+
+    /// Line number of the first card put into the step.
+    const CARD_LINE: usize = 41;
+
+    fn steps(deck: String) -> Vec<Step> {
+        let source = DeckSource::in_memory([("job.inp", deck)]);
+        read_deck(&source, "job.inp", &mut Vec::new())
+            .expect("deck reads")
+            .steps
+    }
+
+    fn contact_prints(step: &Step) -> Vec<(ContactOutput, Totals)> {
+        step.prints
+            .iter()
+            .filter_map(|print| match print {
+                PrintRequest::Contact(print) => Some((print.output, print.totals)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn read_error(deck: String) -> String {
+        let source = DeckSource::in_memory([("job.inp", deck)]);
+        read_deck(&source, "job.inp", &mut Vec::new())
+            .map(|_| ())
+            .expect_err("deck is rejected")
+            .to_string()
+    }
+
+    #[test]
+    fn contact_print_reads_the_displacement_the_stress_and_the_spring_energy() {
+        let steps = steps(deck_with("*CONTACT PRINT\nCDIS,CSTR\nCELS"));
+
+        assert_eq!(
+            contact_prints(&steps[0]),
+            [
+                (ContactOutput::Displacement, Totals::No),
+                (ContactOutput::Stress, Totals::No),
+                (ContactOutput::SpringEnergy, Totals::No)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_longer_variable_names_ccx_accepts_are_the_same_outputs() {
+        let print = steps(deck_with(
+            "*CONTACT PRINT\nCDISP,CSTRE,CSTRESS\n*CONTACT FILE\nCDISP",
+        ));
+
+        assert_eq!(
+            contact_prints(&print[0]),
+            [
+                (ContactOutput::Displacement, Totals::No),
+                (ContactOutput::Stress, Totals::No),
+                (ContactOutput::Stress, Totals::No)
+            ]
+        );
+        assert!(print[0].files.contact);
+        for label in ["CSTR", "CSTRE", "CSTRESS", "CDIS"] {
+            let file = steps(deck_with(&format!("*CONTACT FILE\n{label}")));
+            assert!(file[0].files.contact, "{label}");
+        }
+    }
+
+    #[test]
+    fn contact_print_totals_applies_to_every_output_of_the_card() {
+        let yes = steps(deck_with("*CONTACT PRINT,TOTALS=YES\nCDIS,CELS"));
+        let only = steps(deck_with("*CONTACT PRINT,TOTALS=ONLY\nCELS"));
+
+        assert_eq!(
+            contact_prints(&yes[0]),
+            [
+                (ContactOutput::Displacement, Totals::Yes),
+                (ContactOutput::SpringEnergy, Totals::Yes)
+            ]
+        );
+        assert_eq!(
+            contact_prints(&only[0]),
+            [(ContactOutput::SpringEnergy, Totals::Only)]
+        );
+    }
+
+    #[test]
+    fn a_step_without_a_contact_file_card_has_no_contact_block() {
+        let steps = steps(deck_with("*CONTACT PRINT\nCDIS"));
+
+        assert!(!steps[0].files.contact);
+    }
+
+    /// `deck_with(first)` followed by a second step holding `second`.
+    fn two_steps(first: &str, second: &str) -> String {
+        deck_with(first).replace(
+            "*END STEP\n",
+            &format!("*END STEP\n*STEP\n*STATIC\n{second}\n*END STEP\n"),
+        )
+    }
+
+    #[test]
+    fn contact_requests_carry_over_until_a_card_of_their_kind_replaces_them() {
+        let first = "*NODE PRINT,NSET=NALL\nU\n*CONTACT PRINT\nCDIS,CSTR\n*CONTACT FILE\nCDIS";
+        let kept = steps(two_steps(first, "*NODE PRINT,NSET=NALL\nRF"));
+        let replaced = steps(two_steps(
+            first,
+            "*CONTACT PRINT\nCDISP\n*CONTACT PRINT\nCSTR",
+        ));
+        let dropped = steps(two_steps(first, "*CONTACT PRINT\n*CONTACT FILE"));
+
+        assert_eq!(contact_prints(&kept[1]).len(), 2);
+        assert!(kept[1].files.contact);
+        assert_eq!(
+            contact_prints(&replaced[1]),
+            [
+                (ContactOutput::Displacement, Totals::No),
+                (ContactOutput::Stress, Totals::No)
+            ]
+        );
+        // The node print of the first step is kept: a contact card replaces contact requests.
+        assert_eq!(replaced[1].prints.len(), 3);
+        assert!(contact_prints(&dropped[1]).is_empty());
+        assert!(!dropped[1].files.contact);
+    }
+
+    #[test]
+    fn frequency_on_a_contact_card_sets_the_output_frequency_of_the_job() {
+        let print = steps(deck_with("*CONTACT PRINT,FREQUENCY=3\nCDIS"));
+        let file = steps(deck_with("*CONTACT FILE,FREQUENCY=4\nCDIS"));
+        let none = steps(deck_with(
+            "*CONTACT PRINT,FREQUENCY=0\nCDIS\n*CONTACT FILE,FREQUENCY=0\nCDIS",
+        ));
+
+        assert_eq!(print[0].output_frequency, 3);
+        assert_eq!(file[0].output_frequency, 4);
+        assert!(contact_prints(&none[0]).is_empty());
+        assert!(!none[0].files.contact);
+        assert_eq!(none[0].output_frequency, 1);
+    }
+
+    #[test]
+    fn contact_outputs_ccx_rs_does_not_write_are_errors_naming_label_and_line() {
+        for (card, label) in [
+            ("*CONTACT PRINT", "CF"),
+            ("*CONTACT PRINT", "CFN"),
+            ("*CONTACT PRINT", "CFS"),
+            ("*CONTACT PRINT", "CNUM"),
+            ("*CONTACT PRINT", "PCON"),
+            ("*CONTACT PRINT", "CSTRAIN"),
+            ("*CONTACT FILE", "CELS"),
+            ("*CONTACT FILE", "PCON"),
+            ("*CONTACT FILE", "CF"),
+        ] {
+            let error = read_error(deck_with(&format!("{card}\n{label}")));
+
+            assert!(
+                error.contains(&format!("unsupported {card} output {label}")),
+                "{error}"
+            );
+            let line = CARD_LINE + 1;
+            assert!(
+                error.contains(&format!("line {line} of job.inp")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn contact_card_parameters_ccx_rs_does_not_handle_are_errors() {
+        for (card, parameter) in [
+            ("*CONTACT PRINT,SLAVE=SLAVE,MASTER=MASTER\nCDIS", "SLAVE"),
+            ("*CONTACT PRINT,NSET=NALL\nCDIS", "NSET"),
+            ("*CONTACT PRINT,TIME POINTS=T1\nCDIS", "TIMEPOINTS"),
+            ("*CONTACT PRINT,GLOBAL=YES\nCDIS", "GLOBAL"),
+            ("*CONTACT FILE,TOTALS=YES\nCDIS", "TOTALS"),
+            ("*CONTACT FILE,TIME POINTS=T1\nCDIS", "TIMEPOINTS"),
+            ("*CONTACT FILE,GLOBAL=NO\nCDIS", "GLOBAL"),
+        ] {
+            let error = read_error(deck_with(card));
+
+            assert!(
+                error.contains(&format!("unsupported parameter {parameter} on *CONTACT")),
+                "{error}"
+            );
+            assert!(
+                error.contains(&format!("line {CARD_LINE} of job.inp")),
+                "{error}"
+            );
+        }
+        let error = read_error(deck_with("*CONTACT PRINT,TOTALS=SOME\nCELS"));
+        assert!(error.contains("unsupported TOTALS=SOME"), "{error}");
+        let error = read_error(deck_with("*CONTACT FILE,FREQUENCY=1.5\nCDIS"));
+        assert!(error.contains("FREQUENCY=1.5 is not an integer"), "{error}");
+    }
+
+    #[test]
+    fn contact_output_stays_an_unsupported_keyword() {
+        let error = read_error(deck_with("*CONTACT OUTPUT\nCDIS"));
+
+        assert!(
+            error.contains("unsupported keyword *CONTACTOUTPUT"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn contact_cards_outside_a_step_or_in_a_deck_without_a_contact_pair_are_errors() {
+        let outside = deck_with("").replace("*STEP\n", "*CONTACT PRINT\nCDIS\n*STEP\n");
+        let error = read_error(outside);
+        assert!(
+            error.contains("*CONTACTPRINT is only allowed inside a *STEP"),
+            "{error}"
+        );
+
+        for card in ["*CONTACT PRINT", "*CONTACT FILE"] {
+            let no_pair = deck_with(&format!("{card}\nCDIS")).replace(
+                "*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE\nSLAVE,MASTER\n",
+                "",
+            );
+            let error = read_error(no_pair);
+            assert!(
+                error.contains(&format!("{card} in a deck without a *CONTACT PAIR")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_spring_energy_request_that_starts_in_a_later_step_is_an_error_as_in_ccx() {
+        let error = read_error(two_steps(
+            "*NODE PRINT,NSET=NALL\nU",
+            "*CONTACT PRINT\nCELS",
+        ));
+
+        assert!(
+            error.contains(
+                "in nonlinear calculations energy output requests must be specified in the \
+                 first step, and step 2 is the first with CELS on *CONTACT PRINT"
+            ),
+            "{error}"
+        );
     }
 }
