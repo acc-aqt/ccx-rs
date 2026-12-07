@@ -74,9 +74,16 @@ impl FrdWriter {
             let values = output_axes(model, &result.forces, files.reaction_force_local);
             self.write_vector_block(step_number, time, "FORC", 'F', &values);
         }
+        if files.equivalent_plastic_strain {
+            let strain = nodal_average(model, result, |p| {
+                [p.equivalent_plastic_strain(), 0.0, 0.0, 0.0, 0.0, 0.0]
+            });
+            let strain: Vec<f64> = strain.iter().map(|value| value[0]).collect();
+            self.write_scalar_block(step_number, time, "PE", "PE", &strain);
+        }
         if files.stress_error {
             let error = error_estimator::stress_error(model, result);
-            self.write_error_block(step_number, time, &error);
+            self.write_scalar_block(step_number, time, "ERROR", "STR(%)", &error);
         }
     }
 
@@ -281,14 +288,22 @@ impl FrdWriter {
         writeln!(out, " -3").unwrap();
     }
 
-    /// ERROR block (`STR(%)`): the estimated stress error per node.
-    fn write_error_block(&mut self, step_number: usize, time: f64, error: &[f64]) {
+    /// A block of one value per node: ERROR (`STR(%)`, the estimated stress error) or PE
+    /// (`PE`, the equivalent plastic strain).
+    fn write_scalar_block(
+        &mut self,
+        step_number: usize,
+        time: f64,
+        name: &str,
+        component: &str,
+        values: &[f64],
+    ) {
         self.write_block_header(step_number, time);
         let out = &mut self.out;
-        writeln!(out, " -4  ERROR       1    1").unwrap();
-        writeln!(out, " -5  STR(%)      1    1    0    0").unwrap();
+        writeln!(out, " -4  {name:<8}{:>5}{:>5}", 1, 1).unwrap();
+        writeln!(out, " -5  {component:<8}{:>5}{:>5}{:>5}{:>5}", 1, 1, 0, 0).unwrap();
         for &node in &self.used_nodes {
-            writeln!(out, " -1{node:>10}{}", e12_5_columns(&[error[node]])).unwrap();
+            writeln!(out, " -1{node:>10}{}", e12_5_columns(&[values[node]])).unwrap();
         }
         writeln!(out, " -3").unwrap();
     }

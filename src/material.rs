@@ -43,6 +43,7 @@ const PAIRS: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 
 /// has a law.
 pub fn law_of(material: &Material, orientation: Option<&Axes>) -> Box<dyn MaterialLaw> {
     match material.law.as_ref().expect("validated law") {
+        LawDefinition::Creep(creep) => Box::new(plastic::Plastic::with_creep(creep)),
         LawDefinition::DeformationPlasticity(constants) => {
             Box::new(AtLogarithmicStrain(DeformationPlasticity::new(*constants)))
         }

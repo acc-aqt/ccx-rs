@@ -95,6 +95,8 @@ pub enum ElementFileLabel {
     Stress,
     /// `E`.
     Strain,
+    /// `PE`.
+    EquivalentPlasticStrain,
     /// `ERR`.
     StressError,
     /// `NOE`: turns the stress error estimate off.
@@ -230,6 +232,8 @@ struct OpenStep {
     default_amplitude: Option<LoadAmplitude>,
     procedure: Option<Procedure>,
     incrementation: Incrementation,
+    /// `*STEP, AMPLITUDE=RAMP` was given.
+    explicit_ramp: bool,
 }
 
 /// `*STEP, AMPLITUDE=`: how the step's load and boundary cards without an amplitude apply
@@ -294,12 +298,13 @@ impl StepHistory {
     }
 
     /// `*STEP` with its NLGEOM parameter (`Some(false)`: `NLGEOM=NO`), `INC=` and
-    /// `AMPLITUDE=`.
+    /// `AMPLITUDE=`; `explicit_ramp`: the card says `AMPLITUDE=RAMP`.
     pub fn begin_step(
         &mut self,
         nlgeom: Option<bool>,
         max_increments: Option<usize>,
         amplitude: StepAmplitude,
+        explicit_ramp: bool,
     ) -> Result<(), String> {
         if self.open_step.is_some() {
             return Err("*STEP inside an open step (missing *END STEP)".into());
@@ -336,6 +341,7 @@ impl StepHistory {
             default_amplitude,
             procedure: None,
             incrementation,
+            explicit_ramp,
         });
         Ok(())
     }
@@ -417,13 +423,88 @@ impl StepHistory {
         Ok(warnings)
     }
 
+    /// `*VISCO` with ccx's defaults (viscos.f). `cetol` is its `CETOL=`, which like ccx's
+    /// stays in effect for the `*VISCO` steps to come. Where ccx only prints an error text
+    /// for the time period and goes on, this is an error.
+    pub fn visco_procedure(
+        &mut self,
+        fields: StaticFields,
+        cetol: Option<f64>,
+    ) -> Result<Vec<String>, String> {
+        if let Some(cetol) = cetol {
+            self.controls.cetol = cetol;
+        }
+        if self.controls.cetol <= 0.0 {
+            return Err("*VISCO needs CETOL= with a positive value".into());
+        }
+        let open = self
+            .open_step
+            .as_mut()
+            .ok_or_else(|| outside_step("*VISCO"))?;
+        // ccx tempload.f ramps a load without amplitude only in a *STATIC step; the ramp
+        // amplitude of *STEP, AMPLITUDE=RAMP would ramp the loads of this step's cards.
+        if open.explicit_ramp {
+            return Err("unsupported *STEP, AMPLITUDE=RAMP with *VISCO".into());
+        }
+        open.procedure = Some(Procedure::Visco);
+        let incrementation = &mut open.incrementation;
+        incrementation.direct = fields.direct;
+        let Some([initial, period, minimum, maximum]) = fields.data else {
+            open.time_period = 1.0;
+            incrementation.initial = 1.0;
+            incrementation.minimum = 1e-5;
+            return Ok(Vec::new());
+        };
+        if period <= 0.0 {
+            return Err("*VISCO: step size must be positive".into());
+        }
+        if initial <= 0.0 {
+            return Err("*VISCO: initial increment size must be positive".into());
+        }
+        if initial > period {
+            return Err("*VISCO: initial increment size exceeds step size".into());
+        }
+        let mut warnings = Vec::new();
+        if fields.direct {
+            incrementation.minimum = minimum;
+            incrementation.maximum = maximum;
+        } else {
+            if minimum < 0.0 || maximum < 0.0 {
+                return Err("unsupported negative minimum or maximum increment on *VISCO".into());
+            }
+            incrementation.minimum = if minimum < 1e-6 * period {
+                let changed = initial.min(1e-6 * period);
+                if minimum != 0.0 {
+                    warnings.push(format!(
+                        "*VISCO: the minimum increment {minimum:e} is smaller than 1e-6 times \
+                         the step time; it is changed to {changed:e}"
+                    ));
+                }
+                changed
+            } else {
+                minimum
+            };
+            incrementation.maximum = if maximum < 1e-10 { 1e30 } else { maximum };
+            // viscos.f leaves such an initial increment as it is.
+            if initial > incrementation.maximum {
+                return Err(
+                    "unsupported initial increment above the maximum increment on *VISCO".into(),
+                );
+            }
+        }
+        open.time_period = period;
+        open.incrementation.initial = initial;
+        Ok(warnings)
+    }
+
     /// `*CONTROLS, PARAMETERS=TIME INCREMENTATION` (controlss.f): `integers` are i0 ir ip ic
     /// il ig is ia, `reals` df dc db da ds dh dd wg; a `None` keeps the current value. ccx's
-    /// is, da, ds, dh and wg do not act in a static mechanical step.
+    /// is, ds, dh and wg do not act in a static mechanical step, and da only in a `*VISCO`
+    /// step.
     pub fn time_incrementation(&mut self, integers: [Option<usize>; 8], reals: [Option<f64>; 8]) {
         let c = &mut self.controls;
         let [i0, ir, ip, ic, il, ig, _is, ia] = integers;
-        let [df, dc, db, _da, _ds, _dh, dd, _wg] = reals;
+        let [df, dc, db, da, _ds, _dh, dd, _wg] = reals;
         for (value, field) in [
             (i0, &mut c.i0),
             (ir, &mut c.ir),
@@ -441,6 +522,7 @@ impl StepHistory {
             (df, &mut c.df),
             (dc, &mut c.dc),
             (db, &mut c.db),
+            (da, &mut c.da),
             (dd, &mut c.dd),
         ] {
             if let Some(value) = value {
@@ -623,6 +705,7 @@ impl StepHistory {
                 if replace {
                     self.files.stress = false;
                     self.files.strain = false;
+                    self.files.equivalent_plastic_strain = false;
                     self.files.stress_error = false;
                 }
                 let files = &mut self.files;
@@ -633,6 +716,9 @@ impl StepHistory {
                             files.stress_error = true;
                         }
                         ElementFileLabel::Strain => files.strain = true,
+                        ElementFileLabel::EquivalentPlasticStrain => {
+                            files.equivalent_plastic_strain = true;
+                        }
                         ElementFileLabel::StressError => files.stress_error = true,
                         ElementFileLabel::NoStressError => files.stress_error = false,
                     }
@@ -647,7 +733,7 @@ impl StepHistory {
         let open = self.open_step.take().ok_or("*END STEP without *STEP")?;
         let procedure = open
             .procedure
-            .ok_or("step has no procedure (only *STATIC and *NO ANALYSIS are supported)")?;
+            .ok_or("step has no procedure (only *STATIC, *VISCO and *NO ANALYSIS are supported)")?;
         let step_time = open.time_period;
         let end_time = self.total_time + step_time;
         let loads = &self.loads;

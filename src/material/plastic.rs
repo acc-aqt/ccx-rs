@@ -6,8 +6,10 @@
 //! plastic strain (tensor shear; under NLGEOM of `(I - Cp^-1) / 2`) and six of the back
 //! stress, each in the order xx, yy, zz, xy, xz, yz.
 //!
-//! Both routines also hold ccx's Norton creep (kind -52, a 14th state variable); it is not
-//! built here.
+//! With `*CREEP` (kind -52) the same routines integrate the Norton law in a `*VISCO` step: the
+//! equivalent creep strain rate is `A q^n t^m`, with `q` the von Mises stress above the yield
+//! stress, taken at the end of the increment. A 14th state variable then holds the creep
+//! strain rate of the increment. In a `*STATIC` step the material is its plastic part.
 
 use super::{
     ElasticityMatrix, Kinematics, LawFailure, LawInput, MaterialLaw, MaterialResponse, Response,
@@ -20,6 +22,8 @@ const PAIRS: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 
 const STATE_VARIABLES: usize = 13;
 const PLASTIC_STRAIN: usize = 1;
 const BACK_STRESS: usize = 7;
+/// With creep: the equivalent creep strain rate of the increment.
+const CREEP_RATE: usize = 13;
 
 /// The factor by which a failed integration asks to cut the increment back (ccx `pnewdt`).
 const CUT_BACK: f64 = 0.25;
@@ -32,6 +36,7 @@ pub struct Plastic {
     youngs_modulus: f64,
     poissons_ratio: f64,
     hardening: Hardening,
+    creep: Option<model::Norton>,
 }
 
 impl Plastic {
@@ -43,7 +48,35 @@ impl Plastic {
                 isotropic: plastic.isotropic.clone(),
                 kinematic: Vec::new(),
             },
+            creep: None,
         }
+    }
+
+    /// `*CREEP` on isotropic `*ELASTIC` (ccx material kind -52).
+    pub fn with_creep(creep: &model::Creep) -> Self {
+        Plastic {
+            creep: Some(creep.norton),
+            ..Plastic::new(&creep.plastic)
+        }
+    }
+
+    /// The Norton law over the increment, if creep acts in the step.
+    fn creep_in(&self, input: &LawInput<'_>) -> Option<CreepIncrement> {
+        let norton = self.creep.filter(|_| input.creep)?;
+        let rate = (norton.a * input.time.total.powf(norton.m)).max(1e-20);
+        Some(CreepIncrement {
+            a1: rate * input.time.increment,
+            n: norton.n,
+        })
+    }
+
+    /// Whether the point takes the elastic branch whatever its stress: the procedure asked
+    /// for the elastic response, the increment takes no time, or creep is all that could flow
+    /// and the step has none.
+    fn stays_elastic(&self, input: &LawInput<'_>) -> bool {
+        input.response == Response::Elastic
+            || input.time.increment < 1e-30
+            || (!input.creep && self.hardening.has_no_yield_stress())
     }
 
     /// Twice the shear modulus and Lame's first constant.
@@ -88,27 +121,37 @@ impl Plastic {
             stress: trial,
             tangent: tangent_of(|i, j, k, l| isotropic_term(um, al, i, j, k, l)),
         };
-        if ftrial <= 1e-10 || input.response == Response::Elastic || input.time.increment < 1e-30 {
+        if ftrial <= 1e-10 || self.stays_elastic(input) {
             return Ok(elastic);
         }
 
         // The consistency parameter, by Newton iterations from zero with ccx's stop test.
+        let creep = self.creep_in(input);
         let mut cop = 0.0;
         let mut fkin0 = 0.0;
         let mut iterations = 0;
-        let (fkin, slopes) = loop {
+        let (fkin, slopes, crept) = loop {
             iterations += 1;
             let ep = epini + c2 * cop;
             let (fiso, dfiso) = self.hardening.isotropic(ep, 1.0);
             let (fkin, dfkin) = self.hardening.kinematic(ep, 1.0);
-            let slopes = dfiso.unwrap_or(0.0) + dfkin.unwrap_or(0.0);
+            let (dfiso, dfkin) = (dfiso.unwrap_or(0.0), dfkin.unwrap_or(0.0));
+            let slopes = dfiso + dfkin;
             if cop.abs() < 1e-10 {
                 fkin0 = fkin;
             }
-            let dcop = (dxitril - c2 * (fiso + fkin - fkin0) - um2 * cop) / (um2 + c1 * slopes);
+            let crept =
+                creep.map(|creep| creep.at((dxitril - um2 * cop) / c2 - fiso - (fkin - fkin0)));
+            let dcop = match crept {
+                None => (dxitril - c2 * (fiso + fkin - fkin0) - um2 * cop) / (um2 + c1 * slopes),
+                Some(crept) => {
+                    (crept.strain - c2 * cop)
+                        / (c2 * (crept.slope * (dfiso + um * (3.0 + dfkin / um)) + 1.0))
+                }
+            };
             cop += dcop;
             if dcop.abs() < cop * 1e-4 || dcop.abs() < 1e-10 {
-                break (fkin, slopes);
+                break (fkin, slopes, crept);
             }
             if iterations > 15 || cop <= 0.0 {
                 return Err(LawFailure::CutBack {
@@ -127,7 +170,8 @@ impl Plastic {
         let stress = self.hooke(&std::array::from_fn(|i| emec[i] - epl[i]));
 
         let c7 = um2 * um2 * cop / dxitril;
-        let c8 = um2 * um2 / (um2 + c1 * slopes);
+        let creep_compliance = crept.map_or(0.0, |crept| 1.0 / crept.slope);
+        let c8 = um2 * um2 / (um2 + c1 * (slopes + creep_compliance));
         let c3 = (c7 - c8) / (dxitril * dxitril);
         let xn = full(&xitril);
         let tangent = tangent_of(|i, j, k, l| {
@@ -137,6 +181,9 @@ impl Plastic {
         state[0] = epini + c2 * cop;
         state[PLASTIC_STRAIN..PLASTIC_STRAIN + 6].copy_from_slice(&epl);
         state[BACK_STRESS..BACK_STRESS + 6].copy_from_slice(&stbl);
+        if let Some(crept) = crept {
+            state[CREEP_RATE] = crept.strain / input.time.increment;
+        }
         Ok(MaterialResponse { stress, tangent })
     }
 
@@ -220,7 +267,7 @@ impl Plastic {
             stress: std::array::from_fn(|i| c8 * ci[i] + stril[i]),
             tangent: tangent_of(|i, j, k, l| elastic_term(umb, i, j, k, l)),
         };
-        if ftrial <= 1e-10 || input.response == Response::Elastic || input.time.increment < 1e-30 {
+        if ftrial <= 1e-10 || self.stays_elastic(input) {
             return Ok(elastic());
         }
 
@@ -232,8 +279,9 @@ impl Plastic {
             ftrial,
             umbb,
             um,
+            creep: self.creep_in(input),
         };
-        let Some((cop, dfiso, dfkin)) = consistency.solve() else {
+        let Some((cop, dfiso, dfkin, crept)) = consistency.solve() else {
             return Err(LawFailure::CutBack {
                 factor: CUT_BACK,
                 response: Box::new(elastic()),
@@ -249,7 +297,8 @@ impl Plastic {
         }
 
         let f0 = c5;
-        let d0 = 1.0 + (dfkin / um + dfiso / umbb) / 3.0;
+        let creep_compliance = crept.map_or(0.0, |crept| 1.0 / crept.slope);
+        let d0 = 1.0 + (dfkin / um + (dfiso + creep_compliance) / umbb) / 3.0;
         let f1 = 1.0 / d0 - f0;
         let d1 =
             2.0 * f1 * umbb - ((1.0 + dfkin / (3.0 * um)) / d0 - 1.0) * 4.0 * cop * dxitril / 3.0;
@@ -280,6 +329,9 @@ impl Plastic {
             state[PLASTIC_STRAIN + i] = -(cpl[i] - unit) / 2.0;
             state[BACK_STRESS + i] = stbl[i];
         }
+        if let Some(crept) = crept {
+            state[CREEP_RATE] = crept.strain / input.time.increment;
+        }
         Ok(MaterialResponse { stress, tangent })
     }
 }
@@ -294,7 +346,13 @@ struct Consistency<'a> {
     ftrial: f64,
     umbb: f64,
     um: f64,
+    /// With creep the parameter solves the Norton law in place of the yield condition.
+    creep: Option<CreepIncrement>,
 }
+
+/// What the search for the consistency parameter ends with: the parameter, the slopes of the
+/// isotropic and the kinematic curve, and with creep the creep strain of its last pass.
+type Consistent = (f64, f64, f64, Option<Crept>);
 
 impl Consistency<'_> {
     /// The residual at `cop` from the hardening stresses there and at `cop = 0`.
@@ -314,7 +372,7 @@ impl Consistency<'_> {
     /// The consistency parameter and the slopes of the isotropic and the kinematic curve
     /// where the search ended: Newton iterations from zero with ccx's stop test, and ccx's
     /// bracketing search when they run away. `None` if that search finds no bracket.
-    fn solve(&self) -> Option<(f64, f64, f64)> {
+    fn solve(&self) -> Option<Consistent> {
         let mut cop = 0.0;
         let mut start = (0.0, 0.0);
         let mut iterations = 0;
@@ -325,11 +383,22 @@ impl Consistency<'_> {
             if cop.abs() < 1e-10 {
                 start = (fiso, fkin);
             }
-            let dcop = self.residual(cop, (fiso, fkin), start)
-                / (-TWO_THIRDS * dfiso - self.umbb * (2.0 + TWO_THIRDS / self.um * dfkin));
+            let residual = self.residual(cop, (fiso, fkin), start);
+            let crept = self.crept(residual);
+            let dcop = match crept {
+                None => {
+                    residual
+                        / (-TWO_THIRDS * dfiso - self.umbb * (2.0 + TWO_THIRDS / self.um * dfkin))
+                }
+                Some(crept) => {
+                    let c2 = TWO_THIRDS.sqrt();
+                    let stiffness = dfiso + self.umbb * (3.0 + dfkin / self.um);
+                    -(crept.strain - c2 * cop) / (c2 * (crept.slope * stiffness + 1.0))
+                }
+            };
             cop -= dcop;
             if dcop.abs() < cop * 1e-4 || dcop.abs() < 1e-10 {
-                return Some((cop, dfiso, dfkin));
+                return Some((cop, dfiso, dfkin, crept));
             }
             if iterations > 15 || cop <= 0.0 {
                 return self.bracket(dfiso, dfkin);
@@ -340,7 +409,8 @@ impl Consistency<'_> {
     /// ccx's fallback: the parameter grows tenfold from 1e-10 until the residual changes
     /// sign, then the bracket is halved. Outside the curves the slopes keep their last
     /// values, as in ccx.
-    fn bracket(&self, mut dfiso: f64, mut dfkin: f64) -> Option<(f64, f64, f64)> {
+    fn bracket(&self, mut dfiso: f64, mut dfkin: f64) -> Option<Consistent> {
+        let mut crept = None;
         let mut residual_at = |cop: f64, start: &mut (f64, f64)| {
             let ((fiso, slope_iso), (fkin, slope_kin)) = self.curves(cop);
             dfiso = slope_iso.unwrap_or(dfiso);
@@ -348,7 +418,12 @@ impl Consistency<'_> {
             if cop.abs() < 1e-10 {
                 *start = (fiso, fkin);
             }
-            self.residual(cop, (fiso, fkin), *start)
+            let residual = self.residual(cop, (fiso, fkin), *start);
+            crept = self.crept(residual);
+            match crept {
+                None => residual,
+                Some(crept) => crept.strain - TWO_THIRDS.sqrt() * cop,
+            }
         };
         let mut start = (0.0, 0.0);
         let (mut cop1, mut fu1) = (0.0, residual_at(0.0, &mut start));
@@ -373,13 +448,60 @@ impl Consistency<'_> {
                 break;
             }
         }
-        Some((cop, dfiso, dfkin))
+        Some((cop, dfiso, dfkin, crept))
+    }
+
+    /// With creep, the creep strain of the increment at the yield residual `residual`, which
+    /// is the overstress as a Kirchhoff stress times `sqrt(2/3)`.
+    fn crept(&self, residual: f64) -> Option<Crept> {
+        let creep = self.creep?;
+        Some(creep.at(residual / (TWO_THIRDS.sqrt() * self.vj)))
+    }
+}
+
+/// The Norton law over an increment (ccx `a1`, `xxn`): the equivalent creep strain of the
+/// increment is `a1 q^n` at the overstress `q`.
+#[derive(Clone, Copy)]
+struct CreepIncrement {
+    a1: f64,
+    n: f64,
+}
+
+/// The equivalent creep strain of an increment and its slope over the overstress (ccx
+/// `decra(1)`, `decra(5)`).
+#[derive(Clone, Copy)]
+struct Crept {
+    strain: f64,
+    slope: f64,
+}
+
+impl CreepIncrement {
+    /// At the overstress `overstress`, which ccx keeps positive.
+    fn at(self, overstress: f64) -> Crept {
+        let overstress = overstress.max(1e-10);
+        let strain = self.a1 * overstress.powf(self.n);
+        Crept {
+            strain,
+            slope: self.n * strain / overstress,
+        }
     }
 }
 
 impl MaterialLaw for Plastic {
     fn state_variables(&self) -> usize {
-        STATE_VARIABLES
+        match self.creep {
+            Some(_) => STATE_VARIABLES + 1,
+            None => STATE_VARIABLES,
+        }
+    }
+
+    /// ccx incplas.f, incplas_lin.f (`depvisc`). A point that does not flow keeps its
+    /// committed creep rate and adds nothing.
+    fn creep_error(&self, input: &LawInput<'_>, state: &[f64]) -> f64 {
+        if self.creep_in(input).is_none() {
+            return 0.0;
+        }
+        input.time.increment * (state[CREEP_RATE] - input.committed.state[CREEP_RATE]).abs()
     }
 
     fn evaluate(
@@ -412,6 +534,14 @@ impl Hardening {
     /// The stress that drives the back stress, likewise.
     fn kinematic(&self, ep: f64, scale: f64) -> (f64, Option<f64>) {
         Self::value(&self.kinematic, &self.isotropic, ep, scale)
+    }
+
+    /// ccx's yield curve of a `*CREEP` material without `*PLASTIC`: two points of zero stress.
+    fn has_no_yield_stress(&self) -> bool {
+        matches!(
+            self.isotropic.as_slice(),
+            [a, b] if a.stress.abs() < 1e-10 && b.stress.abs() < 1e-10
+        )
     }
 
     fn value(
@@ -723,6 +853,234 @@ mod tests {
             law.evaluate(&input, &mut state).unwrap();
             assert!(state[0] > 5e-5, "the point yields: {state:?}");
             assert_tangent_is_the_stress_derivative(&law, &input, yield_stress / 250_000.0);
+        }
+    }
+
+    /// ccx's yield curve of a `*CREEP` material without `*PLASTIC`: zero yield stress.
+    fn no_yield_stress() -> Vec<HardeningPoint> {
+        [0.0, 10e10]
+            .map(|strain| HardeningPoint {
+                strain,
+                stress: 0.0,
+            })
+            .to_vec()
+    }
+
+    /// Steel with the yield curve `isotropic` that creeps at the rate `a q^n`.
+    fn creeping(isotropic: Vec<HardeningPoint>, a: f64, n: f64) -> Plastic {
+        Plastic::with_creep(&model::Creep {
+            plastic: model::Plastic {
+                elastic: IsotropicElastic {
+                    youngs_modulus: 210_000.0,
+                    poissons_ratio: 0.3,
+                },
+                isotropic,
+            },
+            norton: model::Norton { a, n, m: 0.0 },
+        })
+    }
+
+    /// A creep constant that lets the overstress of the test strains relax to a fifth within
+    /// the increment with the exponent 5; ccx's iterations do not get much further.
+    const CREEP_A: f64 = 1e-12;
+
+    /// A point of a `*VISCO` increment of size 2 from the committed `state`.
+    fn creep_input(strain: [f64; 6], kinematics: Kinematics, state: &[f64]) -> LawInput<'_> {
+        LawInput {
+            committed: Committed {
+                state,
+                ..Committed::VIRGIN
+            },
+            time: Time {
+                step: 2.0,
+                total: 2.0,
+                increment: 2.0,
+            },
+            creep: true,
+            ..input_at(strain, kinematics)
+        }
+    }
+
+    fn von_mises(stress: &[f64; 6]) -> f64 {
+        let mean = (stress[0] + stress[1] + stress[2]) / 3.0;
+        let deviator: f64 = stress[..3].iter().map(|s| (s - mean).powi(2)).sum();
+        let shear: f64 = stress[3..].iter().map(|s| s * s).sum();
+        (1.5 * deviator + 3.0 * shear).sqrt()
+    }
+
+    #[test]
+    fn creep_with_exponent_one_relaxes_a_sheared_point_by_the_implicit_norton_law() {
+        let law = creeping(no_yield_stress(), 1e-6, 1.0);
+        let mut state = [0.0; 14];
+        let input = creep_input(shear(0.002), Kinematics::Small, &[0.0; 14]);
+        let response = law.evaluate(&input, &mut state).unwrap();
+        // The equivalent creep strain `p` of the increment solves
+        // `p = A dt (sqrt(3) G gamma - 3 G p)`.
+        let a1 = 1e-6 * 2.0;
+        let trial = 3.0_f64.sqrt() * SHEAR_MODULUS * 0.002;
+        let creep_strain = a1 * trial / (1.0 + 3.0 * SHEAR_MODULUS * a1);
+        assert!((state[0] / creep_strain - 1.0).abs() < 1e-12, "{state:?}");
+        let stress = (trial - 3.0 * SHEAR_MODULUS * creep_strain) / 3.0_f64.sqrt();
+        assert!((response.stress[3] / stress - 1.0).abs() < 1e-12);
+        // The 14th state variable is the creep strain rate of the increment.
+        assert!((state[13] / (creep_strain / 2.0) - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn creep_above_a_yield_stress_follows_the_norton_law_of_the_overstress() {
+        let law = creeping(steel().hardening.isotropic, CREEP_A, 5.0);
+        let mut state = [0.0; 14];
+        let input = creep_input(CREEP_STRAIN, Kinematics::Small, &[0.0; 14]);
+        let response = law.evaluate(&input, &mut state).unwrap();
+        let creep_strain = state[0];
+        assert!(creep_strain > 1e-4, "the point creeps: {state:?}");
+        let overstress = von_mises(&response.stress) - (YIELD_STRESS + HARDENING * creep_strain);
+        let norton = CREEP_A * 2.0 * overstress.powi(5);
+        assert!(
+            (creep_strain / norton - 1.0).abs() < 1e-6,
+            "{creep_strain} against {norton}"
+        );
+        // ccx takes the rate from the last pass of its iterations, which stop at 1e-4.
+        assert!((state[13] / (creep_strain / 2.0) - 1.0).abs() < 1e-4);
+    }
+
+    /// A strain that takes steel some 300 above its yield stress.
+    const CREEP_STRAIN: [f64; 6] = [0.006, -0.002, 0.0015, 0.005, -0.003, 0.002];
+
+    #[test]
+    fn at_small_strains_creep_in_the_finite_strain_form_agrees_with_the_small_strain_form() {
+        let strain = [1.2e-3, -0.4e-3, 0.3e-3, 1e-3, -0.6e-3, 0.4e-3];
+        let creep = |kinematics| {
+            let law = creeping(no_yield_stress(), 1e-10, 5.0);
+            let mut state = [0.0; 14];
+            let input = creep_input(strain, kinematics, &[0.0; 14]);
+            (law.evaluate(&input, &mut state).unwrap(), state)
+        };
+        let (small, small_state) = creep(Kinematics::Small);
+        let (large, large_state) = creep(Kinematics::Large);
+        assert!(small_state[0] > 2e-4, "the point creeps: {small_state:?}");
+        // The two forms differ by terms of the order of the strain.
+        let largest = small.stress.iter().fold(0.0_f64, |m, s| m.max(s.abs()));
+        for i in 0..6 {
+            assert!(
+                (small.stress[i] - large.stress[i]).abs() < 5e-3 * largest,
+                "stress {i}: {} and {}",
+                small.stress[i],
+                large.stress[i]
+            );
+            for j in 0..6 {
+                assert!(
+                    (small.tangent[i][j] - large.tangent[i][j]).abs() < 5e-3 * 210_000.0,
+                    "tangent {i}{j}: {} and {}",
+                    small.tangent[i][j],
+                    large.tangent[i][j]
+                );
+            }
+        }
+        for i in 0..14 {
+            assert!((small_state[i] - large_state[i]).abs() < 5e-3 * small_state[0]);
+        }
+    }
+
+    #[test]
+    fn in_a_static_step_a_creep_material_is_its_plastic_part() {
+        for kinematics in [Kinematics::Small, Kinematics::Large] {
+            let input = LawInput {
+                creep: false,
+                ..creep_input(CREEP_STRAIN, kinematics, &[0.0; 14])
+            };
+            let mut state = [0.0; 14];
+            let with_plastic = creeping(steel().hardening.isotropic, CREEP_A, 5.0)
+                .evaluate(&input, &mut state)
+                .unwrap();
+            let mut plastic_state = [0.0; 13];
+            let plastic = steel().evaluate(&input, &mut plastic_state).unwrap();
+            assert_eq!(with_plastic, plastic);
+            assert_eq!(state[..13], plastic_state);
+            assert_eq!(state[13], 0.0);
+
+            // Without `*PLASTIC` that is elastic, not a yield stress of zero.
+            let law = creeping(no_yield_stress(), CREEP_A, 5.0);
+            let mut state = [0.0; 14];
+            let elastic = law.evaluate(&input, &mut state).unwrap();
+            let trial = LawInput {
+                response: Response::Elastic,
+                ..input
+            };
+            assert_eq!(elastic, law.evaluate(&trial, &mut [0.0; 14]).unwrap());
+            assert_eq!(state, [0.0; 14]);
+        }
+    }
+
+    #[test]
+    fn the_creep_error_is_the_creep_strain_beyond_what_the_committed_rate_gives() {
+        let law = creeping(no_yield_stress(), CREEP_A, 5.0);
+        let strain = shear(0.002);
+        for kinematics in [Kinematics::Small, Kinematics::Large] {
+            let mut first = [0.0; 14];
+            let input = creep_input(strain, kinematics, &[0.0; 14]);
+            law.evaluate(&input, &mut first).unwrap();
+            // Within the 1e-4 at which ccx's iterations for the creep strain stop.
+            let error = law.creep_error(&input, &first);
+            assert!((error / first[0] - 1.0).abs() < 1e-4, "{error}");
+
+            let mut second = first;
+            let input = creep_input(strain, kinematics, &first);
+            law.evaluate(&input, &mut second).unwrap();
+            let creep_strain = second[0] - first[0];
+            assert!(creep_strain > 0.0 && creep_strain < first[0]);
+            let expected = (creep_strain - 2.0 * first[13]).abs();
+            let error = law.creep_error(&input, &second);
+            assert!((error / expected - 1.0).abs() < 1e-3, "{error}");
+
+            let in_static = LawInput {
+                creep: false,
+                ..input
+            };
+            let mut state = first;
+            law.evaluate(&in_static, &mut state).unwrap();
+            assert_eq!(law.creep_error(&in_static, &state), 0.0);
+        }
+    }
+
+    #[test]
+    fn the_small_strain_tangent_is_the_derivative_of_the_stress_when_creeping() {
+        for (curve, a, n) in [
+            (no_yield_stress(), 1e-6, 1.0),
+            (no_yield_stress(), 1e-15, 5.0),
+            (steel().hardening.isotropic, CREEP_A, 5.0),
+        ] {
+            let law = creeping(curve, a, n);
+            let input = creep_input(CREEP_STRAIN, Kinematics::Small, &[0.0; 14]);
+            let mut state = [0.0; 14];
+            law.evaluate(&input, &mut state).unwrap();
+            assert!(state[0] > 1e-4, "the point creeps: {state:?}");
+            assert_tangent_is_the_stress_derivative(&law, &input, 1e-6);
+        }
+    }
+
+    /// As for plasticity, ccx's finite-strain tangent of a creeping point is not the exact
+    /// derivative of its stress: it is stored symmetric where the derivative is not, and the
+    /// yield curve is scaled by the volume ratio without the derivative of that ratio. The
+    /// difference is of the order of the von Mises stress against the moduli, whatever the
+    /// creep constants.
+    #[test]
+    fn the_finite_strain_tangent_when_creeping_is_the_stress_derivative_up_to_the_stress() {
+        for (curve, a, n, scale) in [
+            (no_yield_stress(), 1e-6, 1.0, 1.0),
+            (no_yield_stress(), 1e-15, 5.0, 1.0),
+            (no_yield_stress(), 1e-10, 5.0, 0.2),
+            (no_yield_stress(), 1e-8, 5.0, 0.02),
+            (steel().hardening.isotropic, CREEP_A, 5.0, 1.0),
+        ] {
+            let law = creeping(curve, a, n);
+            let strain = CREEP_STRAIN.map(|e| e * scale);
+            let input = creep_input(strain, Kinematics::Large, &[0.0; 14]);
+            let mut state = [0.0; 14];
+            let response = law.evaluate(&input, &mut state).unwrap();
+            assert!(state[0] > 5e-5, "the point creeps: {state:?}");
+            let tolerance = von_mises(&response.stress) / 250_000.0;
+            assert_tangent_is_the_stress_derivative(&law, &input, tolerance);
         }
     }
 }

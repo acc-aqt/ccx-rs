@@ -21,7 +21,7 @@ use std::rc::Rc;
 use crate::constraints::Equations;
 use crate::error::{Error, Result};
 use crate::material::Axes;
-use crate::model::{Model, Step};
+use crate::model::{ElementOutput, LawDefinition, Model, PrintRequest, Step};
 use cards::{Card, DataLine};
 use history::StepHistory;
 use sets::SetKind;
@@ -209,6 +209,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*SURFACE", 40, DeckReader::read_surface),
     Keyword::ordered("*TRANSFORM", 50, DeckReader::read_transform),
     Keyword::ordered("*MATERIAL", 60, DeckReader::read_material),
+    Keyword::ordered("*CREEP", 60, DeckReader::read_creep),
     Keyword::ordered("*ELASTIC", 60, DeckReader::read_elastic),
     Keyword::ordered(
         "*DEFORMATIONPLASTICITY",
@@ -228,6 +229,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
     Keyword::ordered("*STEP", 100, DeckReader::read_step),
     Keyword::ordered("*STATIC", 100, DeckReader::read_static),
+    Keyword::ordered("*VISCO", 100, DeckReader::read_visco),
     Keyword::ordered("*NOANALYSIS", 100, DeckReader::read_no_analysis),
     Keyword::ordered("*CLOAD", 100, DeckReader::read_cload),
     Keyword::ordered("*DLOAD", 100, DeckReader::read_dload),
@@ -307,7 +309,8 @@ struct Distribution {
 
 impl DeckReader {
     fn finish(self) -> Result<Deck> {
-        let steps = self.history.finish().map_err(Error::Model)?;
+        let mut steps = self.history.finish().map_err(Error::Model)?;
+        drop_equivalent_plastic_strain(&self.model, &mut steps, &self.diagnostics);
         if let Some(error) = self.nonlinear_only
             && steps.iter().any(Step::nonlinear)
         {
@@ -345,6 +348,44 @@ impl DeckReader {
             steps,
             heading: Vec::new(),
         })
+    }
+}
+
+/// ccx calinput.f: without a material that keeps an equivalent plastic strain (ccx `iplas`),
+/// the requests for it are dropped with a warning.
+fn drop_equivalent_plastic_strain(model: &Model, steps: &mut [Step], diagnostics: &DiagnosticLog) {
+    let kept = model.materials.iter().any(|material| {
+        matches!(
+            material.law,
+            Some(
+                LawDefinition::Creep(_)
+                    | LawDefinition::DeformationPlasticity(_)
+                    | LawDefinition::Plastic(_)
+            )
+        )
+    });
+    if kept {
+        return;
+    }
+    let requested = |print: &PrintRequest| {
+        matches!(
+            print,
+            PrintRequest::Element(print)
+                if print.output == ElementOutput::EquivalentPlasticStrain
+        )
+    };
+    let mut dropped = false;
+    for step in steps {
+        dropped |= step.files.equivalent_plastic_strain || step.prints.iter().any(requested);
+        step.files.equivalent_plastic_strain = false;
+        step.prints.retain(|print| !requested(print));
+    }
+    if dropped {
+        diagnostics.push(Diagnostic::Warning(
+            "the output of the equivalent plastic strain (PE) is dropped: no material of the \
+             deck is plastic or creeps"
+                .to_string(),
+        ));
     }
 }
 

@@ -97,6 +97,9 @@ pub struct LawInput<'a> {
     /// Green-Lagrange strain (ccx `iperturb(2)`).
     pub kinematics: Kinematics,
     pub response: Response,
+    /// Whether creep acts in the step: it is a `*VISCO` step (ccx `nmethod /= 1`). In a
+    /// `*STATIC` step a law leaves its creep out.
+    pub creep: bool,
 }
 
 /// Stress and tangent `dS/dE` of a material at an integration point.
@@ -150,6 +153,14 @@ pub trait MaterialLaw {
     /// routine overwrites it.
     fn reported_strain(&self, input: &LawInput<'_>) -> [f64; 6] {
         input.strain
+    }
+
+    /// What the point adds to the creep criterion of a `*VISCO` step (ccx `depvisc`, compared
+    /// with `CETOL`): the difference between the creep strain of the increment and the one
+    /// the creep rate at its start would have given. `state` is the state the evaluation of
+    /// `input` returned.
+    fn creep_error(&self, _input: &LawInput<'_>, _state: &[f64]) -> f64 {
+        0.0
     }
 
     /// Whether the law takes the rotation out of the deformation itself (ccx `nlgeom_undo`):

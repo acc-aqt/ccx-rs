@@ -89,6 +89,9 @@ pub struct ElementState {
     /// The smallest factor by which a law of the element asks to cut the increment back (ccx
     /// `pnewdt`). The forces, the tangent and the points are then of no use.
     pub cut_back: Option<f64>,
+    /// The largest contribution of a point to the creep criterion of a `*VISCO` step (ccx
+    /// `depvisc`); zero without creep.
+    pub creep_error: f64,
 }
 
 /// How an element is evaluated: its law and what the procedure hands to every integration
@@ -99,6 +102,8 @@ pub struct Evaluation<'a> {
     pub kinematics: Kinematics,
     pub response: Response,
     pub time: Time,
+    /// Whether creep acts in the step (see `LawInput::creep`).
+    pub creep: bool,
     /// The material axes of the element's `*ORIENTATION`.
     pub orientation: Option<&'a Axes>,
     /// The element's points at the start of the increment, in ccx order; `None` before the
@@ -122,6 +127,7 @@ impl<'a> Evaluation<'a> {
             kinematics,
             response: Response::Full,
             time: Time::default(),
+            creep: false,
             orientation: None,
             committed: None,
             linear_from: None,

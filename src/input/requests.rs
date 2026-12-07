@@ -57,6 +57,10 @@ impl DeckReader {
                 let output = match label.as_str() {
                     "S" => ElementOutput::Stress,
                     "E" => ElementOutput::Strain,
+                    "PE" => {
+                        self.diagnostics.push(card.warning(PE_IS_PEEQ));
+                        ElementOutput::EquivalentPlasticStrain
+                    }
                     "COORD" => ElementOutput::Coordinates,
                     "CENT" => ElementOutput::Centrifugal,
                     other => {
@@ -117,12 +121,16 @@ impl DeckReader {
     }
 
     pub(super) fn read_element_file(&mut self, card: &Card) -> Result<()> {
-        let (labels, _) = file_labels(card, &["S", "E", "ERR", "NOE"])?;
+        let (labels, _) = file_labels(card, &["S", "E", "PE", "ERR", "NOE"])?;
         let labels = labels
             .iter()
             .map(|label| match label.as_str() {
                 "S" => ElementFileLabel::Stress,
                 "E" => ElementFileLabel::Strain,
+                "PE" => {
+                    self.diagnostics.push(card.warning(PE_IS_PEEQ));
+                    ElementFileLabel::EquivalentPlasticStrain
+                }
                 "ERR" => ElementFileLabel::StressError,
                 _ => ElementFileLabel::NoStressError,
             })
@@ -171,6 +179,10 @@ impl DeckReader {
         Ok(frequency)
     }
 }
+
+/// ccx elprints.f, noelfiles.f: the labels PE, CE and CEEQ select the output of PEEQ.
+const PE_IS_PEEQ: &str = "the output PE is the equivalent plastic strain PEEQ: ccx makes no \
+                          distinction between PEEQ, CEEQ, CE and PE";
 
 /// Output labels of a `*NODE FILE` / `*EL FILE` card, each one of `supported`, and its
 /// `GLOBAL=` setting (default YES).

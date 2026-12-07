@@ -3,6 +3,11 @@
 //! equilibrium as ccx checks it (checkconvergence.c). With NLGEOM the element states are total
 //! Lagrangian; without it (a deck with a nonlinear material) they are small-strain.
 //!
+//! A `*VISCO` step is the same procedure with creep acting in the material laws; its
+//! increments must also keep the creep strain error of every integration point within
+//! `CETOL`. Its loads and prescribed displacements without an amplitude act at their end
+//! values from the start of the step (ccx tempload.f ramps them only in a `*STATIC` step).
+//!
 //! Loads and prescribed displacements go linearly from their values at the end of the previous
 //! step to their values at the end of this step, or follow their amplitude (ccx tempload.f).
 //! With NLGEOM face pressures follow the deformed faces.
@@ -23,7 +28,7 @@ use crate::elements::{ElementState, Kinematics, PointState};
 use crate::error::{Error, Result};
 use crate::input::Deck;
 use crate::material::{Response, Time};
-use crate::model::{AmplitudeValue, Dof, ElementId, Model, NodeId, Step};
+use crate::model::{AmplitudeValue, Dof, ElementId, Model, NodeId, Procedure, Step};
 use crate::solver::LinearSolver;
 use crate::timing::{PhaseTimes, timed};
 
@@ -119,7 +124,13 @@ pub fn solve_step(
     let incrementation = step.incrementation;
     let period = step.time_period;
     let controls = incrementation.controls;
-    let mut convergence = Convergence::new(controls, incrementation.direct, carry.average_force);
+    let creep = step.procedure == Procedure::Visco;
+    let mut convergence = Convergence::new(
+        controls,
+        incrementation.direct,
+        carry.average_force,
+        creep.then_some(controls.cetol),
+    );
     let mut sizes = StepSize::new(
         controls,
         incrementation.direct,
@@ -191,6 +202,7 @@ pub fn solve_step(
                 total: total_time,
                 increment: increment_time,
             },
+            creep,
             linear_from: None,
         };
         let committed_points = committed.as_deref();
@@ -238,6 +250,7 @@ pub fn solve_step(
                 max_abs(&residual),
                 max_abs(&correction),
                 average_force,
+                creep_error(&states),
             );
             let verdict = law_cut_back(verdict, &states, incrementation.direct);
             let failed = |message| Outcome::Failed(message, residual);
@@ -338,7 +351,8 @@ enum Outcome {
 
 /// Loads and prescribed displacements over the step (ccx tempload.f). Those without an
 /// amplitude go linearly from where they were at the end of the previous step (ccx
-/// `xforcold`, `xbounold`) to their end values; a DOF prescribed only from this step on starts
+/// `xforcold`, `xbounold`) to their end values, or in a `*VISCO` step are at their end values
+/// throughout; a DOF prescribed only from this step on starts
 /// where ccx spcmatch.f starts it: at its current displacement, or on a transformed node at
 /// the value of its extra node (see `Carry::finish_step`). Those with an amplitude are their
 /// value times the amplitude at the time of the increment. Face pressures ramp the same way
@@ -358,6 +372,8 @@ struct Ramp {
     period: f64,
     /// Total time at the start of the step.
     total_time: f64,
+    /// `*VISCO`: what has no amplitude is at its end value from the start of the step.
+    stepped: bool,
 }
 
 impl Ramp {
@@ -420,7 +436,14 @@ impl Ramp {
             pressure_amplitudes: pressure_amplitudes.clone(),
             period: step.time_period,
             total_time: start.total_time,
+            stepped: step.procedure == Procedure::Visco,
         })
+    }
+
+    /// How far what has no amplitude is from its start to its end value at `fraction` of the
+    /// step.
+    fn ramped(&self, fraction: f64) -> f64 {
+        if self.stepped { 1.0 } else { fraction }
     }
 
     /// The step time and the total time at `fraction` of the step.
@@ -438,7 +461,7 @@ impl Ramp {
                     Some(amplitude) => amplitude.at(step_time, total_time),
                     None => {
                         let start = self.prescribed_start[&key];
-                        start + (end - start) * fraction
+                        start + (end - start) * self.ramped(fraction)
                     }
                 };
                 (key, value)
@@ -446,7 +469,7 @@ impl Ramp {
             .collect()
     }
 
-    /// The largest change of a prescribed displacement from the start of the step.
+    /// The largest change of a prescribed displacement from the end of the previous step.
     fn prescribed_change(&self, fraction: f64) -> f64 {
         self.prescribed_at(fraction)
             .iter()
@@ -462,11 +485,12 @@ impl Ramp {
         fraction: f64,
         geometry: Option<&[[f64; 3]]>,
     ) -> Vec<[f64; 3]> {
+        let ramped = self.ramped(fraction);
         let mut forces: Vec<[f64; 3]> = self
             .external_start
             .iter()
             .zip(&self.external_end)
-            .map(|(start, end)| std::array::from_fn(|i| start[i] + (end[i] - start[i]) * fraction))
+            .map(|(start, end)| std::array::from_fn(|i| start[i] + (end[i] - start[i]) * ramped))
             .collect();
         let (step_time, total_time) = self.times(fraction);
         for (&key, load) in &self.load_amplitudes {
@@ -474,7 +498,7 @@ impl Ramp {
             analysis::add_concentrated_load(model, &mut forces, key, value);
         }
         for (&key, &(start, end)) in &self.pressure_ramps {
-            let value = start + (end - start) * fraction;
+            let value = start + (end - start) * ramped;
             analysis::add_pressure(model, &mut forces, key, value, geometry);
         }
         for (&key, load) in &self.pressure_amplitudes {
@@ -536,6 +560,14 @@ fn element_states(
         .collect()
 }
 
+/// ccx `qa[3]` (`depvisc`): the largest creep strain error of an integration point.
+fn creep_error(states: &[ElementState]) -> f64 {
+    states
+        .iter()
+        .map(|state| state.creep_error)
+        .fold(0.0, f64::max)
+}
+
 /// ccx `qa`: the mean absolute element internal force component (resultsmech.f, results.c).
 fn average_force(states: &[ElementState]) -> f64 {
     let (sum, count) = states.iter().fold((0.0, 0), |(sum, count), state| {
@@ -563,6 +595,7 @@ mod tests {
             },
             points: Vec::new(),
             cut_back,
+            creep_error: 0.0,
         }
     }
 

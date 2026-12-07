@@ -60,6 +60,7 @@ pub(super) fn empty_state(nodes: usize, points: usize) -> ElementState {
         },
         points: Vec::with_capacity(points),
         cut_back: None,
+        creep_error: 0.0,
     }
 }
 
@@ -127,9 +128,14 @@ pub(super) fn add_point(
         orientation: evaluation.orientation,
         kinematics: evaluation.kinematics,
         response: evaluation.response,
+        creep: evaluation.creep,
     };
     let response = match law.evaluate(&input, &mut law_state) {
-        Ok(response) => response,
+        Ok(response) => {
+            let creep_error = law.creep_error(&input, &law_state);
+            state.creep_error = state.creep_error.max(creep_error);
+            response
+        }
         Err(LawFailure::CutBack { factor, response }) => {
             let smallest = state.cut_back.map_or(factor, |other| other.min(factor));
             state.cut_back = Some(smallest);

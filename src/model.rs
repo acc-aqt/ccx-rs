@@ -168,6 +168,23 @@ pub struct Plastic {
     pub isotropic: Vec<HardeningPoint>,
 }
 
+/// The Norton law of `*CREEP`: the equivalent creep strain rate is `a q^n t^m`, with `q` the
+/// von Mises stress above the yield stress and `t` the total time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Norton {
+    pub a: f64,
+    pub n: f64,
+    pub m: f64,
+}
+
+/// `*CREEP` on isotropic `*ELASTIC`, with or without `*PLASTIC` (ccx material kind -52).
+#[derive(Debug, Clone)]
+pub struct Creep {
+    /// The plastic part; without a `*PLASTIC` card a yield stress of zero (ccx creeps.f).
+    pub plastic: Plastic,
+    pub norton: Norton,
+}
+
 /// `*DEFORMATION PLASTICITY`: the constants of the Ramberg-Osgood law
 /// `E eps = sigma + alpha (|sigma| / sigma0)^(n-1) sigma`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -187,6 +204,8 @@ pub struct RambergOsgood {
 /// the other's data into its own variant.
 #[derive(Debug, Clone)]
 pub enum LawDefinition {
+    /// `*CREEP`.
+    Creep(Creep),
     /// `*DEFORMATION PLASTICITY`.
     DeformationPlasticity(RambergOsgood),
     /// `*ELASTIC`: linear elasticity.
@@ -356,6 +375,9 @@ pub struct NodePrint {
 pub enum ElementOutput {
     Stress,
     Strain,
+    /// PE: the equivalent plastic strain, the first state variable of the law. ccx writes
+    /// this one scalar for PEEQ, PE, CE and CEEQ alike (elprints.f).
+    EquivalentPlasticStrain,
     /// COORD: global coordinates of the integration points.
     Coordinates,
     /// CENT: the element's centrifugal speed squared, one row per element.
@@ -387,7 +409,7 @@ pub enum PrintRequest {
 }
 
 /// `.frd` output requests. ccx writes the blocks in a fixed order (DISP, STRESS,
-/// TOSTRAIN, FORC, ERROR), independent of the request order.
+/// TOSTRAIN, FORC, PE, ERROR), independent of the request order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FileRequests {
     /// `*NODE FILE` U.
@@ -402,6 +424,8 @@ pub struct FileRequests {
     pub stress: bool,
     /// `*EL FILE` E.
     pub strain: bool,
+    /// `*EL FILE` PE: the equivalent plastic strain (PE block).
+    pub equivalent_plastic_strain: bool,
     /// The stress error estimate (ERROR block): `*EL FILE` ERR, also turned on by S and off
     /// by NOE, label by label (ccx noelfiles.f).
     pub stress_error: bool,
@@ -412,6 +436,10 @@ pub struct FileRequests {
 pub enum Procedure {
     #[default]
     Static,
+    /// `*VISCO`: a static step in which creep acts, with the creep criterion `CETOL` on the
+    /// size of its increments. In a deck without a nonlinear material and without NLGEOM it
+    /// is solved as the linear static step, as in ccx.
+    Visco,
     /// `*NO ANALYSIS`: nothing is solved, and like ccx the job stops after the step.
     NoAnalysis,
 }
@@ -576,6 +604,8 @@ pub struct Controls {
     /// Size factor of the next increment after more than `il` iterations (`db`), used by ccx
     /// only in contact analyses.
     pub db: f64,
+    /// Safety factor of the cutback after the creep criterion `cetol` was exceeded (`da`).
+    pub da: f64,
     /// Size factor of the next increment after fast convergence (`dd`).
     pub dd: f64,
     /// Residual tolerance, a fraction of the time-averaged force (`ran`, `rap`).
@@ -592,6 +622,9 @@ pub struct Controls {
     /// Initial (`qa0`) or fixed (`qau`) time-averaged force, if positive.
     pub qa0: f64,
     pub qau: f64,
+    /// `*VISCO, CETOL=`: the largest creep strain error an increment of a `*VISCO` step may
+    /// have (ccx `ctrl(40)`); not positive until a `*VISCO` card gives it.
+    pub cetol: f64,
 }
 
 impl Default for Controls {
@@ -607,6 +640,7 @@ impl Default for Controls {
             df: 0.25,
             dc: 0.5,
             db: 0.75,
+            da: 0.85,
             dd: 1.5,
             ran: 0.005,
             rap: 0.02,
@@ -616,6 +650,7 @@ impl Default for Controls {
             ral: 1e-8,
             qa0: 0.0,
             qau: 0.0,
+            cetol: -1.0,
         }
     }
 }
@@ -623,7 +658,7 @@ impl Default for Controls {
 #[derive(Debug, Clone, Default)]
 pub struct Step {
     pub procedure: Procedure,
-    /// Step time period of `*STATIC` (output time).
+    /// Step time period of `*STATIC` or `*VISCO` (output time).
     pub time_period: f64,
     /// Geometric nonlinearity (ccx `iperturb(2)=1`): `*STEP, NLGEOM` on this step or an
     /// earlier one. Without it the kinematics are small-strain.
