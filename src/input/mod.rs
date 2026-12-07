@@ -9,6 +9,7 @@ mod history;
 mod hyperelastic;
 mod loads;
 mod materials;
+mod mohr_coulomb;
 mod requests;
 mod sets;
 mod source;
@@ -21,7 +22,7 @@ use std::rc::Rc;
 use crate::constraints::Equations;
 use crate::error::{Error, Result};
 use crate::material::Axes;
-use crate::model::{Model, Step};
+use crate::model::{LawDefinition, Model, Step};
 use cards::{Card, DataLine};
 use history::StepHistory;
 use sets::SetKind;
@@ -218,6 +219,12 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*DENSITY", 60, DeckReader::read_density),
     Keyword::ordered("*HYPERELASTIC", 60, DeckReader::read_hyperelastic),
     Keyword::ordered("*HYPERFOAM", 60, DeckReader::read_hyperfoam),
+    Keyword::ordered("*MOHRCOULOMB", 60, DeckReader::read_mohr_coulomb),
+    Keyword::ordered(
+        "*MOHRCOULOMBHARDENING",
+        60,
+        DeckReader::read_mohr_coulomb_hardening,
+    ),
     Keyword::ordered("*PLASTIC", 60, DeckReader::read_plastic),
     Keyword::ordered("*USERMATERIAL", 60, DeckReader::read_user_material),
     Keyword::ordered("*DISTRIBUTION", 65, DeckReader::read_distribution),
@@ -322,6 +329,15 @@ impl DeckReader {
                 return Err(Error::Model(format!(
                     "material {name} has no law (no *DEFORMATION PLASTICITY, *ELASTIC or \
                      *USER MATERIAL)"
+                )));
+            }
+            if let Some(LawDefinition::MohrCoulomb(mohr_coulomb)) =
+                &self.model.materials[material].law
+                && mohr_coulomb.cohesion.is_empty()
+            {
+                let name = &self.model.materials[material].name;
+                return Err(Error::Model(format!(
+                    "material {name} has a *MOHR COULOMB without *MOHR COULOMB HARDENING"
                 )));
             }
         }

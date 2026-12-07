@@ -106,6 +106,18 @@ fn linear_steps_are_one_attempt_of_one_iteration_each() {
     assert_status_file_equals_ccx("multistep_op");
 }
 
+/// The suite deck mohr2: in three of its increments the law cannot return the stress at the
+/// displacements the attempt starts from. ccx goes on with the tangent of the point before,
+/// and the attempt takes four iterations until the law asks again and it is abandoned.
+#[test]
+fn an_attempt_that_starts_with_a_law_asking_for_a_cutback_takes_the_iterations_of_ccx() {
+    let reference = common::repo_path("tests/suite/reference/mohr2.sta");
+    assert_eq!(
+        common::run_suite_deck("mohr2").sta_text(),
+        std::fs::read_to_string(reference).unwrap()
+    );
+}
+
 /// Every increment of a nonlinear step has a row with its iterations. A cutback is an attempt
 /// above 1; an abandoned attempt is marked `U`, also the one that stops the run.
 #[test]

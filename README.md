@@ -42,9 +42,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**66 of 643 CalculiX test decks** (10.3%) pass the gate against ccx 2.24 (67 in scope, 1 excluded, 0 expected failures).
+**68 of 643 CalculiX test decks** (10.6%) pass the gate against ccx 2.24 (69 in scope, 1 excluded, 0 expected failures).
 
-Supported: 2 of 20 analysis procedures, 8 of 68 element types and 36 of 155 keywords (27 of these items partially; 17 more keywords are accepted but have no effect).
+Supported: 2 of 20 analysis procedures, 8 of 68 element types and 38 of 155 keywords (29 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -148,7 +148,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 36 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 36 of 155 supported</summary>
+<summary>Keywords: 38 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -250,8 +250,8 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 36 of 155 keyw
 | `*MODAL DAMPING` | Not supported |  | 22 | 0 |
 | `*MODAL DYNAMIC` | Not supported |  | 19 | 0 |
 | `*MODEL CHANGE` | Not supported |  | 10 | 4 |
-| `*MOHR COULOMB` | Not supported |  | 2 | 0 |
-| `*MOHR COULOMB HARDENING` | Not supported |  | 2 | 0 |
+| `*MOHR COULOMB` | Partial | The friction angle and the dilation angle in degrees at one temperature, after the isotropic \*ELASTIC of the material and followed by \*MOHR COULOMB HARDENING. As in ccx the card makes every step nonlinear, under NLGEOM the law is evaluated at the logarithmic strain, and the plastic strain is not kept from one increment to the next (ccx's routine never stores it), so that only the equivalent plastic strain carries the history, through the cohesion. A friction angle not between 0 and 90 degrees, a dilation angle not between -90 and 90 degrees, orthotropic or anisotropic \*ELASTIC and temperature tables are errors. | 2 | — |
+| `*MOHR COULOMB HARDENING` | Partial | The cohesion against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain, after the \*MOHR COULOMB of the material. Temperature tables are errors. | 2 | — |
 | `*MPC` | Not supported |  | 11 | 7 |
 | `*NETWORK MPC` | Not supported |  | 1 | 0 |
 | `*NO ANALYSIS` | Supported |  | 1 | — |

@@ -183,7 +183,7 @@ fn sandwich(a: &Matrix, b: &Matrix) -> Matrix {
 /// Eigenvalues (ascending) and eigenvectors (one per column) of a symmetric matrix, by cyclic
 /// Jacobi rotations (ccx eigsymd.f calls LAPACK; the vectors of equal eigenvalues are as
 /// arbitrary there as here).
-fn eigen(mut a: Matrix) -> ([f64; 3], Matrix) {
+pub(super) fn eigen(mut a: Matrix) -> ([f64; 3], Matrix) {
     let mut v: Matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     for _sweep in 0..50 {
         let off_diagonal = a[0][1].abs() + a[0][2].abs() + a[1][2].abs();

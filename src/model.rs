@@ -168,6 +168,20 @@ pub struct Plastic {
     pub isotropic: Vec<HardeningPoint>,
 }
 
+/// `*MOHR COULOMB` with `*MOHR COULOMB HARDENING` on isotropic `*ELASTIC` (ccx material kind
+/// -53).
+#[derive(Debug, Clone)]
+pub struct MohrCoulomb {
+    pub elastic: IsotropicElastic,
+    /// In degrees.
+    pub friction_angle: f64,
+    /// In degrees.
+    pub dilation_angle: f64,
+    /// The cohesion against the equivalent plastic strain, by increasing plastic strain; empty
+    /// until `*MOHR COULOMB HARDENING` is read.
+    pub cohesion: Vec<HardeningPoint>,
+}
+
 /// `*DEFORMATION PLASTICITY`: the constants of the Ramberg-Osgood law
 /// `E eps = sigma + alpha (|sigma| / sigma0)^(n-1) sigma`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -195,6 +209,8 @@ pub enum LawDefinition {
     Hyperelastic(Hyperelastic),
     /// `*HYPERFOAM`.
     Hyperfoam(Hyperfoam),
+    /// `*MOHR COULOMB`.
+    MohrCoulomb(MohrCoulomb),
     /// `*PLASTIC`.
     Plastic(Plastic),
     /// `*USER MATERIAL`.
@@ -207,7 +223,9 @@ impl LawDefinition {
     pub fn has_equivalent_plastic_strain(&self) -> bool {
         matches!(
             self,
-            LawDefinition::DeformationPlasticity(_) | LawDefinition::Plastic(_)
+            LawDefinition::DeformationPlasticity(_)
+                | LawDefinition::MohrCoulomb(_)
+                | LawDefinition::Plastic(_)
         )
     }
 }

@@ -12,7 +12,5 @@ beamcr3         epic D #123: *VISCO and *CREEP
 beampd          epic D #123: *PLASTIC, combined hardening
 beampik         epic D #123: *PLASTIC, combined hardening
 beampkin        epic D #123: *PLASTIC, kinematic hardening
-mohr1           epic D #123: *MOHR COULOMB
-mohr2           epic D #123: *MOHR COULOMB
 sc123           epic D #123: *USER MATERIAL SINGLE_CRYSTAL
 sc123creep      epic D #123: *USER MATERIAL SINGLE_CRYSTAL_CREEP

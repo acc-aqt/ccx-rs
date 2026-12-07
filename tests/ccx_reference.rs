@@ -337,6 +337,16 @@ fn a_peeq_request_in_a_deck_without_a_plastic_material_is_dropped_like_ccx() {
     common::assert_deck_matches_ccx("peeq_without_plasticity");
 }
 
+#[test]
+fn mohr_coulomb_matches_ccx_through_a_cutback_its_law_asks_for_and_a_prescribed_change() {
+    assert_deck_and_status_file_match_ccx("mohr_coulomb_small_strain");
+}
+
+#[test]
+fn mohr_coulomb_under_nlgeom_is_evaluated_at_the_logarithmic_strain_like_ccx() {
+    assert_deck_and_status_file_match_ccx("mohr_coulomb_nlgeom");
+}
+
 fn assert_deck_and_status_file_match_ccx(name: &str) {
     let run = common::run_stored_deck(name);
     common::assert_run_matches_ccx(name, &run);

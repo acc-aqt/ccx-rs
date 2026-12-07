@@ -402,7 +402,7 @@ const HARDENING_POINTS: usize = 200;
 
 /// The data lines `stress, equivalent plastic strain[, temperature]` of a hardening curve at
 /// one temperature, by increasing plastic strain.
-fn read_hardening_curve(card: &Card) -> Result<Vec<HardeningPoint>> {
+pub(super) fn read_hardening_curve(card: &Card) -> Result<Vec<HardeningPoint>> {
     let keyword = &card.keyword;
     let Some(first) = card.data.first() else {
         return Err(card.error(format!("{keyword} needs at least one data line")));

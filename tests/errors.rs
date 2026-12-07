@@ -654,6 +654,67 @@ fn more_constants_than_a_hyperelastic_or_hyperfoam_model_has_are_an_error() {
 }
 
 #[test]
+fn mohr_coulomb_needs_isotropic_elastic_before_it_and_a_hardening_card_after_it() {
+    for (cards, message) in [
+        (
+            "*MOHR COULOMB\n20.,0.\n*MOHR COULOMB HARDENING\n10.,0.\n",
+            "*MOHR COULOMB must follow the isotropic *ELASTIC of its material",
+        ),
+        (
+            "*ELASTIC,TYPE=ORTHO\n500.,157.2,400.,157.2,157.2,300.,126.2,126.2\n126.2\n\
+             *MOHR COULOMB\n20.,0.\n",
+            "*MOHR COULOMB must follow the isotropic *ELASTIC of its material",
+        ),
+        (
+            "*ELASTIC\n210000.,0.3\n*MOHR COULOMB HARDENING\n10.,0.\n",
+            "*MOHR COULOMB HARDENING must follow the *MOHR COULOMB of its material",
+        ),
+        (
+            "*ELASTIC\n210000.,0.3\n*MOHR COULOMB\n20.,0.\n",
+            "material SOIL has a *MOHR COULOMB without *MOHR COULOMB HARDENING",
+        ),
+    ] {
+        let mesh = mesh_with_material("SOIL", cards);
+        let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+        assert_fails_with(solve_text("soil.inp", &deck), &[message]);
+    }
+}
+
+#[test]
+fn mohr_coulomb_data_ccx_rs_cannot_use_is_an_error() {
+    for (cards, message) in [
+        (
+            "*MOHR COULOMB\n20.,0.,20.\n25.,0.,100.\n*MOHR COULOMB HARDENING\n10.,0.\n",
+            "*MOHR COULOMB needs exactly one data line (temperature tables are unsupported)",
+        ),
+        (
+            "*MOHR COULOMB\n0.,0.\n*MOHR COULOMB HARDENING\n10.,0.\n",
+            "the friction angle of *MOHR COULOMB must lie between 0 and 90 degrees",
+        ),
+        (
+            "*MOHR COULOMB\n20.,90.\n*MOHR COULOMB HARDENING\n10.,0.\n",
+            "the dilation angle of *MOHR COULOMB must lie between -90 and 90 degrees",
+        ),
+        (
+            "*MOHR COULOMB\n20.,0.\n*MOHR COULOMB HARDENING\n10.,0.,20.\n20.,1.,100.\n",
+            "temperature tables are unsupported",
+        ),
+        (
+            "*MOHR COULOMB\n20.,0.\n*MOHR COULOMB HARDENING\n10.,0.1\n20.,0.1\n",
+            "the plastic strains of *MOHRCOULOMBHARDENING must increase",
+        ),
+        (
+            "*MOHR COULOMB,DEPENDENCIES=1\n20.,0.\n*MOHR COULOMB HARDENING\n10.,0.\n",
+            "DEPENDENCIES",
+        ),
+    ] {
+        let mesh = mesh_with_material("SOIL", &format!("*ELASTIC\n210000.,0.3\n{cards}"));
+        let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+        assert_fails_with(solve_text("soil.inp", &deck), &[message]);
+    }
+}
+
+#[test]
 fn plastic_hardening_other_than_isotropic_names_the_card_and_the_value() {
     for (parameter, value) in [
         ("HARDENING=USER", "USER"),
