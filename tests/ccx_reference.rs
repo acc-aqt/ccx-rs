@@ -98,6 +98,21 @@ fn element_prints_follow_set_order_and_interleave_with_node_prints_like_ccx() {
 }
 
 #[test]
+fn internal_energy_per_element_with_its_total_matches_ccx_in_linear_and_nlgeom_steps() {
+    common::assert_deck_matches_ccx("el_print_else_totals_yes");
+}
+
+#[test]
+fn total_internal_energy_alone_matches_ccx_in_linear_and_nlgeom_steps() {
+    common::assert_deck_matches_ccx("el_print_else_totals_only");
+}
+
+#[test]
+fn internal_energy_of_the_undo_nlgeom_user_materials_is_the_work_on_the_biot_strain_like_ccx() {
+    common::assert_deck_matches_ccx("el_print_else_undo_nlgeom");
+}
+
+#[test]
 fn orthotropic_material_with_rotated_orientation_prints_local_axes_like_ccx() {
     common::assert_deck_matches_ccx("c3d8_ortho_orientation");
 }

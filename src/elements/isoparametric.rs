@@ -102,6 +102,7 @@ pub(super) fn add_point(
         },
         state: law_state,
         reported_strain,
+        mechanical_strain,
     } = evaluate_law(state, evaluation, law_strain, law_f)?;
     if evaluation.linear_from.is_some() && !law.undoes_nlgeom() {
         // ... and its stress is replaced by its tangent times the strain of the change,
@@ -114,14 +115,34 @@ pub(super) fn add_point(
     }
     add_forces(&mut state.forces, &b, &stress, det, weight);
     state.law_tangent = Some(tangent);
+    let committed = evaluation
+        .committed
+        .map(|points| &points[state.points.len()]);
     state.points.push(PointState {
         strain: reported_strain,
         stress,
         cauchy: if large { cauchy(&f, &stress) } else { stress },
         deformation_gradient: f,
         state: law_state,
+        mechanical_strain,
+        energy: energy_density(committed, &mechanical_strain, &stress),
+        volume: det * weight,
     });
     Ok(tangent)
+}
+
+/// ccx resultsmech.f (`ener`): the internal energy per reference volume of a point with the
+/// mechanical `strain` and `stress`, which is the energy of the point at the start of the
+/// increment (`committed`; `None`: undeformed) plus the work of the increment by the
+/// trapezoidal rule, `(stress + committed stress) · (strain - committed strain) / 2`.
+fn energy_density(committed: Option<&PointState>, strain: &[f64; 6], stress: &[f64; 6]) -> f64 {
+    let Some(start) = committed else {
+        return strain.iter().zip(stress).map(|(e, s)| e * s).sum::<f64>() / 2.0;
+    };
+    let work: f64 = (0..6)
+        .map(|i| (strain[i] - start.mechanical_strain[i]) * (stress[i] + start.stress[i]))
+        .sum();
+    start.energy + work / 2.0
 }
 
 /// The strain and the deformation gradient the law is evaluated at, from those of the
@@ -154,6 +175,8 @@ struct LawResult {
     state: Vec<f64>,
     /// The strain the point reports.
     reported_strain: [f64; 6],
+    /// The strain the internal energy is the work on.
+    mechanical_strain: [f64; 6],
 }
 
 /// Evaluates the law at the next integration point of `state`, from the committed values of
@@ -215,6 +238,7 @@ fn evaluate_law(
     Ok(LawResult {
         response,
         reported_strain: law.reported_strain(&input),
+        mechanical_strain: law.mechanical_strain(&input),
         state: law_state,
     })
 }
