@@ -36,13 +36,13 @@ impl DeckReader {
         let mut lines = card.data.iter();
         while let Some(first) = lines.next() {
             let id = positive_id(first, 0)?;
-            let mut nodes = Vec::with_capacity(kind.node_count());
+            let mut nodes = Vec::with_capacity(kind.spec().nodes);
             let mut current = first;
             let mut field = 1;
-            while nodes.len() < kind.node_count() {
+            while nodes.len() < kind.spec().nodes {
                 if field >= current.fields.len() {
                     current = lines.next().ok_or_else(|| {
-                        first.error(format!("element {id} needs {} nodes", kind.node_count()))
+                        first.error(format!("element {id} needs {} nodes", kind.spec().nodes))
                     })?;
                     field = 0;
                     continue;

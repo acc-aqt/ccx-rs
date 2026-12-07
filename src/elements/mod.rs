@@ -11,6 +11,7 @@ mod c3d8;
 mod c3d8r;
 mod face;
 mod isoparametric;
+mod spec;
 #[cfg(test)]
 mod tests;
 mod tet;
@@ -18,10 +19,11 @@ mod tet;
 use c3d20::Integration;
 pub use face::FaceSample;
 use face::{FacePoint, FaceShape, QUAD_GAUSS_1, QUAD_GAUSS_2X2, TRI_GAUSS_1, TRI_GAUSS_3};
+pub use spec::ElementType;
 
 pub use crate::material::Kinematics;
 use crate::material::{Axes, ElasticityMatrix, MaterialLaw, Response, Time, dot};
-use crate::model::{ElementType, RotationAxis};
+use crate::model::RotationAxis;
 use tet::Tet;
 
 /// Dense row-major element stiffness of size `3 * nodes`.

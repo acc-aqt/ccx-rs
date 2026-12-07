@@ -95,7 +95,7 @@ fn element(kind: ElementType, jitter: f64) -> (Vec<[f64; 3]>, f64) {
     for &[a, b] in midside_edges(kind) {
         coords.push(std::array::from_fn(|i| 0.5 * (coords[a][i] + coords[b][i])));
     }
-    assert_eq!(coords.len(), kind.node_count());
+    assert_eq!(coords.len(), kind.spec().nodes);
     (coords, reference_volume * stretch_determinant())
 }
 
@@ -115,7 +115,7 @@ fn norm(v: &[f64]) -> f64 {
 
 #[test]
 fn rigid_body_motions_produce_no_elastic_forces() {
-    for kind in ElementType::ALL {
+    for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.15);
         let k = stiffness(kind, &coords, &steel(), YOUNGS_MODULUS).unwrap();
         let scale = k.values.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
@@ -133,7 +133,7 @@ fn rigid_body_motions_produce_no_elastic_forces() {
 #[test]
 fn body_forces_add_up_to_the_force_per_volume_times_the_volume() {
     let force_per_volume = [1.5, -2.0, 0.7];
-    for kind in ElementType::ALL {
+    for kind in ElementType::all() {
         let (coords, volume) = element(kind, 0.0);
         let forces = body_forces(kind, &coords, &BodyForce::uniform(force_per_volume)).unwrap();
         for (axis, per_volume) in force_per_volume.iter().enumerate() {
@@ -173,7 +173,7 @@ fn centrifugal_forces_add_up_to_the_load_at_the_centroid_times_the_volume() {
             },
         }),
     };
-    for kind in ElementType::ALL {
+    for kind in ElementType::all() {
         let (coords, volume) = element(kind, 0.0);
         let forces = body_forces(kind, &coords, &force).unwrap();
         let q: [f64; 3] = std::array::from_fn(|i| centroid(kind)[i] - point[i]);
@@ -195,7 +195,7 @@ fn centrifugal_forces_add_up_to_the_load_at_the_centroid_times_the_volume() {
 #[test]
 fn pressure_on_every_face_balances_like_a_closed_surface() {
     let pressure = 3.0;
-    for kind in ElementType::ALL {
+    for kind in ElementType::all() {
         let (coords, volume) = element(kind, 0.0);
         let mut moment = [[0.0; 3]; 3];
         for face in 1..=kind.face_count() {
@@ -303,7 +303,7 @@ fn integration_point_coordinates_of_reference_elements_are_the_rule_points() {
 /// the reference element's points.
 #[test]
 fn integration_point_coordinates_follow_the_isoparametric_mapping() {
-    for kind in ElementType::ALL {
+    for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.0);
         let reference = integration_point_coordinates(kind, &reference_element(kind));
         let mapped: Vec<_> = reference.into_iter().map(affine).collect();
@@ -325,7 +325,7 @@ fn max_abs(values: &[f64]) -> f64 {
 
 #[test]
 fn tangent_at_zero_displacement_is_the_linear_stiffness() {
-    for kind in ElementType::ALL {
+    for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.15);
         let linear = stiffness(kind, &coords, &steel(), YOUNGS_MODULUS).unwrap();
         let u = vec![0.0; 3 * coords.len()];
@@ -368,7 +368,7 @@ fn rotation(axis: [f64; 3], angle: f64) -> [[f64; 3]; 3] {
 fn large_rigid_rotation_gives_no_strain_stress_or_forces() {
     let r = rotation([0.48, 0.6, 0.64], 70_f64.to_radians());
     let translation = [0.3, -1.2, 2.0];
-    for kind in ElementType::ALL {
+    for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.15);
         let u: Vec<f64> = coords
             .iter()
@@ -406,7 +406,7 @@ fn large_rigid_rotation_gives_no_strain_stress_or_forces() {
 #[test]
 fn small_kinematics_give_the_linear_stiffness_and_forces() {
     let d = anisotropic_elasticity();
-    for kind in ElementType::ALL {
+    for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.15);
         let u = deformed(&coords);
         let state = small(kind, &coords, &u, &d);
@@ -447,7 +447,7 @@ fn small_kinematics_give_the_linear_strain_and_stress_of_a_homogeneous_field() {
     ];
     let d = anisotropic_elasticity();
     let stress = d.map(|row| (0..6).map(|k| row[k] * strain[k]).sum::<f64>());
-    for kind in ElementType::ALL {
+    for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.15);
         let u: Vec<f64> = coords
             .iter()
@@ -484,7 +484,7 @@ fn uniaxial_stretch_gives_the_st_venant_kirchhoff_stress() {
         ([s11, 0.0, 0.0, 0.0, 0.0, 0.0], s11),
         ([cauchy11, 0.0, 0.0, 0.0, 0.0, 0.0], cauchy11),
     ];
-    for kind in ElementType::ALL {
+    for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.15);
         let u: Vec<f64> = coords
             .iter()
@@ -540,7 +540,7 @@ fn tangent_is_the_derivative_of_the_internal_forces() {
     let evaluate = |kind, coords: &[[f64; 3]], u: &[f64]| {
         element_state(kind, coords, u, &Evaluation::new(&law, Kinematics::Large)).unwrap()
     };
-    for kind in ElementType::ALL {
+    for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.15);
         let u = deformed(&coords);
         let state = evaluate(kind, &coords, &u);
@@ -614,7 +614,7 @@ fn homogeneous(coords: &[[f64; 3]], gradient: [[f64; 3]; 3]) -> Vec<f64> {
 fn a_law_receives_the_deformation_gradient_the_time_and_the_committed_point_of_each_point() {
     let gradient = [[0.01, 0.02, 0.03], [0.0, -0.02, 0.04], [0.0, 0.0, 0.05]];
     let expected = [0.01, -0.02, 0.05, 0.02, 0.03, 0.04];
-    for kind in ElementType::ALL {
+    for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.1);
         let u = homogeneous(&coords, gradient);
         let mut evaluation = Evaluation::new(&Echo, Kinematics::Small);
@@ -678,7 +678,7 @@ fn a_linear_first_iteration_takes_the_tangent_at_the_start_and_the_stress_of_the
             .map(|(a, b)| a * b)
             .sum::<f64>()
     });
-    for kind in ElementType::ALL {
+    for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.1);
         let displacements_at_start = homogeneous(&coords, start);
         let evaluation = Evaluation {
@@ -841,7 +841,7 @@ fn the_linear_first_iteration_keeps_the_stress_of_a_law_that_undoes_nlgeom() {
     let constants = [YOUNGS_MODULUS, 0.3];
     let undoing = crate::material::user::law("UNDO_NLGEOM_LIN_ISO_EL", &constants).unwrap();
     let plain = crate::material::user::law("LIN_ISO_EL", &constants).unwrap();
-    for kind in ElementType::ALL {
+    for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.1);
         let u = homogeneous(&coords, gradient);
         let undeformed = vec![0.0; u.len()];
