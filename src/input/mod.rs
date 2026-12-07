@@ -7,6 +7,7 @@ mod cards;
 mod history;
 mod loads;
 mod materials;
+mod requests;
 mod sets;
 mod source;
 mod steps;
@@ -18,12 +19,9 @@ use std::rc::Rc;
 use crate::constraints::Equations;
 use crate::error::{Error, Result};
 use crate::material::Axes;
-use crate::model::{
-    Dof, ElementOutput, ElementPrint, EquationTerm, Model, NodeId, NodeOutput, NodePrint,
-    SectionPrint, Step, Totals,
-};
+use crate::model::{Dof, EquationTerm, Model, NodeId, Step};
 use cards::{Card, DataLine};
-use history::{Definitions, ElementFileLabel, Request, StepHistory};
+use history::{Definitions, StepHistory};
 use sets::SetKind;
 pub use source::DeckSource;
 use steps::op_param;
@@ -452,169 +450,6 @@ impl DeckReader {
         }
         Ok(nodes.clone())
     }
-
-    fn read_node_print(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["NSET", "TOTALS", "GLOBAL", "FREQUENCY"])?;
-        let set = card.required_param("NSET")?.to_string();
-        if !self.model.node_sets.contains_key(&set) {
-            return Err(card.error(format!("node set {set} is not defined")));
-        }
-        let totals = match card.param("TOTALS") {
-            None | Some("NO") => Totals::No,
-            Some("YES") => Totals::Yes,
-            Some("ONLY") => Totals::Only,
-            Some(other) => return Err(card.error(format!("unsupported TOTALS={other}"))),
-        };
-        // ccx nodeprints.f defaults to the local axes of transformed nodes.
-        let global = global_param(card, false)?;
-        let mut prints = Vec::new();
-        for data in &card.data {
-            for label in data.fields.iter().filter(|f| !f.is_empty()) {
-                let output = match label.as_str() {
-                    "U" => NodeOutput::Displacement,
-                    "RF" => NodeOutput::ReactionForce,
-                    other => {
-                        return Err(data.error(format!("unsupported *NODE PRINT output {other}")));
-                    }
-                };
-                prints.push(NodePrint {
-                    set: set.clone(),
-                    output,
-                    totals,
-                    global,
-                });
-            }
-        }
-        self.add_request(card, Request::NodePrint(prints))
-    }
-
-    fn read_element_print(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["ELSET", "GLOBAL", "FREQUENCY"])?;
-        let set = card.required_param("ELSET")?.to_string();
-        if !self.model.element_sets.contains_key(&set) {
-            return Err(card.error(format!("element set {set} is not defined")));
-        }
-        // ccx elprints.f defaults to the material axes of oriented elements.
-        let global = global_param(card, false)?;
-        let mut prints = Vec::new();
-        for data in &card.data {
-            for label in data.fields.iter().filter(|f| !f.is_empty()) {
-                let output = match label.as_str() {
-                    "S" => ElementOutput::Stress,
-                    "E" => ElementOutput::Strain,
-                    "COORD" => ElementOutput::Coordinates,
-                    "CENT" => ElementOutput::Centrifugal,
-                    other => {
-                        return Err(data.error(format!("unsupported *EL PRINT output {other}")));
-                    }
-                };
-                prints.push(ElementPrint {
-                    set: set.clone(),
-                    output,
-                    global,
-                });
-            }
-        }
-        self.add_request(card, Request::ElementPrint(prints))
-    }
-
-    /// `*SECTION PRINT` (ccx sectionprints.f): SOF and SOM, and SOAREA, which ccx stores as
-    /// SOF, all print the same statistics of the surface.
-    fn read_section_print(&mut self, card: &Card) -> Result<()> {
-        self.history
-            .check_in_step(&card.keyword)
-            .map_err(|message| card.error(message))?;
-        card.check_params(&["SURFACE", "NAME"])?;
-        let surface = card.required_param("SURFACE")?.to_string();
-        card.required_param("NAME")?;
-        if !self.model.surfaces.contains_key(&surface) {
-            return Err(card.error(format!("surface {surface} is not defined")));
-        }
-        let mut prints = Vec::new();
-        for data in &card.data {
-            for label in data.fields.iter().filter(|f| !f.is_empty()) {
-                if !matches!(label.as_str(), "SOF" | "SOM" | "SOAREA") {
-                    return Err(data.error(format!("unsupported *SECTION PRINT output {label}")));
-                }
-                prints.push(SectionPrint {
-                    surface: surface.clone(),
-                });
-            }
-        }
-        self.add_request(card, Request::SectionPrint(prints))
-    }
-
-    fn read_node_file(&mut self, card: &Card) -> Result<()> {
-        // ccx noelfiles.f defaults to global axes; the setting belongs to each label.
-        let (labels, global) = file_labels(card, &["U", "RF"])?;
-        let labels = labels
-            .iter()
-            .map(|label| match label.as_str() {
-                "U" => NodeOutput::Displacement,
-                _ => NodeOutput::ReactionForce,
-            })
-            .collect();
-        let request = Request::NodeFile {
-            labels,
-            local: !global,
-        };
-        self.add_request(card, request)
-    }
-
-    fn read_element_file(&mut self, card: &Card) -> Result<()> {
-        let (labels, _) = file_labels(card, &["S", "E", "ERR", "NOE"])?;
-        let labels = labels
-            .iter()
-            .map(|label| match label.as_str() {
-                "S" => ElementFileLabel::Stress,
-                "E" => ElementFileLabel::Strain,
-                "ERR" => ElementFileLabel::StressError,
-                _ => ElementFileLabel::NoStressError,
-            })
-            .collect();
-        self.add_request(card, Request::ElementFile(labels))
-    }
-
-    /// Adds a print or file card's requests, honouring its `FREQUENCY=` (ccx nodeprints.f,
-    /// elprints.f, noelfiles.f): n > 0 sets the output frequency of the job, 0 skips the
-    /// card's data lines, and a negative value is ignored.
-    fn add_request(&mut self, card: &Card, request: Request) -> Result<()> {
-        let request = match self.read_frequency(card)? {
-            Some(0) => request.without_data(),
-            _ => request,
-        };
-        self.history
-            .add_request(request)
-            .map_err(|message| card.error(message))
-    }
-
-    /// `*OUTPUT` (ccx outputs.f): `FREQUENCY=` as on the print and file cards. ccx ignores
-    /// FIELD and HISTORY with a warning.
-    fn read_output(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["FREQUENCY", "FIELD", "HISTORY"])?;
-        card.expect_no_data()?;
-        self.history
-            .check_in_step("*OUTPUT")
-            .map_err(|message| card.error(message))?;
-        self.read_frequency(card)?;
-        Ok(())
-    }
-
-    /// The card's `FREQUENCY=`: n > 0 sets the output frequency of the job; a negative value
-    /// is ignored.
-    fn read_frequency(&mut self, card: &Card) -> Result<Option<usize>> {
-        let Some(text) = card.param("FREQUENCY") else {
-            return Ok(None);
-        };
-        let frequency = text
-            .parse::<i64>()
-            .map_err(|_| card.error(format!("FREQUENCY={text} is not an integer")))?;
-        let frequency = usize::try_from(frequency).ok();
-        if let Some(n) = frequency.filter(|&n| n > 0) {
-            self.history.set_output_frequency(n);
-        }
-        Ok(frequency)
-    }
 }
 
 /// One `node, dof, coefficient` triple of an `*EQUATION` line, starting at field `first`.
@@ -628,33 +463,6 @@ fn equation_term(data: &DataLine, first: usize, node: NodeId) -> Result<Equation
         dof: dof as Dof,
         coefficient: data.real(first + 2)?,
     })
-}
-
-/// Output labels of a `*NODE FILE` / `*EL FILE` card, each one of `supported`, and its
-/// `GLOBAL=` setting (default YES).
-fn file_labels(card: &Card, supported: &[&str]) -> Result<(Vec<String>, bool)> {
-    card.check_params(&["GLOBAL", "FREQUENCY"])?;
-    let global = global_param(card, true)?;
-    let mut labels = Vec::new();
-    for data in &card.data {
-        for label in data.fields.iter().filter(|f| !f.is_empty()) {
-            if !supported.contains(&label.as_str()) {
-                return Err(data.error(format!("unsupported {} output {label}", card.keyword)));
-            }
-            labels.push(label.clone());
-        }
-    }
-    Ok((labels, global))
-}
-
-/// `GLOBAL=YES|NO`, or `default` without the parameter.
-fn global_param(card: &Card, default: bool) -> Result<bool> {
-    match card.param("GLOBAL") {
-        None => Ok(default),
-        Some("YES") => Ok(true),
-        Some("NO") => Ok(false),
-        Some(other) => Err(card.error(format!("unsupported GLOBAL={other}"))),
-    }
 }
 
 fn positive_id(data: &DataLine, index: usize) -> Result<usize> {
