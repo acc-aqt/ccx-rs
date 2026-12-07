@@ -792,3 +792,13 @@ fn frequency_on_the_contact_output_cards_sets_the_written_increments_like_ccx() 
         .collect();
     assert_eq!(contact_blocks, [3, 4]);
 }
+
+#[test]
+fn tied_blocks_sheared_and_lifted_over_two_steps_match_ccx() {
+    assert_contact_deck_matches_ccx("contact_tied");
+}
+
+#[test]
+fn tied_blocks_sheared_under_nlgeom_match_ccx() {
+    assert_contact_deck_matches_ccx("contact_tied_nlgeom");
+}
