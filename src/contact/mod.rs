@@ -20,6 +20,7 @@
 mod adjust;
 mod element;
 mod master;
+mod nearest;
 mod node_element;
 mod node_to_surface;
 mod output;
