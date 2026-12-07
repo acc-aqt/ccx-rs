@@ -14,15 +14,11 @@ beamcr3         epic D #123: *VISCO and *CREEP
 beamhf          epic D #123: *HYPERFOAM
 beamnh          epic D #123: *HYPERELASTIC, NEO HOOKE
 beamog          epic D #123: *HYPERELASTIC, OGDEN
-beamp_ciarlet   epic D #123: *USER MATERIAL CIARLET_EL
 beampd          epic D #123: *PLASTIC, combined hardening
 beampik         epic D #123: *PLASTIC, combined hardening
 beampiso        epic D #123: *PLASTIC, isotropic hardening
 beampkin        epic D #123: *PLASTIC, kinematic hardening
 beampl          epic D #123: *DEFORMATION PLASTICITY
-largerot2       epic D #123: *USER MATERIAL
-largerot4       epic D #123: *USER MATERIAL
-largerot5       epic D #123: *USER MATERIAL
 mohr1           epic D #123: *MOHR COULOMB
 mohr2           epic D #123: *MOHR COULOMB
 sc123           epic D #123: *USER MATERIAL SINGLE_CRYSTAL

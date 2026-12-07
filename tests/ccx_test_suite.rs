@@ -192,6 +192,25 @@ fn nlgeom_decks_take_the_attempts_and_iterations_of_ccx() {
     }
 }
 
+/// The decks of the user materials UNDO_NLGEOM_LIN_ISO_EL and UNDO_NLGEOM_LIN_EL, and of
+/// `*ELASTIC` after a `*USER MATERIAL` without constants. The tangent of the two laws is not
+/// the derivative of their stress, and UNDO_NLGEOM_LIN_EL gives no stress in the linear first
+/// iteration: the iteration counts show both.
+#[test]
+fn stateless_user_material_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["beamp_ciarlet", "largerot2", "largerot4", "largerot5"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
 #[test]
 fn a_no_analysis_job_writes_the_heading_of_the_status_file_only() {
     let run = common::run_suite_deck("beamnoan");
