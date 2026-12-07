@@ -17,7 +17,6 @@ beamog          epic D #123: *HYPERELASTIC, OGDEN
 beamp_ciarlet   epic D #123: *USER MATERIAL CIARLET_EL
 beampd          epic D #123: *PLASTIC, combined hardening
 beampik         epic D #123: *PLASTIC, combined hardening
-beampiso        epic D #123: *PLASTIC, isotropic hardening
 beampkin        epic D #123: *PLASTIC, kinematic hardening
 beampl          epic D #123: *DEFORMATION PLASTICITY
 largerot2       epic D #123: *USER MATERIAL

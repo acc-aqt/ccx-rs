@@ -484,3 +484,44 @@ fn benchmark_cantilever_sections_c3d20r_n2_section_print_matches_ccx() {
 fn section_print_bar_c3d10_matches_ccx() {
     common::assert_deck_matches_ccx("section_print_bar_c3d10");
 }
+
+/// The attempts and iterations of ccx-rs on the stored deck `name` are those of ccx 2.24.
+fn assert_status_file_matches_ccx(name: &str) {
+    let run = common::run_stored_deck(name);
+    let reference = common::repo_path(&format!("tests/reference/{name}.sta"));
+    assert_eq!(run.sta_text(), std::fs::read_to_string(reference).unwrap());
+}
+
+#[test]
+fn plastic_loading_past_yield_unloading_and_reloading_matches_ccx_increment_for_increment() {
+    let name = "plastic_load_unload_reload";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn a_cutback_while_yielding_restarts_from_the_committed_plastic_state_like_ccx() {
+    let name = "plastic_cutback";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn a_law_that_cannot_integrate_cuts_the_increment_back_until_the_minimum_like_ccx() {
+    let name = "plastic_law_cutback_fails";
+    common::assert_failing_deck_matches_ccx(
+        name,
+        &["*ERROR in step 1, increment 8: increment size smaller than minimum"],
+    );
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn a_law_that_cannot_integrate_stops_a_direct_step_like_ccx() {
+    let name = "plastic_law_cutback_direct_fails";
+    common::assert_failing_deck_matches_ccx(
+        name,
+        &["*ERROR in step 1, increment 2: a material law asked for a smaller increment"],
+    );
+    assert_status_file_matches_ccx(name);
+}

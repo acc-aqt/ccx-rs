@@ -4,6 +4,7 @@
 mod law;
 mod lin_iso_el;
 mod linear_elastic;
+mod plastic;
 #[cfg(test)]
 pub mod tangent_check;
 pub mod user;
@@ -32,6 +33,7 @@ const PAIRS: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 
 pub fn law_of(material: &Material, orientation: Option<&Axes>) -> Box<dyn MaterialLaw> {
     match material.law.as_ref().expect("validated law") {
         LawDefinition::Elastic(elastic) => Box::new(LinearElastic::of(elastic, orientation)),
+        LawDefinition::Plastic(plastic) => Box::new(plastic::Plastic::new(plastic)),
         LawDefinition::User(user) => {
             user::law(&material.name, &user.constants).expect("validated user material")
         }

@@ -6,8 +6,8 @@ use super::{DeckReader, Distribution};
 use crate::error::Result;
 use crate::material::{self, Axes};
 use crate::model::{
-    AnisotropicConstants, Elastic, IsotropicElastic, LawDefinition, Material, Orientation,
-    Transform, TransformKind, UserMaterial,
+    AnisotropicConstants, Elastic, HardeningPoint, IsotropicElastic, LawDefinition, Material,
+    Orientation, Plastic, Transform, TransformKind, UserMaterial,
 };
 
 impl DeckReader {
@@ -108,6 +108,36 @@ impl DeckReader {
             .last_mut()
             .ok_or_else(|| card.error("*ELASTIC outside *MATERIAL"))?;
         material.law = Some(LawDefinition::Elastic(elastic));
+        Ok(())
+    }
+
+    /// `*PLASTIC` (ccx plastics.f) with isotropic hardening on the isotropic `*ELASTIC` of the
+    /// material: lines `yield stress, equivalent plastic strain[, temperature]` at one
+    /// temperature. The card makes every step nonlinear.
+    pub(super) fn read_plastic(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["HARDENING"])?;
+        if let Some(hardening) = card.param("HARDENING")
+            && hardening != "ISOTROPIC"
+        {
+            return Err(card.error(format!("unsupported *PLASTIC HARDENING={hardening}")));
+        }
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*PLASTIC outside *MATERIAL"))?;
+        let elastic = match material.law {
+            Some(LawDefinition::Elastic(Elastic::Isotropic(elastic))) => elastic,
+            Some(LawDefinition::Elastic(_)) => {
+                return Err(
+                    card.error("*PLASTIC on *ELASTIC, TYPE=ORTHO or ANISO is not supported")
+                );
+            }
+            _ => return Err(card.error("*PLASTIC must follow the *ELASTIC of its material")),
+        };
+        let isotropic = read_hardening_curve(card)?;
+        material.law = Some(LawDefinition::Plastic(Plastic { elastic, isotropic }));
+        self.history.nonlinear_material(None);
         Ok(())
     }
 
@@ -314,6 +344,42 @@ fn read_user_constants(card: &Card, count: usize) -> Result<Vec<f64>> {
         }
     }
     Ok(constants)
+}
+
+/// The most points of a hardening curve ccx keeps as they are (plcopy.f resamples a longer
+/// curve).
+const HARDENING_POINTS: usize = 200;
+
+/// The data lines `stress, equivalent plastic strain[, temperature]` of a hardening curve at
+/// one temperature, by increasing plastic strain.
+fn read_hardening_curve(card: &Card) -> Result<Vec<HardeningPoint>> {
+    let keyword = &card.keyword;
+    let Some(first) = card.data.first() else {
+        return Err(card.error(format!("{keyword} needs at least one data line")));
+    };
+    if card.data.len() > HARDENING_POINTS {
+        return Err(card.error(format!(
+            "a {keyword} curve of more than {HARDENING_POINTS} points is not supported"
+        )));
+    }
+    let temperature = first.real(2)?;
+    let mut curve: Vec<HardeningPoint> = Vec::with_capacity(card.data.len());
+    for line in &card.data {
+        if line.real(2)? != temperature {
+            return Err(line.error(format!(
+                "{keyword} at several temperatures (temperature tables are unsupported)"
+            )));
+        }
+        let point = HardeningPoint {
+            stress: line.real(0)?,
+            strain: line.real(1)?,
+        };
+        if curve.last().is_some_and(|last| point.strain <= last.strain) {
+            return Err(line.error(format!("the plastic strains of {keyword} must increase")));
+        }
+        curve.push(point);
+    }
+    Ok(curve)
 }
 
 /// `*ELASTIC` (TYPE=ISO): one line `E, nu[, T]`.

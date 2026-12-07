@@ -126,6 +126,21 @@ pub struct UserMaterial {
     pub constants: Vec<f64>,
 }
 
+/// A point of a hardening curve: the yield stress at an equivalent plastic strain.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HardeningPoint {
+    pub strain: f64,
+    pub stress: f64,
+}
+
+/// `*PLASTIC` on isotropic `*ELASTIC` (ccx material kind -51).
+#[derive(Debug, Clone)]
+pub struct Plastic {
+    pub elastic: IsotropicElastic,
+    /// The isotropic hardening curve, by increasing plastic strain.
+    pub isotropic: Vec<HardeningPoint>,
+}
+
 /// What defines the law of a material: the data of the card that set ccx's material kind
 /// (`nelcon(1)`) last. A card that builds on another one (as `*PLASTIC` on `*ELASTIC`) takes
 /// the other's data into its own variant.
@@ -133,6 +148,8 @@ pub struct UserMaterial {
 pub enum LawDefinition {
     /// `*ELASTIC`: linear elasticity.
     Elastic(Elastic),
+    /// `*PLASTIC`.
+    Plastic(Plastic),
     /// `*USER MATERIAL`.
     User(UserMaterial),
 }

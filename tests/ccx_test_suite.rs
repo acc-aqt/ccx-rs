@@ -234,3 +234,16 @@ fn excluded_test_suite_decks_run() {
         );
     }
 }
+
+#[test]
+fn beampiso_takes_the_attempts_and_iterations_of_ccx() {
+    let name = "beampiso";
+    let run = common::run_suite_deck(name);
+    let actual = common::sta::parse(&run.sta_text()).expect("ccx-rs .sta");
+    let reference = reference_attempts(name);
+    assert!(
+        actual == reference,
+        "{name}: {}",
+        common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+    );
+}

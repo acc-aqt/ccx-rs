@@ -1,0 +1,728 @@
+//! `*PLASTIC` on isotropic `*ELASTIC` (ccx material kind -51): von Mises plasticity with the
+//! hardening curves of the card, integrated by radial return. Without NLGEOM this is ccx
+//! incplas_lin.f (small strain), under NLGEOM incplas.f (Simo's multiplicative plasticity).
+//!
+//! The 13 state variables are ccx's: the equivalent plastic strain, six components of the
+//! plastic strain (tensor shear; under NLGEOM of `(I - Cp^-1) / 2`) and six of the back
+//! stress, each in the order xx, yy, zz, xy, xz, yz.
+//!
+//! Both routines also hold ccx's Norton creep (kind -52, a 14th state variable); it is not
+//! built here.
+
+use super::{
+    ElasticityMatrix, Kinematics, LawFailure, LawInput, MaterialLaw, MaterialResponse, Response,
+};
+use crate::model::{self, HardeningPoint};
+
+/// Voigt index pairs in component order xx, yy, zz, xy, xz, yz.
+const PAIRS: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)];
+
+const STATE_VARIABLES: usize = 13;
+const PLASTIC_STRAIN: usize = 1;
+const BACK_STRESS: usize = 7;
+
+/// The factor by which a failed integration asks to cut the increment back (ccx `pnewdt`).
+const CUT_BACK: f64 = 0.25;
+
+const TWO_THIRDS: f64 = 2.0 / 3.0;
+
+type Tensor = [[f64; 3]; 3];
+
+pub struct Plastic {
+    youngs_modulus: f64,
+    poissons_ratio: f64,
+    hardening: Hardening,
+}
+
+impl Plastic {
+    pub fn new(plastic: &model::Plastic) -> Self {
+        Plastic {
+            youngs_modulus: plastic.elastic.youngs_modulus,
+            poissons_ratio: plastic.elastic.poissons_ratio,
+            hardening: Hardening {
+                isotropic: plastic.isotropic.clone(),
+                kinematic: Vec::new(),
+            },
+        }
+    }
+
+    /// Twice the shear modulus and Lame's first constant.
+    fn lame(&self) -> (f64, f64) {
+        let um2 = self.youngs_modulus / (1.0 + self.poissons_ratio);
+        let al = um2 * self.poissons_ratio / (1.0 - 2.0 * self.poissons_ratio);
+        (um2, al)
+    }
+
+    /// Hooke's law on a strain with tensor shear.
+    fn hooke(&self, strain: &[f64; 6]) -> [f64; 6] {
+        let (um2, al) = self.lame();
+        let trace = strain[0] + strain[1] + strain[2];
+        std::array::from_fn(|i| um2 * strain[i] + if i < 3 { al * trace } else { 0.0 })
+    }
+
+    /// ccx incplas_lin.f.
+    fn small_strain(
+        &self,
+        input: &LawInput<'_>,
+        state: &mut [f64],
+    ) -> Result<MaterialResponse, LawFailure> {
+        let (um2, al) = self.lame();
+        let um = um2 / 2.0;
+        let emec = tensor_shear(&input.strain);
+        // ccx's linear first iteration (resultsmech.f) keeps only the elastic tangent of this
+        // call and takes the stress as that tangent times the strain of the displacement
+        // change, which is the strain the procedure hands in here.
+        if input.response == Response::Elastic {
+            return Ok(MaterialResponse {
+                stress: self.hooke(&emec),
+                tangent: tangent_of(|i, j, k, l| isotropic_term(um, al, i, j, k, l)),
+            });
+        }
+        let epini = state[0];
+        let mut epl: [f64; 6] = std::array::from_fn(|i| state[PLASTIC_STRAIN + i]);
+        let mut stbl: [f64; 6] = std::array::from_fn(|i| state[BACK_STRESS + i]);
+
+        let trial = self.hooke(&std::array::from_fn(|i| emec[i] - epl[i]));
+        let mean = (trial[0] + trial[1] + trial[2]) / 3.0;
+        let xitril: [f64; 6] =
+            std::array::from_fn(|i| trial[i] - if i < 3 { mean } else { 0.0 } - stbl[i]);
+        let dxitril = (xitril[..3].iter().map(|x| x * x).sum::<f64>()
+            + 2.0 * xitril[3..].iter().map(|x| x * x).sum::<f64>())
+        .sqrt();
+
+        let c1 = TWO_THIRDS;
+        let c2 = c1.sqrt();
+        let ftrial = dxitril - c2 * self.hardening.isotropic(epini, 1.0).0;
+        let elastic = MaterialResponse {
+            stress: trial,
+            tangent: tangent_of(|i, j, k, l| isotropic_term(um, al, i, j, k, l)),
+        };
+        if ftrial <= 1e-10 || input.time.increment < 1e-30 {
+            return Ok(elastic);
+        }
+
+        // The consistency parameter, by Newton iterations from zero with ccx's stop test.
+        let mut cop = 0.0;
+        let mut fkin0 = 0.0;
+        let mut iterations = 0;
+        let (fkin, slopes) = loop {
+            iterations += 1;
+            let ep = epini + c2 * cop;
+            let (fiso, dfiso) = self.hardening.isotropic(ep, 1.0);
+            let (fkin, dfkin) = self.hardening.kinematic(ep, 1.0);
+            let slopes = dfiso.unwrap_or(0.0) + dfkin.unwrap_or(0.0);
+            if cop.abs() < 1e-10 {
+                fkin0 = fkin;
+            }
+            let dcop = (dxitril - c2 * (fiso + fkin - fkin0) - um2 * cop) / (um2 + c1 * slopes);
+            cop += dcop;
+            if dcop.abs() < cop * 1e-4 || dcop.abs() < 1e-10 {
+                break (fkin, slopes);
+            }
+            if iterations > 15 || cop <= 0.0 {
+                return Err(LawFailure::CutBack {
+                    factor: CUT_BACK,
+                    response: Box::new(elastic),
+                });
+            }
+        };
+
+        let back = c2 * (fkin - fkin0) / dxitril;
+        let flow = cop / dxitril;
+        for i in 0..6 {
+            stbl[i] -= back * xitril[i];
+            epl[i] += flow * xitril[i];
+        }
+        let stress = self.hooke(&std::array::from_fn(|i| emec[i] - epl[i]));
+
+        let c7 = um2 * um2 * cop / dxitril;
+        let c8 = um2 * um2 / (um2 + c1 * slopes);
+        let c3 = (c7 - c8) / (dxitril * dxitril);
+        let xn = full(&xitril);
+        let tangent = tangent_of(|i, j, k, l| {
+            isotropic_term(um - c7 / 2.0, al + c7 / 3.0, i, j, k, l) + c3 * xn[i][j] * xn[k][l]
+        });
+
+        state[0] = epini + c2 * cop;
+        state[PLASTIC_STRAIN..PLASTIC_STRAIN + 6].copy_from_slice(&epl);
+        state[BACK_STRESS..BACK_STRESS + 6].copy_from_slice(&stbl);
+        Ok(MaterialResponse { stress, tangent })
+    }
+
+    /// ccx incplas.f: the stress is the second Piola-Kirchhoff stress of the Green-Lagrange
+    /// strain. The stresses inside are Kirchhoff stresses, so the hardening curves, which
+    /// hold Cauchy stresses, are scaled by the volume ratio.
+    fn finite_strain(
+        &self,
+        input: &LawInput<'_>,
+        state: &mut [f64],
+    ) -> Result<MaterialResponse, LawFailure> {
+        let (um2, al) = self.lame();
+        let um = um2 / 2.0;
+        let xk = al + um2 / 3.0;
+        let epini = state[0];
+        let mut cpl: [f64; 6] = std::array::from_fn(|i| {
+            -2.0 * state[PLASTIC_STRAIN + i] + if i < 3 { 1.0 } else { 0.0 }
+        });
+        let mut stbl: [f64; 6] = std::array::from_fn(|i| state[BACK_STRESS + i]);
+
+        // Right Cauchy-Green tensor; a deformation turned inside out is taken as none.
+        let mut c: [f64; 6] = std::array::from_fn(|i| {
+            input.strain[i] + if i < 3 { input.strain[i] + 1.0 } else { 0.0 }
+        });
+        let det = c[0] * (c[1] * c[2] - c[5] * c[5]) - c[3] * (c[3] * c[2] - c[5] * c[4])
+            + c[4] * (c[3] * c[5] - c[1] * c[4]);
+        let vj = if det > 1e-30 {
+            det.sqrt()
+        } else {
+            c = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+            1.0
+        };
+        let vj2 = vj * vj;
+        let ci = [
+            (c[1] * c[2] - c[5] * c[5]) / vj2,
+            (c[0] * c[2] - c[4] * c[4]) / vj2,
+            (c[0] * c[1] - c[3] * c[3]) / vj2,
+            (c[4] * c[5] - c[3] * c[2]) / vj2,
+            (c[3] * c[5] - c[1] * c[4]) / vj2,
+            (c[3] * c[4] - c[0] * c[5]) / vj2,
+        ];
+
+        // The trial stress and the trial radius of the yield surface from the isochoric
+        // plastic tensor and back stress, their traces taken with the current metric.
+        let vj23 = vj.powf(TWO_THIRDS);
+        let mut cplb = cpl.map(|x| x / vj23);
+        let mut stblb = stbl.map(|x| x / vj23);
+        let umb = contraction(&c, &cplb) / 3.0;
+        let umbb = contraction(&c, &stblb) / 3.0;
+        for i in 0..6 {
+            cplb[i] -= umb * ci[i];
+            stblb[i] -= umbb * ci[i];
+        }
+        let stril = cplb.map(|x| um * x);
+        let xitril: [f64; 6] = std::array::from_fn(|i| stril[i] - stblb[i]);
+        let cf = full(&c);
+        let sc = product(&full(&xitril), &cf);
+        let norm2: f64 = (0..3)
+            .flat_map(|i| (0..3).map(move |j| (i, j)))
+            .map(|(i, j)| sc[i][j] * sc[j][i])
+            .sum();
+        let dxitril = norm2.max(0.0).sqrt();
+
+        let c1 = TWO_THIRDS;
+        let c2 = c1.sqrt();
+        let ftrial = dxitril - c2 * self.hardening.isotropic(epini, vj).0;
+        let umb = um * umb;
+        let c8 = xk * (vj2 - 1.0) / 2.0;
+        let xg = full(&ci);
+        let xs = full(&stril);
+        // The terms the elastic and the plastic tangent share, with the shear term scaled
+        // by `shear`.
+        let elastic_term = |shear: f64, i: usize, j: usize, k: usize, l: usize| {
+            let unit = xg[i][k] * xg[j][l] + xg[i][l] * xg[j][k];
+            shear * (unit - 2.0 * xg[i][j] * xg[k][l] / 3.0)
+                - 2.0 * (xs[i][j] * xg[k][l] + xg[i][j] * xs[k][l]) / 3.0
+                + xk * vj2 * xg[i][j] * xg[k][l]
+                - xk * (vj2 - 1.0) * unit / 2.0
+        };
+        let elastic = || MaterialResponse {
+            stress: std::array::from_fn(|i| c8 * ci[i] + stril[i]),
+            tangent: tangent_of(|i, j, k, l| elastic_term(umb, i, j, k, l)),
+        };
+        if ftrial <= 1e-10 || input.response == Response::Elastic || input.time.increment < 1e-30 {
+            return Ok(elastic());
+        }
+
+        let umbb = umb - umbb;
+        let consistency = Consistency {
+            hardening: &self.hardening,
+            epini,
+            vj,
+            ftrial,
+            umbb,
+            um,
+        };
+        let Some((cop, dfiso, dfkin)) = consistency.solve() else {
+            return Err(LawFailure::CutBack {
+                factor: CUT_BACK,
+                response: Box::new(elastic()),
+            });
+        };
+
+        let c5 = 2.0 * umbb * cop / dxitril;
+        let c6 = c5 / (3.0 * um);
+        let stress = std::array::from_fn(|i| c8 * ci[i] + stril[i] - c5 * xitril[i]);
+        for i in 0..6 {
+            stbl[i] += c6 * dfkin * vj23 * xitril[i];
+            cpl[i] -= c6 * 3.0 * vj23 * xitril[i];
+        }
+
+        let f0 = c5;
+        let d0 = 1.0 + (dfkin / um + dfiso / umbb) / 3.0;
+        let f1 = 1.0 / d0 - f0;
+        let d1 =
+            2.0 * f1 * umbb - ((1.0 + dfkin / (3.0 * um)) / d0 - 1.0) * 4.0 * cop * dxitril / 3.0;
+        let d2 = 2.0 * dxitril * f1;
+        let xx = full(&xitril);
+        let xn = full(&xitril.map(|x| x / dxitril));
+        let mut xd = product(&product(&xn, &cf), &xn);
+        let trace = (0..3)
+            .flat_map(|i| (0..3).map(move |j| (i, j)))
+            .map(|(i, j)| xd[i][j] * cf[i][j])
+            .sum::<f64>()
+            / 3.0;
+        for i in 0..3 {
+            for j in 0..3 {
+                xd[i][j] -= trace * xg[i][j];
+            }
+        }
+        let tangent = tangent_of(|i, j, k, l| {
+            elastic_term(umb - f0 * umbb, i, j, k, l)
+                + f0 * 2.0 * (xx[i][j] * xg[k][l] + xg[i][j] * xx[k][l]) / 3.0
+                - d1 * xn[i][j] * xn[k][l]
+                - d2 * (xn[i][j] * xd[k][l] + xd[i][j] * xn[k][l]) / 2.0
+        });
+
+        state[0] = epini + c2 * cop;
+        for i in 0..6 {
+            let unit = if i < 3 { 1.0 } else { 0.0 };
+            state[PLASTIC_STRAIN + i] = -(cpl[i] - unit) / 2.0;
+            state[BACK_STRESS + i] = stbl[i];
+        }
+        Ok(MaterialResponse { stress, tangent })
+    }
+}
+
+/// The equation of incplas.f for the consistency parameter of a yielding point.
+struct Consistency<'a> {
+    hardening: &'a Hardening,
+    /// Equivalent plastic strain at the start of the increment.
+    epini: f64,
+    /// Volume ratio: scales the hardening curves to Kirchhoff stresses.
+    vj: f64,
+    ftrial: f64,
+    umbb: f64,
+    um: f64,
+}
+
+impl Consistency<'_> {
+    /// The residual at `cop` from the hardening stresses there and at `cop = 0`.
+    fn residual(&self, cop: f64, (fiso, fkin): (f64, f64), (fiso0, fkin0): (f64, f64)) -> f64 {
+        let c2 = TWO_THIRDS.sqrt();
+        self.ftrial - c2 * (fiso - fiso0) - self.umbb * (2.0 * cop + c2 / self.um * (fkin - fkin0))
+    }
+
+    fn curves(&self, cop: f64) -> ((f64, Option<f64>), (f64, Option<f64>)) {
+        let ep = self.epini + TWO_THIRDS.sqrt() * cop;
+        (
+            self.hardening.isotropic(ep, self.vj),
+            self.hardening.kinematic(ep, self.vj),
+        )
+    }
+
+    /// The consistency parameter and the slopes of the isotropic and the kinematic curve
+    /// where the search ended: Newton iterations from zero with ccx's stop test, and ccx's
+    /// bracketing search when they run away. `None` if that search finds no bracket.
+    fn solve(&self) -> Option<(f64, f64, f64)> {
+        let mut cop = 0.0;
+        let mut start = (0.0, 0.0);
+        let mut iterations = 0;
+        loop {
+            iterations += 1;
+            let ((fiso, dfiso), (fkin, dfkin)) = self.curves(cop);
+            let (dfiso, dfkin) = (dfiso.unwrap_or(0.0), dfkin.unwrap_or(0.0));
+            if cop.abs() < 1e-10 {
+                start = (fiso, fkin);
+            }
+            let dcop = self.residual(cop, (fiso, fkin), start)
+                / (-TWO_THIRDS * dfiso - self.umbb * (2.0 + TWO_THIRDS / self.um * dfkin));
+            cop -= dcop;
+            if dcop.abs() < cop * 1e-4 || dcop.abs() < 1e-10 {
+                return Some((cop, dfiso, dfkin));
+            }
+            if iterations > 15 || cop <= 0.0 {
+                return self.bracket(dfiso, dfkin);
+            }
+        }
+    }
+
+    /// ccx's fallback: the parameter grows tenfold from 1e-10 until the residual changes
+    /// sign, then the bracket is halved. Outside the curves the slopes keep their last
+    /// values, as in ccx.
+    fn bracket(&self, mut dfiso: f64, mut dfkin: f64) -> Option<(f64, f64, f64)> {
+        let mut residual_at = |cop: f64, start: &mut (f64, f64)| {
+            let ((fiso, slope_iso), (fkin, slope_kin)) = self.curves(cop);
+            dfiso = slope_iso.unwrap_or(dfiso);
+            dfkin = slope_kin.unwrap_or(dfkin);
+            if cop.abs() < 1e-10 {
+                *start = (fiso, fkin);
+            }
+            self.residual(cop, (fiso, fkin), *start)
+        };
+        let mut start = (0.0, 0.0);
+        let (mut cop1, mut fu1) = (0.0, residual_at(0.0, &mut start));
+        let mut cop2 = 1e-10;
+        while residual_at(cop2, &mut start) * fu1 > 0.0 {
+            cop2 *= 10.0;
+            if cop2 > 100.0 {
+                return None;
+            }
+        }
+        let mut cop = (cop1 + cop2) / 2.0;
+        loop {
+            let fu = residual_at(cop, &mut start);
+            if fu * fu1 >= 0.0 {
+                (cop1, fu1) = (cop, fu);
+            } else {
+                cop2 = cop;
+            }
+            cop = (cop1 + cop2) / 2.0;
+            let dcop = (cop2 - cop1) / 2.0;
+            if dcop.abs() < cop * 1e-4 || dcop.abs() < 1e-10 {
+                break;
+            }
+        }
+        Some((cop, dfiso, dfkin))
+    }
+}
+
+impl MaterialLaw for Plastic {
+    fn state_variables(&self) -> usize {
+        STATE_VARIABLES
+    }
+
+    fn evaluate(
+        &self,
+        input: &LawInput<'_>,
+        state: &mut [f64],
+    ) -> Result<MaterialResponse, LawFailure> {
+        match input.kinematics {
+            Kinematics::Small => self.small_strain(input, state),
+            Kinematics::Large => self.finite_strain(input, state),
+        }
+    }
+}
+
+/// The hardening curves of a material (ccx `plconloc`). `HARDENING=KINEMATIC` and `COMBINED`
+/// fill the kinematic curve.
+struct Hardening {
+    isotropic: Vec<HardeningPoint>,
+    kinematic: Vec<HardeningPoint>,
+}
+
+impl Hardening {
+    /// The yield stress at the equivalent plastic strain `ep`, with the stresses of the
+    /// curves scaled by `scale`, and its slope inside the curve (see [`lookup`]). Without an
+    /// isotropic curve it is the first stress of the kinematic one.
+    fn isotropic(&self, ep: f64, scale: f64) -> (f64, Option<f64>) {
+        Self::value(&self.isotropic, &self.kinematic, ep, scale)
+    }
+
+    /// The stress that drives the back stress, likewise.
+    fn kinematic(&self, ep: f64, scale: f64) -> (f64, Option<f64>) {
+        Self::value(&self.kinematic, &self.isotropic, ep, scale)
+    }
+
+    fn value(
+        curve: &[HardeningPoint],
+        other: &[HardeningPoint],
+        ep: f64,
+        scale: f64,
+    ) -> (f64, Option<f64>) {
+        match (curve, other) {
+            ([], []) => (0.0, Some(0.0)),
+            ([], [first, ..]) => (scale * first.stress, Some(0.0)),
+            _ => lookup(curve, ep, scale),
+        }
+    }
+}
+
+/// ccx's table lookup (ident.f and the code around its calls): linear between the points,
+/// the first stress below the curve and the last stress at and beyond its last point. The
+/// slope is `None` outside the curve: ccx takes zero there in its Newton iterations and keeps
+/// the last slope in the bracketing search of incplas.f.
+fn lookup(curve: &[HardeningPoint], ep: f64, scale: f64) -> (f64, Option<f64>) {
+    let id = curve.partition_point(|point| point.strain <= ep);
+    if id == 0 {
+        return (scale * curve[0].stress, None);
+    }
+    if id == curve.len() {
+        return (scale * curve[id - 1].stress, None);
+    }
+    let (low, high) = (curve[id - 1], curve[id]);
+    let slope = scale * (high.stress - low.stress) / (high.strain - low.strain);
+    (scale * low.stress + slope * (ep - low.strain), Some(slope))
+}
+
+/// A strain with engineering shear as one with tensor shear (ccx `emec`).
+fn tensor_shear(strain: &[f64; 6]) -> [f64; 6] {
+    std::array::from_fn(|i| if i < 3 { strain[i] } else { strain[i] / 2.0 })
+}
+
+fn full(tensor: &[f64; 6]) -> Tensor {
+    let mut full = [[0.0; 3]; 3];
+    for (value, &(i, j)) in tensor.iter().zip(&PAIRS) {
+        full[i][j] = *value;
+        full[j][i] = *value;
+    }
+    full
+}
+
+/// `a : b` of two symmetric tensors.
+fn contraction(a: &[f64; 6], b: &[f64; 6]) -> f64 {
+    (0..3).map(|i| a[i] * b[i]).sum::<f64>() + 2.0 * (3..6).map(|i| a[i] * b[i]).sum::<f64>()
+}
+
+fn product(a: &Tensor, b: &Tensor) -> Tensor {
+    std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
+}
+
+/// The 6x6 tangent for engineering shear from its tensor components `C_ijkl` (ccx
+/// `stiff(21)` holds the same components).
+fn tangent_of(component: impl Fn(usize, usize, usize, usize) -> f64) -> ElasticityMatrix {
+    PAIRS.map(|(i, j)| PAIRS.map(|(k, l)| component(i, j, k, l)))
+}
+
+fn delta(i: usize, j: usize) -> f64 {
+    if i == j { 1.0 } else { 0.0 }
+}
+
+/// `mu (d_ik d_jl + d_il d_jk) + lambda d_ij d_kl`.
+fn isotropic_term(mu: f64, lambda: f64, i: usize, j: usize, k: usize, l: usize) -> f64 {
+    mu * (delta(i, k) * delta(j, l) + delta(i, l) * delta(j, k))
+        + lambda * delta(i, j) * delta(k, l)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::material::tangent_check::{assert_tangent_is_the_stress_derivative, input_at};
+    use crate::material::{Committed, Time};
+    use crate::model::IsotropicElastic;
+
+    const SHEAR_MODULUS: f64 = 210_000.0 / 2.6;
+    const YIELD_STRESS: f64 = 800.0;
+    /// Slope of the hardening curve.
+    const HARDENING: f64 = 8_000.0;
+
+    /// Steel that yields at 800 and hardens linearly to 1600 at 10 % plastic strain.
+    fn steel() -> Plastic {
+        hardening_from(YIELD_STRESS, 1_600.0)
+    }
+
+    /// Steel that hardens linearly from `yield_stress` to `hardened` at 10 % plastic strain.
+    fn hardening_from(yield_stress: f64, hardened: f64) -> Plastic {
+        Plastic::new(&model::Plastic {
+            elastic: IsotropicElastic {
+                youngs_modulus: 210_000.0,
+                poissons_ratio: 0.3,
+            },
+            isotropic: vec![
+                HardeningPoint {
+                    strain: 0.0,
+                    stress: yield_stress,
+                },
+                HardeningPoint {
+                    strain: 0.1,
+                    stress: hardened,
+                },
+            ],
+        })
+    }
+
+    const INCREMENT: Time = Time {
+        step: 1.0,
+        total: 1.0,
+        increment: 1.0,
+    };
+
+    fn input_in_an_increment(strain: [f64; 6], kinematics: Kinematics) -> LawInput<'static> {
+        LawInput {
+            time: INCREMENT,
+            ..input_at(strain, kinematics)
+        }
+    }
+
+    fn evaluate(input: &LawInput<'_>) -> (MaterialResponse, Vec<f64>) {
+        let mut state = input.committed.state.to_vec();
+        let response = steel().evaluate(input, &mut state).unwrap();
+        (response, state)
+    }
+
+    fn shear(gamma: f64) -> [f64; 6] {
+        [0.0, 0.0, 0.0, gamma, 0.0, 0.0]
+    }
+
+    /// The radial return of a shear strain `gamma` from the virgin state in closed form: the
+    /// equivalent plastic strain `p` solves `sqrt(3) G gamma - 3 G p = yield + H p`.
+    fn sheared_past_yield(gamma: f64) -> (f64, f64) {
+        let trial = 3.0_f64.sqrt() * SHEAR_MODULUS * gamma;
+        let peeq = (trial - YIELD_STRESS) / (3.0 * SHEAR_MODULUS + HARDENING);
+        (peeq, (YIELD_STRESS + HARDENING * peeq) / 3.0_f64.sqrt())
+    }
+
+    #[test]
+    fn below_yield_the_stress_is_hookes_law_and_the_state_stays_zero() {
+        let input = LawInput {
+            committed: Committed {
+                state: &[0.0; 13],
+                ..Committed::VIRGIN
+            },
+            ..input_in_an_increment(shear(0.005), Kinematics::Small)
+        };
+        let (response, state) = evaluate(&input);
+        assert!((response.stress[3] - SHEAR_MODULUS * 0.005).abs() < 1e-9);
+        assert_eq!(state, [0.0; 13]);
+    }
+
+    #[test]
+    fn past_yield_the_stress_returns_to_the_hardened_yield_surface() {
+        let input = LawInput {
+            committed: Committed {
+                state: &[0.0; 13],
+                ..Committed::VIRGIN
+            },
+            ..input_in_an_increment(shear(0.02), Kinematics::Small)
+        };
+        let (response, state) = evaluate(&input);
+        let (peeq, stress) = sheared_past_yield(0.02);
+        assert!((response.stress[3] - stress).abs() < 1e-9, "{response:?}");
+        assert!((state[0] - peeq).abs() < 1e-14, "{state:?}");
+        // Plastic shear strain (tensor component) of a von Mises material in pure shear.
+        let plastic_shear = 3.0_f64.sqrt() / 2.0 * peeq;
+        assert!((state[PLASTIC_STRAIN + 3] - plastic_shear).abs() < 1e-14);
+        // Isotropic hardening has no back stress.
+        assert_eq!(state[BACK_STRESS..], [0.0; 6]);
+    }
+
+    #[test]
+    fn unloading_from_a_committed_plastic_state_is_elastic_about_its_plastic_strain() {
+        let loaded = LawInput {
+            committed: Committed {
+                state: &[0.0; 13],
+                ..Committed::VIRGIN
+            },
+            ..input_in_an_increment(shear(0.02), Kinematics::Small)
+        };
+        let (_, committed) = evaluate(&loaded);
+        let unloaded = LawInput {
+            committed: Committed {
+                state: &committed,
+                ..Committed::VIRGIN
+            },
+            ..input_in_an_increment(shear(0.015), Kinematics::Small)
+        };
+        let (response, state) = evaluate(&unloaded);
+        let elastic_shear = 0.015 - 2.0 * committed[PLASTIC_STRAIN + 3];
+        assert!((response.stress[3] - SHEAR_MODULUS * elastic_shear).abs() < 1e-9);
+        assert_eq!(state, committed);
+    }
+
+    #[test]
+    fn the_elastic_response_is_hookes_law_of_the_strain_handed_in_whatever_the_state() {
+        let mut committed = [0.0; 13];
+        committed[0] = 0.01;
+        committed[PLASTIC_STRAIN + 3] = 0.008;
+        let input = LawInput {
+            committed: Committed {
+                state: &committed,
+                ..Committed::VIRGIN
+            },
+            response: Response::Elastic,
+            ..input_in_an_increment(shear(0.05), Kinematics::Small)
+        };
+        let (response, state) = evaluate(&input);
+        assert!((response.stress[3] - SHEAR_MODULUS * 0.05).abs() < 1e-9);
+        assert!((response.tangent[3][3] - SHEAR_MODULUS).abs() < 1e-9);
+        assert_eq!(state, committed);
+    }
+
+    #[test]
+    fn the_small_strain_tangent_is_the_derivative_of_the_stress_when_yielding() {
+        let strain = [0.012, -0.004, 0.003, 0.01, -0.006, 0.004];
+        let input = LawInput {
+            committed: Committed {
+                state: &[0.0; 13],
+                ..Committed::VIRGIN
+            },
+            ..input_in_an_increment(strain, Kinematics::Small)
+        };
+        let (_, state) = evaluate(&input);
+        assert!(state[0] > 1e-3, "the point yields: {state:?}");
+        assert_tangent_is_the_stress_derivative(&steel(), &input, 1e-7);
+    }
+    #[test]
+    fn at_small_strains_the_finite_strain_form_agrees_with_the_small_strain_form() {
+        let strain = [1.2e-3, -0.4e-3, 0.3e-3, 1e-3, -0.6e-3, 0.4e-3];
+        let soft = |kinematics| {
+            let law = hardening_from(80.0, 160.0);
+            let mut state = [0.0; 13];
+            let input = input_in_an_increment(strain, kinematics);
+            (law.evaluate(&input, &mut state).unwrap(), state)
+        };
+        let (small, small_state) = soft(Kinematics::Small);
+        let (large, large_state) = soft(Kinematics::Large);
+        assert!(small_state[0] > 5e-4, "the point yields: {small_state:?}");
+        // The two forms differ by terms of the order of the strain.
+        let largest = small.stress.iter().fold(0.0_f64, |m, s| m.max(s.abs()));
+        for i in 0..6 {
+            assert!(
+                (small.stress[i] - large.stress[i]).abs() < 5e-3 * largest,
+                "stress {i}: {} and {}",
+                small.stress[i],
+                large.stress[i]
+            );
+            for j in 0..6 {
+                assert!(
+                    (small.tangent[i][j] - large.tangent[i][j]).abs() < 5e-3 * 210_000.0,
+                    "tangent {i}{j}: {} and {}",
+                    small.tangent[i][j],
+                    large.tangent[i][j]
+                );
+            }
+        }
+        for i in 0..13 {
+            assert!((small_state[i] - large_state[i]).abs() < 5e-3 * small_state[0]);
+        }
+    }
+
+    #[test]
+    fn the_finite_strain_tangent_is_the_derivative_of_the_stress_below_yield() {
+        let strain = [1.2e-3, -0.4e-3, 0.3e-3, 1e-3, -0.6e-3, 0.4e-3];
+        let input = LawInput {
+            committed: Committed {
+                state: &[0.0; 13],
+                ..Committed::VIRGIN
+            },
+            ..input_in_an_increment(strain, Kinematics::Large)
+        };
+        let (_, state) = evaluate(&input);
+        assert_eq!(state, [0.0; 13]);
+        assert_tangent_is_the_stress_derivative(&steel(), &input, 1e-7);
+    }
+
+    /// ccx's finite-strain tangent of a yielding point is not the exact derivative of its
+    /// stress, for two reasons, both of the order of the yield stress against the moduli. The
+    /// exact derivative holds the unsymmetric term `n (x) dev(n^2)`, which ccx (as Simo) stores
+    /// symmetrised in its 21 components; and ccx scales the hardening curve by the volume
+    /// ratio without the derivative of that ratio. With both terms put right the tangent
+    /// agrees with the finite differences to 1e-8 (tried while building this law).
+    #[test]
+    fn the_finite_strain_tangent_when_yielding_is_the_stress_derivative_up_to_the_yield_stress() {
+        let strain = [0.012, -0.004, 0.003, 0.01, -0.006, 0.004];
+        for (yield_stress, scale) in [(800.0, 1.0), (8.0, 0.01)] {
+            let law = hardening_from(yield_stress, yield_stress + 800.0);
+            let input = LawInput {
+                committed: Committed {
+                    state: &[0.0; 13],
+                    ..Committed::VIRGIN
+                },
+                ..input_in_an_increment(strain.map(|e| e * scale), Kinematics::Large)
+            };
+            let mut state = [0.0; 13];
+            law.evaluate(&input, &mut state).unwrap();
+            assert!(state[0] > 5e-5, "the point yields: {state:?}");
+            assert_tangent_is_the_stress_derivative(&law, &input, yield_stress / 250_000.0);
+        }
+    }
+}

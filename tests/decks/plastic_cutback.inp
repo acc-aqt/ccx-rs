@@ -1,0 +1,64 @@
+** *PLASTIC with automatic incrementation that cuts back while yielding. Step 1 loads a
+** C3D8 and a C3D8R element past yield. Step 2, under tighter *CONTROLS (ir=5, ic=8), tries
+** the rest of the load in one increment: after five iterations of yielding ccx finds the
+** convergence too slow and halves the increment. The second attempt starts again from the
+** plastic strains of the end of step 1, not from those of the abandoned attempt. The
+** hourglass control of the C3D8R follows the plastic tangent. Output of every increment.
+*NODE,NSET=NALL
+101,0.0,0.0,0.0
+103,0.0,0.0,1.0
+105,0.0,1.0,0.0
+107,0.0,1.0,1.0
+109,1.0,0.0,0.0
+111,1.1,0.0,1.0
+113,1.0,1.0,0.0
+115,1.0,1.0,1.0
+117,2.0,0.0,0.0
+119,2.0,0.0,1.0
+121,2.0,1.0,0.0
+123,2.1,1.05,0.95
+*ELEMENT,TYPE=C3D8,ELSET=E1
+20,109,117,121,113,111,119,123,115
+*ELEMENT,TYPE=C3D8R,ELSET=E2
+5,101,109,113,105,103,111,115,107
+*ELSET,ELSET=EALL
+E1,E2
+*NSET,NSET=FIX
+101,103,105,107
+*NSET,NSET=TIP
+117,119,121,123
+*BOUNDARY
+FIX,1,3
+*MATERIAL,NAME=STEEL
+*ELASTIC
+210000.,0.3
+*PLASTIC
+200.,0.
+300.,0.01
+320.,0.1
+335.,1.
+*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL
+*STEP
+*STATIC
+0.5,1.
+*CLOAD
+TIP,2,36.
+TIP,1,56.
+*NODE PRINT,NSET=NALL
+U,RF
+*EL PRINT,ELSET=EALL
+S,E
+*NODE FILE
+U,RF
+*EL FILE
+S,E
+*END STEP
+*CONTROLS,PARAMETERS=TIME INCREMENTATION
+4,5,,8
+*STEP
+*STATIC
+1.,1.
+*CLOAD
+TIP,2,46.
+TIP,1,71.5
+*END STEP
