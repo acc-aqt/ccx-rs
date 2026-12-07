@@ -384,12 +384,18 @@ pub enum ElementOutput {
     Coordinates,
     /// CENT: the element's centrifugal speed squared, one row per element.
     Centrifugal,
+    /// ELSE: the element's internal energy, one row per element.
+    InternalEnergy,
 }
 
 #[derive(Debug, Clone)]
 pub struct ElementPrint {
     pub set: String,
     pub output: ElementOutput,
+    /// `TOTALS=`: the total over the set, after the rows (`Yes`) or in their place (`Only`).
+    /// Only [`ElementOutput::InternalEnergy`] has a total; ccx prints the other outputs the
+    /// same whatever the value (printout.f).
+    pub totals: Totals,
     /// `GLOBAL=YES`; otherwise elements with an orientation print in their material axes.
     pub global: bool,
 }
@@ -670,6 +676,9 @@ pub struct Step {
     /// The deck has a card that makes every step nonlinear (ccx `iperturb(1)=3`): a material
     /// card other than `*ELASTIC` and `*DENSITY`.
     pub nonlinear_material: bool,
+    /// The model has a contact pair (ccx `iperturb(1)=2`, contactpairs.f): the step is solved
+    /// by the nonlinear procedure, with the kinematics `nonlinear_geometry` selects.
+    pub contact: bool,
     /// Increments of a nonlinear step; unused by a linear one.
     pub incrementation: Incrementation,
     /// SPCs active in the step with their end-of-step values (amplitudes applied).
@@ -703,6 +712,6 @@ impl Step {
     /// Solved by the nonlinear procedure, in increments and iterations (ccx nonlingeo.c),
     /// and not by the direct linear static step.
     pub fn nonlinear(&self) -> bool {
-        self.nonlinear_geometry || self.nonlinear_material
+        self.nonlinear_geometry || self.nonlinear_material || self.contact
     }
 }

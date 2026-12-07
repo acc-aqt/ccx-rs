@@ -69,7 +69,7 @@ note = "Outputs S, E, ERR, NOE, PEEQ, PE, CEEQ and SDV, with GLOBAL= and FREQUEN
 
 [items."*EL PRINT"]
 partial = true
-note = "Outputs S, E, PEEQ, PE, CEEQ, SDV, COORD and CENT, with ELSET=, GLOBAL= and FREQUENCY=. SDV is the state variables of the material laws on one line per integration point, as many as on *EL FILE and always in global axes, as in ccx. PEEQ is the equivalent plastic strain, a scalar (creep strain included), as in ccx, which writes its PEEQ for PE and CEEQ; in a deck without a plastic or creep material the request is dropped with a warning, as in ccx. No TOTALS or TIME POINTS."
+note = "Outputs S, E, PEEQ, PE, CEEQ, SDV, COORD, CENT and ELSE, with ELSET=, TOTALS=, GLOBAL= and FREQUENCY=. SDV is the state variables of the material laws on one line per integration point, as many as on *EL FILE and always in global axes, as in ccx. PEEQ is the equivalent plastic strain, a scalar (creep strain included), as in ccx, which writes its PEEQ for PE and CEEQ; in a deck without a plastic or creep material the request is dropped with a warning, as in ccx. ELSE is the internal energy of each element: the work of the stress on the mechanical strain per reference volume, summed over the increments by the trapezoidal rule as in ccx (resultsmech.f), integrated over the element; a linear step counts from the undeformed state. TOTALS=YES adds the total over the set and TOTALS=ONLY prints the total alone; as in ccx only ELSE has a total, and the other outputs print the same with any TOTALS. As in ccx a nonlinear step after the first step cannot be the first to request ELSE. No ENER, ELKE, EVOL, EMAS, EBHE or other outputs, and no TIME POINTS."
 
 [items."*ELASTIC"]
 partial = true
@@ -253,6 +253,13 @@ what = "*BOUNDARY, FIXED with AMPLITUDE="
 ccx = "Accepts FIXED together with AMPLITUDE=."
 ccx_rs = "Rejects the combination with a hard error."
 why = "FIXED takes its value from the previous step; scaling it by an amplitude is not ported."
+
+[[differences]]
+render = ["readme", "report"]
+what = "ELSE first requested in a later nonlinear step"
+ccx = "Solves the steps before it, then stops with exit status 201 (\"in nonlinear calculations energy output requests, if any, must be specified in the first step\"), keeping their output."
+ccx_rs = "Rejects the deck when reading it, with the same reason and the number of the step, before any step is solved."
+why = "The deck cannot run to its end in either solver; ccx-rs reports it before solving, as it does for other input it does not run."
 
 [[differences]]
 render = ["readme", "report"]

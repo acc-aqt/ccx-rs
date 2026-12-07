@@ -72,13 +72,38 @@ pub fn read_deck(
     path: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Deck> {
+    read_deck_as(source, path, Trigger::Deck, diagnostics)
+}
+
+/// What sends the steps of a deck to the nonlinear procedure.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Trigger {
+    /// What the deck says: NLGEOM, a nonlinear material.
+    Deck,
+    /// Also a contact pair the deck does not have: the deck is read as if `*CONTACT PAIR`
+    /// were among its model cards.
+    ContactPair,
+}
+
+/// [`read_deck`] with the steps sent to the nonlinear procedure by `trigger`.
+pub fn read_deck_as(
+    source: &DeckSource,
+    path: &str,
+    trigger: Trigger,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<Deck> {
     let log = DiagnosticLog::default();
-    let deck = read_logged_deck(source, path, &log);
+    let deck = read_logged_deck(source, path, trigger, &log);
     diagnostics.extend(log.take());
     deck
 }
 
-fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Result<Deck> {
+fn read_logged_deck(
+    source: &DeckSource,
+    path: &str,
+    trigger: Trigger,
+    log: &DiagnosticLog,
+) -> Result<Deck> {
     let mut heading = Vec::new();
     let mut seen_step = false;
     let mut cards = Vec::new();
@@ -112,6 +137,9 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         diagnostics: log.clone(),
         nonlinear_only: None,
     };
+    if trigger == Trigger::ContactPair {
+        reader.history.contact_pair();
+    }
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
     }
@@ -320,6 +348,7 @@ impl DeckReader {
     fn finish(self) -> Result<Deck> {
         let mut steps = self.history.finish().map_err(Error::Model)?;
         drop_equivalent_plastic_strain(&self.model, &mut steps, &self.diagnostics);
+        check_energy_requested_from_start(&steps)?;
         if let Some(error) = self.nonlinear_only
             && steps.iter().any(Step::nonlinear)
         {
@@ -352,6 +381,27 @@ impl DeckReader {
             steps,
             heading: Vec::new(),
         })
+    }
+}
+
+/// ccx CalculiX.c: the internal energy sums the work of every increment, so a nonlinear step
+/// cannot be the first to ask for it after an earlier step. ccx stops there with an error.
+fn check_energy_requested_from_start(steps: &[Step]) -> Result<()> {
+    let requested = |step: &Step| {
+        step.prints.iter().any(|print| {
+            matches!(
+                print,
+                PrintRequest::Element(print) if print.output == ElementOutput::InternalEnergy
+            )
+        })
+    };
+    match steps.iter().position(requested) {
+        Some(first) if first > 0 && steps[first].nonlinear() => Err(Error::Model(format!(
+            "in nonlinear calculations energy output requests must be specified in the first \
+             step, and step {} is the first with ELSE on *EL PRINT",
+            first + 1
+        ))),
+        _ => Ok(()),
     }
 }
 

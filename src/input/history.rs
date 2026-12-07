@@ -218,6 +218,8 @@ pub struct StepHistory {
     nonlinear_geometry: bool,
     /// A material card made every step nonlinear (ccx `iperturb(1)=3`).
     nonlinear_material: bool,
+    /// The model has a contact pair (ccx `iperturb(1)=2`).
+    contact: bool,
     finished: Vec<Step>,
     /// The card kinds seen since the last `*STEP` (before the first one: in the model part).
     kinds_seen: Vec<CardKind>,
@@ -349,9 +351,16 @@ impl StepHistory {
     }
 
     /// True if the open step and every later one are solved by the nonlinear procedure: a
-    /// step has had NLGEOM, or the deck has a nonlinear material.
+    /// step has had NLGEOM, or the deck has a nonlinear material or a contact pair.
     pub fn nonlinear(&self) -> bool {
-        self.nonlinear_geometry || self.nonlinear_material
+        self.nonlinear_geometry || self.nonlinear_material || self.contact
+    }
+
+    /// The model has a contact pair: every step is solved by the nonlinear procedure (ccx
+    /// contactpairs.f sets `iperturb(1)=2`). Unlike a nonlinear material it leaves NLGEOM as
+    /// it is: without NLGEOM the steps keep small-strain kinematics.
+    pub fn contact_pair(&mut self) {
+        self.contact = true;
     }
 
     /// A material card that makes every step of the deck nonlinear (ccx's material readers
@@ -780,6 +789,7 @@ impl StepHistory {
             time_period: step_time,
             nonlinear_geometry: self.nonlinear_geometry,
             nonlinear_material: self.nonlinear_material,
+            contact: self.contact,
             incrementation: Incrementation {
                 controls: self.controls,
                 ..open.incrementation

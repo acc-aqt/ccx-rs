@@ -1,0 +1,60 @@
+** *EL PRINT ELSE with TOTALS=YES: the internal energy of each element (a C3D8 and a C3D8R,
+** in set order) and its total over the set. Step 1 is linear; steps 2 and 3 are NLGEOM steps
+** of two increments with strains of 10 to 30 percent, where the energy sums the work of
+** the increments from the undeformed state (ccx starts them from there after a linear step),
+** and step 3 unloads. The request of step 1 carries over. S on the same card is printed as
+** without TOTALS, and a card without TOTALS prints the rows only.
+*NODE,NSET=NALL
+101,0.0,0.0,0.0
+103,0.0,0.0,1.0
+105,0.0,1.0,0.0
+107,0.0,1.0,1.0
+109,1.0,0.0,0.0
+111,1.1,0.0,1.0
+113,1.0,1.0,0.0
+115,1.0,1.0,1.0
+117,2.0,0.0,0.0
+119,2.0,0.0,1.0
+121,2.0,1.0,0.0
+123,2.1,1.05,0.95
+*ELEMENT,TYPE=C3D8,ELSET=E1
+20,109,117,121,113,111,119,123,115
+*ELEMENT,TYPE=C3D8R,ELSET=E2
+5,101,109,113,105,103,111,115,107
+*ELSET,ELSET=EALL
+E1,E2
+*NSET,NSET=FIX
+101,103,105,107
+*NSET,NSET=TIP
+117,119,121,123
+*BOUNDARY
+FIX,1,3
+*MATERIAL,NAME=SOFT
+*ELASTIC
+1000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=SOFT
+*STEP
+*STATIC
+*BOUNDARY
+117,1,1,0.1
+*CLOAD
+TIP,2,20.
+*EL PRINT,ELSET=EALL,TOTALS=YES
+S,ELSE
+*EL PRINT,ELSET=E2
+ELSE
+*END STEP
+*STEP,NLGEOM
+*STATIC,DIRECT
+0.5,1.
+*BOUNDARY
+117,1,1,0.3
+*CLOAD
+TIP,2,-30.
+*END STEP
+*STEP
+*STATIC,DIRECT
+0.5,1.
+*CLOAD
+TIP,2,10.
+*END STEP

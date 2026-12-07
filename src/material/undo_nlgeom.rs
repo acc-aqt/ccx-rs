@@ -110,6 +110,11 @@ impl MaterialLaw for UndoNlgeomLinEl {
         })
     }
 
+    /// ccx umat_undo_nlgeom_lin_el.f overwrites `emec` with the Biot strain and leaves `eloc`.
+    fn mechanical_strain(&self, input: &LawInput<'_>) -> [f64; 6] {
+        biot_strain(&Self::right_cauchy_green(input))
+    }
+
     fn undoes_nlgeom(&self) -> bool {
         true
     }

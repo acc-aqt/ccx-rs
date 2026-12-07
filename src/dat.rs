@@ -184,6 +184,9 @@ fn write_element_print(
     step: &Step,
     result: &StepResult,
 ) {
+    if request.output == ElementOutput::InternalEnergy {
+        return write_internal_energies(out, model, request, time, result);
+    }
     let title = match request.output {
         ElementOutput::Stress => "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
         ElementOutput::Strain => "strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)",
@@ -192,6 +195,7 @@ fn write_element_print(
         ElementOutput::StateVariables => "internal state variables (elem, integ.pnt.,values)",
         ElementOutput::Coordinates => "global coordinates (elem, integ.pnt.,x,y,z)",
         ElementOutput::Centrifugal => "centrifugal force(element,omega square)",
+        ElementOutput::InternalEnergy => unreachable!("written above"),
     };
     let blank = match request.output {
         ElementOutput::EquivalentPlasticStrain => "",
@@ -218,6 +222,44 @@ fn write_element_print(
         ElementOutput::StateVariables => write_state_variables(out, model, ids, result),
         ElementOutput::Coordinates => write_point_coordinates(out, model, ids),
         ElementOutput::Centrifugal => write_centrifugal_speeds(out, step, ids),
+        ElementOutput::InternalEnergy => unreachable!("written above"),
+    }
+}
+
+/// printout.f, printoutelem.f: the internal energy of each element of the set, unless
+/// TOTALS=ONLY, and with TOTALS=YES or ONLY their sum.
+fn write_internal_energies(
+    out: &mut String,
+    model: &Model,
+    request: &ElementPrint,
+    time: f64,
+    result: &StepResult,
+) {
+    let set = &request.set;
+    let time = e14_7(time);
+    let rows = request.totals != Totals::Only;
+    if rows {
+        writeln!(
+            out,
+            "\n internal energy (element, energy) for set {set} and time {time}\n"
+        )
+        .unwrap();
+    }
+    let mut total = 0.0;
+    for id in &model.element_sets[set] {
+        let energy = result.element_energies[model.element_index[id]];
+        total += energy;
+        if rows {
+            writeln!(out, "{id:>10}{}", e13_6_columns(&[energy])).unwrap();
+        }
+    }
+    if request.totals != Totals::No {
+        writeln!(
+            out,
+            "\n total internal energy for set {set} and time {time}\n"
+        )
+        .unwrap();
+        writeln!(out, "      {}", e13_6_columns(&[total])).unwrap();
     }
 }
 
