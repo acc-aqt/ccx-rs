@@ -1,7 +1,8 @@
 //! The nonlinear static procedure (ccx nonlingeo.c): the step is divided into increments, and
 //! each increment is solved by Newton-Raphson iterations on the element states, checked for
 //! equilibrium as ccx checks it (checkconvergence.c). With NLGEOM the element states are total
-//! Lagrangian; without it (a deck with a nonlinear material) they are small-strain.
+//! Lagrangian; without it (a deck with a nonlinear material or a contact pair) they are
+//! small-strain.
 //!
 //! A `*VISCO` step is the same procedure with creep acting in the material laws; its
 //! increments must also keep the creep strain error of every integration point within
