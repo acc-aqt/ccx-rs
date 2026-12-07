@@ -73,8 +73,8 @@ pub(super) fn empty_state(nodes: usize, points: usize) -> ElementState {
 /// with the tangent of the point before: ccx's laws return without a tangent, and
 /// resultsmech.f goes on with the one left from the point it evaluated last. For the first
 /// point of an element that is [`Evaluation::previous_tangent`], and without one the tangent
-/// the law gives. A law that stops the run is the error. In a linear first iteration (`Evaluation::linear_from`) `u` is the
-/// change of the displacements.
+/// the law gives. A law that stops the run is the error. In a linear first iteration
+/// (`Evaluation::linear_from`) `u` is the change of the displacements.
 pub(super) fn add_point(
     state: &mut ElementState,
     evaluation: &Evaluation<'_>,
@@ -93,17 +93,77 @@ pub(super) fn add_point(
         let strain = linear_strain(&b, u);
         (b, strain)
     };
-    // ccx calctotstrain.f, resultsmech.f (`iperturb(1)=-1`): in a linear first iteration the
-    // law sees the Green-Lagrange strain of the start of the increment, whatever the
-    // kinematics, and the deformation gradient of all displacements.
-    let (law_strain, law_f) = match evaluation.linear_from {
+    let (law_strain, law_f) = law_measures(evaluation, dn, u, strain, f);
+    let law = evaluation.law;
+    let LawResult {
+        response: MaterialResponse {
+            mut stress,
+            tangent,
+        },
+        state: law_state,
+        reported_strain,
+    } = evaluate_law(state, evaluation, law_strain, law_f)?;
+    if evaluation.linear_from.is_some() && !law.undoes_nlgeom() {
+        // ... and its stress is replaced by its tangent times the strain of the change,
+        // whatever stress the law returned, unless the law set ccx's `nlgeom_undo`.
+        stress = tangent.map(|row| row.iter().zip(&strain).map(|(c, e)| c * e).sum());
+    }
+    add_material_part(&mut state.tangent.values, &b, &tangent, det, weight);
+    if large {
+        add_initial_stress_part(&mut state.tangent.values, dn, &stress, det * weight);
+    }
+    add_forces(&mut state.forces, &b, &stress, det, weight);
+    state.law_tangent = Some(tangent);
+    state.points.push(PointState {
+        strain: reported_strain,
+        stress,
+        cauchy: if large { cauchy(&f, &stress) } else { stress },
+        deformation_gradient: f,
+        state: law_state,
+    });
+    Ok(tangent)
+}
+
+/// The strain and the deformation gradient the law is evaluated at, from those of the
+/// displacements `u`.
+///
+/// ccx calctotstrain.f, resultsmech.f (`iperturb(1)=-1`): in a linear first iteration the
+/// law sees the Green-Lagrange strain of the start of the increment, whatever the
+/// kinematics, and the deformation gradient of all displacements.
+fn law_measures(
+    evaluation: &Evaluation<'_>,
+    dn: &[[f64; 3]],
+    u: &[f64],
+    strain: [f64; 6],
+    f: [[f64; 3]; 3],
+) -> ([f64; 6], [[f64; 3]; 3]) {
+    match evaluation.linear_from {
         Some(start) => {
             let total: Vec<f64> = u.iter().zip(start).map(|(u, start)| u + start).collect();
             let strain = green_lagrange(&deformation_gradient(dn, start));
             (strain, deformation_gradient(dn, &total))
         }
         None => (strain, f),
-    };
+    }
+}
+
+/// What the law gives at an integration point.
+struct LawResult {
+    response: MaterialResponse,
+    /// The state variables at the end of the increment.
+    state: Vec<f64>,
+    /// The strain the point reports.
+    reported_strain: [f64; 6],
+}
+
+/// Evaluates the law at the next integration point of `state`, from the committed values of
+/// that point. A request for a cutback and the creep strain error go to `state`.
+fn evaluate_law(
+    state: &mut ElementState,
+    evaluation: &Evaluation<'_>,
+    strain: [f64; 6],
+    deformation_gradient: [[f64; 3]; 3],
+) -> Result<LawResult, String> {
     let law = evaluation.law;
     let previous = state.law_tangent.as_ref().or(evaluation.previous_tangent);
     let committed = evaluation
@@ -115,8 +175,8 @@ pub(super) fn add_point(
     };
     let virgin_state = vec![0.0; law_state.len()];
     let input = LawInput {
-        strain: law_strain,
-        deformation_gradient: law_f,
+        strain,
+        deformation_gradient,
         committed: match committed {
             Some(point) => Committed {
                 strain: point.strain,
@@ -152,34 +212,20 @@ pub(super) fn add_point(
         }
         Err(LawFailure::Stop(message)) => return Err(message),
     };
-    let MaterialResponse {
-        mut stress,
-        tangent,
-    } = response;
-    if evaluation.linear_from.is_some() && !law.undoes_nlgeom() {
-        // ... and its stress is replaced by its tangent times the strain of the change,
-        // whatever stress the law returned, unless the law set ccx's `nlgeom_undo`.
-        stress = tangent.map(|row| row.iter().zip(&strain).map(|(c, e)| c * e).sum());
-    }
-    add_material_part(&mut state.tangent.values, &b, &tangent, det, weight);
-    if large {
-        add_initial_stress_part(&mut state.tangent.values, dn, &stress, det * weight);
-    }
+    Ok(LawResult {
+        response,
+        reported_strain: law.reported_strain(&input),
+        state: law_state,
+    })
+}
+
+/// `f_a += B_a^T S det w`.
+fn add_forces(forces: &mut [f64], b: &[NodeB], stress: &[f64; 6], det: f64, weight: f64) {
     for (a, ba) in b.iter().enumerate() {
         for i in 0..3 {
-            state.forces[3 * a + i] +=
-                (0..6).map(|m| ba[m][i] * stress[m]).sum::<f64>() * det * weight;
+            forces[3 * a + i] += (0..6).map(|m| ba[m][i] * stress[m]).sum::<f64>() * det * weight;
         }
     }
-    state.law_tangent = Some(tangent);
-    state.points.push(PointState {
-        strain: law.reported_strain(&input),
-        stress,
-        cauchy: if large { cauchy(&f, &stress) } else { stress },
-        deformation_gradient: f,
-        state: law_state,
-    });
-    Ok(tangent)
 }
 
 /// `B u` from the per-node blocks of `B`.

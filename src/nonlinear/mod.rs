@@ -123,21 +123,8 @@ pub fn solve_step(
     let ramp = Ramp::new(deck, step, &start, &u, &carry.extra_nodes)?;
     let incrementation = step.incrementation;
     let period = step.time_period;
-    let controls = incrementation.controls;
     let creep = step.procedure == Procedure::Visco;
-    let mut convergence = Convergence::new(
-        controls,
-        incrementation.direct,
-        carry.average_force,
-        creep.then_some(controls.cetol),
-    );
-    let mut sizes = StepSize::new(
-        controls,
-        incrementation.direct,
-        incrementation.initial / period,
-        incrementation.minimum / period,
-        incrementation.maximum / period,
-    );
+    let (mut convergence, mut sizes) = controls_of(step, carry.average_force);
     let fail = |increment: usize, message: &str| Error::NoConvergence {
         step: start.number,
         increment,
@@ -172,19 +159,10 @@ pub fn solve_step(
         step_at.prescribed_displacements = prescribed;
         let dofs = DofMap::new(model, &deck.equations, &step_at)?;
 
-        let mut predicted = u.clone();
-        let mut prediction = 0.0;
-        if let Some(velocity) = &velocity {
-            for (p, v) in predicted.iter_mut().zip(velocity) {
-                for (p, v) in p.iter_mut().zip(v) {
-                    *p += increment_time * v;
-                }
-            }
-            prediction = max_abs(&dofs.free_values(velocity)) * increment_time;
-        }
+        let (predicted, prediction) = predicted(&u, velocity.as_deref(), increment_time, &dofs);
         convergence.start_attempt(prediction);
-        let mut unknowns = dofs.free_values(&predicted);
-        let mut trial = dofs.displacements(&unknowns, model.nodes.len());
+        let unknowns = dofs.free_values(&predicted);
+        let trial = dofs.displacements(&unknowns, model.nodes.len());
         // ccx nonlingeo.c (iforbou): in the first increment of a step whose prescribed
         // displacements change, the first iteration is linear, with the internal forces of the
         // prescribed change only: ccx adds them to `f`, which a static step starts at zero, so
@@ -206,71 +184,35 @@ pub fn solve_step(
             linear_from: None,
         };
         let committed_points = committed.as_deref();
-        let mut states = if linear_start {
-            let change: Vec<[f64; 3]> = trial
-                .iter()
-                .zip(&u)
-                .map(|(t, u)| std::array::from_fn(|i| t[i] - u[i]))
-                .collect();
-            let linear = Iterate {
-                kinematics: Kinematics::Small,
-                response: Response::Elastic,
-                linear_from: Some(&u),
-                ..iterate
-            };
-            element_states(deck, &change, &linear, committed_points)?
+        let states = if linear_start {
+            linear_states(deck, &u, &trial, &iterate, committed_points)?
         } else {
             element_states(deck, &trial, &iterate, committed_points)?
         };
         let attempt = sizes.cutbacks + 1;
-        let mut iteration = 1;
-        let outcome = loop {
-            // ccx e_c3d.f: under NLGEOM pressures act on the geometry the tangent is assembled
-            // at, so they lag one iteration and add no load stiffness; on the reference
-            // geometry in the linear first iteration and without NLGEOM.
-            let follows = kinematics == Kinematics::Large && !(linear_start && iteration == 1);
-            let geometry = follows.then_some(trial.as_slice());
-            let external = ramp.external_at(model, fraction, geometry);
-            let (matrix, rhs) = timed(&mut times.assemble, || {
-                analysis::assemble_states(model, &dofs, &states, &external)
-            })?;
-            let correction = analysis::solve_tangent(solver, matrix, &rhs, times)?;
-            for (x, dx) in unknowns.iter_mut().zip(&correction) {
-                *x += dx;
-            }
-            trial = dofs.displacements(&unknowns, model.nodes.len());
-            states = timed(&mut times.recovery, || {
-                element_states(deck, &trial, &iterate, committed_points)
-            })?;
-            let residual = analysis::residual(model, &dofs, &states, &external);
-            let average_force = average_force(&states);
-            carry.average_force = average_force;
-            let verdict = convergence.check(
-                iteration,
-                max_abs(&residual),
-                max_abs(&correction),
-                average_force,
-                creep_error(&states),
-            );
-            let verdict = law_cut_back(verdict, &states, incrementation.direct);
-            let failed = |message| Outcome::Failed(message, residual);
-            match verdict {
-                Verdict::Continue => iteration += 1,
-                Verdict::Converged => {
-                    convergence.finish_increment(average_force);
-                    sizes.converged(iteration);
-                    break Outcome::Converged;
-                }
-                Verdict::CutBack { factor, .. } => {
-                    convergence.cut_back();
-                    break match sizes.cut_back(factor) {
-                        Ok(()) => Outcome::CutBack,
-                        Err(message) => failed(message),
-                    };
-                }
-                Verdict::Stop(message) => break failed(message),
-            }
+        let equilibrium = Equilibrium {
+            deck,
+            dofs: &dofs,
+            ramp: &ramp,
+            solver,
+            iterate: &iterate,
+            committed: committed_points,
+            fraction,
+            linear_start,
+            direct: incrementation.direct,
         };
+        let Iterated {
+            outcome,
+            iterations: iteration,
+            trial,
+            states,
+        } = equilibrium.iterate(
+            (unknowns, trial, states),
+            times,
+            &mut carry.average_force,
+            &mut convergence,
+            &mut sizes,
+        )?;
         on_output(Output::Attempt(Attempt {
             step: start.number,
             increment,
@@ -318,6 +260,176 @@ pub fn solve_step(
     }
     carry.points = committed;
     Ok(u)
+}
+
+/// The convergence check and the increment sizes of a step, from its controls.
+/// `average_force` is the one the previous nonlinear step ended with.
+fn controls_of(step: &Step, average_force: f64) -> (Convergence, StepSize) {
+    let incrementation = step.incrementation;
+    let period = step.time_period;
+    let controls = incrementation.controls;
+    let creep = step.procedure == Procedure::Visco;
+    let convergence = Convergence::new(
+        controls,
+        incrementation.direct,
+        average_force,
+        creep.then_some(controls.cetol),
+    );
+    let sizes = StepSize::new(
+        controls,
+        incrementation.direct,
+        incrementation.initial / period,
+        incrementation.minimum / period,
+        incrementation.maximum / period,
+    );
+    (convergence, sizes)
+}
+
+/// The displacements an increment starts its iterations from: those of the last increment
+/// `u` continued at its `velocity`, and the largest predicted change of a free dof.
+fn predicted(
+    u: &[[f64; 3]],
+    velocity: Option<&[[f64; 3]]>,
+    increment_time: f64,
+    dofs: &DofMap,
+) -> (Vec<[f64; 3]>, f64) {
+    let mut predicted = u.to_vec();
+    let mut prediction = 0.0;
+    if let Some(velocity) = velocity {
+        for (p, v) in predicted.iter_mut().zip(velocity) {
+            for (p, v) in p.iter_mut().zip(v) {
+                *p += increment_time * v;
+            }
+        }
+        prediction = max_abs(&dofs.free_values(velocity)) * increment_time;
+    }
+    (predicted, prediction)
+}
+
+/// The element states of the linear first iteration of a step: the elastic response to the
+/// change from `u` to `trial`, at the strain of `u`.
+fn linear_states(
+    deck: &Deck,
+    u: &[[f64; 3]],
+    trial: &[[f64; 3]],
+    iterate: &Iterate<'_>,
+    committed: Option<&[Vec<PointState>]>,
+) -> Result<Vec<ElementState>> {
+    let change: Vec<[f64; 3]> = trial
+        .iter()
+        .zip(u)
+        .map(|(t, u)| std::array::from_fn(|i| t[i] - u[i]))
+        .collect();
+    let linear = Iterate {
+        kinematics: Kinematics::Small,
+        response: Response::Elastic,
+        linear_from: Some(u),
+        ..*iterate
+    };
+    element_states(deck, &change, &linear, committed)
+}
+
+/// What the equilibrium iterations of one attempt of an increment are run with.
+struct Equilibrium<'a> {
+    deck: &'a Deck,
+    dofs: &'a DofMap,
+    ramp: &'a Ramp,
+    solver: &'a dyn LinearSolver,
+    iterate: &'a Iterate<'a>,
+    committed: Option<&'a [Vec<PointState>]>,
+    /// The fraction of the step at the end of the increment.
+    fraction: f64,
+    /// Whether the first iteration is the linear one of a step that changes its prescribed
+    /// displacements.
+    linear_start: bool,
+    /// Whether the step has fixed increments (DIRECT).
+    direct: bool,
+}
+
+/// How the equilibrium iterations of an attempt ended.
+struct Iterated {
+    outcome: Outcome,
+    iterations: usize,
+    /// The displacements and the element states of the last iteration.
+    trial: Vec<[f64; 3]>,
+    states: Vec<ElementState>,
+}
+
+impl Equilibrium<'_> {
+    /// Newton-Raphson iterations from the free values, displacements and element states of the
+    /// start of the attempt until the convergence check decides. `carried_force` takes the
+    /// average element force of the last iteration.
+    fn iterate(
+        &self,
+        (mut unknowns, mut trial, mut states): (Vec<f64>, Vec<[f64; 3]>, Vec<ElementState>),
+        times: &mut PhaseTimes,
+        carried_force: &mut f64,
+        convergence: &mut Convergence,
+        sizes: &mut StepSize,
+    ) -> Result<Iterated> {
+        let Equilibrium {
+            deck,
+            dofs,
+            iterate,
+            ..
+        } = *self;
+        let model = &deck.model;
+        let mut iteration = 1;
+        let outcome = loop {
+            // ccx e_c3d.f: under NLGEOM pressures act on the geometry the tangent is assembled
+            // at, so they lag one iteration and add no load stiffness; on the reference
+            // geometry in the linear first iteration and without NLGEOM.
+            let follows =
+                iterate.kinematics == Kinematics::Large && !(self.linear_start && iteration == 1);
+            let geometry = follows.then_some(trial.as_slice());
+            let external = self.ramp.external_at(model, self.fraction, geometry);
+            let (matrix, rhs) = timed(&mut times.assemble, || {
+                analysis::assemble_states(model, dofs, &states, &external)
+            })?;
+            let correction = analysis::solve_tangent(self.solver, matrix, &rhs, times)?;
+            for (x, dx) in unknowns.iter_mut().zip(&correction) {
+                *x += dx;
+            }
+            trial = dofs.displacements(&unknowns, model.nodes.len());
+            states = timed(&mut times.recovery, || {
+                element_states(deck, &trial, iterate, self.committed)
+            })?;
+            let residual = analysis::residual(model, dofs, &states, &external);
+            let average_force = average_force(&states);
+            *carried_force = average_force;
+            let verdict = convergence.check(
+                iteration,
+                max_abs(&residual),
+                max_abs(&correction),
+                average_force,
+                creep_error(&states),
+            );
+            let verdict = law_cut_back(verdict, &states, self.direct);
+            let failed = |message| Outcome::Failed(message, residual);
+            match verdict {
+                Verdict::Continue => iteration += 1,
+                Verdict::Converged => {
+                    convergence.finish_increment(average_force);
+                    sizes.converged(iteration);
+                    break Outcome::Converged;
+                }
+                Verdict::CutBack { factor, .. } => {
+                    convergence.cut_back();
+                    break match sizes.cut_back(factor) {
+                        Ok(()) => Outcome::CutBack,
+                        Err(message) => failed(message),
+                    };
+                }
+                Verdict::Stop(message) => break failed(message),
+            }
+        };
+        Ok(Iterated {
+            outcome,
+            iterations: iteration,
+            trial,
+            states,
+        })
+    }
 }
 
 /// ccx checkconvergence.c: unless the iteration converged or stopped the run, a law that asks
