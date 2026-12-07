@@ -56,6 +56,32 @@ The `.dat` and `.frd` files ccx 2.24 writes for a deck, stored for comparison, t
 status file.
 _Avoid_: golden file, expected output
 
+## Materials
+
+**Integration point**:
+A point inside an element where the strain is evaluated and the material law is asked for the
+stress; the element's forces and stiffness are sums over its integration points. ccx-rs numbers
+them per element in ccx's order.
+_Avoid_: Gauss point, material point
+
+**Material law**:
+The rule that gives the stress and its tangent at an integration point from the deformation
+there, the state variables and the time. Linear elasticity (`*ELASTIC`) is one; every material
+has exactly one.
+_Avoid_: constitutive model, material model, material routine
+
+**State variable**:
+A number a material law keeps per integration point from one increment to the next, such as the
+equivalent plastic strain. The values of the last converged increment are committed; an
+iteration works on trial values, which a cutback discards.
+_Avoid_: internal variable, history variable, SDV (which is the output label)
+
+**User material**:
+A material defined by `*USER MATERIAL`. Its material law is one of ccx's built-in laws,
+selected by the start of the material's name (LIN_ISO_EL, ABAQUS, ...); ccx-rs loads no
+user-written code.
+_Avoid_: umat, user subroutine
+
 ## Coverage
 
 **Suite deck**:
