@@ -49,6 +49,32 @@ fn totals_that_differ_beyond_the_reaction_scale_still_fail() {
     assert!(error.contains("total force"), "{error}");
 }
 
+fn state_variables(strain: &str) -> String {
+    format!(
+        "
+                        S T E P       1
+
+
+                                INCREMENT     1
+
+
+ internal state variables (elem, integ.pnt.,values) for set EALL and time  0.1000000E+01
+
+         5   1  1.000000E+02 {strain}
+"
+    )
+}
+
+/// The state variables of a law are different quantities (a hardening stress of 100 next to
+/// a slip of 2e-4), so each column is gated against its own largest value.
+#[test]
+fn state_variables_are_gated_component_by_component() {
+    let reference = state_variables(" 2.000000E-04");
+    assert_eq!(compare(&reference, &reference), Ok(()));
+    let error = compare(&state_variables(" 2.000100E-04"), &reference).unwrap_err();
+    assert!(error.contains("internal state variables"), "{error}");
+}
+
 /// What ccx writes for a `*NO ANALYSIS` step with print requests.
 const NO_ANALYSIS_STEP: &str = "\n                        S T E P       1\n\n";
 
@@ -215,6 +241,30 @@ fn a_missing_frd_increment_fails_the_gate() {
     let actual = beamp2_frd(&[frd_increment_1()]);
     let error = compare_frd(&actual, &reference).unwrap_err();
     assert!(error.contains("increments"), "{error}");
+}
+
+/// An SDV block of two state variables at node 5, the second on the scale of a strain.
+fn frd_state_variables(strain: &str) -> String {
+    let block = [
+        "    1PSTEP                         1           1           1          ",
+        "  100CL  101 1.000000000         261                     0    1           1",
+        " -4  SDV         2    1",
+        " -5  SDV1        1    1    0    0",
+        " -5  SDV2        1    1    0    0",
+    ]
+    .join("\n");
+    beamp2_frd(&[format!("{block}\n -1         5 1.00000E+02{strain}\n -3")])
+}
+
+#[test]
+fn frd_state_variables_are_gated_component_by_component() {
+    let reference = frd_state_variables(" 2.00000E-04");
+    assert_eq!(compare_frd(&reference, &reference), Ok(()));
+    // One unit in the last printed digit stays inside the gate.
+    let last_digit = frd_state_variables(" 2.00001E-04");
+    assert_eq!(compare_frd(&last_digit, &reference), Ok(()));
+    let error = compare_frd(&frd_state_variables(" 2.00100E-04"), &reference).unwrap_err();
+    assert!(error.contains("SDV"), "{error}");
 }
 
 #[test]

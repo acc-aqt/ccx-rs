@@ -400,8 +400,14 @@ fn compare_block(
             b.rows.len()
         ));
     }
-    let mut max_ref: f64 = 0.0;
-    let mut max_diff: f64 = 0.0;
+    // One scale for the block, or one per column where the columns are different quantities.
+    let by_column = b.kind == STATE_VARIABLES;
+    let scales = match by_column {
+        true => b.rows.iter().map(|r| r.values.len()).max().unwrap_or(0),
+        false => 1,
+    };
+    let mut max_ref = vec![0.0_f64; scales];
+    let mut max_diff = vec![0.0_f64; scales];
     for (ra, rb) in a.rows.iter().zip(&b.rows) {
         if ra.ids != rb.ids
             || ra.prefix_width != rb.prefix_width
@@ -410,14 +416,28 @@ fn compare_block(
         {
             return Err(format!("row layout differs: {ra:?}\n reference {rb:?}"));
         }
-        for (va, vb) in ra.values.iter().zip(&rb.values) {
-            max_ref = max_ref.max(vb.abs());
-            max_diff = max_diff.max((va - vb).abs());
+        for (column, (va, vb)) in ra.values.iter().zip(&rb.values).enumerate() {
+            let scale = if by_column { column } else { 0 };
+            max_ref[scale] = max_ref[scale].max(vb.abs());
+            max_diff[scale] = max_diff[scale].max((va - vb).abs());
         }
     }
-    let tolerance = gate_tolerance(relative, max_ref.max(scale_floor));
-    if max_diff > tolerance {
-        return Err(format!("max|a-b| = {max_diff:e} exceeds {tolerance:e}"));
+    for (scale, (max_ref, max_diff)) in max_ref.into_iter().zip(max_diff).enumerate() {
+        let tolerance = gate_tolerance(relative, max_ref.max(scale_floor));
+        if max_diff > tolerance {
+            let column = match by_column {
+                true => format!(" in column {}", scale + 1),
+                false => String::new(),
+            };
+            return Err(format!(
+                "max|a-b| = {max_diff:e} exceeds {tolerance:e}{column}"
+            ));
+        }
     }
     Ok(())
 }
+
+/// The block of `*EL PRINT` SDV. Its columns are the state variables of the material laws,
+/// quantities of different size (a hardening stress next to a slip), so each column is gated
+/// against its own largest reference value.
+const STATE_VARIABLES: &str = "internal state variables (elem, integ.pnt.,values)";

@@ -309,7 +309,7 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
             actual.node_header, reference.node_header
         ));
     }
-    compare_rows(&actual.nodes, &reference.nodes, relative, 0.0)
+    compare_rows(&actual.nodes, &reference.nodes, relative, 0.0, false)
         .map_err(|e| format!("node block: {e}"))?;
     if actual.elements != reference.elements {
         return Err(format!(
@@ -352,8 +352,15 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
                 a.definition, b.definition
             ));
         }
-        compare_rows(&a.rows, &b.rows, relative, noise_floor(b.name()))
-            .map_err(|e| format!("{context}: {e}"))?;
+        let by_component = b.name() == STATE_VARIABLES;
+        compare_rows(
+            &a.rows,
+            &b.rows,
+            relative,
+            noise_floor(b.name()),
+            by_component,
+        )
+        .map_err(|e| format!("{context}: {e}"))?;
     }
     Ok(())
 }
@@ -401,11 +408,19 @@ fn noise_floor(block: &str) -> f64 {
     if block == "ERROR" { 1e-9 } else { 0.0 }
 }
 
+/// The block of `*EL FILE` SDV. Its components are the state variables of the material laws,
+/// quantities of different size (a hardening stress next to a slip), so each component is
+/// gated against its own largest reference value.
+const STATE_VARIABLES: &str = "SDV";
+
+/// The gate on the rows of a block, against the largest reference value of the block or,
+/// `by_component`, of each component.
 fn compare_rows(
     actual: &[FrdRow],
     reference: &[FrdRow],
     relative: f64,
     floor: f64,
+    by_component: bool,
 ) -> Result<(), String> {
     let ids = |rows: &[FrdRow]| -> Vec<(usize, usize)> {
         rows.iter().map(|r| (r.node, r.values.len())).collect()
@@ -417,13 +432,21 @@ fn compare_rows(
             ids(reference)
         ));
     }
-    let max_ref = reference
-        .iter()
-        .flat_map(|r| &r.values)
-        .fold(0.0_f64, |m, v| m.max(v.abs()));
-    let tolerance = gate_tolerance(relative, max_ref) + floor;
+    let scales = match by_component {
+        true => reference.iter().map(|r| r.values.len()).max().unwrap_or(0),
+        false => 1,
+    };
+    let scale_of = |component: usize| if by_component { component } else { 0 };
+    let mut max_ref = vec![0.0_f64; scales];
+    for row in reference {
+        for (component, value) in row.values.iter().enumerate() {
+            let scale = scale_of(component);
+            max_ref[scale] = max_ref[scale].max(value.abs());
+        }
+    }
     for (ra, rb) in actual.iter().zip(reference) {
-        for (va, vb) in ra.values.iter().zip(&rb.values) {
+        for (component, (va, vb)) in ra.values.iter().zip(&rb.values).enumerate() {
+            let tolerance = gate_tolerance(relative, max_ref[scale_of(component)]) + floor;
             let excess = (va - vb).abs() - last_digit_unit(*va).max(last_digit_unit(*vb));
             if excess > tolerance {
                 return Err(format!(

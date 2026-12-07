@@ -166,8 +166,10 @@ _Avoid_: accuracy
 **Gate**:
 The tolerance for agreement: in every output block, the largest difference from the reference
 output is at most 1e-6 of the reference's largest value plus 1e-12, with identical block
-structure, as refined by the tolerance decisions. A run that writes other increments than the
-reference (another count, numbering or time) fails the gate.
+structure, as refined by the tolerance decisions. In a block of state variables (SDV) every
+component is held to 1e-6 of its own largest reference value. A run that writes other increments
+than the reference fails the gate: another count or numbering, or an increment time further from
+the reference time than 1e-6 of it plus 1e-12.
 _Avoid_: threshold, release gate
 
 **Tolerance decision**:

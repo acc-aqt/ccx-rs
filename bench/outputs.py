@@ -1,6 +1,6 @@
 """Read .dat/.frd result blocks and compare two solvers' outputs with the spec accuracy gate:
-per block, max|a-b| <= 1e-6*max|b| + 1e-12 (+ 1e-9 in the .frd ERROR block), plus structural
-equality (same blocks, same rows).
+per block, max|a-b| <= 1e-6*max|b| + 1e-12 (+ 1e-9 in the .frd ERROR block; per component in an
+SDV block), plus structural equality (same blocks, same rows).
 .frd values carry 6 significant digits, so one unit in the last printed digit is also allowed
 (same rule as tests/common/frd.rs). The status file (.sta) is read only to explain a failure: it
 is not gated."""
@@ -17,6 +17,23 @@ ERROR_NOISE = 1e-9
 
 def _absolute(title):
     return ABS + (ERROR_NOISE if title.endswith(" ERROR") else 0.0)
+
+
+def _tolerances(block, rel):
+    """What each column of the reference `block` may differ by, before the last-digit unit:
+    rel times the largest value of the block. In an SDV block (.frd SDV, .dat internal state
+    variables) the columns are the state variables of the material laws, quantities of
+    different size (a hardening stress next to a slip), so each is gated against its own
+    largest value."""
+    width = max((len(row) for row in block.rows), default=0)
+    if block.title.endswith(" SDV") or block.title.startswith("internal state variables"):
+        scales = [
+            max(abs(row[column]) for row in block.rows if column < len(row))
+            for column in range(width)
+        ]
+    else:
+        scales = [max((abs(v) for row in block.rows for v in row), default=0.0)] * width
+    return [rel * scale + _absolute(block.title) for scale in scales]
 
 
 @dataclass
@@ -123,12 +140,11 @@ def compare(actual, reference):
     for a, b in zip(actual, reference, strict=True):
         if a.ids != b.ids or [len(r) for r in a.rows] != [len(r) for r in b.rows]:
             return f"{a.title}: rows differ"
-        scale = max((abs(v) for row in b.rows for v in row), default=0.0)
-        tol = REL * scale + _absolute(b.title)
+        tolerances = _tolerances(b, REL)
         for ident, ra, rb, ua, ub in zip(
             a.ids, a.rows, b.rows, a.last_digit, b.last_digit, strict=True
         ):
-            for va, vb, da, db in zip(ra, rb, ua, ub, strict=True):
+            for tol, va, vb, da, db in zip(tolerances, ra, rb, ua, ub, strict=False):
                 if not math.isfinite(va) or abs(va - vb) > tol + max(da, db):
                     return f"{a.title}: row {ident}: {va} vs {vb} (tolerance {tol:.3g})"
     return None
@@ -144,10 +160,9 @@ def gate_ratio(actual, reference, rel=REL):
     for a, b in zip(actual, reference, strict=True):
         if a.ids != b.ids or [len(r) for r in a.rows] != [len(r) for r in b.rows]:
             return math.inf
-        scale = max((abs(v) for row in b.rows for v in row), default=0.0)
-        tol = rel * scale + _absolute(b.title)
+        tolerances = _tolerances(b, rel)
         for ra, rb, ua, ub in zip(a.rows, b.rows, a.last_digit, b.last_digit, strict=True):
-            for va, vb, da, db in zip(ra, rb, ua, ub, strict=True):
+            for tol, va, vb, da, db in zip(tolerances, ra, rb, ua, ub, strict=False):
                 if not math.isfinite(va):
                     return math.inf
                 worst = max(worst, abs(va - vb) / (tol + max(da, db)))

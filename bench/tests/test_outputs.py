@@ -40,6 +40,27 @@ def test_a_stress_error_estimate_of_round_off_size_passes_and_a_real_one_is_gate
     assert compare([block("step 1 ERROR", [[1.00001]])], [block("step 1 ERROR", [[1.0]])])
 
 
+def test_state_variables_are_gated_component_by_component():
+    # A hardening stress of 100 next to a slip of 2e-4: 1e-6 of each, not of the largest.
+    for title in (
+        "step 1 SDV",
+        "internal state variables (elem, integ.pnt.,values) for set EALL",
+    ):
+        reference = [block(title, [[100.0, 2.0e-4], [50.0, 1.0e-4]])]
+        within = [block(title, [[100.0 + 5e-5, 2.0e-4 + 1e-10], [50.0, 1.0e-4]])]
+        beyond = [block(title, [[100.0, 2.0e-4 + 1e-8], [50.0, 1.0e-4]])]
+        assert compare(within, reference) is None
+        assert gate_ratio(within, reference) <= 1.0
+        assert "SDV" in compare(beyond, reference) or "state variables" in compare(
+            beyond, reference
+        )
+        assert gate_ratio(beyond, reference) > 1.0
+    # Any other block keeps one scale: the same difference passes in a stress block.
+    stress = "step 1 STRESS"
+    reference = [block(stress, [[100.0, 2.0e-4]])]
+    assert compare([block(stress, [[100.0, 2.0e-4 + 1e-8]])], reference) is None
+
+
 def test_a_tolerance_decision_loosens_the_relative_part_of_the_gate():
     reference = [block("b", [[10.0]])]
     actual = [block("b", [[10.00003]])]
