@@ -4,7 +4,7 @@ use crate::model::RambergOsgood;
 /// `*DEFORMATION PLASTICITY` at small strain (ccx umat_def_plas.f): the Ramberg-Osgood law
 /// `E eps = sigma + alpha (|sigma| / sigma0)^(n-1) sigma`, a nonlinear elastic law of the
 /// strain alone. ccx always evaluates it at the logarithmic strain
-/// ([`super::logarithmic_strain`]).
+/// ([`super::logarithmic_total`]).
 ///
 /// Its one state variable is the equivalent plastic strain, recomputed from the strain at
 /// every evaluation.

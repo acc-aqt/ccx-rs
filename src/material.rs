@@ -8,7 +8,7 @@ mod law;
 mod lin_iso_el;
 mod linear_elastic;
 mod logarithmic;
-pub mod logarithmic_strain;
+pub mod logarithmic_total;
 #[cfg(test)]
 pub mod tangent_check;
 mod umat;
@@ -19,7 +19,7 @@ pub use law::{
     Committed, Kinematics, LawFailure, LawInput, MaterialLaw, MaterialResponse, Response, Time,
 };
 pub use linear_elastic::LinearElastic;
-use logarithmic_strain::LogarithmicStrain;
+use logarithmic_total::AtLogarithmicStrain;
 
 use crate::model::{
     AnisotropicConstants, Elastic, IsotropicElastic, LawDefinition, Material, OrthotropicConstants,
@@ -40,7 +40,7 @@ const PAIRS: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 
 pub fn law_of(material: &Material, orientation: Option<&Axes>) -> Box<dyn MaterialLaw> {
     match material.law.as_ref().expect("validated law") {
         LawDefinition::DeformationPlasticity(constants) => {
-            Box::new(LogarithmicStrain(DeformationPlasticity::new(*constants)))
+            Box::new(AtLogarithmicStrain(DeformationPlasticity::new(*constants)))
         }
         LawDefinition::Elastic(elastic) => Box::new(LinearElastic::of(elastic, orientation)),
         LawDefinition::User(user) => {
