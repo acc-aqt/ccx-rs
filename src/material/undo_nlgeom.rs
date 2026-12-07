@@ -11,7 +11,7 @@ use super::law::IDENTITY;
 use super::linear_elastic::times;
 use super::{
     ElasticityMatrix, LawFailure, LawInput, LinearElastic, MaterialLaw, MaterialResponse, PAIRS,
-    Response, isotropic,
+    isotropic,
 };
 use crate::model::{Elastic, IsotropicElastic};
 
@@ -34,20 +34,8 @@ impl UndoNlgeomLinIsoEl {
         })
     }
 
-    /// The Biot strain at the deformation gradient ccx hands the routine. In the linear
-    /// first iteration that is the one of the total displacements, while the element is
-    /// evaluated at their change: the two displacement gradients add up.
     fn biot_strain(input: &LawInput<'_>) -> [f64; 6] {
-        let mut f = input.deformation_gradient;
-        if input.response == Response::Elastic {
-            let start = &input.committed.deformation_gradient;
-            for i in 0..3 {
-                for j in 0..3 {
-                    f[i][j] += start[i][j] - IDENTITY[i][j];
-                }
-            }
-        }
-        biot_strain(&right_cauchy_green(&f))
+        biot_strain(&right_cauchy_green(&input.deformation_gradient))
     }
 }
 
@@ -65,6 +53,10 @@ impl MaterialLaw for UndoNlgeomLinIsoEl {
 
     fn reported_strain(&self, input: &LawInput<'_>) -> [f64; 6] {
         Self::biot_strain(input)
+    }
+
+    fn undoes_nlgeom(&self) -> bool {
+        true
     }
 }
 
@@ -92,14 +84,10 @@ impl UndoNlgeomLinEl {
         Ok(UndoNlgeomLinEl { elastic })
     }
 
-    /// The right Cauchy-Green tensor `I + 2 E` of the strain ccx hands the routine. In the
-    /// linear first iteration that is the Green-Lagrange strain at the start of the
-    /// increment and not the strain of the displacement change, so the prescribed change
-    /// gives no stress there.
+    /// The right Cauchy-Green tensor `I + 2 E` of the strain the point is handed. In the
+    /// linear first iteration that is the strain at the start of the increment, so the
+    /// prescribed change gives no stress there.
     fn right_cauchy_green(input: &LawInput<'_>) -> [[f64; 3]; 3] {
-        if input.response == Response::Elastic {
-            return right_cauchy_green(&input.committed.deformation_gradient);
-        }
         let mut c = IDENTITY;
         for (value, &(i, j)) in input.strain.iter().zip(&PAIRS) {
             c[i][j] += if i == j { 2.0 * value } else { *value };
@@ -120,6 +108,10 @@ impl MaterialLaw for UndoNlgeomLinEl {
             stress: times(&d, &biot_strain(&Self::right_cauchy_green(input))),
             tangent: d,
         })
+    }
+
+    fn undoes_nlgeom(&self) -> bool {
+        true
     }
 }
 
@@ -178,8 +170,8 @@ fn symmetric_eigenvalues(a: &[[f64; 3]; 3]) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::material::Kinematics;
     use crate::material::tangent_check::{assert_tangent_is_the_stress_derivative, input_at};
-    use crate::material::{Committed, Kinematics};
 
     /// Lame constants of E = 210000, nu = 0.3.
     const LAMBDA: f64 = 121_153.846_153_846_15;
@@ -248,31 +240,6 @@ mod tests {
         assert_close(&response.stress, &expected, 1e-8);
         let biot = [0.02, -0.01, 0.0, 0.02, 0.0, 0.0];
         assert_close(&iso().reported_strain(&input), &biot, 1e-14);
-    }
-
-    #[test]
-    fn the_isotropic_law_takes_the_total_deformation_in_the_linear_first_iteration() {
-        // Evaluated at the displacement change: 1 % more stretch on a committed 1 %.
-        let stretched = [[1.01, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        let input = LawInput {
-            committed: Committed {
-                deformation_gradient: stretched,
-                ..Committed::VIRGIN
-            },
-            kinematics: Kinematics::Small,
-            response: Response::Elastic,
-            ..input_with(stretched)
-        };
-        let response = iso().evaluate(&input, &mut []).unwrap();
-        let expected = [
-            (LAMBDA + 2.0 * MU) * 0.02,
-            LAMBDA * 0.02,
-            LAMBDA * 0.02,
-            0.0,
-            0.0,
-            0.0,
-        ];
-        assert_close(&response.stress, &expected, 1e-8);
     }
 
     /// D1111, D1122, D2222, D1133, D2233, D3333, D1212, D1313, D2323.
@@ -360,30 +327,9 @@ mod tests {
     }
 
     #[test]
-    fn the_prescribed_change_gives_no_stress_in_the_linear_first_iteration() {
-        let law = UndoNlgeomLinEl::new(&[210_000.0, 0.3]).unwrap();
-        // The strain handed over is that of the change; ccx's routine gets the committed one.
-        let change = LawInput {
-            response: Response::Elastic,
-            ..input_at([0.01, 0.0, 0.0, 0.0, 0.0, 0.0], Kinematics::Small)
-        };
-        let response = law.evaluate(&change, &mut []).unwrap();
-        assert_eq!(response.stress, [0.0; 6]);
-        assert!((response.tangent[0][0] - (LAMBDA + 2.0 * MU)).abs() < 1e-9);
-
-        let committed = LawInput {
-            committed: Committed {
-                deformation_gradient: product(&rotation(), &STRETCH),
-                ..Committed::VIRGIN
-            },
-            ..change
-        };
-        let response = law.evaluate(&committed, &mut []).unwrap();
-        assert!(
-            (response.stress[3] - MU * 0.02).abs() < 1e-8,
-            "{:?}",
-            response.stress
-        );
+    fn both_laws_undo_nlgeom() {
+        assert!(iso().undoes_nlgeom());
+        assert!(UndoNlgeomLinEl::new(&ORTHOTROPIC).unwrap().undoes_nlgeom());
     }
 
     #[test]

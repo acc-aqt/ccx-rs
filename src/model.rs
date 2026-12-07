@@ -126,11 +126,27 @@ pub struct UserMaterial {
     pub constants: Vec<f64>,
 }
 
+/// `*DEFORMATION PLASTICITY`: the constants of the Ramberg-Osgood law
+/// `E eps = sigma + alpha (|sigma| / sigma0)^(n-1) sigma`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RambergOsgood {
+    pub youngs_modulus: f64,
+    pub poissons_ratio: f64,
+    /// `sigma0`.
+    pub yield_stress: f64,
+    /// `n`.
+    pub exponent: f64,
+    /// `alpha`.
+    pub yield_offset: f64,
+}
+
 /// What defines the law of a material: the data of the card that set ccx's material kind
 /// (`nelcon(1)`) last. A card that builds on another one (as `*PLASTIC` on `*ELASTIC`) takes
 /// the other's data into its own variant.
 #[derive(Debug, Clone)]
 pub enum LawDefinition {
+    /// `*DEFORMATION PLASTICITY`.
+    DeformationPlasticity(RambergOsgood),
     /// `*ELASTIC`: linear elasticity.
     Elastic(Elastic),
     /// `*USER MATERIAL`.

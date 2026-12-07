@@ -1,4 +1,4 @@
-//! The material cards: `*MATERIAL`, `*ELASTIC`, `*USER MATERIAL`, `*DENSITY`, `*DISTRIBUTION`,
+//! The material cards: `*MATERIAL`, `*DEFORMATION PLASTICITY`, `*ELASTIC`, `*USER MATERIAL`, `*DENSITY`, `*DISTRIBUTION`,
 //! `*ORIENTATION` and `*SOLID SECTION`, and `*TRANSFORM`, which reads the same rectangular axes.
 
 use super::cards::{Card, DataLine};
@@ -7,7 +7,7 @@ use crate::error::Result;
 use crate::material::{self, Axes};
 use crate::model::{
     AnisotropicConstants, Elastic, IsotropicElastic, LawDefinition, Material, Orientation,
-    Transform, TransformKind, UserMaterial,
+    RambergOsgood, Transform, TransformKind, UserMaterial,
 };
 
 impl DeckReader {
@@ -88,6 +88,50 @@ impl DeckReader {
         let constants = read_user_constants(card, count)?;
         material::user::law(&material.name, &constants).map_err(|message| card.error(message))?;
         material.law = Some(LawDefinition::User(UserMaterial { constants }));
+        Ok(())
+    }
+
+    /// `*DEFORMATION PLASTICITY` (ccx deformationplasticitys.f): one line
+    /// `E, nu, sigma0, n, alpha[, T]`. The card makes every step nonlinear and switches
+    /// NLGEOM on, as in ccx.
+    pub(super) fn read_deformation_plasticity(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*DEFORMATION PLASTICITY outside *MATERIAL"))?;
+        let [data] = card.data.as_slice() else {
+            return Err(card.error(
+                "*DEFORMATION PLASTICITY needs exactly one data line (temperature tables are \
+                 unsupported)",
+            ));
+        };
+        let constants = RambergOsgood {
+            youngs_modulus: data.real(0)?,
+            poissons_ratio: data.real(1)?,
+            yield_stress: data.real(2)?,
+            exponent: data.real(3)?,
+            yield_offset: data.real(4)?,
+        };
+        let RambergOsgood {
+            youngs_modulus: e,
+            poissons_ratio: nu,
+            yield_stress,
+            exponent,
+            yield_offset,
+        } = constants;
+        if e <= 0.0 || nu >= 0.5 || nu <= -1.0 {
+            return Err(data.error("invalid elastic constants (need E > 0, -1 < nu < 0.5)"));
+        }
+        if yield_stress <= 0.0 || exponent < 1.0 || yield_offset <= 0.0 {
+            return Err(data.error(
+                "invalid Ramberg-Osgood constants (need yield stress > 0, exponent >= 1, \
+                 yield offset > 0)",
+            ));
+        }
+        material.law = Some(LawDefinition::DeformationPlasticity(constants));
+        self.history.nonlinear_material(Some(true));
         Ok(())
     }
 

@@ -3,7 +3,9 @@
 //! Strain order xx, yy, zz, xy, xz, yz with engineering shear; DOFs node-major.
 
 use super::{BodyForce, ElementState, ElementStiffness, Evaluation, Kinematics, PointState};
-use crate::material::{Committed, ElasticityMatrix, LawFailure, LawInput, MaterialResponse};
+use crate::material::{
+    Committed, ElasticityMatrix, LawFailure, LawInput, MaterialResponse, Response,
+};
 
 /// An integration point: natural coordinates and weight.
 pub type Point = ([f64; 3], f64);
@@ -95,9 +97,26 @@ pub(super) fn add_point(
         None => vec![0.0; law.state_variables()],
     };
     let virgin_state = vec![0.0; law_state.len()];
+    // ccx calctotstrain.f, resultsmech.f: in the linear first iteration `u` is the change of
+    // the displacements; the law gives its tangent at the strain of the start of the
+    // increment (with the deformation gradient of its end), and the stress is that tangent
+    // times the strain of the change, whatever stress the law returned, unless the law set
+    // ccx's `nlgeom_undo`.
+    let linear_start = evaluation.response == Response::Elastic;
+    let (law_strain, law_f) = match (linear_start, committed) {
+        (false, _) => (strain, f),
+        (true, None) => ([0.0; 6], f),
+        (true, Some(point)) => {
+            let start = &point.deformation_gradient;
+            let end = std::array::from_fn(|i| {
+                std::array::from_fn(|j| start[i][j] + f[i][j] - f64::from(u8::from(i == j)))
+            });
+            (point.strain, end)
+        }
+    };
     let input = LawInput {
-        strain,
-        deformation_gradient: f,
+        strain: law_strain,
+        deformation_gradient: law_f,
         committed: match committed {
             Some(point) => Committed {
                 strain: point.strain,
@@ -127,7 +146,13 @@ pub(super) fn add_point(
         }
         Err(LawFailure::Stop(message)) => return Err(message),
     };
-    let MaterialResponse { stress, tangent } = response;
+    let MaterialResponse {
+        mut stress,
+        tangent,
+    } = response;
+    if linear_start && !law.undoes_nlgeom() {
+        stress = tangent.map(|row| row.iter().zip(&strain).map(|(c, e)| c * e).sum());
+    }
     add_material_part(&mut state.tangent.values, &b, &tangent, det, weight);
     if large {
         add_initial_stress_part(&mut state.tangent.values, dn, &stress, det * weight);

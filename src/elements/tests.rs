@@ -1,5 +1,6 @@
 use super::*;
 use crate::material::{LawFailure, LawInput, LinearElastic, MaterialResponse, cross, isotropic};
+const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 use crate::model::{IsotropicElastic, RotationAxis};
 
 const YOUNGS_MODULUS: f64 = 210_000.0;
@@ -705,4 +706,32 @@ fn a_law_that_stops_the_run_fails_the_element_with_its_message() {
         .err()
         .expect("the element fails");
     assert_eq!(error, "no solution");
+}
+
+#[test]
+fn the_linear_first_iteration_keeps_the_stress_of_a_law_that_undoes_nlgeom() {
+    // A rigid turn as the displacement change: its linear strain is not zero, so the tangent
+    // times that strain gives forces, while the stress of the law is zero (ccx nlgeom_undo).
+    let turn = rotation([0.0, 0.0, 1.0], 0.3);
+    let gradient = std::array::from_fn(|i| std::array::from_fn(|j| turn[i][j] - IDENTITY[i][j]));
+    let constants = [YOUNGS_MODULUS, 0.3];
+    let undoing = crate::material::user::law("UNDO_NLGEOM_LIN_ISO_EL", &constants).unwrap();
+    let plain = crate::material::user::law("LIN_ISO_EL", &constants).unwrap();
+    for kind in ElementType::ALL {
+        let (coords, _) = element(kind, 0.1);
+        let u = homogeneous(&coords, gradient);
+        let forces = |law: &dyn MaterialLaw| {
+            let evaluation = Evaluation {
+                response: Response::Elastic,
+                ..Evaluation::new(law, Kinematics::Small)
+            };
+            element_state(kind, &coords, &u, &evaluation)
+                .unwrap()
+                .forces
+        };
+        let scale = max_abs(&forces(plain.as_ref()));
+        assert!(scale > 1.0, "{kind:?}: {scale}");
+        let kept = max_abs(&forces(undoing.as_ref()));
+        assert!(kept < 1e-9 * scale, "{kind:?}: {kept} against {scale}");
+    }
 }

@@ -1,8 +1,5 @@
 use super::law::IDENTITY;
-use super::linear_elastic::times;
-use super::{
-    ElasticityMatrix, LawFailure, LawInput, MaterialLaw, MaterialResponse, PAIRS, Response,
-};
+use super::{LawFailure, LawInput, MaterialLaw, MaterialResponse, PAIRS};
 
 /// The user material CIARLET_EL (ccx umat_ciarlet_el.f): the compressible hyperelastic law of
 /// Ciarlet from the constants E, nu, with `C = I + 2 E` of the strain it is handed:
@@ -46,25 +43,11 @@ impl CiarletEl {
 }
 
 impl MaterialLaw for CiarletEl {
-    /// In the linear first iteration (ccx resultsmech.f) the tangent is the one at the start
-    /// of the increment and the stress is that tangent times the strain of the displacement
-    /// change, which is the strain the point is handed there.
     fn evaluate(
         &self,
         input: &LawInput<'_>,
         _state: &mut [f64],
     ) -> Result<MaterialResponse, LawFailure> {
-        if input.response == Response::Elastic {
-            let f = &input.committed.deformation_gradient;
-            let c = std::array::from_fn(|i| {
-                std::array::from_fn(|j| (0..3).map(|k| f[k][i] * f[k][j]).sum())
-            });
-            let tangent: ElasticityMatrix = self.response_at(&c).tangent;
-            return Ok(MaterialResponse {
-                stress: times(&tangent, &input.strain),
-                tangent,
-            });
-        }
         let mut c = IDENTITY;
         for (value, &(i, j)) in input.strain.iter().zip(&PAIRS) {
             c[i][j] += if i == j { 2.0 * value } else { *value };
@@ -137,24 +120,6 @@ mod tests {
             let input = input_at(strain, kinematics);
             assert_tangent_is_the_stress_derivative(&steel(), &input, 1e-8);
         }
-    }
-
-    #[test]
-    fn the_linear_first_iteration_is_hookes_law_of_the_strain_from_the_undeformed_point() {
-        let input = LawInput {
-            response: Response::Elastic,
-            ..input_at([0.1, 0.0, 0.0, 0.02, 0.0, 0.0], Kinematics::Small)
-        };
-        let response = steel().evaluate(&input, &mut []).unwrap();
-        let expected = [
-            (LAMBDA + 2.0 * MU) * 0.1,
-            LAMBDA * 0.1,
-            LAMBDA * 0.1,
-            MU * 0.02,
-            0.0,
-            0.0,
-        ];
-        assert_close(&response.stress, &expected, 1e-8);
     }
 
     #[test]

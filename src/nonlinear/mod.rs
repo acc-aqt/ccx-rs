@@ -178,7 +178,9 @@ pub fn solve_step(
         // displacements change, the first iteration is linear, with the internal forces of the
         // prescribed change only: ccx adds them to `f`, which a static step starts at zero, so
         // also in a later step the forces of the previous displacements are left out.
-        // ccx evaluates that iteration with `ielas=1`: the elastic response of every law.
+        // ccx evaluates that iteration with `ielas=1`: the elastic response of every law, at
+        // the strain of the start of the increment, and takes the tangent times the strain of
+        // the change as the stress (`Response::Elastic` in the elements).
         let linear_start = increment == 1 && ramp.prescribed_change(fraction) > 1e-5;
         let iterate = Iterate {
             kinematics,

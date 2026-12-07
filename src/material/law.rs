@@ -25,12 +25,10 @@ pub enum Response {
     Full,
     /// The elastic stress and tangent, with the state left as committed (ccx `ielas=1`): the
     /// linear first iteration of an increment whose prescribed displacements change. The
-    /// point is then evaluated at the displacement change: its strain is the linear strain of
-    /// the change and its deformation gradient `I` plus the gradient of the change, where ccx
-    /// (resultsmech.f) hands its routines the Green-Lagrange strain at the start of the
-    /// increment and the deformation gradient of the total displacements, and then replaces
-    /// the stress by the tangent times the linear strain of the change. A law for which that
-    /// differs gets ccx's values from the committed deformation gradient.
+    /// strain is then the one of the start of the increment and the deformation gradient the
+    /// one of its end (ccx calctotstrain.f), and only the tangent is used: the stress of the
+    /// iteration is the tangent times the linear strain of the displacement change, unless
+    /// the law [undoes NLGEOM](MaterialLaw::undoes_nlgeom).
     Elastic,
 }
 
@@ -146,6 +144,13 @@ pub trait MaterialLaw {
     /// routine overwrites it.
     fn reported_strain(&self, input: &LawInput<'_>) -> [f64; 6] {
         input.strain
+    }
+
+    /// Whether the law takes the rotation out of the deformation itself (ccx `nlgeom_undo`):
+    /// the linear first iteration then keeps the stress the law returned, where it otherwise
+    /// takes the tangent times the linear strain of the displacement change.
+    fn undoes_nlgeom(&self) -> bool {
+        false
     }
 
     /// The modulus of C3D8R hourglass control from the tangent the law returned (ccx
