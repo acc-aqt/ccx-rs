@@ -161,16 +161,19 @@ impl DeckReader {
         Ok(())
     }
 
-    /// `*PLASTIC` (ccx plastics.f) with isotropic hardening on the isotropic `*ELASTIC` of the
-    /// material: lines `yield stress, equivalent plastic strain[, temperature]` at one
-    /// temperature. The card makes every step nonlinear.
+    /// `*PLASTIC` (ccx plastics.f) on the isotropic `*ELASTIC` of the material: lines
+    /// `yield stress, equivalent plastic strain[, temperature]` at one temperature. They are
+    /// the isotropic hardening curve, or with `HARDENING=KINEMATIC` or `COMBINED` (which ccx
+    /// does not tell apart) the kinematic one. The card makes every step nonlinear.
     pub(super) fn read_plastic(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["HARDENING"])?;
-        if let Some(hardening) = card.param("HARDENING")
-            && hardening != "ISOTROPIC"
-        {
-            return Err(card.error(format!("unsupported *PLASTIC HARDENING={hardening}")));
-        }
+        let kinematic = match card.param("HARDENING") {
+            None | Some("ISOTROPIC") => false,
+            Some("KINEMATIC" | "COMBINED") => true,
+            Some(hardening) => {
+                return Err(card.error(format!("unsupported *PLASTIC HARDENING={hardening}")));
+            }
+        };
         let material = self
             .model
             .materials
@@ -185,10 +188,40 @@ impl DeckReader {
             }
             _ => return Err(card.error("*PLASTIC must follow the *ELASTIC of its material")),
         };
-        let isotropic = read_hardening_curve(card)?;
-        material.law = Some(LawDefinition::Plastic(Plastic { elastic, isotropic }));
+        let curve = read_hardening_curve(card)?;
+        let (isotropic, kinematic) = if kinematic {
+            (Vec::new(), curve)
+        } else {
+            (curve, Vec::new())
+        };
+        material.law = Some(LawDefinition::Plastic(Plastic {
+            elastic,
+            isotropic,
+            kinematic,
+        }));
         self.history.nonlinear_material(None);
         Ok(())
+    }
+
+    /// `*CYCLIC HARDENING` (ccx cyclichardenings.f): the isotropic hardening curve of a
+    /// material whose `*PLASTIC` gave the kinematic one, which makes its hardening combined.
+    /// As in ccx that is `HARDENING=KINEMATIC` as well as `COMBINED`.
+    pub(super) fn read_cyclic_hardening(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*CYCLIC HARDENING outside *MATERIAL"))?;
+        match &mut material.law {
+            Some(LawDefinition::Plastic(plastic)) if plastic.isotropic.is_empty() => {
+                plastic.isotropic = read_hardening_curve(card)?;
+                Ok(())
+            }
+            _ => Err(card.error(
+                "*CYCLIC HARDENING must follow the *PLASTIC, HARDENING=COMBINED of its material",
+            )),
+        }
     }
 
     pub(super) fn read_density(&mut self, card: &Card) -> Result<()> {

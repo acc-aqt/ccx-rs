@@ -715,12 +715,10 @@ fn mohr_coulomb_data_ccx_rs_cannot_use_is_an_error() {
 }
 
 #[test]
-fn plastic_hardening_other_than_isotropic_names_the_card_and_the_value() {
+fn plastic_hardening_ccx_rs_cannot_use_names_the_card_and_the_value() {
     for (parameter, value) in [
         ("HARDENING=USER", "USER"),
         ("HARDENING=JOHNSON COOK", "JOHNSONCOOK"),
-        ("HARDENING=KINEMATIC", "KINEMATIC"),
-        ("HARDENING=COMBINED", "COMBINED"),
     ] {
         let cards = format!("*ELASTIC\n210000.,0.3\n*PLASTIC,{parameter}\n800.,0.\n");
         let mesh = mesh_with_material("STEEL", &cards);
@@ -732,6 +730,46 @@ fn plastic_hardening_other_than_isotropic_names_the_card_and_the_value() {
                 "line 15 of plastic.inp",
             ],
         );
+    }
+}
+
+/// As in ccx 2.24 (cyclichardenings.f): the card is an error unless the `*PLASTIC` of its
+/// material gave a kinematic curve and no isotropic curve is there yet.
+#[test]
+fn cyclic_hardening_needs_a_plastic_card_without_an_isotropic_curve_before_it() {
+    for cards in [
+        "*ELASTIC\n210000.,0.3\n*CYCLIC HARDENING\n800.,0.\n",
+        "*ELASTIC\n210000.,0.3\n*PLASTIC\n800.,0.\n*CYCLIC HARDENING\n800.,0.\n",
+        "*ELASTIC\n210000.,0.3\n*PLASTIC,HARDENING=ISOTROPIC\n800.,0.\n\
+         *CYCLIC HARDENING\n800.,0.\n",
+        "*ELASTIC\n210000.,0.3\n*PLASTIC,HARDENING=COMBINED\n800.,0.\n\
+         *CYCLIC HARDENING\n800.,0.\n*CYCLIC HARDENING\n800.,0.\n",
+    ] {
+        let mesh = mesh_with_material("STEEL", cards);
+        let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+        assert_fails_with(
+            solve_text("plastic.inp", &deck),
+            &["*CYCLIC HARDENING must follow the *PLASTIC, HARDENING=COMBINED of its material"],
+        );
+    }
+}
+
+#[test]
+fn a_cyclic_hardening_curve_ccx_rs_cannot_use_is_an_error() {
+    for (lines, message) in [
+        ("", "*CYCLICHARDENING needs at least one data line"),
+        (
+            "800.,0.,20.\n700.,0.,100.\n",
+            "temperature tables are unsupported",
+        ),
+    ] {
+        let cards = format!(
+            "*ELASTIC\n210000.,0.3\n*PLASTIC,HARDENING=KINEMATIC\n800.,0.\n\
+             *CYCLIC HARDENING\n{lines}"
+        );
+        let mesh = mesh_with_material("STEEL", &cards);
+        let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+        assert_fails_with(solve_text("plastic.inp", &deck), &[message]);
     }
 }
 

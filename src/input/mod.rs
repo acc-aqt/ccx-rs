@@ -210,6 +210,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*SURFACE", 40, DeckReader::read_surface),
     Keyword::ordered("*TRANSFORM", 50, DeckReader::read_transform),
     Keyword::ordered("*MATERIAL", 60, DeckReader::read_material),
+    Keyword::ordered("*CYCLICHARDENING", 60, DeckReader::read_cyclic_hardening),
     Keyword::ordered("*ELASTIC", 60, DeckReader::read_elastic),
     Keyword::ordered(
         "*DEFORMATIONPLASTICITY",
