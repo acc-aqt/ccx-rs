@@ -740,6 +740,21 @@ fn assert_contact_deck_matches_ccx(name: &str) {
     assert_status_file_matches_ccx(name);
 }
 
+/// Friction over four steps on non-matching meshes: the block sticks, slides and slides back,
+/// so the friction states are carried from the integration points of one increment to those
+/// of the next, and from step to step. With the statistics of the contact force (CF).
+#[test]
+fn a_block_that_sticks_slides_and_slides_back_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_friction_block");
+}
+
+/// Friction with NLGEOM between six-node and eight-node faces, the slip turning from point
+/// to point.
+#[test]
+fn friction_under_nlgeom_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_friction_nlgeom");
+}
+
 #[test]
 fn two_c3d8_blocks_with_matching_meshes_press_on_each_other_like_ccx() {
     assert_contact_deck_matches_ccx("contact_c3d8_matching");

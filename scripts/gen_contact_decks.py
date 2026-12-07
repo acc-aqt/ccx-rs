@@ -1,6 +1,7 @@
 """Generate the hand-written contact decks tests/decks/contact_*.inp (#143): two blocks, the
 upper one resting on the lower one, joined by a surface-to-surface contact pair. Every deck
 asks for contact output (#145), with the variable names and parameters spread over the decks.
+The contact_friction_* decks have friction (#150).
 
 Usage: python3 scripts/gen_contact_decks.py tests/decks   (then scripts/regenerate_references.py)
 """
@@ -289,7 +290,76 @@ def deck(
     return "\n".join(out) + "\n"
 
 
+def friction_deck(comment, lower, upper, steps, step="*STEP", poisson="0.", friction="0.2,1.e5"):
+    """A block pressed onto a base by the pressure 100 on its top and moved along x at its top
+    (#150). The base (master) is held at its bottom, the block (slave) in y at its top.
+    `steps` are (lines of the *STATIC card, displacement of the top along x at the end of the
+    step); the pressure is put on in the first one."""
+    out = [f"** {line}" for line in comment]
+    out += mesh([lower, upper])
+    out += node_set("LOWBOT", lower.nodes_where(bottom))
+    out += node_set("UPTOP", upper.nodes_where(upper.top))
+    out += ["*BOUNDARY", "LOWBOT,1,3", "UPTOP,1,2"]
+    out += ["*MATERIAL,NAME=EL", "*ELASTIC", f"210000.,{poisson}"]
+    out += ["*SOLID SECTION,ELSET=EALL,MATERIAL=EL"]
+    out += surface("SLAVE", upper.faces_where(bottom))
+    out += surface("MASTER", lower.faces_where(lower.top))
+    out += ["*SURFACE INTERACTION,NAME=SI"]
+    out += ["*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", "1.e7"]
+    out += ["*FRICTION", friction]
+    out += ["*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE", "SLAVE,MASTER"]
+    for number, (static, shift) in enumerate(steps):
+        out += [step, *static]
+        if number == 0:
+            top_faces = upper.faces_where(upper.top)
+            out += ["*DLOAD", *(f"{element},P{face},100." for element, face in top_faces)]
+            out += ["*NODE PRINT,NSET=UPTOP,TOTALS=ONLY", "RF"]
+            out += ["*NODE PRINT,NSET=NALL", "U"]
+            out += ["*EL PRINT,ELSET=EALL", "S"]
+            out += ["*CONTACT PRINT", "CDIS,CSTR"]
+            out += ["*CONTACT PRINT,SLAVE=SLAVE,MASTER=MASTER", "CF"]
+            out += ["*NODE FILE", "U,RF", "*EL FILE", "S", "*CONTACT FILE", "CDIS,CSTR"]
+        else:
+            out += ["*BOUNDARY", f"UPTOP,1,1,{shift}"]
+        out += ["*END STEP"]
+    return "\n".join(out) + "\n"
+
+
 def decks():
+    yield (
+        "contact_friction_block",
+        friction_deck(
+            [
+                "A C3D8 block of 3x3 elements is pressed onto a base of 2x2 elements by the",
+                "pressure 100 (step 1) and its top is moved along x: by less than it takes to",
+                "slide (step 2), far enough to slide at 0.2 times the normal force (step 3),",
+                "and back (step 4). Poisson's ratio is zero, so nothing moves along y.",
+            ],
+            Block("C3D8", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
+            Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (3, 3, 1), 101, 101),
+            [
+                (("*STATIC",), None),
+                (("*STATIC",), "1.5e-4"),
+                (("*STATIC", "0.2,1."), "1.5e-3"),
+                (("*STATIC", "0.2,1."), "0."),
+            ],
+        ),
+    )
+    yield (
+        "contact_friction_nlgeom",
+        friction_deck(
+            [
+                "A C3D10 block is pressed onto a C3D20 base by the pressure 100 and its top is",
+                "moved along x until it slides, with NLGEOM and Poisson's ratio 0.3: the",
+                "block also widens along y, so the slip turns from point to point.",
+            ],
+            Block("C3D20", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
+            Block("C3D10", (0, 0, 0.5), (1, 1, 0.5), (2, 2, 1), 201, 101),
+            [(("*STATIC", "0.5,1."), None), (("*STATIC", "0.25,1."), "1.e-3")],
+            step="*STEP,NLGEOM",
+            poisson="0.3",
+        ),
+    )
     yield (
         "contact_c3d8_matching",
         deck(
