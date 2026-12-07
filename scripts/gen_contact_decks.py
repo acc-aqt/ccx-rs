@@ -257,6 +257,7 @@ def deck(
     youngs=("210000.", "210000."),
     contact_print=("*CONTACT PRINT,TOTALS=YES", "CDIS,CSTR,CELS"),
     contact_file=("*CONTACT FILE", "CDIS,CSTR"),
+    el_file="S,E",
     behavior=None,
     held=("LOWBOT,3,3", "X0,1,1", "Y0,2,2"),
     moved=(),
@@ -269,7 +270,8 @@ def deck(
     down by that much, `moved` are further lines of the *BOUNDARY card of the step;
     `pressure` loads the top faces whose corners satisfy `loaded`. `behavior` are the cards
     of the surface interaction, a linear pressure-overclosure with `slope` by default.
-    `contact_print` and `contact_file` are the lines of the contact output cards,
+    `contact_print` and `contact_file` are the lines of the contact output cards, `el_file`
+    the outputs of *EL FILE,
     `later_steps` the lines of the steps after the first. `pair` is the TYPE= of the contact
     pair; with `slave_nodes` the slave surface is the nodes of the slave faces
     (*SURFACE, TYPE=NODE)."""
@@ -306,7 +308,7 @@ def deck(
         top_faces = upper.faces_where(lambda key: upper.top(key) and loaded(key))
         out += ["*DLOAD", *(f"{element},P{face},{pressure}" for element, face in top_faces)]
     out += ["*NODE PRINT,NSET=NALL", "U,RF", "*EL PRINT,ELSET=EALL", "S", *contact_print]
-    out += ["*NODE FILE", "U,RF", "*EL FILE", "S,E", *contact_file, "*END STEP"]
+    out += ["*NODE FILE", "U,RF", "*EL FILE", el_file, *contact_file, "*END STEP"]
     out += later_steps
     return "\n".join(out) + "\n"
 
@@ -675,7 +677,92 @@ def decks():
             contact_print=("*CONTACT PRINT", "CDIS,CSTR"),
         ),
     )
+    yield from reattempt_decks()
     yield from node_to_surface_decks()
+
+
+def reattempt_decks():
+    """Decks that force the rules of a reattempt with friction, with a tied pair and after
+    contact elements that come and go."""
+    plate = {
+        "lower": Block("C3D6", (0, 0, 0), (4, 0.5, 1), (8, 1, 2), 1, 1),
+        "upper": Block("C3D15", (0, 0, 1), (4, 0.5, 0.1), (8, 1, 1), 101, 101, wedge_axis="y"),
+        **NLGEOM,
+        "youngs": STIFF_UNITS["youngs"],
+        "loaded": lambda key: key[0] <= 2,
+    }
+    top = plate["upper"]
+    far_end = top.faces_where(lambda key: top.top(key) and key[0] >= 12)
+    yield (
+        "contact_friction_reattempt",
+        deck(
+            [
+                f"{PLATE} with NLGEOM and friction, in units in which the",
+                "forces are 1e9 times larger. Step 1 loads the plate near x = 0; step 2 moves",
+                "the load to its far end. The first increment of step 2 diverges three times",
+                "and the seventh once: ccx reattempts them with the contact stiffness and the",
+                "stick slope divided by 100, and the contact points that had a contact element",
+                "at the end of the last increment keep one whatever their clearance.",
+            ],
+            **plate,
+            pressure="2.e9",
+            behavior=[
+                "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR",
+                STIFF_UNITS["slope"],
+                "*FRICTION",
+                "0.2,1.e14",
+            ],
+            later_steps=(
+                "*STEP,NLGEOM",
+                "*STATIC",
+                "*DLOAD,OP=NEW",
+                *(f"{element},P{face},2.e10" for element, face in far_end),
+                "*END STEP",
+            ),
+        ),
+    )
+    yield (
+        "contact_tied_reattempt_fails",
+        deck(
+            [
+                f"{PLATE}, tied, with NLGEOM, in units in which the forces",
+                "are 1e9 times larger, under a pressure near the Young's modulus of the block:",
+                "the first and the third increment diverge and ccx reattempts them with the",
+                "contact stiffness and the stick slope of the tied pair divided by 100. The",
+                "third increment diverges in each of its six attempts and ccx stops.",
+            ],
+            **plate,
+            pressure="7.e11",
+            behavior=[
+                "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED",
+                STIFF_UNITS["slope"],
+                "*FRICTION",
+                "1.e30,1.e14",
+            ],
+        ),
+    )
+    yield (
+        "contact_repetitive_pattern",
+        deck(
+            [
+                "A stiff C3D8 punch pressed 0.42 into a soft C3D20R block under NLGEOM with a",
+                "slope of 1e13. The first attempt of increment 1 diverges with a residual force",
+                "beyond 1e9. In the second, on the softened contact, contact elements come and",
+                "go with the same residuals: ccx lets it diverge for that repetitive pattern,",
+                "with a residual force of 7e5. *EL FILE asks for E only: the punch is nearly",
+                "stress-free and the stress error estimate of its elements is round-off.",
+            ],
+            Block("C3D20R", (0, 0, 0), (1.5, 1.5, 0.5), (3, 3, 1), 1, 1),
+            Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (3, 3, 1), 301, 101),
+            slave="lower",
+            step="*STEP,NLGEOM",
+            static=("*STATIC", "1.,1."),
+            press=0.42,
+            youngs=("2.e9", "2.1e11"),
+            slope="1.e13",
+            el_file="E",
+        ),
+    )
 
 
 def node_to_surface_friction_decks():

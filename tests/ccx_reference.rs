@@ -849,6 +849,32 @@ fn contact_that_diverges_in_every_attempt_stops_after_the_converged_increments_l
     assert_status_file_matches_ccx(name);
 }
 
+/// With friction a reattempt keeps the contact elements of the points that had one at the end
+/// of the last increment, whatever their clearance, and softens the stick slope with the
+/// contact stiffness: without either the attempts of step 2 are not those of ccx.
+#[test]
+fn a_reattempt_with_friction_keeps_its_contact_elements_and_softens_the_stick_slope_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_friction_reattempt");
+}
+
+/// The stick slope of a tied pair is softened in a reattempt too.
+#[test]
+fn a_reattempt_of_a_tied_pair_softens_its_stick_slope_like_ccx() {
+    let name = "contact_tied_reattempt_fails";
+    common::assert_failing_deck_matches_ccx(
+        name,
+        &["*ERROR in step 1, increment 3: too many cutbacks"],
+    );
+    assert_status_file_matches_ccx(name);
+}
+
+/// The second attempt of the first increment has a residual force far below 1e9: only the
+/// repetitive pattern of its contact elements lets it diverge.
+#[test]
+fn contact_elements_that_come_and_go_with_the_same_residuals_are_reattempted_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_repetitive_pattern");
+}
+
 #[test]
 fn slave_nodes_that_lift_off_a_node_to_surface_pair_match_ccx() {
     assert_contact_deck_matches_ccx("contact_n2s_partial_opening");
