@@ -58,15 +58,10 @@ fn deformation_gradient(strain: &[f64; 6], kinematics: Kinematics) -> [[f64; 3];
     f
 }
 
-/// Asserts that the tangent `law` returns at `input` is the derivative of its stress with
-/// respect to the strain (central differences on the six strain components, the deformation
-/// gradient following the strain), within `tolerance` times the largest tangent component.
-/// Every evaluation starts from the committed state of `input`.
-pub fn assert_tangent_is_the_stress_derivative(
-    law: &dyn MaterialLaw,
-    input: &LawInput<'_>,
-    tolerance: f64,
-) {
+/// The derivative of the stress of `law` at `input` by the six strain components (central
+/// differences, the deformation gradient following the strain), `[stress][strain]`. Every
+/// evaluation starts from the committed state of `input`.
+pub fn stress_derivative(law: &dyn MaterialLaw, input: &LawInput<'_>) -> [[f64; 6]; 6] {
     let stress_at = |strain: [f64; 6]| {
         let perturbed = LawInput {
             strain,
@@ -78,6 +73,29 @@ pub fn assert_tangent_is_the_stress_derivative(
             .expect("the law gives a response")
             .stress
     };
+    let h = 1e-6;
+    let mut derivative = [[0.0; 6]; 6];
+    for column in 0..6 {
+        let mut plus = input.strain;
+        let mut minus = input.strain;
+        plus[column] += h;
+        minus[column] -= h;
+        let (s_plus, s_minus) = (stress_at(plus), stress_at(minus));
+        for row in 0..6 {
+            derivative[row][column] = (s_plus[row] - s_minus[row]) / (2.0 * h);
+        }
+    }
+    derivative
+}
+
+/// Asserts that the tangent `law` returns at `input` is the derivative of its stress with
+/// respect to the strain (see [`stress_derivative`]), within `tolerance` times the largest
+/// tangent component.
+pub fn assert_tangent_is_the_stress_derivative(
+    law: &dyn MaterialLaw,
+    input: &LawInput<'_>,
+    tolerance: f64,
+) {
     let mut state = input.committed.state.to_vec();
     let tangent = law
         .evaluate(input, &mut state)
@@ -87,15 +105,10 @@ pub fn assert_tangent_is_the_stress_derivative(
         .iter()
         .flatten()
         .fold(0.0_f64, |m, v| m.max(v.abs()));
-    let h = 1e-6;
+    let derivative = stress_derivative(law, input);
     for column in 0..6 {
-        let mut plus = input.strain;
-        let mut minus = input.strain;
-        plus[column] += h;
-        minus[column] -= h;
-        let (s_plus, s_minus) = (stress_at(plus), stress_at(minus));
         for row in 0..6 {
-            let difference = (s_plus[row] - s_minus[row]) / (2.0 * h);
+            let difference = derivative[row][column];
             assert!(
                 (difference - tangent[row][column]).abs() <= tolerance * scale,
                 "[{row}][{column}]: tangent {}, finite difference {difference}",

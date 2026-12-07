@@ -514,6 +514,42 @@ fn a_user_material_with_a_temperature_table_is_unsupported() {
 }
 
 #[test]
+fn deformation_plasticity_with_a_temperature_table_is_unsupported() {
+    let mesh = mesh_with_material(
+        "HY",
+        "*DEFORMATION PLASTICITY\n190000.,.34,900.,12.,0.45,0.\n180000.,.34,800.,12.,0.45,100.\n",
+    );
+    let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+    assert_fails_with(
+        solve_text("defplas.inp", &deck),
+        &["temperature tables are unsupported", "line 13"],
+    );
+}
+
+#[test]
+fn deformation_plasticity_constants_the_law_cannot_be_evaluated_with_are_an_error() {
+    for line in ["190000.,.34,900.,12.,0.", "190000.,.34,0.,12.,0.45"] {
+        let mesh = mesh_with_material("HY", &format!("*DEFORMATION PLASTICITY\n{line}\n"));
+        let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+        assert_fails_with(
+            solve_text("defplas.inp", &deck),
+            &["invalid Ramberg-Osgood constants", "line 14"],
+        );
+    }
+}
+
+#[test]
+fn deformation_plasticity_switches_nlgeom_on_so_a_step_cannot_switch_it_off() {
+    let mesh = mesh_with_material("HY", "*DEFORMATION PLASTICITY\n190000.,.34,900.,12.,0.45\n");
+    let step = STEP.replace("*STEP\n", "*STEP,NLGEOM=NO\n");
+    let deck = format!("{mesh}{FIXED_BOTTOM}{step}");
+    assert_fails_with(
+        solve_text("defplas.inp", &deck),
+        &["unsupported NLGEOM=NO after a step with NLGEOM"],
+    );
+}
+
+#[test]
 fn a_material_with_neither_elastic_nor_another_law_is_an_error() {
     let mesh = mesh_with_material("STEEL", "*DENSITY\n7.8e-9\n");
     let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");

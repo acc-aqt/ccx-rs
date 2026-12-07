@@ -1,17 +1,21 @@
 //! Material laws (one module per law, behind the interface of `law`) and the elasticity and
 //! orientation helpers they share.
 
+mod deformation_plasticity;
 mod law;
 mod lin_iso_el;
 mod linear_elastic;
+pub mod logarithmic_strain;
 #[cfg(test)]
 pub mod tangent_check;
 pub mod user;
 
+use deformation_plasticity::DeformationPlasticity;
 pub use law::{
     Committed, Kinematics, LawFailure, LawInput, MaterialLaw, MaterialResponse, Response, Time,
 };
 pub use linear_elastic::LinearElastic;
+use logarithmic_strain::LogarithmicStrain;
 
 use crate::model::{
     AnisotropicConstants, Elastic, IsotropicElastic, LawDefinition, Material, OrthotropicConstants,
@@ -31,6 +35,9 @@ const PAIRS: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 
 /// has a law.
 pub fn law_of(material: &Material, orientation: Option<&Axes>) -> Box<dyn MaterialLaw> {
     match material.law.as_ref().expect("validated law") {
+        LawDefinition::DeformationPlasticity(constants) => {
+            Box::new(LogarithmicStrain(DeformationPlasticity::new(*constants)))
+        }
         LawDefinition::Elastic(elastic) => Box::new(LinearElastic::of(elastic, orientation)),
         LawDefinition::User(user) => {
             user::law(&material.name, &user.constants).expect("validated user material")

@@ -302,6 +302,23 @@ fn a_nonlinear_material_without_nlgeom_is_solved_in_increments_with_small_strain
 }
 
 #[test]
+fn deformation_plasticity_switches_nlgeom_on_and_takes_the_iterations_of_ccx() {
+    assert_deck_and_status_file_match_ccx("deformation_plasticity_prescribed");
+}
+
+#[test]
+fn deformation_plasticity_scales_c3d8r_hourglass_control_by_its_tangent_like_ccx() {
+    assert_deck_and_status_file_match_ccx("deformation_plasticity_c3d8r");
+}
+
+fn assert_deck_and_status_file_match_ccx(name: &str) {
+    let run = common::run_stored_deck(name);
+    common::assert_run_matches_ccx(name, &run);
+    let reference = common::repo_path(&format!("tests/reference/{name}.sta"));
+    assert_eq!(run.sta_text(), std::fs::read_to_string(reference).unwrap());
+}
+
+#[test]
 fn nlgeom_direct_increments_inherited_by_a_later_step_match_ccx_per_increment() {
     common::assert_deck_matches_ccx("nlgeom_direct_increments");
 }
