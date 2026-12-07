@@ -5,7 +5,8 @@
 //! that now passes (remove it from the list), fails the test. Decks in
 //! tests/suite/tolerances.txt are compared with the relative gate tolerance given there (each a
 //! `[[tolerance_decisions]]` entry of docs/ccx-notes.toml). Excluded decks
-//! (tests/suite/excluded.txt, job dirs in tests/suite/excluded) are run but not compared. Run
+//! (tests/suite/excluded.txt, job dirs in tests/suite/excluded) are run but not compared.
+//! Not-stored decks (tests/suite/not_stored.txt) are not in the repo and not run. Run
 //! with `-- --nocapture` for the per-deck listing and the coverage summary.
 
 mod common;
@@ -237,6 +238,55 @@ fn target_deck_references_are_stored_and_readable() {
         common::sta::parse(&read("sta"))
             .unwrap_or_else(|e| panic!("target deck {name}: reference .sta: {e}"));
     }
+}
+
+/// Not-stored decks (tests/suite/not_stored.txt) are recorded with a reason, and nothing of
+/// them is in the repo: no job dir and no reference output, whether ccx-rs supports them yet
+/// or not.
+#[test]
+fn not_stored_decks_have_a_reason_and_nothing_stored() {
+    let not_stored = read_list("tests/suite/not_stored.txt");
+    let targets = read_list("tests/suite/targets.txt");
+    let excluded = read_list("tests/suite/excluded.txt");
+    let classification =
+        std::fs::read_to_string(common::repo_path("tests/suite/classification.txt")).unwrap();
+    for (name, reason) in &not_stored {
+        assert!(!reason.is_empty(), "not_stored.txt: {name} has no reason");
+        assert!(
+            !targets.contains_key(name) && !excluded.contains_key(name),
+            "{name} is a not-stored deck and a target or excluded deck"
+        );
+        for stored in [
+            format!("tests/suite/decks/{name}"),
+            format!("tests/suite/reference/{name}.dat"),
+            format!("tests/suite/reference/{name}.frd"),
+            format!("tests/suite/reference/{name}.sta"),
+        ] {
+            assert!(
+                !common::repo_path(&stored).exists(),
+                "{stored} is stored for the not-stored deck {name}"
+            );
+        }
+        let line = classification
+            .lines()
+            .find(|line| line.split('\t').next() == Some(name))
+            .unwrap_or_else(|| panic!("classification.txt does not name {name}"));
+        let status = line.split('\t').nth(1);
+        assert!(
+            status == Some("unsupported") || line == format!("{name}\tnot-stored\t{reason}"),
+            "classification.txt: {line:?} (run scripts/classify_test_suite.py)"
+        );
+    }
+    let unlisted: Vec<&str> = classification
+        .lines()
+        .filter(|line| line.split('\t').nth(1) == Some("not-stored"))
+        .filter_map(|line| line.split('\t').next())
+        .filter(|name| !not_stored.contains_key(*name))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "classified as not-stored but not in not_stored.txt: {unlisted:?}"
+    );
 }
 
 /// Excluded decks are ill-posed for a comparison with ccx but must still run.
