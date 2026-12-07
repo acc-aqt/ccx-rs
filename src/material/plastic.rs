@@ -100,6 +100,56 @@ impl Plastic {
         std::array::from_fn(|i| um2 * strain[i] + if i < 3 { al * trace } else { 0.0 })
     }
 
+    /// The consistency parameter of incplas_lin.f at a trial stress `dxitril` beyond the back
+    /// stress, by Newton iterations from zero with ccx's stop test. `None` where ccx asks for
+    /// a smaller increment.
+    fn small_strain_flow(
+        &self,
+        dxitril: f64,
+        epini: f64,
+        creep: Option<CreepIncrement>,
+    ) -> Option<SmallStrainFlow> {
+        let (um2, _) = self.lame();
+        let um = um2 / 2.0;
+        let c1 = TWO_THIRDS;
+        let c2 = c1.sqrt();
+        let mut cop = 0.0;
+        let mut fkin0 = 0.0;
+        let mut iterations = 0;
+        loop {
+            iterations += 1;
+            let ep = epini + c2 * cop;
+            let (fiso, dfiso) = self.hardening.isotropic(ep, 1.0);
+            let (fkin, dfkin) = self.hardening.kinematic(ep, 1.0);
+            let (dfiso, dfkin) = (dfiso.unwrap_or(0.0), dfkin.unwrap_or(0.0));
+            let slopes = dfiso + dfkin;
+            if cop.abs() < 1e-10 {
+                fkin0 = fkin;
+            }
+            let crept =
+                creep.map(|creep| creep.at((dxitril - um2 * cop) / c2 - fiso - (fkin - fkin0)));
+            let dcop = match crept {
+                None => (dxitril - c2 * (fiso + fkin - fkin0) - um2 * cop) / (um2 + c1 * slopes),
+                Some(crept) => {
+                    (crept.strain - c2 * cop)
+                        / (c2 * (crept.slope * (dfiso + um * (3.0 + dfkin / um)) + 1.0))
+                }
+            };
+            cop += dcop;
+            if dcop.abs() < cop * 1e-4 || dcop.abs() < 1e-10 {
+                return Some(SmallStrainFlow {
+                    cop,
+                    kinematic: fkin - fkin0,
+                    slopes,
+                    crept,
+                });
+            }
+            if iterations > 15 || cop <= 0.0 {
+                return None;
+            }
+        }
+    }
+
     /// ccx incplas_lin.f.
     fn small_strain(
         &self,
@@ -132,43 +182,20 @@ impl Plastic {
             return Ok(elastic);
         }
 
-        // The consistency parameter, by Newton iterations from zero with ccx's stop test.
-        let creep = self.creep_in(input);
-        let mut cop = 0.0;
-        let mut fkin0 = 0.0;
-        let mut iterations = 0;
-        let (fkin, slopes, crept) = loop {
-            iterations += 1;
-            let ep = epini + c2 * cop;
-            let (fiso, dfiso) = self.hardening.isotropic(ep, 1.0);
-            let (fkin, dfkin) = self.hardening.kinematic(ep, 1.0);
-            let (dfiso, dfkin) = (dfiso.unwrap_or(0.0), dfkin.unwrap_or(0.0));
-            let slopes = dfiso + dfkin;
-            if cop.abs() < 1e-10 {
-                fkin0 = fkin;
-            }
-            let crept =
-                creep.map(|creep| creep.at((dxitril - um2 * cop) / c2 - fiso - (fkin - fkin0)));
-            let dcop = match crept {
-                None => (dxitril - c2 * (fiso + fkin - fkin0) - um2 * cop) / (um2 + c1 * slopes),
-                Some(crept) => {
-                    (crept.strain - c2 * cop)
-                        / (c2 * (crept.slope * (dfiso + um * (3.0 + dfkin / um)) + 1.0))
-                }
-            };
-            cop += dcop;
-            if dcop.abs() < cop * 1e-4 || dcop.abs() < 1e-10 {
-                break (fkin, slopes, crept);
-            }
-            if iterations > 15 || cop <= 0.0 {
-                return Err(LawFailure::CutBack {
-                    factor: CUT_BACK,
-                    response: Box::new(elastic),
-                });
-            }
+        let Some(SmallStrainFlow {
+            cop,
+            kinematic,
+            slopes,
+            crept,
+        }) = self.small_strain_flow(dxitril, epini, self.creep_in(input))
+        else {
+            return Err(LawFailure::CutBack {
+                factor: CUT_BACK,
+                response: Box::new(elastic),
+            });
         };
 
-        let back = c2 * (fkin - fkin0) / dxitril;
+        let back = c2 * kinematic / dxitril;
         let flow = cop / dxitril;
         for i in 0..6 {
             stbl[i] -= back * xitril[i];
@@ -211,27 +238,8 @@ impl Plastic {
         });
         let mut stbl: [f64; 6] = std::array::from_fn(|i| state[BACK_STRESS + i]);
 
-        // Right Cauchy-Green tensor; a deformation turned inside out is taken as none.
-        let mut c: [f64; 6] = std::array::from_fn(|i| {
-            input.strain[i] + if i < 3 { input.strain[i] + 1.0 } else { 0.0 }
-        });
-        let det = c[0] * (c[1] * c[2] - c[5] * c[5]) - c[3] * (c[3] * c[2] - c[5] * c[4])
-            + c[4] * (c[3] * c[5] - c[1] * c[4]);
-        let vj = if det > 1e-30 {
-            det.sqrt()
-        } else {
-            c = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
-            1.0
-        };
+        let Metric { c, ci, vj } = Metric::of(&input.strain);
         let vj2 = vj * vj;
-        let ci = [
-            (c[1] * c[2] - c[5] * c[5]) / vj2,
-            (c[0] * c[2] - c[4] * c[4]) / vj2,
-            (c[0] * c[1] - c[3] * c[3]) / vj2,
-            (c[4] * c[5] - c[3] * c[2]) / vj2,
-            (c[3] * c[5] - c[1] * c[4]) / vj2,
-            (c[3] * c[4] - c[0] * c[5]) / vj2,
-        ];
 
         // The trial stress and the trial radius of the yield surface from the isochoric
         // plastic tensor and back stress, their traces taken with the current metric.
@@ -261,18 +269,10 @@ impl Plastic {
         let c8 = xk * (vj2 - 1.0) / 2.0;
         let xg = full(&ci);
         let xs = full(&stril);
-        // The terms the elastic and the plastic tangent share, with the shear term scaled
-        // by `shear`.
-        let elastic_term = |shear: f64, i: usize, j: usize, k: usize, l: usize| {
-            let unit = xg[i][k] * xg[j][l] + xg[i][l] * xg[j][k];
-            shear * (unit - 2.0 * xg[i][j] * xg[k][l] / 3.0)
-                - 2.0 * (xs[i][j] * xg[k][l] + xg[i][j] * xs[k][l]) / 3.0
-                + xk * vj2 * xg[i][j] * xg[k][l]
-                - xk * (vj2 - 1.0) * unit / 2.0
-        };
+        let terms = ElasticTerms { xg, xs, xk, vj2 };
         let elastic = || MaterialResponse {
             stress: std::array::from_fn(|i| c8 * ci[i] + stril[i]),
-            tangent: tangent_of(|i, j, k, l| elastic_term(umb, i, j, k, l)),
+            tangent: tangent_of(|i, j, k, l| terms.at(umb, i, j, k, l)),
         };
         if ftrial <= 1e-10 || self.stays_elastic(input) {
             return Ok(elastic());
@@ -310,25 +310,7 @@ impl Plastic {
         let d1 =
             2.0 * f1 * umbb - ((1.0 + dfkin / (3.0 * um)) / d0 - 1.0) * 4.0 * cop * dxitril / 3.0;
         let d2 = 2.0 * dxitril * f1;
-        let xx = full(&xitril);
-        let xn = full(&xitril.map(|x| x / dxitril));
-        let mut xd = product(&product(&xn, &cf), &xn);
-        let trace = (0..3)
-            .flat_map(|i| (0..3).map(move |j| (i, j)))
-            .map(|(i, j)| xd[i][j] * cf[i][j])
-            .sum::<f64>()
-            / 3.0;
-        for i in 0..3 {
-            for j in 0..3 {
-                xd[i][j] -= trace * xg[i][j];
-            }
-        }
-        let tangent = tangent_of(|i, j, k, l| {
-            elastic_term(umb - f0 * umbb, i, j, k, l)
-                + f0 * 2.0 * (xx[i][j] * xg[k][l] + xg[i][j] * xx[k][l]) / 3.0
-                - d1 * xn[i][j] * xn[k][l]
-                - d2 * (xn[i][j] * xd[k][l] + xd[i][j] * xn[k][l]) / 2.0
-        });
+        let tangent = terms.flow_tangent(&cf, &xitril, dxitril, umb - f0 * umbb, [f0, d1, d2]);
 
         state[0] = epini + c2 * cop;
         for i in 0..6 {
@@ -340,6 +322,105 @@ impl Plastic {
             state[CREEP_RATE] = crept.strain / input.time.increment;
         }
         Ok(MaterialResponse { stress, tangent })
+    }
+}
+
+/// What the local iteration of incplas_lin.f ends with.
+struct SmallStrainFlow {
+    /// The consistency parameter.
+    cop: f64,
+    /// The change of the kinematic hardening stress over the increment.
+    kinematic: f64,
+    /// The sum of the slopes of the isotropic and the kinematic curve.
+    slopes: f64,
+    /// With creep, the creep strain of the last pass.
+    crept: Option<Crept>,
+}
+
+/// The right Cauchy-Green tensor `c` of a Green-Lagrange strain, its inverse `ci` and the
+/// volume ratio `vj`. A deformation turned inside out is taken as none.
+struct Metric {
+    c: [f64; 6],
+    ci: [f64; 6],
+    vj: f64,
+}
+
+impl Metric {
+    fn of(strain: &[f64; 6]) -> Self {
+        let mut c: [f64; 6] =
+            std::array::from_fn(|i| strain[i] + if i < 3 { strain[i] + 1.0 } else { 0.0 });
+        let det = c[0] * (c[1] * c[2] - c[5] * c[5]) - c[3] * (c[3] * c[2] - c[5] * c[4])
+            + c[4] * (c[3] * c[5] - c[1] * c[4]);
+        let vj = if det > 1e-30 {
+            det.sqrt()
+        } else {
+            c = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+            1.0
+        };
+        let vj2 = vj * vj;
+        let ci = [
+            (c[1] * c[2] - c[5] * c[5]) / vj2,
+            (c[0] * c[2] - c[4] * c[4]) / vj2,
+            (c[0] * c[1] - c[3] * c[3]) / vj2,
+            (c[4] * c[5] - c[3] * c[2]) / vj2,
+            (c[3] * c[5] - c[1] * c[4]) / vj2,
+            (c[3] * c[4] - c[0] * c[5]) / vj2,
+        ];
+        Metric { c, ci, vj }
+    }
+}
+
+/// What the elastic and the plastic tangent of incplas.f share: the inverse metric `xg`, the
+/// trial stress deviator `xs`, the bulk modulus `xk` and the squared volume ratio `vj2`.
+struct ElasticTerms {
+    xg: Tensor,
+    xs: Tensor,
+    xk: f64,
+    vj2: f64,
+}
+
+impl ElasticTerms {
+    /// The component `ijkl` of the shared terms, with the shear term scaled by `shear`.
+    fn at(&self, shear: f64, i: usize, j: usize, k: usize, l: usize) -> f64 {
+        let ElasticTerms { xg, xs, xk, vj2 } = self;
+        let unit = xg[i][k] * xg[j][l] + xg[i][l] * xg[j][k];
+        shear * (unit - 2.0 * xg[i][j] * xg[k][l] / 3.0)
+            - 2.0 * (xs[i][j] * xg[k][l] + xg[i][j] * xs[k][l]) / 3.0
+            + xk * vj2 * xg[i][j] * xg[k][l]
+            - xk * (vj2 - 1.0) * unit / 2.0
+    }
+
+    /// The tangent of a yielding point: the shared terms with the shear modulus `shear`, and
+    /// the terms along the trial stress `xitril` of norm `dxitril` beyond the back stress,
+    /// with ccx's factors `[f0, d1, d2]`. `cf` is the right Cauchy-Green tensor.
+    fn flow_tangent(
+        &self,
+        cf: &Tensor,
+        xitril: &[f64; 6],
+        dxitril: f64,
+        shear: f64,
+        [f0, d1, d2]: [f64; 3],
+    ) -> ElasticityMatrix {
+        let xg = &self.xg;
+        let xx = full(xitril);
+        let xn = full(&xitril.map(|x| x / dxitril));
+        let mut xd = product(&product(&xn, cf), &xn);
+        let trace = (0..3)
+            .flat_map(|i| (0..3).map(move |j| (i, j)))
+            .map(|(i, j)| xd[i][j] * cf[i][j])
+            .sum::<f64>()
+            / 3.0;
+        for i in 0..3 {
+            for j in 0..3 {
+                xd[i][j] -= trace * xg[i][j];
+            }
+        }
+        tangent_of(|i, j, k, l| {
+            self.at(shear, i, j, k, l)
+                + f0 * 2.0 * (xx[i][j] * xg[k][l] + xg[i][j] * xx[k][l]) / 3.0
+                - d1 * xn[i][j] * xn[k][l]
+                - d2 * (xn[i][j] * xd[k][l] + xd[i][j] * xn[k][l]) / 2.0
+        })
     }
 }
 

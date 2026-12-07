@@ -10,6 +10,7 @@ mod lin_iso_el;
 mod linear_elastic;
 mod logarithmic;
 pub mod logarithmic_total;
+mod lu;
 mod mohr_coulomb;
 mod orthotropic_plastic;
 mod plastic;

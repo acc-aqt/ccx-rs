@@ -20,7 +20,7 @@
 use super::plastic::Hardening;
 use super::{
     Axes, ElasticityMatrix, Kinematics, LawFailure, LawInput, MaterialLaw, MaterialResponse,
-    Response, logarithmic_total, orthotropic, rotate_to_global, tensor_shear,
+    Response, logarithmic_total, lu, orthotropic, rotate_to_global, tensor_shear,
 };
 use crate::model::{self, Norton};
 
@@ -47,14 +47,6 @@ pub struct OrthotropicPlastic {
     elastic: ElasticityMatrix,
     hardening: Hardening,
     creep: Option<Norton>,
-}
-
-/// What a pass of the local iteration leaves for the tangent.
-struct Linearisation {
-    factors: Factors,
-    au1: Fourth,
-    pn: Tensor,
-    gm1: f64,
 }
 
 impl OrthotropicPlastic {
@@ -90,12 +82,9 @@ impl OrthotropicPlastic {
     ) -> Result<MaterialResponse, LawFailure> {
         let c0 = TWO_THIRDS.sqrt();
         let c = &self.elastic;
-        let emec = tensor_shear(&input.strain);
+        let strain = tensor_shear(&input.strain);
         let eeq = state[0];
-        let ep0: Tensor = std::array::from_fn(|i| state[PLASTIC_STRAIN + i]);
-        let al10 = state[ISOTROPIC_VARIABLE];
-        let al20: Tensor = std::array::from_fn(|i| state[KINEMATIC_VARIABLE + i]);
-        let q20: Tensor = std::array::from_fn(|i| state[BACK_STRESS + i]);
+        let start = Internal::read(state);
 
         // ca and n of the Norton law over the increment.
         let creep = self.creep.filter(|_| input.creep).map(|norton| {
@@ -103,168 +92,258 @@ impl OrthotropicPlastic {
             (c0 / rate, norton.n)
         });
 
-        let (mut fiso, mut dfiso, mut dfkin) = self.curves(al10);
+        let (mut fiso, mut dfiso, mut dfkin) = self.curves(start.isotropic);
         let nothing_flows =
             creep.is_none() && fiso.abs() < 1e-10 && dfiso.abs() < 1e-10 && dfkin.abs() < 1e-10;
 
-        let mut q2 = q20;
-        let mut stri = contract(c, &std::array::from_fn(|i| emec[i] - ep0[i]));
-        let (mut sg, mut dsg) = stress_radius(&stri, &q2);
+        let elastic_strain = |internal: &Internal| -> Tensor {
+            std::array::from_fn(|i| strain[i] - internal.plastic_strain[i])
+        };
+        let mut stress = contract(c, &elastic_strain(&start));
+        let (mut shifted, mut radius) = stress_radius(&stress, &start.back_stress);
 
-        if dsg - c0 * fiso <= 0.0 || input.response == Response::Elastic || nothing_flows {
+        if radius - c0 * fiso <= 0.0 || input.response == Response::Elastic || nothing_flows {
             return Ok(MaterialResponse {
-                stress: stri,
+                stress,
                 tangent: *c,
             });
         }
 
-        let cm1 = inverse(c)?;
-        let mut ep = ep0;
-        let mut al1 = al10;
-        let mut al2 = al20;
+        let compliance = inverse(c)?;
+        let mut now = start;
         let mut dg: f64 = 0.0;
         let mut ddg: f64 = 0.0;
         let mut linearisation = None;
         for pass in 1.. {
             if pass > 1 {
-                (fiso, dfiso, dfkin) = self.curves(al1);
+                (fiso, dfiso, dfkin) = self.curves(now.isotropic);
                 let h2 = 2.0 * dfkin / 3.0;
-                q2 = std::array::from_fn(|i| q20[i] - h2 * (al2[i] - al20[i]));
-                stri = contract(c, &std::array::from_fn(|i| emec[i] - ep[i]));
-                (sg, dsg) = stress_radius(&stri, &q2);
+                now.back_stress = std::array::from_fn(|i| {
+                    start.back_stress[i] - h2 * (now.kinematic[i] - start.kinematic[i])
+                });
+                stress = contract(c, &elastic_strain(&now));
+                (shifted, radius) = stress_radius(&stress, &now.back_stress);
             }
             let h1 = dfiso;
             let h2 = 2.0 * dfkin / 3.0;
 
-            let htri = match creep {
-                Some((ca, cn)) => dsg + c0 * (-fiso - (ca * dg).powf(1.0 / cn)),
-                None => dsg - c0 * fiso,
+            let yield_function = match creep {
+                Some((ca, cn)) => radius + c0 * (-fiso - (ca * dg).powf(1.0 / cn)),
+                None => radius - c0 * fiso,
             };
-            let n = sg.map(|value| value / dsg);
+            let n = shifted.map(|value| value / radius);
 
-            let mut r_strain: Tensor = std::array::from_fn(|i| ep0[i] - ep[i] + dg * n[i]);
-            let mut r_isotropic = al10 - al1 + dg * c0;
-            let mut r_kinematic: Tensor = std::array::from_fn(|i| al20[i] - al2[i] + dg * n[i]);
+            let mut residual = Residual {
+                strain: std::array::from_fn(|i| {
+                    start.plastic_strain[i] - now.plastic_strain[i] + dg * n[i]
+                }),
+                isotropic: start.isotropic - now.isotropic + dg * c0,
+                kinematic: std::array::from_fn(|i| {
+                    start.kinematic[i] - now.kinematic[i] + dg * n[i]
+                }),
+            };
 
             if pass > 1 {
-                if htri.abs() <= 1e-5 || ddg.abs() < 1e-3 * dg.abs() {
-                    let residual = r_strain
-                        .iter()
-                        .chain(&r_kinematic)
-                        .fold(r_isotropic * r_isotropic, |sum, r| sum + r * r)
-                        .sqrt();
-                    if residual <= 1e-10 {
-                        break;
-                    }
+                if (yield_function.abs() <= 1e-5 || ddg.abs() < 1e-3 * dg.abs())
+                    && residual.norm() <= 1e-10
+                {
+                    break;
                 }
                 if pass == PASSES {
                     break;
                 }
             }
 
-            let b = dg / dsg;
-            let x: Fourth = std::array::from_fn(|i| {
-                std::array::from_fn(|j| b * (DEVIATORIC[i][j] - n[i] * n[j]))
-            });
-            let au1: Fourth =
-                std::array::from_fn(|i| std::array::from_fn(|j| h2 * x[i][j] + UNIT[i][j]));
-
-            // The left side, equation 5.336: ccx fills its upper triangle and mirrors it.
-            let upper = |i: usize, j: usize| {
-                (0..6)
-                    .map(|k| WEIGHT[k] * au1[i][k] * cm1[k][j])
-                    .sum::<f64>()
-                    + x[i][j]
-            };
-            let gl: Fourth = std::array::from_fn(|i| {
-                std::array::from_fn(|j| WEIGHT[j] * upper(i.min(j), i.max(j)))
-            });
-            let factors = Factors::of(gl)?;
-            let pn = factors.solve(n);
-
-            let c3 = -h2 / (1.0 + b * h2);
-            let x_pn = contract(&x, &pn);
-            let qsn: Tensor = std::array::from_fn(|i| c3 * x_pn[i] + n[i] * h2);
-
-            let gcreep = creep.map_or(0.0, |(ca, cn)| {
+            let creep_gradient = creep.map_or(0.0, |(ca, cn)| {
                 // A finite gradient at the start: ccx takes 1e-10 for a consistency
                 // parameter of zero.
                 let dg = if dg > 0.0 { dg } else { 1e-10 };
                 c0 * ca / cn * (dg * ca).powf(1.0 / cn - 1.0)
             });
-            let gm1 = 1.0 / (dot(&pn, &n) + TWO_THIRDS * h1 + dot(&qsn, &n) + gcreep);
+            let pass_linearisation =
+                Linearisation::of(&compliance, n, dg / radius, h1, h2, creep_gradient)?;
+            let Linearisation { pn, qsn, gm1, .. } = &pass_linearisation;
             ddg = gm1
-                * (htri - (dot(&pn, &r_strain) + c0 * h1 * r_isotropic + dot(&qsn, &r_kinematic)));
+                * (yield_function
+                    - (dot(pn, &residual.strain)
+                        + c0 * h1 * residual.isotropic
+                        + dot(qsn, &residual.kinematic)));
 
             for i in 0..6 {
-                r_strain[i] += ddg * n[i];
-                r_kinematic[i] += ddg * n[i];
+                residual.strain[i] += ddg * n[i];
+                residual.kinematic[i] += ddg * n[i];
             }
-            r_isotropic += ddg * c0;
-
-            // Equation 5.349.
-            let au1_r = contract(&au1, &r_strain);
-            let x_r = contract(&x, &r_kinematic);
-            let gr = factors.solve(std::array::from_fn(|i| au1_r[i] - h2 * x_r[i]));
-            let strain_change = contract(&cm1, &gr);
-            for i in 0..6 {
-                ep[i] += strain_change[i];
-            }
-            al1 += r_isotropic;
-
-            // Equation 5.354.
-            let c4 = 1.0 / (1.0 + b * h2);
-            let c6 = c4 * b * h2;
-            let c5 = c6 / 3.0;
-            let au2: Fourth = std::array::from_fn(|i| {
-                std::array::from_fn(|j| {
-                    c4 * UNIT[i][j] + if i < 3 && j < 3 { c5 } else { 0.0 } + c6 * n[i] * n[j]
-                })
-            });
-            let au2_r = contract(&au2, &r_kinematic);
-            let x_gr = contract(&x, &gr);
-            for i in 0..6 {
-                al2[i] += au2_r[i] - c4 * x_gr[i];
-            }
+            residual.isotropic += ddg * c0;
+            pass_linearisation.correct(&mut now, &compliance, &residual, n);
 
             dg = if dg + ddg >= 0.0 { dg + ddg } else { dg / 2.0 };
-            linearisation = Some(Linearisation {
-                factors,
-                au1,
-                pn,
-                gm1,
-            });
+            linearisation = Some(pass_linearisation);
         }
 
-        // The tangent, from the linearisation of the last pass that ran to its end: ccx
-        // stores the upper triangle.
-        let Linearisation {
-            factors,
-            au1,
-            pn,
-            gm1,
-        } = linearisation.expect("the iteration stops after its first pass at the earliest");
-        let columns: [Tensor; 6] =
-            std::array::from_fn(|j| factors.solve(std::array::from_fn(|i| au1[i][j])));
-        let tangent = std::array::from_fn(|i| {
-            std::array::from_fn(|j| {
-                let (row, column) = (i.min(j), i.max(j));
-                columns[column][row] - gm1 * pn[row] * pn[column]
-            })
-        });
+        // The tangent, from the linearisation of the last pass that ran to its end.
+        let tangent = linearisation
+            .expect("the iteration stops after its first pass at the earliest")
+            .tangent();
 
         state[0] = eeq + c0 * dg;
-        state[PLASTIC_STRAIN..PLASTIC_STRAIN + 6].copy_from_slice(&ep);
-        state[ISOTROPIC_VARIABLE] = al1;
-        state[KINEMATIC_VARIABLE..KINEMATIC_VARIABLE + 6].copy_from_slice(&al2);
-        state[BACK_STRESS..BACK_STRESS + 6].copy_from_slice(&q2);
-        Ok(MaterialResponse {
-            stress: stri,
-            tangent,
-        })
+        now.write(state);
+        Ok(MaterialResponse { stress, tangent })
     }
 }
 
+/// The internal variables of a point (ccx `ep`, `al1`, `al2`, `q2`), the state after the
+/// equivalent plastic strain.
+#[derive(Clone, Copy)]
+struct Internal {
+    plastic_strain: Tensor,
+    /// The isotropic hardening variable.
+    isotropic: f64,
+    /// The kinematic hardening variable.
+    kinematic: Tensor,
+    back_stress: Tensor,
+}
+
+impl Internal {
+    fn read(state: &[f64]) -> Self {
+        Internal {
+            plastic_strain: std::array::from_fn(|i| state[PLASTIC_STRAIN + i]),
+            isotropic: state[ISOTROPIC_VARIABLE],
+            kinematic: std::array::from_fn(|i| state[KINEMATIC_VARIABLE + i]),
+            back_stress: std::array::from_fn(|i| state[BACK_STRESS + i]),
+        }
+    }
+
+    fn write(&self, state: &mut [f64]) {
+        state[PLASTIC_STRAIN..PLASTIC_STRAIN + 6].copy_from_slice(&self.plastic_strain);
+        state[ISOTROPIC_VARIABLE] = self.isotropic;
+        state[KINEMATIC_VARIABLE..KINEMATIC_VARIABLE + 6].copy_from_slice(&self.kinematic);
+        state[BACK_STRESS..BACK_STRESS + 6].copy_from_slice(&self.back_stress);
+    }
+}
+
+/// The residuals of the evolution equations of the internal variables.
+struct Residual {
+    strain: Tensor,
+    isotropic: f64,
+    kinematic: Tensor,
+}
+
+impl Residual {
+    fn norm(&self) -> f64 {
+        self.strain
+            .iter()
+            .chain(&self.kinematic)
+            .fold(self.isotropic * self.isotropic, |sum, r| sum + r * r)
+            .sqrt()
+    }
+}
+
+/// The local equations of a pass, linearised at its flow direction `n`: what the pass solves
+/// its corrections with and what it leaves for the tangent.
+struct Linearisation {
+    factors: Factors,
+    /// `dg / radius`.
+    b: f64,
+    h2: f64,
+    x: Fourth,
+    au1: Fourth,
+    pn: Tensor,
+    qsn: Tensor,
+    gm1: f64,
+}
+
+impl Linearisation {
+    fn of(
+        compliance: &Fourth,
+        n: Tensor,
+        b: f64,
+        h1: f64,
+        h2: f64,
+        creep_gradient: f64,
+    ) -> Result<Self, LawFailure> {
+        let x: Fourth =
+            std::array::from_fn(|i| std::array::from_fn(|j| b * (DEVIATORIC[i][j] - n[i] * n[j])));
+        let au1: Fourth =
+            std::array::from_fn(|i| std::array::from_fn(|j| h2 * x[i][j] + UNIT[i][j]));
+
+        // The left side, equation 5.336: ccx fills its upper triangle and mirrors it.
+        let upper = |i: usize, j: usize| {
+            (0..6)
+                .map(|k| WEIGHT[k] * au1[i][k] * compliance[k][j])
+                .sum::<f64>()
+                + x[i][j]
+        };
+        let gl: Fourth =
+            std::array::from_fn(|i| std::array::from_fn(|j| WEIGHT[j] * upper(i.min(j), i.max(j))));
+        let factors = Factors::of(gl)?;
+        let pn = factors.solve(n);
+
+        let c3 = -h2 / (1.0 + b * h2);
+        let x_pn = contract(&x, &pn);
+        let qsn: Tensor = std::array::from_fn(|i| c3 * x_pn[i] + n[i] * h2);
+        let gm1 = 1.0 / (dot(&pn, &n) + TWO_THIRDS * h1 + dot(&qsn, &n) + creep_gradient);
+        Ok(Linearisation {
+            factors,
+            b,
+            h2,
+            x,
+            au1,
+            pn,
+            qsn,
+            gm1,
+        })
+    }
+
+    /// Adds the corrections of the pass to the internal variables, from the residuals after
+    /// the change of the consistency parameter.
+    fn correct(
+        &self,
+        internal: &mut Internal,
+        compliance: &Fourth,
+        residual: &Residual,
+        n: Tensor,
+    ) {
+        let Linearisation { b, h2, x, .. } = self;
+        // Equation 5.349.
+        let au1_r = contract(&self.au1, &residual.strain);
+        let x_r = contract(x, &residual.kinematic);
+        let gr = self
+            .factors
+            .solve(std::array::from_fn(|i| au1_r[i] - h2 * x_r[i]));
+        let strain_change = contract(compliance, &gr);
+        for i in 0..6 {
+            internal.plastic_strain[i] += strain_change[i];
+        }
+        internal.isotropic += residual.isotropic;
+
+        // Equation 5.354.
+        let c4 = 1.0 / (1.0 + b * h2);
+        let c6 = c4 * b * h2;
+        let c5 = c6 / 3.0;
+        let au2: Fourth = std::array::from_fn(|i| {
+            std::array::from_fn(|j| {
+                c4 * UNIT[i][j] + if i < 3 && j < 3 { c5 } else { 0.0 } + c6 * n[i] * n[j]
+            })
+        });
+        let au2_r = contract(&au2, &residual.kinematic);
+        let x_gr = contract(x, &gr);
+        for i in 0..6 {
+            internal.kinematic[i] += au2_r[i] - c4 * x_gr[i];
+        }
+    }
+
+    /// The tangent: ccx stores the upper triangle.
+    fn tangent(&self) -> ElasticityMatrix {
+        let columns: [Tensor; 6] =
+            std::array::from_fn(|j| self.factors.solve(std::array::from_fn(|i| self.au1[i][j])));
+        std::array::from_fn(|i| {
+            std::array::from_fn(|j| {
+                let (row, column) = (i.min(j), i.max(j));
+                columns[column][row] - self.gm1 * self.pn[row] * self.pn[column]
+            })
+        })
+    }
+}
 impl MaterialLaw for OrthotropicPlastic {
     fn state_variables(&self) -> usize {
         STATE_VARIABLES
@@ -337,55 +416,24 @@ fn inverse(c: &Fourth) -> Result<Fourth, LawFailure> {
     }))
 }
 
-/// The LU factors of a 6x6 matrix with row pivoting (LAPACK dgetrf as ccx uses it).
-struct Factors {
-    lu: [[f64; 6]; 6],
-    rows: [usize; 6],
-}
+/// The LU factors of a 6x6 matrix.
+struct Factors(lu::Factors);
 
 impl Factors {
-    fn of(mut lu: [[f64; 6]; 6]) -> Result<Self, LawFailure> {
-        let mut rows = [0, 1, 2, 3, 4, 5];
-        for k in 0..6 {
-            let pivot = (k + 1..6).fold(k, |pivot, row| {
-                if lu[row][k].abs() > lu[pivot][k].abs() {
-                    row
-                } else {
-                    pivot
-                }
-            });
-            if lu[pivot][k] == 0.0 {
-                return Err(LawFailure::Stop(
+    fn of(matrix: [[f64; 6]; 6]) -> Result<Self, LawFailure> {
+        lu::Factors::of(matrix.map(|row| row.to_vec()).to_vec())
+            .map(Factors)
+            .ok_or_else(|| {
+                LawFailure::Stop(
                     "the local equations of the orthotropic plasticity law are singular"
                         .to_string(),
-                ));
-            }
-            lu.swap(k, pivot);
-            rows.swap(k, pivot);
-            for i in k + 1..6 {
-                lu[i][k] /= lu[k][k];
-                for j in k + 1..6 {
-                    lu[i][j] -= lu[i][k] * lu[k][j];
-                }
-            }
-        }
-        Ok(Factors { lu, rows })
+                )
+            })
     }
 
     fn solve(&self, rhs: [f64; 6]) -> [f64; 6] {
-        let mut x = self.rows.map(|row| rhs[row]);
-        for i in 1..6 {
-            for j in 0..i {
-                x[i] -= self.lu[i][j] * x[j];
-            }
-        }
-        for i in (0..6).rev() {
-            for j in i + 1..6 {
-                x[i] -= self.lu[i][j] * x[j];
-            }
-            x[i] /= self.lu[i][i];
-        }
-        x
+        let solution = self.0.solve(&rhs);
+        std::array::from_fn(|i| solution[i])
     }
 }
 
