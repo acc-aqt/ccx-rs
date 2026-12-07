@@ -109,6 +109,15 @@ EXCEPTIONS = {
     ): "linear tetrahedra in plate bending (constant strain through each element, shear "
     "locking): error +48.7, +23.3, +7.9, +2.3% at n=2..16 with the rate rising to 1.8; "
     "under 2% needs n=32 (~620k DOF), beyond the finest linear level (82k DOF)",
+    (
+        "rotating_disk",
+        "C3D20R",
+        "bore_hoop_stress",
+    ): "pre-asymptotic at the bore: successive rates 1.30, 1.63, 1.76, 1.69. The last one dips "
+    "because ccx's 4-digit a8 extrapolation literals (2.549, -0.683, 0.183, -0.04904; each row "
+    "sums to 0.99996) put every nodal stress 4e-5 low, a fifth of the 0.021% error left at n=32. "
+    "With unrounded literals the rates are 1.31, 1.64, 1.82, 1.91 rising toward 2 and the error "
+    "at n=32 is 0.017%",
 }
 
 
