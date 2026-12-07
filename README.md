@@ -42,7 +42,7 @@ parameter or element type is a hard error that names the card and its line.
 
 **80 of 643 CalculiX test decks** (12.4%) pass the gate against ccx 2.24 (81 in scope, 1 excluded, 0 expected failures).
 
-Supported: 3 of 20 analysis procedures, 8 of 68 element types and 42 of 155 keywords (34 of these items partially; 17 more keywords are accepted but have no effect).
+Supported: 3 of 20 analysis procedures, 8 of 68 element types and 45 of 155 keywords (37 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -53,10 +53,10 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 42 of 155 keyw
 | `*COMPLEX FREQUENCY` | Not supported |  | 2 | 0 |
 | `*COUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 9 | 0 |
 | `*CRACK PROPAGATION` | Not supported |  | 5 | 0 |
-| `*DYNAMIC` | Not supported |  | 54 | 23 |
+| `*DYNAMIC` | Not supported |  | 54 | 26 |
 | `*ELECTROMAGNETICS` | Not supported |  | 3 | 0 |
 | `*FEASIBLE DIRECTION` | Not supported |  | 3 | 0 |
-| `*FREQUENCY` | Not supported |  | 90 | 8 |
+| `*FREQUENCY` | Not supported |  | 90 | 9 |
 | `*GREEN` | Not supported |  | 6 | 3 |
 | `*HEAT TRANSFER` | Not supported |  | 131 | 4 |
 | `*MODAL DYNAMIC` | Not supported |  | 19 | 0 |
@@ -146,7 +146,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 42 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 42 of 155 supported</summary>
+<summary>Keywords: 45 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -172,10 +172,10 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 42 of 155 keyw
 | `*CONDUCTIVITY` | Accepted (no effect) | Heat-transfer material data: only used by thermal analyses, which ccx-rs does not support. | 95 | — |
 | `*CONSTRAINT` | Not supported |  | 3 | 0 |
 | `*CONTACT DAMPING` | Not supported |  | 3 | 0 |
-| `*CONTACT FILE` | Not supported |  | 14 | 0 |
+| `*CONTACT FILE` | Not supported |  | 14 | 2 |
 | `*CONTACT OUTPUT` | Not supported |  | 0 | 0 |
-| `*CONTACT PAIR` | Not supported |  | 74 | 0 |
-| `*CONTACT PRINT` | Not supported |  | 10 | 0 |
+| `*CONTACT PAIR` | Partial | One pair: TYPE=SURFACE TO SURFACE, INTERACTION= and one data line with the slave and the master surface, both element-face surfaces. It is ccx's face-to-face penalty contact without friction: the slave faces get integration points from the master faces opposite to them at the start of every increment, the contact elements are made anew in every iteration from the second on, the correction of an iteration is scaled by ccx's line search, and an increment converges only once the number of contact elements stays within 0.1 %. As in ccx the card makes every step nonlinear, and the increment size grows after il + 12 instead of il iterations (ig likewise) while the iteration limit ic does not apply. ccx's ways out of a contact iteration that does not settle are not ported; a run that reaches one stops with an error naming it: the reattempt of an increment with the contact stiffness divided by 100, the removal of contact elements at random, the forced reattempt after 60 iterations and the zero-size increment ccx appends when the step ends with tension in the contact area. No second pair, no TYPE=NODE TO SURFACE, MORTAR, LINMORTAR, PGLINMORTAR or MASSLESS, no SMALL SLIDING, ADJUST= or LINEAR, no pair in a deck with a \*VISCO step, and no contact output (\*CONTACT PRINT, \*CONTACT FILE, CELS). | 74 | — |
+| `*CONTACT PRINT` | Not supported |  | 10 | 1 |
 | `*CONTROLS` | Partial | PARAMETERS=TIME INCREMENTATION: the iteration and incrementation constants of a nonlinear step (i0 ir ip ic il ig ia, df dc dd, and da for the cutback of a \*VISCO increment beyond CETOL; db, is, ds, dh and wg are read and act only in analyses ccx-rs does not support, db only with contact: as in ccx, an increment converging in more than il iterations leaves the next increment size unchanged). They hold from where the card appears (model or history data) until changed, as in ccx; a linear static step does not use them. RESET, FIELD, LINE SEARCH, other parameter sets and a card without PARAMETERS= act only in nonlinear steps in ccx: they are accepted with no effect in a deck without a nonlinear step and are errors in a deck with one. | 15 | — |
 | `*CORRELATION LENGTH` | Not supported |  | 1 | 0 |
 | `*COUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 9 | 0 |
@@ -199,7 +199,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 42 of 155 keyw
 | `*DISTRIBUTIONTABLE` † | Not supported |  | 0 | 0 |
 | `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a \*BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. Under NLGEOM a pressure Pn follows the deformed face as in ccx's static steps: it acts on the geometry of the previous iteration and adds nothing to the tangent stiffness. A nonlinear step takes no PnNP or CENTRIF loads (a CENTRIF load removed by OP=NEW ramps down over the step that removes it and stops counting after it) and no AMPLITUDE= on GRAV, CENTRIF or BX/BY/BZ (\*STEP, AMPLITUDE=STEP applies their full value from the first increment). No NEWTON, non-uniform (user subroutine) or edge loads. | 159 | — |
 | `*DSLOAD` | Partial | Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=; under NLGEOM it follows the deformed faces, as \*DLOAD Pn does. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET. | 4 | — |
-| `*DYNAMIC` | Not supported |  | 54 | 23 |
+| `*DYNAMIC` | Not supported |  | 54 | 26 |
 | `*EL FILE` | Partial | Outputs S, E, ERR, NOE, PEEQ, PE, CEEQ and SDV, with GLOBAL= and FREQUENCY=. POSITION=AVERAGED AT NODES is accepted with a warning and has no effect, as in ccx 2.24, which does not know the parameter and writes values at the nodes in any case; any other POSITION= is an error. PEEQ is the equivalent plastic strain, a scalar (creep strain included), as in ccx, which writes its PEEQ for PE and CEEQ; in a deck without a plastic or creep material the request is dropped with a warning, as in ccx. SDV is the state variables of the material laws in ccx's number and order, extrapolated to the nodes like the stress; as in ccx every node gets as many as the material of the deck with the most has (the largest \*DEPVAR, 60 with the user material SINGLE_CRYSTAL and 24 with SINGLE_CRYSTAL_CREEP, 20 with \*PLASTIC or \*CREEP on orthotropic \*ELASTIC, 14 with \*CREEP and 13 with \*PLASTIC on isotropic \*ELASTIC, 7 with \*MOHR COULOMB, 1 with \*DEFORMATION PLASTICITY), with zeros where a law has fewer. No NSET, TIME POINTS or OUTPUT=. | 140 | — |
 | `*EL PRINT` | Partial | Outputs S, E, PEEQ, PE, CEEQ, SDV, COORD and CENT, with ELSET=, GLOBAL= and FREQUENCY=. SDV is the state variables of the material laws on one line per integration point, as many as on \*EL FILE and always in global axes, as in ccx. PEEQ is the equivalent plastic strain, a scalar (creep strain included), as in ccx, which writes its PEEQ for PE and CEEQ; in a deck without a plastic or creep material the request is dropped with a warning, as in ccx. No TOTALS or TIME POINTS. | 183 | — |
 | `*ELASTIC` | Partial | All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature; as in ccx, constants 11-16 missing from the second ANISO line read as 0. As in ccx an \*ELASTIC after another card that gave the material a law (\*PLASTIC, \*USER MATERIAL, ...) replaces that law by linear elasticity, while the output keeps what the replaced card added: PEEQ and its number of state variables in SDV are still written, as zeros. No temperature tables. | 476 | — |
@@ -219,7 +219,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 42 of 155 keyw
 | `*FILTER` | Not supported |  | 14 | 0 |
 | `*FLUID CONSTANTS` | Accepted (no effect) | Only used by fluid and network analyses, which ccx-rs does not support. | 115 | — |
 | `*FLUID SECTION` | Not supported |  | 105 | 0 |
-| `*FREQUENCY` | Not supported |  | 90 | 8 |
+| `*FREQUENCY` | Not supported |  | 90 | 9 |
 | `*FRICTION` | Not supported |  | 34 | 0 |
 | `*GAP` | Not supported |  | 2 | 0 |
 | `*GAP CONDUCTANCE` | Not supported |  | 3 | 0 |
@@ -247,7 +247,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 42 of 155 keyw
 | `*MEMBRANE SECTION` | Not supported |  | 3 | 0 |
 | `*MODAL DAMPING` | Not supported |  | 22 | 0 |
 | `*MODAL DYNAMIC` | Not supported |  | 19 | 0 |
-| `*MODEL CHANGE` | Not supported |  | 10 | 4 |
+| `*MODEL CHANGE` | Not supported |  | 10 | 5 |
 | `*MOHR COULOMB` | Partial | The friction angle and the dilation angle in degrees at one temperature, after the isotropic \*ELASTIC of the material and followed by \*MOHR COULOMB HARDENING. As in ccx the card makes every step nonlinear, under NLGEOM the law is evaluated at the logarithmic strain (no suite deck has that; a hand-written deck compares it with ccx 2.24), and the plastic strain is not kept from one increment to the next (ccx's routine never stores it), so that only the equivalent plastic strain carries the history, through the cohesion. Where the stress returns to the apex of the yield surface the tangent is ccx's, which has two wrong signs there (mohrcoulomb.f inverts a 3x3 matrix with them) and is not the derivative of the stress: such increments converge slowly or are cut back, as in ccx. A friction angle not between 0 and 90 degrees, a dilation angle not between -90 and 90 degrees, orthotropic or anisotropic \*ELASTIC, temperature tables and the material in a \*VISCO step are errors. | 2 | — |
 | `*MOHR COULOMB HARDENING` | Partial | The cohesion against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain, after the \*MOHR COULOMB of the material. Temperature tables are errors. | 2 | — |
 | `*MPC` | Not supported |  | 11 | 7 |
@@ -285,13 +285,13 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 42 of 155 keyw
 | `*SPRING` | Not supported |  | 17 | 0 |
 | `*STATIC` | Partial | Initial increment and step time period, with ccx's defaults and checks, and DIRECT. In a nonlinear step: fixed (DIRECT) increments, or ccx's automatic incrementation (growth, cutbacks, a shortened last increment) bounded by the minimum and maximum increment, with ccx's defaults for blank or too small fields and an initial increment above the maximum reduced to it. Negative minimum or maximum increments are not supported. No TIME RESET or TOTAL TIME AT START. | 355 | — |
 | `*STEADY STATE DYNAMICS` | Not supported |  | 19 | 0 |
-| `*STEP` | Partial | NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. In a nonlinear step loads and prescribed displacements ramp linearly from their values at the end of the previous step, as in ccx (a newly prescribed DOF from where ccx starts it, also after OP=NEW and on transformed nodes). AMPLITUDE=STEP applies the full value of the step's load and boundary cards without an amplitude (body loads included) from the first increment; AMPLITUDE=RAMP is the default ramp. Under NLGEOM pressures follow the deformed faces. As in ccx, a deck with a nonlinear material (\*USER MATERIAL) solves every step by the nonlinear procedure; without NLGEOM such a step has small-strain kinematics and pressures on the undeformed faces. A nonlinear step takes no PnNP or CENTRIF loads and no AMPLITUDE= on \*DLOAD body loads yet. No PERTURBATION, other AMPLITUDE= values, SHOCK SMOOTHING or THERMAL NETWORK. | 642 | — |
+| `*STEP` | Partial | NLGEOM, kept by every later step as in ccx (NLGEOM=NO only before it), and INC= (the most increments of a nonlinear step); INCF= is accepted and has no effect. In a nonlinear step loads and prescribed displacements ramp linearly from their values at the end of the previous step, as in ccx (a newly prescribed DOF from where ccx starts it, also after OP=NEW and on transformed nodes). AMPLITUDE=STEP applies the full value of the step's load and boundary cards without an amplitude (body loads included) from the first increment; AMPLITUDE=RAMP is the default ramp. Under NLGEOM pressures follow the deformed faces. As in ccx, a deck with a nonlinear material (\*USER MATERIAL) or a contact pair solves every step by the nonlinear procedure; without NLGEOM such a step has small-strain kinematics and pressures on the undeformed faces. A nonlinear step takes no PnNP or CENTRIF loads and no AMPLITUDE= on \*DLOAD body loads yet. No PERTURBATION, other AMPLITUDE= values, SHOCK SMOOTHING or THERMAL NETWORK. | 642 | — |
 | `*SUBMODEL` | Not supported |  | 9 | 4 |
 | `*SUBSTRUCTURE GENERATE` | Not supported |  | 4 | 0 |
 | `*SUBSTRUCTURE MATRIX OUTPUT` | Not supported |  | 4 | 0 |
 | `*SURFACE` | Partial | Element-face surfaces (TYPE=ELEMENT, faces S1-Sn). No TYPE=NODE. | 142 | — |
-| `*SURFACE BEHAVIOR` | Not supported |  | 76 | 0 |
-| `*SURFACE INTERACTION` | Not supported |  | 77 | 0 |
+| `*SURFACE BEHAVIOR` | Partial | PRESSURE-OVERCLOSURE=LINEAR with a positive slope; the two further constants of the line (tension at large clearances, clearance at zero pressure) are read and, as in ccx, do nothing in surface-to-surface contact. No EXPONENTIAL, TABULAR, TIED or HARD, and no line without a slope (ccx then takes 50 times the first constant of the first material). | 76 | — |
+| `*SURFACE INTERACTION` | Partial | NAME= with a \*SURFACE BEHAVIOR; it is listed after the materials in the .frd header, as in ccx. No \*FRICTION, \*CONTACT DAMPING or \*GAP CONDUCTANCE under it. | 77 | — |
 | `*TEMPERATURE` | Not supported |  | 53 | 0 |
 | `*TIE` | Not supported |  | 38 | 3 |
 | `*TIME POINTS` | Not supported |  | 4 | 1 |
@@ -336,6 +336,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 42 of 155 keyw
 | Run stamps | Writes its version, local date and time, and compile time into the .frd header. | Writes VERSION "ccx-rs x.y.z", UTC date and time, and a blank COMPILETIME. | The output identifies the program that wrote it. Comparisons skip these lines. |
 | \*VISCO time period ccx only complains about | Prints an error text for an initial increment or a step time that is not positive, or an initial increment above the step time, and goes on with those values. | Stops with an error. An initial increment above the maximum increment is an error too. | ccx goes on with values its own message calls an error; ccx-rs does not guess what was meant. |
 | \*PLASTIC without \*CREEP in a \*VISCO step without NLGEOM | Its small-strain routine (incplas_lin.f) takes the creep strain error of the CETOL criterion for every material in a \*VISCO step: for a material without \*CREEP from a creep strain increment the routine never set and a 14th state variable the material does not have. The step runs, with cutbacks that depend on those values (39 attempts where 14 increments converge without the criterion, in the probe behind this entry). | Stops when it reads the deck, naming the material and the step. Under NLGEOM ccx takes the creep strain error of \*CREEP materials only (incplas.f); there the step runs and takes ccx's increments (tests/decks/visco_plastic_nlgeom). | Values ccx never set have no behaviour to follow. |
+| A contact iteration that does not settle | Reattempts the increment with the contact stiffness divided by 100 (at the same size the first time) when the iterations diverge or reach 60, removes contact elements at random when the residual grows while their number is stable, and appends a zero-size increment when a step ends with more than 5 % of the largest contact pressure in tension. | Stops with an error in the step and increment that names the rule it reached. | None of the contact decks in scope reaches these rules; they are ported once a deck needs them. Until then a run either takes the iterations of ccx or fails visibly. |
 
 The inventory comes from the manual (doc/CalculiX.tex) of the CalculiX development version (57a4e71), cross-checked against its keyword parser (src/calinput.f) and test decks. That version is newer than ccx 2.24, the baseline for ccx-rs's behaviour and accuracy. † marks items missing from the manual's lists: keywords found only in calinput.f or in the test decks, element types found only in the test decks, and Abaqus-style cards that ccx-rs skips. Decks using counts the CalculiX test decks that contain the keyword or element type; Blocked only by this counts those whose only Not supported keyword or element type it is. Both come from a static scan of keyword names and *ELEMENT TYPE= values, so parameter-level blockers (an unsupported parameter or option of a supported keyword) are not counted, and a deck counted as blocked only by an item may still need more work.
 

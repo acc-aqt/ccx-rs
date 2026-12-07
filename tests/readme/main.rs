@@ -177,7 +177,7 @@ fn statuses_follow_the_library_keyword_and_element_tables() {
     for name in ["*HEADING", "*INCLUDE", "*NODE"] {
         assert_eq!(status(name), render::Status::Supported, "{name}");
     }
-    for name in ["*FREQUENCY", "*CONTACT PAIR"] {
+    for name in ["*FREQUENCY", "*CLEARANCE"] {
         assert_eq!(status(name), render::Status::NotSupported, "{name}");
     }
     for label in ccx_rs::ElementType::all().map(|t| t.spec().label) {
