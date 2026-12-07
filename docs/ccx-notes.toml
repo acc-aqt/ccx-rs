@@ -398,10 +398,25 @@ render = ["report"]
 title = "State variables component by component"
 text = "The components of an SDV block (.frd SDV, .dat internal state variables) are the state variables of a material law, quantities of different size: a hardening stress next to a slip. Against the largest value of the block the small ones would be compared with a tolerance far above 1e-6 of themselves. Every component is therefore gated with 1e-6 of its own largest reference value in the block plus 1e-12, which is stricter than the plain gate (tests/common/frd.rs, tests/common/dat.rs, bench/outputs.py)."
 
+[[tolerance_decisions]]
+render = ["report"]
+title = "CONTACT block: relative displacements and stresses apart"
+text = "The CONTACT block of a .frd file holds the relative displacements (COPEN, CSLIP1, CSLIP2) next to the contact stresses (CPRESS, CSHEAR1, CSHEAR2): in the suite deck cubes a clearance of 1e-5 next to a pressure of 100. Against the largest value of the block the clearances and slips would not be compared at all. Each of the two triples is therefore gated with 1e-6 of its own largest reference value in the block, plus the absolute floor and, in the .frd, one unit in the last printed digit. This is the scale the .dat file gives them, where *CONTACT PRINT writes the relative displacements and the stresses as two blocks. It tightens the gate; no deck is compared more loosely for it."
+
 [[comparison_notes]]
 render = ["report"]
 title = "beampic: excluded, iterative solver"
 text = "beampic solves with SOLVER=ITERATIVE CHOLESKY, which ccx 2.24 runs iteratively and ccx-rs directly. ccx stops 1.7e-3 (displacements) and 1.8e-3 (stresses) relative away from the direct solution, measured against ccx 2.24 with SPOOLES on the same deck, far beyond the gate. The deck is excluded (tests/suite/excluded.txt): tests run it but do not compare it."
+
+[[comparison_notes]]
+render = ["report"]
+title = "hueeber2 and hueeber3: not stored"
+text = "Each hueeber deck is 2.1 MB of input and writes a 1.8 MB .frd. hueeber1 and hueeber4 are stored and compared; they cover both parameter sets (14 and 5 iterations in ccx 2.24) and both orders of slave and master surface. hueeber2 and hueeber3 are not-stored decks (tests/suite/not_stored.txt): once ccx-rs supports them, scripts/classify_test_suite.py records them as not-stored with this reason and stores neither the decks nor their reference output. They are not in scope and do not count towards coverage."
+
+[[comparison_notes]]
+render = ["report"]
+title = "Contact output in the comparison"
+text = "The readers of the reference output accept what ccx 2.24 writes for contact. In the .dat file: the relative contact displacements, contact stresses and contact spring energies of *CONTACT PRINT (written for all contact elements, with a slave node or a slave element and face per row), the total contact spring energy (its header names no set), the total internal energy of *EL PRINT (its row has no id), and the statistics that CF writes per contact pair, each of whose four parts is compared as a block of one row. In the .frd file: the CONTACT block. The reference output of the 19 contact decks that spec #134 brings into scope is stored ahead of scope (tests/suite/targets.txt)."
 
 [[comparison_notes]]
 render = ["report"]
