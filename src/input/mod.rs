@@ -109,6 +109,10 @@ fn read_logged_deck(
 ) -> Result<Deck> {
     let mut heading = Vec::new();
     let mut seen_step = false;
+    // Whether the step being read has had a `*CHANGE FRICTION` and a `*CHANGE SURFACE
+    // BEHAVIOR` card: ccx then reads `*FRICTION` and `*SURFACE BEHAVIOR` as cards of the
+    // step (calinput.f).
+    let (mut friction_changes, mut behavior_changes) = (false, false);
     let mut cards = Vec::new();
     for card in cards::read_cards(source, path, log)? {
         match card.keyword.as_str() {
@@ -120,7 +124,21 @@ fn read_logged_deck(
                 heading.extend(card.data.iter().map(|d| d.fields[0].clone()));
                 continue;
             }
-            "*STEP" => seen_step = true,
+            "*STEP" => {
+                seen_step = true;
+                (friction_changes, behavior_changes) = (false, false);
+            }
+            "*CHANGEFRICTION" => friction_changes = true,
+            "*CHANGESURFACEBEHAVIOR" => behavior_changes = true,
+            "*FRICTION" if seen_step && friction_changes => {
+                cards.push((100, Reader(DeckReader::read_changed_friction), card));
+                continue;
+            }
+            "*SURFACEBEHAVIOR" if seen_step && behavior_changes => {
+                let read = Reader(DeckReader::read_changed_surface_behavior);
+                cards.push((100, read, card));
+                continue;
+            }
             keyword if seen_step => {
                 if let Some(name) = before_first_step(keyword) {
                     let message = format!("{name} must be placed before the first *STEP");
@@ -142,6 +160,7 @@ fn read_logged_deck(
         distributed_elements: HashMap::new(),
         diagnostics: log.clone(),
         nonlinear_only: None,
+        changing: None,
     };
     if trigger == Trigger::ContactPair {
         reader.history.contact_pair();
@@ -288,6 +307,12 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*FRICTION", 75, DeckReader::read_friction),
     Keyword::ordered("*AMPLITUDE", 80, DeckReader::read_amplitude),
     Keyword::ordered("*CONTACTPAIR", 90, DeckReader::read_contact_pair),
+    Keyword::ordered("*CHANGEFRICTION", 100, DeckReader::read_change_friction),
+    Keyword::ordered(
+        "*CHANGESURFACEBEHAVIOR",
+        100,
+        DeckReader::read_change_surface_behavior,
+    ),
     Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),
     Keyword::ordered("*BOUNDARY", 100, DeckReader::read_boundary),
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
@@ -362,6 +387,9 @@ struct DeckReader {
     distributed_elements: HashMap<usize, (usize, usize)>,
     /// The error for the first card that is unsupported only in a deck with a nonlinear step.
     nonlinear_only: Option<Error>,
+    /// The surface interaction the last `*CHANGE FRICTION` or `*CHANGE SURFACE BEHAVIOR`
+    /// card names, by its index in the model.
+    changing: Option<usize>,
 }
 
 /// `*DISTRIBUTION`: one set of rectangular axes per data line, the first being the default.

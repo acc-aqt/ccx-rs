@@ -15,7 +15,7 @@ use super::{ContactElement, IncrementTime, face_nodes, position, projection, sur
 use crate::analysis::ContactElementResult;
 use crate::elements::{FaceShape, face_sample};
 use crate::material::dot;
-use crate::model::{Model, NodeId};
+use crate::model::{Model, NodeId, Step};
 
 /// A face that gives slave nodes their area.
 struct SlaveFace {
@@ -194,13 +194,15 @@ fn slave_nodes(shares: HashMap<NodeId, Vec<(usize, f64)>>) -> Vec<SlaveNode> {
 }
 
 impl NodeToSurface {
-    /// The node-to-surface pairs of `model`; `energies` are the spring energies the last
-    /// step ended with, none before the first step.
-    pub fn new(model: &Model, mut energies: Vec<f64>) -> Self {
+    /// The node-to-surface pairs of `model` with their interactions as they hold in `step`;
+    /// `energies` are the spring energies the last step ended with, none before the first
+    /// step.
+    pub fn new(model: &Model, step: &Step, mut energies: Vec<f64>) -> Self {
         let mut pairs: Vec<Pair> = Vec::new();
         let mut first_node = 0;
         for pair in &model.contact_pairs {
-            let Some(behavior) = model.surface_interactions[pair.interaction].behavior else {
+            let interaction = step.surface_interaction(model, pair.interaction);
+            let Some(behavior) = interaction.behavior else {
                 unreachable!("the reader checks the behaviour of the interaction of a pair");
             };
             // ccx looks for a surface of nodes first, then for one of element faces.

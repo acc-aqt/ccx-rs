@@ -1,6 +1,8 @@
 //! The contact cards: `*SURFACE INTERACTION`, `*SURFACE BEHAVIOR`, `*FRICTION` and
 //! `*CONTACT PAIR` (ccx surfaceinteractions.f, surfacebehaviors.f, frictions.f,
-//! contactpairs.f). All four stand before the first step.
+//! contactpairs.f). All four stand before the first step, except that a step may change an
+//! interaction: `*CHANGE FRICTION` is followed by `*FRICTION`, `*CHANGE SURFACE BEHAVIOR` by
+//! `*SURFACE BEHAVIOR` (ccx changefrictions.f, changesurfacebehaviors.f).
 
 use super::DeckReader;
 use super::cards::{Card, parse_fortran_real};
@@ -36,15 +38,19 @@ impl DeckReader {
         if self.model.surface_interactions.is_empty() {
             return Err(card.error("*SURFACE BEHAVIOR outside *SURFACE INTERACTION"));
         }
+        let behavior = self.surface_behavior_of(card)?;
+        let interaction = self.model.surface_interactions.last_mut();
+        interaction.expect("checked above").behavior = Some(behavior);
+        Ok(())
+    }
+
+    /// The pressure-overclosure a `*SURFACE BEHAVIOR` card gives.
+    fn surface_behavior_of(&self, card: &Card) -> Result<PressureOverclosure> {
+        card.check_params(&["PRESSURE-OVERCLOSURE"])?;
         let kind = card.required_param("PRESSURE-OVERCLOSURE")?;
         match kind {
             "LINEAR" | "TIED" => {}
-            "EXPONENTIAL" => {
-                let behavior = exponential_behavior(card)?;
-                let interaction = self.model.surface_interactions.last_mut();
-                interaction.expect("checked above").behavior = Some(behavior);
-                return Ok(());
-            }
+            "EXPONENTIAL" => return exponential_behavior(card),
             "HARD" => self.diagnostics.push(card.warning(
                 "*SURFACE BEHAVIOR: PRESSURE-OVERCLOSURE=HARD is reduced to linear behaviour, \
                  as in ccx 2.24",
@@ -66,17 +72,14 @@ impl DeckReader {
         }
         // ccx: a clearance constant that is missing or not positive is 1e-3; a tension
         // value that is, the first elastic constant of the first material over 70000.
-        let behavior = match kind {
+        Ok(match kind {
             "TIED" => PressureOverclosure::Tied { slope },
             _ => PressureOverclosure::Linear {
                 slope,
                 tension: (tension > 0.0).then_some(tension),
                 clearance: if clearance > 0.0 { clearance } else { 1e-3 },
             },
-        };
-        let interaction = self.model.surface_interactions.last_mut();
-        interaction.expect("checked above").behavior = Some(behavior);
-        Ok(())
+        })
     }
 
     /// `*FRICTION` with lines `friction coefficient, stick slope`, of which the last one
@@ -88,29 +91,77 @@ impl DeckReader {
             .surface_interactions
             .last_mut()
             .ok_or_else(|| card.error("*FRICTION outside *SURFACE INTERACTION"))?;
-        if card.data.is_empty() {
-            return Err(
-                card.error("*FRICTION needs a data line: friction coefficient, stick slope")
-            );
+        interaction.friction = Some(friction_of(card)?);
+        Ok(())
+    }
+
+    /// `*CHANGE FRICTION, INTERACTION=`: the `*FRICTION` card that follows in the step
+    /// replaces the friction of the named interaction from this step on.
+    pub(super) fn read_change_friction(&mut self, card: &Card) -> Result<()> {
+        self.changing = Some(self.interaction_to_change(card, "*CHANGE FRICTION")?);
+        Ok(())
+    }
+
+    /// `*CHANGE SURFACE BEHAVIOR, INTERACTION=`: the `*SURFACE BEHAVIOR` card that follows in
+    /// the step replaces the pressure-overclosure of the named interaction from this step on.
+    pub(super) fn read_change_surface_behavior(&mut self, card: &Card) -> Result<()> {
+        self.changing = Some(self.interaction_to_change(card, "*CHANGE SURFACE BEHAVIOR")?);
+        Ok(())
+    }
+
+    /// The index of the interaction a `*CHANGE` card names.
+    fn interaction_to_change(&self, card: &Card, keyword: &str) -> Result<usize> {
+        card.check_params(&["INTERACTION"])?;
+        let in_step = self.history.check_in_step(keyword);
+        in_step.map_err(|message| card.error(message))?;
+        let name = card.required_param("INTERACTION")?;
+        let interactions = &self.model.surface_interactions;
+        let index = interactions.iter().position(|i| i.name == name);
+        let index = index
+            .ok_or_else(|| card.error(format!("surface interaction {name} is not defined")))?;
+        card.expect_no_data()?;
+        Ok(index)
+    }
+
+    /// `*FRICTION` in a step, after `*CHANGE FRICTION`.
+    pub(super) fn read_changed_friction(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        let friction = friction_of(card)?;
+        let (index, mut interaction) = self.interaction_being_changed();
+        interaction.friction = Some(friction);
+        self.change_interaction(card, index, interaction)
+    }
+
+    /// `*SURFACE BEHAVIOR` in a step, after `*CHANGE SURFACE BEHAVIOR`.
+    pub(super) fn read_changed_surface_behavior(&mut self, card: &Card) -> Result<()> {
+        let behavior = self.surface_behavior_of(card)?;
+        let (index, mut interaction) = self.interaction_being_changed();
+        interaction.behavior = Some(behavior);
+        self.change_interaction(card, index, interaction)
+    }
+
+    /// The interaction the last `*CHANGE` card names (ccx `imat`), as it holds in the open
+    /// step.
+    fn interaction_being_changed(&self) -> (usize, SurfaceInteraction) {
+        let index = (self.changing).expect("the card follows a *CHANGE card of its step");
+        let changed = self.history.changed_interaction(index);
+        let interaction = changed.unwrap_or(&self.model.surface_interactions[index]);
+        (index, interaction.clone())
+    }
+
+    /// Makes the interaction `index` the `interaction` from the open step on, if the contact
+    /// pairs that use it can take it.
+    fn change_interaction(
+        &mut self,
+        card: &Card,
+        index: usize,
+        interaction: SurfaceInteraction,
+    ) -> Result<()> {
+        let pairs = self.model.contact_pairs.iter();
+        for pair in pairs.filter(|pair| pair.interaction == index) {
+            check_interaction(card, pair.formulation, &interaction)?;
         }
-        for data in &card.data {
-            let friction = Friction {
-                coefficient: data.real(0)?,
-                stick_slope: data.real(1)?,
-            };
-            if friction.coefficient <= 0.0 {
-                return Err(data.error("*FRICTION: friction coefficient must be strictly positive"));
-            }
-            // ccx replaces a stick slope that is not positive by half the first constant of
-            // the first material, with a warning.
-            if friction.stick_slope <= 0.0 {
-                return Err(data.error(
-                    "*FRICTION needs a positive stick slope; ccx's default stick slope is not \
-                     supported",
-                ));
-            }
-            interaction.friction = Some(friction);
-        }
+        self.history.change_interaction(index, interaction);
         Ok(())
     }
 
@@ -183,29 +234,7 @@ impl DeckReader {
         let name = card.required_param("INTERACTION")?;
         let interaction = found
             .ok_or_else(|| card.error(format!("surface interaction {name} is not defined")))?;
-        let SurfaceInteraction {
-            behavior, friction, ..
-        } = &interactions[interaction];
-        match (behavior, friction) {
-            (None, _) => {
-                return Err(card.error(format!(
-                    "surface interaction {name} has no *SURFACE BEHAVIOR"
-                )));
-            }
-            (Some(PressureOverclosure::Tied { .. }), None) => {
-                return Err(card.error(format!(
-                    "surface interaction {name}: for contact with PRESSURE-OVERCLOSURE=TIED a \
-                     stick slope using the *FRICTION card is mandatory"
-                )));
-            }
-            _ => {}
-        }
-        check_behavior(
-            card,
-            formulation,
-            behavior.expect("checked above"),
-            friction.is_some(),
-        )?;
+        check_interaction(card, formulation, &interactions[interaction])?;
         let adjust = self.adjust_of(card)?;
         if card.data.is_empty() {
             return Err(
@@ -258,6 +287,30 @@ impl DeckReader {
     }
 }
 
+/// The friction a `*FRICTION` card gives: that of its last line.
+fn friction_of(card: &Card) -> Result<Friction> {
+    let mut last = None;
+    for data in &card.data {
+        let friction = Friction {
+            coefficient: data.real(0)?,
+            stick_slope: data.real(1)?,
+        };
+        if friction.coefficient <= 0.0 {
+            return Err(data.error("*FRICTION: friction coefficient must be strictly positive"));
+        }
+        // ccx replaces a stick slope that is not positive by half the first constant of
+        // the first material, with a warning.
+        if friction.stick_slope <= 0.0 {
+            return Err(data.error(
+                "*FRICTION needs a positive stick slope; ccx's default stick slope is not \
+                 supported",
+            ));
+        }
+        last = Some(friction);
+    }
+    last.ok_or_else(|| card.error("*FRICTION needs a data line: friction coefficient, stick slope"))
+}
+
 /// ccx surfacebehaviors.f, exponential.
 fn exponential_behavior(card: &Card) -> Result<PressureOverclosure> {
     let [data] = card.data.as_slice() else {
@@ -277,6 +330,31 @@ fn exponential_behavior(card: &Card) -> Result<PressureOverclosure> {
         clearance,
         pressure,
     })
+}
+
+/// Whether a contact pair of the `formulation` can have the `interaction`.
+fn check_interaction(
+    card: &Card,
+    formulation: ContactFormulation,
+    interaction: &SurfaceInteraction,
+) -> Result<()> {
+    let SurfaceInteraction {
+        name,
+        behavior,
+        friction,
+    } = interaction;
+    let Some(behavior) = *behavior else {
+        return Err(card.error(format!(
+            "surface interaction {name} has no *SURFACE BEHAVIOR"
+        )));
+    };
+    if matches!(behavior, PressureOverclosure::Tied { .. }) && friction.is_none() {
+        return Err(card.error(format!(
+            "surface interaction {name}: for contact with PRESSURE-OVERCLOSURE=TIED a stick \
+             slope using the *FRICTION card is mandatory"
+        )));
+    }
+    check_behavior(card, formulation, behavior, friction.is_some())
 }
 
 /// What a formulation takes of a pressure-overclosure and of `*FRICTION`.
@@ -325,8 +403,87 @@ pub(super) fn check_steps(model: &Model, steps: &[Step]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use crate::input::{DeckSource, read_deck};
-    use crate::model::Friction;
+    use crate::input::{Deck, DeckSource, read_deck};
+    use crate::model::{Friction, PressureOverclosure};
+
+    /// A deck with the interactions SMOOTH and ROUGH and steps of the given cards.
+    fn deck_with_steps(steps: &[&str]) -> Deck {
+        let mut deck = "*NODE\n1,0,0,0\n*SURFACE INTERACTION,NAME=SMOOTH\n\
+                        *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1.e7\n\
+                        *SURFACE INTERACTION,NAME=ROUGH\n\
+                        *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED\n1.e7\n\
+                        *FRICTION\n0.1,2.e4\n"
+            .to_string();
+        for cards in steps {
+            deck += &format!("*STEP\n*STATIC\n{cards}*END STEP\n");
+        }
+        let source = DeckSource::in_memory([("job.inp", deck.as_str())]);
+        read_deck(&source, "job.inp", &mut Vec::new()).expect("deck reads")
+    }
+
+    #[test]
+    fn change_friction_replaces_the_friction_of_the_named_interaction_from_its_step_on() {
+        let deck = deck_with_steps(&[
+            "",
+            "*CHANGE FRICTION,INTERACTION=ROUGH\n*FRICTION\n0.3,1.e3\n0.2,1.e5\n",
+            "",
+            "*CHANGE FRICTION,INTERACTION=SMOOTH\n*FRICTION\n0.4,1.e6\n",
+        ]);
+
+        let friction = |step: usize, interaction: usize| {
+            let step = &deck.steps[step];
+            step.surface_interaction(&deck.model, interaction).friction
+        };
+        let first = Some(Friction {
+            coefficient: 0.1,
+            stick_slope: 2.0e4,
+        });
+        let changed = Some(Friction {
+            coefficient: 0.2,
+            stick_slope: 1.0e5,
+        });
+        let added = Some(Friction {
+            coefficient: 0.4,
+            stick_slope: 1.0e6,
+        });
+        let rough: Vec<_> = (0..4).map(|step| friction(step, 1)).collect();
+        assert_eq!(rough, [first, changed, changed, changed]);
+        let smooth: Vec<_> = (0..4).map(|step| friction(step, 0)).collect();
+        assert_eq!(smooth, [None, None, None, added]);
+        assert_eq!(deck.model.surface_interactions[1].friction, first);
+    }
+
+    #[test]
+    fn change_surface_behavior_replaces_the_behaviour_of_the_named_interaction_from_its_step_on() {
+        let deck = deck_with_steps(&[
+            "",
+            "*CHANGE SURFACE BEHAVIOR,INTERACTION=ROUGH\n\
+             *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1.e9\n",
+            "*CHANGE FRICTION,INTERACTION=ROUGH\n*FRICTION\n0.3,1.e3\n",
+        ]);
+
+        let rough = |step: usize| deck.steps[step].surface_interaction(&deck.model, 1);
+        let tied = Some(PressureOverclosure::Tied { slope: 1.0e7 });
+        let linear = Some(PressureOverclosure::Linear {
+            slope: 1.0e9,
+            tension: None,
+            clearance: 1.0e-3,
+        });
+        let behaviors: Vec<_> = (0..3).map(|step| rough(step).behavior).collect();
+        assert_eq!(behaviors, [tied, linear, linear]);
+        let coefficients: Vec<_> = (0..3)
+            .map(|step| rough(step).friction.map(|friction| friction.coefficient))
+            .collect();
+        assert_eq!(coefficients, [Some(0.1), Some(0.1), Some(0.3)]);
+        let smooth: Vec<_> = (deck.steps.iter())
+            .map(|step| step.surface_interaction(&deck.model, 0))
+            .collect();
+        assert!(
+            smooth
+                .iter()
+                .all(|i| *i == &deck.model.surface_interactions[0])
+        );
+    }
 
     #[test]
     fn friction_belongs_to_the_interaction_it_follows_and_its_last_line_counts() {

@@ -139,7 +139,7 @@ pub fn solve_step(
     let period = step.time_period;
     let creep = step.procedure == Procedure::Visco;
     let committed_contact = std::mem::take(&mut carry.contact);
-    let mut contact = Contact::new(model, committed_contact).map(|contact| ContactStep {
+    let mut contact = Contact::new(model, step, committed_contact).map(|contact| ContactStep {
         contact,
         count_before: 0,
     });

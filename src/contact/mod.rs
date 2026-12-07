@@ -41,7 +41,7 @@ use crate::analysis::ContactElementResult;
 use crate::elements::{ElementStiffness, ElementType, FaceShape, face_sample};
 use crate::error::{Error, Result};
 use crate::material::dot;
-use crate::model::{ContactFormulation, Model, NodeId, PressureOverclosure};
+use crate::model::{ContactFormulation, Model, NodeId, PressureOverclosure, Step};
 
 /// A face of a contact surface.
 pub(crate) struct SurfaceFace {
@@ -207,13 +207,15 @@ pub(crate) enum Contact {
 }
 
 impl Contact {
-    /// The contact pairs of `model`, if it has any, with what the last step left of them.
-    pub fn new(model: &Model, committed: Committed) -> Option<Self> {
+    /// The contact pairs of `model`, if it has any, with their interactions as they hold in
+    /// `step` and what the last step left of them.
+    pub fn new(model: &Model, step: &Step, committed: Committed) -> Option<Self> {
         if model.node_to_surface_contact() {
             let energies = committed.node_energies;
-            Some(Contact::NodeToSurface(NodeToSurface::new(model, energies)))
+            let contact = NodeToSurface::new(model, step, energies);
+            Some(Contact::NodeToSurface(contact))
         } else {
-            SurfaceToSurface::new(model, committed).map(Contact::SurfaceToSurface)
+            SurfaceToSurface::new(model, step, committed).map(Contact::SurfaceToSurface)
         }
     }
 
@@ -339,14 +341,14 @@ pub(crate) struct SurfaceToSurface {
 }
 
 impl SurfaceToSurface {
-    /// The contact pairs of `model`, if it has any, with the contact points the last step
-    /// ended with.
-    pub fn new(model: &Model, committed: Committed) -> Option<Self> {
+    /// The contact pairs of `model`, if it has any, with their interactions as they hold in
+    /// `step` and the contact points the last step ended with.
+    pub fn new(model: &Model, step: &Step, committed: Committed) -> Option<Self> {
         let pairs: Vec<Pair> = model
             .contact_pairs
             .iter()
             .map(|pair| {
-                let interaction = &model.surface_interactions[pair.interaction];
+                let interaction = step.surface_interaction(model, pair.interaction);
                 let Some(
                     PressureOverclosure::Linear { slope, .. } | PressureOverclosure::Tied { slope },
                 ) = interaction.behavior

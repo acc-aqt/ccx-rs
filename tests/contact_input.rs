@@ -435,7 +435,6 @@ fn contact_keywords_outside_the_scope_stay_unsupported_keywords() {
             "*CLEARANCE",
         ),
         ("*CONTACT DAMPING\n0.1\n", "*CONTACTDAMPING"),
-        ("*CHANGE FRICTION,INTERACTION=SI\n", "*CHANGEFRICTION"),
     ] {
         assert_fails_with(
             solve_text(
@@ -480,6 +479,177 @@ fn friction_inside_a_step_is_an_error() {
             &deck(&format!("{INTERACTION}{PAIR}"), "*FRICTION\n0.2,1.e5\n"),
         ),
         &["*FRICTION must be placed before the first *STEP"],
+    );
+}
+
+const ROUGH: &str = "*FRICTION\n0.2,1.e5\n";
+
+/// The deck with a second step of the cards `step`, after `model` cards.
+fn two_step_deck(model: &str, step: &str) -> String {
+    let deck = deck(model, "");
+    format!("{deck}*STEP\n*STATIC\n{step}*END STEP\n")
+}
+
+/// Line number of the first card put into the second step of `two_step_deck` when the model
+/// cards are an interaction with friction and a pair.
+const SECOND_STEP_LINE: usize = CONTACT_LINE + 16;
+
+#[test]
+fn change_friction_in_a_step_is_in_scope() {
+    let model = format!("{INTERACTION}{ROUGH}{PAIR}");
+    let change = "*CHANGE FRICTION,INTERACTION=SI\n*FRICTION\n0.3,1.e4\n";
+    assert_check_passes("change", &two_step_deck(&model, change));
+}
+
+#[test]
+fn change_friction_needs_a_step_and_a_defined_interaction() {
+    let model = format!("{INTERACTION}{ROUGH}{PAIR}");
+    let outside = format!("{model}*CHANGE FRICTION,INTERACTION=SI\n");
+    assert_fails_with(
+        solve_text("outside.inp", &deck(&outside, "")),
+        &[
+            "*CHANGE FRICTION is only allowed inside a *STEP",
+            &format!("line {} of outside.inp", CONTACT_LINE + 7),
+        ],
+    );
+    for (card, needle) in [
+        (
+            "*CHANGE FRICTION,INTERACTION=OTHER\n",
+            "surface interaction OTHER is not defined",
+        ),
+        (
+            "*CHANGE FRICTION\n",
+            "*CHANGEFRICTION requires INTERACTION=",
+        ),
+        (
+            "*CHANGE FRICTION,INTERACTION=SI,NAME=X\n",
+            "unsupported parameter NAME on *CHANGEFRICTION",
+        ),
+    ] {
+        assert_fails_with(
+            solve_text("change.inp", &two_step_deck(&model, card)),
+            &[needle, &format!("line {SECOND_STEP_LINE} of change.inp")],
+        );
+    }
+    let data = "*CHANGE FRICTION,INTERACTION=SI\n0.3,1.e4\n";
+    assert_fails_with(
+        solve_text("data.inp", &two_step_deck(&model, data)),
+        &["unexpected data line for *CHANGEFRICTION"],
+    );
+}
+
+#[test]
+fn the_friction_card_of_a_change_is_checked_like_that_of_an_interaction() {
+    let model = format!("{INTERACTION}{ROUGH}{PAIR}");
+    for (friction, needle) in [
+        ("*FRICTION\n", "*FRICTION needs a data line"),
+        (
+            "*FRICTION\n0.,1.e4\n",
+            "friction coefficient must be strictly positive",
+        ),
+        ("*FRICTION\n0.3\n", "*FRICTION needs a positive stick slope"),
+    ] {
+        let change = format!("*CHANGE FRICTION,INTERACTION=SI\n{friction}");
+        assert_fails_with(
+            solve_text("change.inp", &two_step_deck(&model, &change)),
+            &[needle, "change.inp"],
+        );
+    }
+}
+
+#[test]
+fn a_friction_card_in_a_step_needs_a_change_friction_card_in_that_step() {
+    // ccx forgets the *CHANGE FRICTION card at the end of its step (calinput.f).
+    let model = format!("{INTERACTION}{ROUGH}{PAIR}");
+    let change = "*CHANGE FRICTION,INTERACTION=SI\n*FRICTION\n0.3,1.e4\n";
+    let later = format!(
+        "{}*STEP\n*STATIC\n{ROUGH}*END STEP\n",
+        two_step_deck(&model, change)
+    );
+    assert_fails_with(
+        solve_text("later.inp", &later),
+        &["*FRICTION must be placed before the first *STEP"],
+    );
+}
+
+#[test]
+fn change_surface_behavior_in_a_step_is_in_scope() {
+    let model = format!("{INTERACTION}{ROUGH}{PAIR}").replace("LINEAR", "TIED");
+    let change = "*CHANGE SURFACE BEHAVIOR,INTERACTION=SI\n\
+                  *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1.e7\n";
+    assert_check_passes("change", &two_step_deck(&model, change));
+}
+
+#[test]
+fn change_surface_behavior_needs_a_step_and_a_defined_interaction() {
+    let model = format!("{INTERACTION}{ROUGH}{PAIR}");
+    let outside = format!("{model}*CHANGE SURFACE BEHAVIOR,INTERACTION=SI\n");
+    assert_fails_with(
+        solve_text("outside.inp", &deck(&outside, "")),
+        &[
+            "*CHANGE SURFACE BEHAVIOR is only allowed inside a *STEP",
+            &format!("line {} of outside.inp", CONTACT_LINE + 7),
+        ],
+    );
+    for (card, needle) in [
+        (
+            "*CHANGE SURFACE BEHAVIOR,INTERACTION=OTHER\n",
+            "surface interaction OTHER is not defined",
+        ),
+        (
+            "*CHANGE SURFACE BEHAVIOR\n",
+            "*CHANGESURFACEBEHAVIOR requires INTERACTION=",
+        ),
+        (
+            "*CHANGE SURFACE BEHAVIOR,INTERACTION=SI,NAME=X\n",
+            "unsupported parameter NAME on *CHANGESURFACEBEHAVIOR",
+        ),
+    ] {
+        assert_fails_with(
+            solve_text("change.inp", &two_step_deck(&model, card)),
+            &[needle, &format!("line {SECOND_STEP_LINE} of change.inp")],
+        );
+    }
+}
+
+#[test]
+fn a_changed_interaction_must_suit_the_contact_pairs_that_use_it() {
+    let model = format!("{INTERACTION}{PAIR}");
+    for (behavior, needle) in [
+        (
+            "TIED\n1.e7\n",
+            "for contact with PRESSURE-OVERCLOSURE=TIED a stick slope using the *FRICTION card \
+             is mandatory",
+        ),
+        (
+            "EXPONENTIAL\n0.01,1.\n",
+            "PRESSURE-OVERCLOSURE=EXPONENTIAL with TYPE=SURFACE TO SURFACE is not supported",
+        ),
+        ("TABULAR\n", "unsupported PRESSURE-OVERCLOSURE=TABULAR"),
+    ] {
+        let change = format!(
+            "*CHANGE SURFACE BEHAVIOR,INTERACTION=SI\n\
+             *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE={behavior}"
+        );
+        assert_fails_with(
+            solve_text("change.inp", &two_step_deck(&model, &change)),
+            &[
+                needle,
+                &format!("line {} of change.inp", SECOND_STEP_LINE - 1),
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_surface_behavior_card_in_a_step_needs_a_change_surface_behavior_card_in_that_step() {
+    // *CHANGE FRICTION does not open the step for *SURFACE BEHAVIOR.
+    let model = format!("{INTERACTION}{ROUGH}{PAIR}");
+    let change = "*CHANGE FRICTION,INTERACTION=SI\n\
+                  *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1.e7\n";
+    assert_fails_with(
+        solve_text("change.inp", &two_step_deck(&model, change)),
+        &["*SURFACE BEHAVIOR must be placed before the first *STEP"],
     );
 }
 

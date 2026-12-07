@@ -824,9 +824,24 @@ pub struct Step {
     /// for the last increment of the step (ccx jout: one value for the job, set by the last
     /// `FREQUENCY=n` on a print or file card read so far; default 1).
     pub output_frequency: usize,
+    /// The surface interactions that `*CHANGE FRICTION` and `*CHANGE SURFACE BEHAVIOR` of
+    /// this step or an earlier one have changed, as they hold in this step, by their index in
+    /// `Model::surface_interactions`.
+    pub changed_interactions: BTreeMap<usize, SurfaceInteraction>,
 }
 
 impl Step {
+    /// The surface interaction `index` of `model` as it holds in this step.
+    pub fn surface_interaction<'a>(
+        &'a self,
+        model: &'a Model,
+        index: usize,
+    ) -> &'a SurfaceInteraction {
+        self.changed_interactions
+            .get(&index)
+            .unwrap_or(&model.surface_interactions[index])
+    }
+
     /// Solved by the nonlinear procedure, in increments and iterations (ccx nonlingeo.c),
     /// and not by the direct linear static step.
     pub fn nonlinear(&self) -> bool {

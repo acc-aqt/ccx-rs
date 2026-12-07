@@ -11,7 +11,7 @@ use super::{Diagnostic, DiagnosticLog};
 use crate::model::{
     Amplitude, AmplitudeValues, ContactPrint, Controls, Dof, ElementId, ElementPrint, FileRequests,
     Incrementation, LoadAmplitude, NodeId, NodeOutput, NodePrint, PrintRequest, Procedure,
-    RotationAxis, SectionPrint, Step,
+    RotationAxis, SectionPrint, Step, SurfaceInteraction,
 };
 
 /// `OP=` of a load or boundary card.
@@ -239,6 +239,9 @@ pub struct StepHistory {
     open_step: Option<OpenStep>,
     /// The constants of the automatic incrementation, as the last `*CONTROLS` left them.
     controls: Controls,
+    /// The surface interactions the `*CHANGE` cards have changed so far, by their index in
+    /// the model.
+    changed_interactions: BTreeMap<usize, SurfaceInteraction>,
     diagnostics: DiagnosticLog,
 }
 
@@ -563,6 +566,17 @@ impl StepHistory {
         limits.1 = largest.unwrap_or(limits.1);
     }
 
+    /// The surface interaction `index` as an earlier `*CHANGE` card left it, if one changed it.
+    pub fn changed_interaction(&self, index: usize) -> Option<&SurfaceInteraction> {
+        self.changed_interactions.get(&index)
+    }
+
+    /// `*CHANGE FRICTION`, `*CHANGE SURFACE BEHAVIOR`: the surface interaction `index` is
+    /// `interaction` from the open step on.
+    pub fn change_interaction(&mut self, index: usize, interaction: SurfaceInteraction) {
+        self.changed_interactions.insert(index, interaction);
+    }
+
     /// `*NO ANALYSIS`, which like ccx noanalysiss.f resets the step time period to 1.
     pub fn no_analysis_procedure(&mut self) -> Result<(), String> {
         let open = self
@@ -843,6 +857,7 @@ impl StepHistory {
             prints: self.prints.clone(),
             files: self.files,
             output_frequency: self.output_frequency.unwrap_or(1),
+            changed_interactions: self.changed_interactions.clone(),
         };
         if self.nonlinear() {
             self.check_nonlinear_loads(&step, step_amplitude)?;
