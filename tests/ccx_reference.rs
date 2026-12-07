@@ -613,6 +613,15 @@ fn creep_above_a_yield_stress_under_nlgeom_takes_the_increments_of_ccx() {
     assert_status_file_matches_ccx(name);
 }
 
+/// Under NLGEOM ccx takes the creep strain error of `*CREEP` materials only (incplas.f), so
+/// a `*PLASTIC` material without `*CREEP` can be followed there.
+#[test]
+fn plastic_without_creep_in_visco_steps_under_nlgeom_takes_the_increments_of_ccx() {
+    let name = "visco_plastic_nlgeom";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
 #[test]
 fn creep_on_oriented_orthotropic_elasticity_takes_the_increments_of_ccx() {
     let name = "ortho_creep_oriented";

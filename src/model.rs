@@ -254,6 +254,26 @@ pub enum LawDefinition {
     User(UserMaterial),
 }
 
+impl LawDefinition {
+    /// The cards that define the law, for messages.
+    pub fn cards(&self) -> &'static str {
+        match self {
+            LawDefinition::Creep(_) => "*CREEP",
+            LawDefinition::DeformationPlasticity(_) => "*DEFORMATION PLASTICITY",
+            LawDefinition::Elastic(_) => "*ELASTIC",
+            LawDefinition::Hyperelastic(_) => "*HYPERELASTIC",
+            LawDefinition::Hyperfoam(_) => "*HYPERFOAM",
+            LawDefinition::MohrCoulomb(_) => "*MOHR COULOMB",
+            LawDefinition::OrthotropicPlastic(plastic) if plastic.creep.is_some() => {
+                "*CREEP on orthotropic *ELASTIC"
+            }
+            LawDefinition::OrthotropicPlastic(_) => "*PLASTIC on orthotropic *ELASTIC",
+            LawDefinition::Plastic(_) => "*PLASTIC without *CREEP",
+            LawDefinition::User(_) => "*USER MATERIAL",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Material {
     pub name: String,

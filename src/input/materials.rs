@@ -1,14 +1,16 @@
 //! The material cards: `*MATERIAL`, `*CREEP`, `*DEFORMATION PLASTICITY`, `*ELASTIC`, `*USER MATERIAL`, `*DENSITY`, `*DISTRIBUTION`,
 //! `*ORIENTATION` and `*SOLID SECTION`, and `*TRANSFORM`, which reads the same rectangular axes.
 
+use std::collections::BTreeSet;
+
 use super::cards::{Card, DataLine};
 use super::{DeckReader, Distribution};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::material::{self, Axes};
 use crate::model::{
     AnisotropicConstants, Creep, Elastic, HardeningPoint, IsotropicElastic, LawDefinition,
-    Material, Norton, Orientation, OrthotropicPlastic, Plastic, RambergOsgood, Transform,
-    TransformKind, UserMaterial,
+    Material, Model, Norton, Orientation, OrthotropicPlastic, Plastic, Procedure, RambergOsgood,
+    Step, Transform, TransformKind, UserMaterial,
 };
 
 impl DeckReader {
@@ -495,6 +497,58 @@ impl DeckReader {
             element.orientation = own.or(orientation);
         }
         Ok(())
+    }
+}
+
+/// What the material laws in use need from the steps: a law in a step that no deck checks
+/// against ccx, or that ccx solves in a way ccx-rs cannot follow, is an error found from the
+/// input alone.
+pub(super) fn check_laws_in_steps(model: &Model, steps: &[Step]) -> Result<()> {
+    let sections: BTreeSet<(usize, bool)> = model
+        .elements
+        .iter()
+        .filter_map(|element| Some((element.material?, element.orientation.is_some())))
+        .collect();
+    for (index, step) in steps.iter().enumerate() {
+        for &(material, oriented) in &sections {
+            let material = &model.materials[material];
+            let Some(law) = &material.law else { continue };
+            if let Some((situation, reason)) = unsupported_in_step(law, oriented, step) {
+                return Err(Error::Model(format!(
+                    "material {}: {} is not supported {situation} (step {}): {reason}",
+                    material.name,
+                    law.cards(),
+                    index + 1
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The situation in which `step` cannot be solved with `law`, and why.
+fn unsupported_in_step(
+    law: &LawDefinition,
+    oriented: bool,
+    step: &Step,
+) -> Option<(&'static str, &'static str)> {
+    let visco = step.procedure == Procedure::Visco;
+    match law {
+        // ccx rotates the strain into the material axes in umat_abaqusnl_total.f and the
+        // constants in ortho_plas.f.
+        LawDefinition::OrthotropicPlastic(_) if oriented && step.nonlinear_geometry => Some((
+            "on a section with an *ORIENTATION under NLGEOM",
+            "ccx 2.24 applies the orientation twice there, which is not built",
+        )),
+        // incplas_lin.f:447 takes the creep strain error of every material in a *VISCO step:
+        // for kind -51 from a creep strain increment it never set and a state variable 14
+        // the material does not have. incplas.f:1038 (NLGEOM) does so for kind -52 only.
+        LawDefinition::Plastic(_) if visco && !step.nonlinear_geometry => Some((
+            "in a *VISCO step without NLGEOM",
+            "ccx 2.24 sizes the increments of such a step by a creep strain increment it \
+             never set",
+        )),
+        _ => None,
     }
 }
 

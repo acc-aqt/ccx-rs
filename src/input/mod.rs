@@ -359,6 +359,7 @@ impl DeckReader {
                 )));
             }
         }
+        materials::check_laws_in_steps(&self.model, &steps)?;
         let density_loads = steps.iter().flat_map(|step| {
             let gravity = step.gravity.keys().map(|id| (id, "GRAV"));
             gravity.chain(step.centrifugal.keys().map(|id| (id, "CENTRIF")))
