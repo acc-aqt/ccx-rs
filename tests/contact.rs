@@ -34,6 +34,26 @@ fn a_uniform_pressure_crosses_two_non_matching_meshes_unchanged() {
     );
 }
 
+/// In the same patch test every contact element carries the pressure 100 at the clearance
+/// -100 / 1e7, and the springs together hold half the pressure times the overclosure on the
+/// contact area 1.
+#[test]
+fn the_contact_elements_of_the_patch_test_carry_the_uniform_pressure() {
+    let analysis = succeeded(solve_stored_deck("contact_c3d8_nonmatching"));
+
+    let contact = &analysis.steps[0].result.contact;
+    assert!(!contact.is_empty());
+    for element in contact {
+        assert!((101..=109).contains(&element.element), "{element:?}");
+        assert_eq!(element.face, 1);
+        assert!((element.pressure - 100.0).abs() < 1e-6, "{element:?}");
+        assert!((element.clearance + 1e-5).abs() < 1e-13, "{element:?}");
+        assert_eq!((element.slip, element.shear), ([0.0; 2], [0.0; 2]));
+    }
+    let energy: f64 = contact.iter().map(|element| element.energy).sum();
+    assert!((energy - 0.5 * 100.0 * 1e-5).abs() < 1e-10, "{energy:e}");
+}
+
 /// With a ten times steeper pressure-overclosure the deck whose contact opens over a part of
 /// the surface ends its step with contact elements in tension. ccx appends a zero-size
 /// increment there; ccx-rs has not ported that and says so.

@@ -25,7 +25,7 @@ mod timing;
 
 use std::time::{Duration, Instant};
 
-pub use analysis::{Attempt, IntegrationPointResult, SolvedStep, StepResult};
+pub use analysis::{Attempt, ContactElementResult, IntegrationPointResult, SolvedStep, StepResult};
 use analysis::{StepEvent, StepOutcome};
 pub use error::{Error, Result};
 use input::Trigger;

@@ -12,10 +12,14 @@ mod master;
 mod points;
 mod projection;
 
+use std::cell::RefCell;
+
 use element::ContactPoint;
 use master::Master;
 
-use crate::elements::{ElementStiffness, FaceShape, face_sample};
+use crate::analysis::ContactElementResult;
+
+use crate::elements::{ElementStiffness, ElementType, FaceShape, face_sample};
 use crate::error::{Error, Result};
 use crate::material::dot;
 use crate::model::{Model, NodeId, PressureOverclosure};
@@ -55,6 +59,25 @@ fn corner_natural(shape: FaceShape, local: usize) -> [f64; 2] {
     }
 }
 
+/// The element-local nodes of face `face` (from 1) of an element in the order of ccx's
+/// contact routines (gencontelem_f2f.f `ifaceq`, `ifacet`, `ifacew1`, `ifacew2`), which the
+/// natural coordinates of a slave integration point refer to. It is the order of the element
+/// descriptor (ccx e_c3d.f) except on the last face of a wedge, where the contact routines
+/// start two corners later; the order decides in which order ccx numbers the integration
+/// points of the face.
+pub(crate) fn face_nodes(kind: ElementType, face: usize) -> Vec<usize> {
+    let faces = kind.spec().faces;
+    let nodes = faces[face - 1].nodes;
+    let wedge_last = faces.len() == 5 && face == 5;
+    if !wedge_last {
+        return nodes.to_vec();
+    }
+    nodes
+        .chunks(4)
+        .flat_map(|ring| [ring[2], ring[3], ring[0], ring[1]])
+        .collect()
+}
+
 fn unit(v: [f64; 3]) -> [f64; 3] {
     let length = dot(v, v).sqrt();
     v.map(|x| x / length)
@@ -78,8 +101,7 @@ pub(crate) struct ContactElement {
     /// Internal forces, node-major.
     pub forces: Vec<f64>,
     pub tangent: ElementStiffness,
-    /// Contact pressure; negative while the element is in tension.
-    pub pressure: f64,
+    pub result: ContactElementResult,
 }
 
 /// A slave integration point of the current increment.
@@ -113,6 +135,11 @@ pub(crate) struct Contact {
     points: Vec<Point>,
     /// The points that have a contact element, in point order.
     elements: Vec<usize>,
+    /// Per point of the increment, the spring energy of its contact element when the
+    /// elements were last evaluated with one at that point; zero if there was none in this
+    /// increment (the part of ccx `ener` after the solid elements). Kept because ccx prints
+    /// the energy of the n-th point for the n-th contact element.
+    energies: RefCell<Vec<f64>>,
 }
 
 impl Contact {
@@ -128,10 +155,10 @@ impl Contact {
                 .iter()
                 .map(|&(id, face)| {
                     let element = &model.elements[model.element_index[&id]];
-                    let spec = &element.kind.spec().faces[face - 1];
+                    let nodes = face_nodes(element.kind, face);
                     SurfaceFace {
-                        nodes: spec.nodes.iter().map(|&n| element.nodes[n]).collect(),
-                        shape: spec.shape,
+                        nodes: nodes.iter().map(|&n| element.nodes[n]).collect(),
+                        shape: element.kind.spec().faces[face - 1].shape,
                         code: 10 * id + face,
                     }
                 })
@@ -143,6 +170,7 @@ impl Contact {
             master: Master::new(faces(&pair.master)),
             points: Vec::new(),
             elements: Vec::new(),
+            energies: RefCell::default(),
         })
     }
 
@@ -206,6 +234,7 @@ impl Contact {
                 });
             }
         }
+        *self.energies.borrow_mut() = vec![0.0; self.points.len()];
         Ok(())
     }
 
@@ -229,13 +258,20 @@ impl Contact {
     }
 
     /// The contact elements at the displacements `u`.
+    ///
+    /// The spring energy in the result of the n-th element is the one ccx prints for it
+    /// (printout.f reads `ener` by element number, resultsmech.f stores it by integration
+    /// point number): that of the n-th slave integration point of the increment, which is the
+    /// element's own only while every point before it has an element too. For a point without
+    /// one it is what the point had when it last had one in this increment, else zero.
     pub fn elements(
         &self,
         model: &Model,
         u: &[[f64; 3]],
         time: IncrementTime,
     ) -> Vec<ContactElement> {
-        self.elements
+        let mut elements: Vec<ContactElement> = self
+            .elements
             .iter()
             .map(|&index| {
                 let point = self
@@ -243,21 +279,40 @@ impl Contact {
                     .expect("an element is paired");
                 let (master, slave) = self.faces_of(model, u, index);
                 let state = point.state(&master, &slave);
-                let pairing = self.points[index].pairing.as_ref().expect("paired");
+                let slave_point = &self.points[index];
+                let pairing = slave_point.pairing.as_ref().expect("paired");
+                let slave_face = &self.slave[slave_point.face];
                 let nodes = self.master.faces[pairing.face]
                     .nodes
                     .iter()
-                    .chain(&self.slave[self.points[index].face].nodes)
+                    .chain(&slave_face.nodes)
                     .copied()
                     .collect();
                 ContactElement {
                     nodes,
                     forces: state.forces,
                     tangent: state.tangent,
-                    pressure: state.pressure,
+                    result: ContactElementResult {
+                        element: slave_face.code / 10,
+                        face: slave_face.code % 10,
+                        natural: slave_point.natural,
+                        clearance: state.clearance,
+                        slip: [0.0; 2],
+                        pressure: state.pressure,
+                        shear: [0.0; 2],
+                        energy: state.energy,
+                    },
                 }
             })
-            .collect()
+            .collect();
+        let mut energies = self.energies.borrow_mut();
+        for (&index, element) in self.elements.iter().zip(&elements) {
+            energies[index] = element.result.energy;
+        }
+        for (element, &energy) in elements.iter_mut().zip(energies.iter()) {
+            element.result.energy = energy;
+        }
+        elements
     }
 
     fn contact_point(&self, index: usize, time: IncrementTime) -> Option<ContactPoint> {
@@ -306,11 +361,11 @@ fn position(model: &Model, u: &[[f64; 3]], node: NodeId) -> [f64; 3] {
 /// element is in tension.
 pub(crate) fn pressure_ratio(elements: &[ContactElement]) -> f64 {
     let (mut smallest, mut largest) = (0.0, 0.0);
-    for element in elements {
-        if element.pressure > largest {
-            largest = element.pressure;
-        } else if element.pressure < smallest {
-            smallest = element.pressure;
+    for pressure in elements.iter().map(|element| element.result.pressure) {
+        if pressure > largest {
+            largest = pressure;
+        } else if pressure < smallest {
+            smallest = pressure;
         }
     }
     smallest / largest

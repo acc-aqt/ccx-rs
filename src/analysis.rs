@@ -29,6 +29,34 @@ pub struct StepResult {
     /// The internal energy of each element (in `Model::elements` order; ccx ELSE): its energy
     /// per reference volume integrated over the element.
     pub element_energies: Vec<f64>,
+    /// The contact elements of the increment in the order ccx makes them: by slave face, then
+    /// by slave integration point.
+    pub contact: Vec<ContactElementResult>,
+}
+
+/// A contact element at the end of an increment, as ccx stores it for output (`stx` and
+/// `ener` of a contact spring element).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactElementResult {
+    /// The element of the slave face.
+    pub element: ElementId,
+    /// The face of that element, from 1.
+    pub face: usize,
+    /// Natural coordinates of the slave integration point in the face.
+    pub natural: [f64; 2],
+    /// Distance of the slave point from the master face (ccx CDIS normal, COPEN); negative
+    /// where it penetrates.
+    pub clearance: f64,
+    /// Relative tangential displacements along the two tangents of the master face.
+    pub slip: [f64; 2],
+    /// Contact pressure (ccx CSTR press, CPRESS); negative while the element is in tension.
+    pub pressure: f64,
+    /// Shear stresses along the two tangents.
+    pub shear: [f64; 2],
+    /// What ccx prints as the energy of the contact spring (CELS): for the n-th contact
+    /// element of the increment the energy at its n-th slave integration point, which is
+    /// this element's own only if every point before it has a contact element.
+    pub energy: f64,
 }
 
 /// Components xx, yy, zz, xy, xz, yz, global axes.
@@ -465,6 +493,7 @@ pub(crate) fn result_from_states(
         forces,
         integration_points,
         element_energies,
+        contact: contact.iter().map(|element| element.result).collect(),
     }
 }
 
