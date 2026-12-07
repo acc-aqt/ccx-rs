@@ -1,6 +1,7 @@
 """Generate the hand-written contact decks tests/decks/contact_*.inp (#143): two blocks, the
-upper one resting on the lower one, joined by a surface-to-surface contact pair. Every deck
-asks for contact output (#145), with the variable names and parameters spread over the decks.
+upper one resting on the lower one, joined by a surface-to-surface contact pair, or by a
+node-to-surface pair in the decks contact_n2s_* (#149). Every deck asks for contact output
+(#145), with the variable names and parameters spread over the decks.
 The contact_tied decks (#146) tie the blocks and shear them.
 
 Usage: python3 scripts/gen_contact_decks.py tests/decks   (then scripts/regenerate_references.py)
@@ -258,6 +259,8 @@ def deck(
     held=("LOWBOT,3,3", "X0,1,1", "Y0,2,2"),
     moved=(),
     later_steps=(),
+    pair="SURFACE TO SURFACE",
+    slave_nodes=False,
 ):
     """Two blocks in contact. The lower one stands on z = 0; both are held on their planes
     x = 0 and y = 0 unless `held` says otherwise. `press` moves the top of the upper block
@@ -265,7 +268,9 @@ def deck(
     `pressure` loads the top faces whose corners satisfy `loaded`. `behavior` are the cards
     of the surface interaction, a linear pressure-overclosure with `slope` by default.
     `contact_print` and `contact_file` are the lines of the contact output cards,
-    `later_steps` the lines of the steps after the first."""
+    `later_steps` the lines of the steps after the first. `pair` is the TYPE= of the contact
+    pair; with `slave_nodes` the slave surface is the nodes of the slave faces
+    (*SURFACE, TYPE=NODE)."""
     upper_bottom = upper.faces_where(bottom)
     lower_top = lower.faces_where(lower.top)
     slave_faces, master_faces = (
@@ -281,11 +286,15 @@ def deck(
     for name, block, modulus in (("LOW", lower, youngs[0]), ("UP", upper, youngs[1])):
         out += [f"*MATERIAL,NAME={name}", "*ELASTIC", f"{modulus},0.3"]
         out += [f"*SOLID SECTION,ELSET=E{block.first_element},MATERIAL={name}"]
-    out += surface("SLAVE", slave_faces)
+    if slave_nodes:
+        block, side = (upper, bottom) if slave == "upper" else (lower, lower.top)
+        out += ["*SURFACE,NAME=SLAVE,TYPE=NODE", *rows(block.nodes_where(side), 1)]
+    else:
+        out += surface("SLAVE", slave_faces)
     out += surface("MASTER", master_faces)
     out += ["*SURFACE INTERACTION,NAME=SI"]
     out += behavior or ["*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", slope]
-    out += ["*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE", "SLAVE,MASTER"]
+    out += [f"*CONTACT PAIR,INTERACTION=SI,TYPE={pair}", "SLAVE,MASTER"]
     out += [step, *static]
     if press is not None:
         out += ["*BOUNDARY", f"UPTOP,3,3,{-press}"]
@@ -464,6 +473,147 @@ def decks():
             moved=("UPTOP,1,1,0.15", "UPTOP,2,2,0.05", "UPTOP,3,3,-0.02"),
             youngs=("20000.", "210000."),
             contact_print=("*CONTACT PRINT", "CDIS,CSTR"),
+        ),
+    )
+    yield from node_to_surface_decks()
+
+
+def node_to_surface_decks():
+    """The decks of node-to-surface contact (#149)."""
+    node_to_surface = {"pair": "NODE TO SURFACE"}
+    linear = ["*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", "1.e7,3."]
+    exponential = ["*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=EXPONENTIAL", "0.01,1."]
+    plate = {
+        "pressure": "20.",
+        "loaded": lambda key: key[0] <= 2,
+        "youngs": ("1000.", "210000."),
+        **node_to_surface,
+    }
+    plates = [
+        (
+            "contact_n2s_partial_opening",
+            [
+                f"{PLATE} with a node-to-surface pair: the slave nodes",
+                "at the far end of the plate lift off and lose their contact elements, so the",
+                "rows of the contact output are not those of all slave nodes.",
+            ],
+            {"behavior": ["*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", "1.e6,1."]},
+        ),
+        (
+            "contact_n2s_slow_convergence",
+            [
+                f"{PLATE} with a node-to-surface pair on a",
+                "pressure-overclosure of 1e8, with NLGEOM: increments 9 and 11 need more than",
+                "ten iterations, so ccx makes the next increment three quarters of their size;",
+                "increments 2 and 4 are cut back.",
+            ],
+            {
+                **NLGEOM,
+                "static": ("*STATIC", "0.25,1."),
+                "behavior": ["*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", "1.e8,1."],
+            },
+        ),
+    ]
+    for name, comment, changes in plates:
+        yield (
+            name,
+            deck(
+                comment,
+                Block("C3D6", (0, 0, 0), (4, 0.5, 1), (8, 1, 2), 1, 1),
+                Block("C3D15", (0, 0, 1), (4, 0.5, 0.1), (8, 1, 1), 101, 101, wedge_axis="y"),
+                **{**plate, **changes},
+            ),
+        )
+    yield (
+        "contact_n2s_nodes_exponential",
+        deck(
+            [
+                "A C3D20 block on a C3D8 block, joined by a node-to-surface pair whose slave",
+                "surface is a surface of nodes, with an exponential pressure-overclosure. The",
+                "midside nodes have no slave area and take theirs from the master face. The",
+                "first increment is cut back and then needs 17 iterations.",
+            ],
+            Block("C3D8", (0, 0, 0), (1, 1, 0.5), (3, 3, 1), 1, 1),
+            Block("C3D20", (0, 0, 0.5), (1, 1, 0.5), (2, 2, 1), 101, 101),
+            **node_to_surface,
+            slave_nodes=True,
+            behavior=exponential,
+            static=("*STATIC", "0.5,1."),
+            pressure="100.",
+        ),
+    )
+    yield (
+        "contact_n2s_initial_penetration",
+        deck(
+            [
+                "A C3D10 block (slave, six-node faces) that starts 0.002 inside a C3D20 block,",
+                "joined by a node-to-surface pair: ccx takes the initial penetration off over",
+                "the first increment only.",
+            ],
+            Block("C3D20", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
+            Block("C3D10", (0, 0, 0.498), (1, 1, 0.5), (2, 2, 1), 201, 101),
+            **node_to_surface,
+            behavior=linear,
+            static=("*STATIC", "0.5,1."),
+            pressure="100.",
+            contact_print=("*CONTACT PRINT", "CDIS,CSTR"),
+        ),
+    )
+    sliding = {
+        "behavior": linear,
+        "slave": "lower",
+        "step": "*STEP,NLGEOM",
+        "static": ("*STATIC", "0.25,1."),
+        "press": 0.05,
+        "youngs": ("2000.", "210000."),
+        **node_to_surface,
+    }
+    yield (
+        "contact_n2s_nlgeom",
+        deck(
+            [
+                "The deck contact_nlgeom with a node-to-surface pair: the nodes of the eight-node",
+                "slave faces slide under the master faces above them.",
+            ],
+            Block("C3D20R", (0, 0, 0), (1.5, 1.5, 0.5), (3, 3, 1), 1, 1),
+            Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (3, 3, 1), 301, 101),
+            **sliding,
+            contact_print=("*CONTACT PRINT,TOTALS=ONLY", "CELS"),
+        ),
+    )
+    yield (
+        "contact_n2s_two_steps",
+        deck(
+            [
+                "contact_n2s_nlgeom in two increments, then a second step that lifts the upper",
+                "block most of the way and moves it sideways: slave nodes lose their contact",
+                "elements, and ccx goes on printing the spring energies they had.",
+            ],
+            Block("C3D20R", (0, 0, 0), (1.5, 1.5, 0.5), (3, 3, 1), 1, 1),
+            Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (3, 3, 1), 301, 101),
+            **{**sliding, "static": ("*STATIC", "0.5,1.")},
+            later_steps=(
+                "*STEP,NLGEOM",
+                "*STATIC",
+                "0.5,1.",
+                "*BOUNDARY",
+                "UPTOP,3,3,-0.01",
+                "UPTOP,1,1,0.2",
+                "*END STEP",
+            ),
+        ),
+    )
+    yield (
+        "contact_n2s_cutbacks_fails",
+        deck(
+            [
+                "contact_n2s_nlgeom with a slave surface of nodes: the first increment",
+                "converges, the second diverges in each of its six attempts and ccx stops.",
+            ],
+            Block("C3D20R", (0, 0, 0), (1.5, 1.5, 0.5), (3, 3, 1), 1, 1),
+            Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (3, 3, 1), 301, 101),
+            **sliding,
+            slave_nodes=True,
         ),
     )
 

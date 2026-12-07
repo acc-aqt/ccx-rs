@@ -69,9 +69,10 @@ pub(crate) struct NodeToSurface {
     /// The contact elements, pair by pair in deck order, then by slave node.
     elements: Vec<Element>,
     /// Per slave node of all pairs, the spring energy of its contact element when the
-    /// elements were last evaluated with one at that node; zero if there was none in this
-    /// increment. Kept because ccx prints the energy of the n-th slave node for the n-th
-    /// contact element.
+    /// elements were last evaluated with one at that node, in whatever iteration, attempt,
+    /// increment or step that was; zero if there has been none. Kept because ccx prints the
+    /// energy of the n-th slave node for the n-th contact element, and never resets it
+    /// (nonlingeo.c zeroes `ener` where the first step with contact starts).
     energies: RefCell<Vec<f64>>,
 }
 
@@ -193,7 +194,9 @@ fn slave_nodes(shares: HashMap<NodeId, Vec<(usize, f64)>>) -> Vec<SlaveNode> {
 }
 
 impl NodeToSurface {
-    pub fn new(model: &Model) -> Self {
+    /// The node-to-surface pairs of `model`; `energies` are the spring energies the last
+    /// step ended with, none before the first step.
+    pub fn new(model: &Model, mut energies: Vec<f64>) -> Self {
         let mut pairs: Vec<Pair> = Vec::new();
         let mut first_node = 0;
         for pair in &model.contact_pairs {
@@ -215,33 +218,29 @@ impl NodeToSurface {
             });
             first_node += count;
         }
+        energies.resize(first_node, 0.0);
         NodeToSurface {
             pairs,
             started: false,
             elements: Vec::new(),
-            energies: RefCell::new(vec![0.0; first_node]),
+            energies: RefCell::new(energies),
         }
+    }
+
+    /// The spring energies per slave node, for the next step.
+    pub fn into_energies(self) -> Vec<f64> {
+        self.energies.into_inner()
     }
 
     /// Starts an attempt of an increment from the displacements `u` of the end of the last
     /// one. ccx keeps a penetration it finds at the very start of the first step, takes it
     /// off in proportion to what is left of the step during the first attempt of the first
-    /// increment, and drops it at the start of every other attempt. A `reattempt` keeps the
-    /// spring energies of the attempt before, as with surface-to-surface contact.
-    pub fn start_increment(
-        &mut self,
-        model: &Model,
-        u: &[[f64; 3]],
-        time: IncrementTime,
-        reattempt: bool,
-    ) {
+    /// increment, and drops it at the start of every other attempt.
+    pub fn start_increment(&mut self, model: &Model, u: &[[f64; 3]], time: IncrementTime) {
         let first = time.first_step && !self.started;
         self.started = true;
         for slave in self.pairs.iter_mut().flat_map(|pair| &mut pair.nodes) {
             slave.initial_penetration = 0.0;
-        }
-        if !reattempt {
-            self.energies.get_mut().fill(0.0);
         }
         self.generate(model, u, time, first);
     }

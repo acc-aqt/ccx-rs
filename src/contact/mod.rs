@@ -120,12 +120,18 @@ pub(crate) struct ContactElement {
     state: PointState,
 }
 
-/// The slave integration points of the last converged increment and their state variables,
-/// per contact pair and slave face: what the points of the next increment, also of the next
-/// step, start from (ccx `pslavsurfold` and `xstate`). Empty before the first increment and
-/// where no contact pair has points with a state.
+/// What the contact pairs keep from one increment to the next, also to the next step.
 #[derive(Debug, Default)]
-pub(crate) struct Committed(Vec<Vec<FacePoints>>);
+pub(crate) struct Committed {
+    /// The slave integration points of the last converged increment and their state
+    /// variables, per contact pair and slave face: what the points of the next increment
+    /// start from (ccx `pslavsurfold` and `xstate`). Empty before the first increment and
+    /// where no contact pair has points with a state.
+    points: Vec<Vec<FacePoints>>,
+    /// The spring energies of node-to-surface contact per slave node, which ccx keeps for
+    /// the whole job.
+    node_energies: Vec<f64>,
+}
 
 /// The slave integration points of a slave face, by their natural coordinates, and their
 /// state variables.
@@ -194,11 +200,11 @@ pub(crate) enum Contact {
 }
 
 impl Contact {
-    /// The contact pairs of `model`, if it has any, with the contact points the last step
-    /// ended with.
+    /// The contact pairs of `model`, if it has any, with what the last step left of them.
     pub fn new(model: &Model, committed: Committed) -> Option<Self> {
         if model.node_to_surface_contact() {
-            Some(Contact::NodeToSurface(NodeToSurface::new(model)))
+            let energies = committed.node_energies;
+            Some(Contact::NodeToSurface(NodeToSurface::new(model, energies)))
         } else {
             SurfaceToSurface::new(model, committed).map(Contact::SurfaceToSurface)
         }
@@ -223,7 +229,7 @@ impl Contact {
     ) -> Result<()> {
         match self {
             Contact::NodeToSurface(contact) => {
-                contact.start_increment(model, u, time, reattempt);
+                contact.start_increment(model, u, time);
                 Ok(())
             }
             Contact::SurfaceToSurface(contact) => {
@@ -265,10 +271,13 @@ impl Contact {
         }
     }
 
-    /// The contact points the step ended with, for the next step.
+    /// What the next step takes over.
     pub fn into_committed(self) -> Committed {
         match self {
-            Contact::NodeToSurface(_) => Committed::default(),
+            Contact::NodeToSurface(contact) => Committed {
+                node_energies: contact.into_energies(),
+                ..Committed::default()
+            },
             Contact::SurfaceToSurface(contact) => contact.into_committed(),
         }
     }
@@ -383,7 +392,7 @@ impl SurfaceToSurface {
             let naturals: Vec<[f64; 2]> = points.iter().map(|point| point.natural).collect();
             let old = self
                 .committed
-                .0
+                .points
                 .get(pair_index)
                 .and_then(|faces| faces.get(index));
             let starts = match old {
@@ -588,7 +597,10 @@ impl SurfaceToSurface {
                 .unwrap_or_default();
             faces[point.pair][point.face].push((point.natural, state));
         }
-        self.committed = Committed(faces);
+        self.committed = Committed {
+            points: faces,
+            ..Committed::default()
+        };
     }
 
     /// The contact points the step ends with, for the next step.
