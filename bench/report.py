@@ -2,8 +2,8 @@
 """Benchmark report: regenerates bench/REPORT.md and its plots from the result CSVs.
 
 Reads <results>/accuracy.csv, accuracy_summary.csv, perf.csv, suite.csv (and
-environment.csv if present), <suite-dir>/classification.txt and the "report"-tagged entries of
-docs/ccx-notes.toml (shared with the README), and writes the Markdown
+environment.csv if present), <suite-dir>/classification.txt and expected_failures.txt, and the
+"report"-tagged entries of docs/ccx-notes.toml (shared with the README), and writes the Markdown
 report with PNG plots in <report dir>/plots. By default the existing CSVs are reused;
 --rerun measures again first (release build, then the named harnesses):
   accuracy  bench/accuracy.py (analytical benchmarks, ccx-rs and ccx 2.24)      ~1 min
@@ -122,6 +122,30 @@ def read_classification(path):
             name, status, *reason = line.split("\t")
             decks.append((name, status, reason[0] if reason else ""))
     return counts, decks, reasons
+
+
+def read_expected_failures(path):
+    """Deck names from `name  reason` lines."""
+    lines = (line.split() for line in path.read_text().splitlines())
+    return [fields[0] for fields in lines if fields and not fields[0].startswith("#")]
+
+
+def in_scope(counts):
+    """Decks that pass check mode, excluded decks included."""
+    return counts.get("in-scope", 0) + counts.get("excluded", 0)
+
+
+def coverage(counts, expected_failures):
+    """In-scope decks that pass the gate: neither excluded nor an expected failure."""
+    return counts.get("in-scope", 0) - len(expected_failures)
+
+
+def coverage_breakdown(counts, expected_failures):
+    failures = len(expected_failures)
+    return (
+        f"{in_scope(counts)} in scope, {counts.get('excluded', 0)} excluded, "
+        f"{failures} expected failure{'' if failures == 1 else 's'}"
+    )
 
 
 # ---------------------------------------------------------------- environment
@@ -738,25 +762,28 @@ def agreement_section(rows, summary, suite, plots, notes):
     return out
 
 
-def coverage_section(classification, suite):
+def coverage_section(classification, expected_failures):
     counts, decks, reasons = classification
-    passing = sum(1 for r in suite if r["status"] == "pass")
     out = [
         "## CalculiX test-suite coverage",
         "",
         "scripts/classify_test_suite.py runs `ccx-rs --check` on every deck of the CalculiX "
         "test suite: a deck is in scope iff ccx-rs accepts every keyword, parameter and "
         "element type. In-scope decks are compared with ccx 2.24 output "
-        "(tests/ccx_test_suite.rs in `cargo test`; re-checked here by bench/report.py).",
+        "(tests/ccx_test_suite.rs in `cargo test`; re-checked here by bench/report.py), except "
+        "the excluded ones. Coverage is the number of in-scope decks that pass the gate: "
+        "in-scope decks minus excluded decks minus expected failures "
+        "(tests/suite/expected_failures.txt).",
         "",
         table(
-            ["decks", "in scope (compared)", "passing", "excluded", "unsupported"],
+            ["suite decks", "coverage", "in scope", "excluded", "expected failures", "unsupported"],
             [
                 [
                     counts.get("decks", len(decks)),
-                    counts.get("in-scope", 0),
-                    passing,
+                    coverage(counts, expected_failures),
+                    in_scope(counts),
                     counts.get("excluded", 0),
+                    len(expected_failures),
                     counts.get("unsupported", 0),
                 ]
             ],
@@ -1082,12 +1109,11 @@ def environment_section(environment, perf):
     return ["## Environment", "", table(["item", "value"], rows)]
 
 
-def headline(summary, suite, classification, perf):
+def headline(summary, classification, expected_failures):
     counts = classification[0]
     failed = sum(1 for s in summary if verdict(s).startswith("FAIL"))
     waived = sum(1 for s in summary if verdict(s) == "waived")
     worst = max((float(s["max_gate_ratio"]) for s in summary), default=0.0)
-    passing = sum(1 for r in suite if r["status"] == "pass")
     agree = sum(1 for s in summary if truthy(s["outputs_agree"]))
     return [
         "## Summary",
@@ -1097,8 +1123,8 @@ def headline(summary, suite, classification, perf):
         f"{failed} failed.",
         f"- ccx-rs vs ccx 2.24: {agree} of {len(summary)} benchmark series within the gate on "
         f"every level (max gate ratio {worst:.3g}).",
-        f"- Test suite: {counts.get('decks', 0)} decks, {counts.get('in-scope', 0)} in scope and "
-        f"compared, {passing} passing, {counts.get('excluded', 0)} excluded, "
+        f"- Test suite: coverage {coverage(counts, expected_failures)} of "
+        f"{counts.get('decks', 0)} suite decks ({coverage_breakdown(counts, expected_failures)}), "
         f"{counts.get('unsupported', 0)} unsupported.",
     ]
 
@@ -1109,6 +1135,7 @@ def build_report(results, suite_dir, report, environment, notes):
     perf = read_csv(results / "perf.csv")
     suite = read_csv(results / "suite.csv")
     classification = read_classification(suite_dir / "classification.txt")
+    expected_failures = read_expected_failures(suite_dir / "expected_failures.txt")
     plots = report.parent / "plots"
     plots.mkdir(parents=True, exist_ok=True)
     performance = performance_section(perf, plots)
@@ -1120,12 +1147,12 @@ def build_report(results, suite_dir, report, environment, notes):
         "Re-measure with `--rerun all` (see the script header).",
         "",
     ]
-    lines += headline(summary, suite, classification, perf)
+    lines += headline(summary, classification, expected_failures)
     lines += ["- " + next(line for line in soft_goal if line.startswith("Soft goal")), ""]
     lines += environment_section(environment, perf) + [""]
     lines += accuracy_section(rows, summary, plots) + [""]
     lines += agreement_section(rows, summary, suite, plots, notes) + [""]
-    lines += coverage_section(classification, suite) + [""]
+    lines += coverage_section(classification, expected_failures) + [""]
     lines += performance + [""]
     lines += soft_goal + [""]
     lines += differences_section(notes) + [""]

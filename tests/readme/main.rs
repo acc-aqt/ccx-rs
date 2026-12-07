@@ -296,7 +296,7 @@ fn newest_changelog_entry() -> String {
 }
 
 #[test]
-fn newest_changelog_entry_matches_the_crate_version_and_deck_count() {
+fn newest_changelog_entry_matches_the_crate_version_and_coverage() {
     let entry = newest_changelog_entry();
     let version = &entry[..entry.find(']').unwrap()];
     let crate_version = env!("CARGO_PKG_VERSION");
@@ -307,25 +307,26 @@ fn newest_changelog_entry_matches_the_crate_version_and_deck_count() {
     );
     let heading = entry.lines().next().unwrap_or_default();
     if heading.ends_with("- unreleased") {
-        // The deck count is written at release time; epic tickets change it before then.
+        // Coverage is written at release time; epic tickets change it before then.
         return;
     }
-    let coverage = entry
+    let section = entry
         .split("\n### Coverage\n")
         .nth(1)
         .unwrap_or_else(|| panic!("CHANGELOG.md's {version} entry has no `### Coverage` section"));
-    let before_of = &coverage[..coverage.find(" of ").unwrap_or(0)];
-    let decks: usize = before_of
+    let before_of = &section[..section.find(" of ").unwrap_or(0)];
+    let stated: usize = before_of
         .split_whitespace()
         .last()
         .and_then(|word| word.trim_matches('*').parse().ok())
         .unwrap_or_else(|| {
-            panic!("CHANGELOG.md's {version} Coverage should start `<new> of <total>`")
+            panic!("CHANGELOG.md's {version} Coverage should start `<coverage> of <total>`")
         });
-    let in_scope = inputs().classification.in_scope;
+    let coverage = inputs().classification.coverage();
     assert_eq!(
-        decks, in_scope,
-        "CHANGELOG.md's {version} Coverage says {decks} decks in scope but \
-         tests/suite/classification.txt has {in_scope}; fix CHANGELOG.md"
+        stated, coverage,
+        "CHANGELOG.md's {version} Coverage says {stated} decks but coverage \
+         (tests/suite/classification.txt minus tests/suite/expected_failures.txt) is {coverage}; \
+         fix CHANGELOG.md"
     );
 }

@@ -8,7 +8,7 @@ Baseline release: no history, only the state of ccx-rs before the first epic.
 
 ### Coverage
 
-30 of 643 CalculiX test decks in scope: ccx-rs runs them and compares their output with ccx 2.24.
+54 of 643 CalculiX test decks pass the gate against ccx 2.24.
 
 ### Performance
 
