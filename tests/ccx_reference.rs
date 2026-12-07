@@ -769,3 +769,26 @@ fn an_initial_penetration_is_taken_off_over_the_first_step_like_ccx() {
 fn contact_that_opens_over_a_part_of_the_surface_takes_the_iterations_of_ccx() {
     assert_contact_deck_matches_ccx("contact_partial_opening");
 }
+
+/// `*CONTACT PRINT, FREQUENCY=2` followed by `*CONTACT FILE, FREQUENCY=3` in a step of four
+/// increments: the last value read holds for both files.
+#[test]
+fn frequency_on_the_contact_output_cards_sets_the_written_increments_like_ccx() {
+    let name = "contact_output_frequency";
+    assert_contact_deck_matches_ccx(name);
+
+    let reference = common::repo_path("tests/reference");
+    let dat = std::fs::read_to_string(reference.join(format!("{name}.dat"))).unwrap();
+    let dat = common::dat::parse(&dat).unwrap();
+    let written: Vec<Option<u32>> = dat.increments.iter().map(|i| i.increment).collect();
+    assert_eq!(written, [Some(3), Some(4)]);
+    let frd = std::fs::read_to_string(reference.join(format!("{name}.frd"))).unwrap();
+    let frd = common::frd::parse(&frd).unwrap();
+    let contact_blocks: Vec<usize> = frd
+        .results
+        .iter()
+        .filter(|block| block.name() == "CONTACT")
+        .map(|block| block.increment())
+        .collect();
+    assert_eq!(contact_blocks, [3, 4]);
+}
