@@ -176,14 +176,16 @@ impl Contact {
         })
     }
 
-    /// Starts an increment from the displacements `u` of the end of the last one: places the
-    /// slave integration points, pairs each with the master face it faces and makes the
-    /// contact elements.
+    /// Starts an attempt of an increment from the displacements `u` of the end of the last
+    /// one: places the slave integration points, pairs each with the master face it faces and
+    /// makes the contact elements. A `reattempt` keeps the spring energies the points had in
+    /// the attempt before: ccx zeroes them only where an increment is new (nonlingeo.c).
     pub fn start_increment(
         &mut self,
         model: &Model,
         u: &[[f64; 3]],
         time: IncrementTime,
+        reattempt: bool,
     ) -> Result<()> {
         let position = |node: NodeId| position(model, u, node);
         let planes = self.master.planes(position);
@@ -236,7 +238,11 @@ impl Contact {
                 });
             }
         }
-        *self.energies.borrow_mut() = vec![0.0; self.points.len()];
+        let energies = self.energies.get_mut();
+        if !reattempt {
+            energies.clear();
+        }
+        energies.resize(self.points.len(), 0.0);
         Ok(())
     }
 

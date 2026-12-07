@@ -178,7 +178,7 @@ pub fn solve_step(
             end: fraction,
         };
         if let Some(ContactStep { contact, .. }) = &mut contact {
-            contact.start_increment(model, &u, contact_time)?;
+            contact.start_increment(model, &u, contact_time, sizes.cutbacks > 0)?;
         }
         let (predicted, prediction) = predicted(&u, velocity.as_deref(), increment_time, &dofs);
         convergence.start_attempt(prediction);
