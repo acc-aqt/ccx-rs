@@ -254,6 +254,24 @@ fn excluded_test_suite_decks_run() {
     }
 }
 
+/// Kinematic hardening (beampkin; beampd with a prescribed displacement and an automatic
+/// step) and combined hardening with `*CYCLIC HARDENING` (beampik), all under NLGEOM with a
+/// load reversal in the second step.
+#[test]
+fn kinematic_and_combined_hardening_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["beampkin", "beampd", "beampik"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
 #[test]
 fn beampiso_takes_the_attempts_and_iterations_of_ccx() {
     let name = "beampiso";

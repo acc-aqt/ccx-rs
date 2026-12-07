@@ -42,9 +42,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**66 of 643 CalculiX test decks** (10.3%) pass the gate against ccx 2.24 (67 in scope, 1 excluded, 0 expected failures).
+**69 of 643 CalculiX test decks** (10.7%) pass the gate against ccx 2.24 (70 in scope, 1 excluded, 0 expected failures).
 
-Supported: 2 of 20 analysis procedures, 8 of 68 element types and 36 of 155 keywords (27 of these items partially; 17 more keywords are accepted but have no effect).
+Supported: 2 of 20 analysis procedures, 8 of 68 element types and 37 of 155 keywords (28 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -148,7 +148,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 36 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 36 of 155 supported</summary>
+<summary>Keywords: 37 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -184,7 +184,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 36 of 155 keyw
 | `*COUPLING` | Not supported |  | 15 | 0 |
 | `*CRACK PROPAGATION` | Not supported |  | 5 | 0 |
 | `*CREEP` | Not supported |  | 6 | 0 |
-| `*CYCLIC HARDENING` | Not supported |  | 1 | 1 |
+| `*CYCLIC HARDENING` | Partial | The isotropic part of combined hardening: the size of the yield surface against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain. As in ccx it must follow a \*PLASTIC with HARDENING=COMBINED or KINEMATIC in its material and is an error after any other \*PLASTIC. Temperature tables are errors. | 1 | — |
 | `*CYCLIC SYMMETRY MODEL` | Not supported |  | 32 | 0 |
 | `*DAMAGE INITIATION` | Not supported |  | 2 | 0 |
 | `*DAMPING` | Accepted (no effect) | Only used by dynamic analyses, which ccx-rs does not support. | 6 | — |
@@ -267,7 +267,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 36 of 155 keyw
 | `*OUTPUT` | Partial | FREQUENCY=n sets which increments of a nonlinear step are written, from this step on, like FREQUENCY= on \*NODE PRINT, \*EL PRINT, \*NODE FILE and \*EL FILE (every n-th and the last; 0 and negative values change nothing); a linear static step has one increment. FIELD and HISTORY are accepted with no effect, as ccx ignores them. No FREQUENCYF= or other parameters. | 1 | — |
 | `*PART` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 1 | — |
 | `*PHYSICAL CONSTANTS` | Accepted (no effect) | Absolute zero, Stefan-Boltzmann and gravitational constants: only used by thermal, radiation and NEWTON loads, which ccx-rs does not support. | 34 | — |
-| `*PLASTIC` | Partial | Isotropic hardening (the default, or HARDENING=ISOTROPIC) on isotropic \*ELASTIC: the yield stress against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain (ccx does not check the order). Small-strain without NLGEOM and finite-strain under NLGEOM, as in ccx; as in ccx the card makes every step nonlinear. HARDENING=KINEMATIC, COMBINED, USER and JOHNSON COOK, \*PLASTIC on orthotropic \*ELASTIC and temperature tables are errors. | 23 | — |
+| `*PLASTIC` | Partial | On isotropic \*ELASTIC: the stress against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain (ccx does not check the order). Isotropic hardening (the default, or HARDENING=ISOTROPIC), kinematic hardening (HARDENING=KINEMATIC or COMBINED, which ccx does not tell apart) and combined hardening (either of the two followed by \*CYCLIC HARDENING). Small-strain without NLGEOM and finite-strain under NLGEOM, as in ccx; as in ccx the card makes every step nonlinear, and without NLGEOM the back stress of kinematic and combined hardening moves against the plastic flow (incplas_lin.f), so that a reversed load does not yield early and the result depends on the increments. HARDENING=USER and JOHNSON COOK, \*PLASTIC on orthotropic \*ELASTIC and temperature tables are errors. | 23 | — |
 | `*PRE-TENSION SECTION` | Not supported |  | 9 | 0 |
 | `*RADIATE` | Not supported |  | 10 | 0 |
 | `*RANDOMFIELD` † | Not supported |  | 0 | 0 |

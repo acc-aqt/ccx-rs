@@ -549,6 +549,13 @@ fn a_cutback_while_yielding_restarts_from_the_committed_plastic_state_like_ccx()
 }
 
 #[test]
+fn kinematic_and_combined_hardening_yield_back_under_a_reversed_load_like_ccx() {
+    let name = "plastic_kinematic_and_combined";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
 fn a_law_that_cannot_integrate_cuts_the_increment_back_until_the_minimum_like_ccx() {
     let name = "plastic_law_cutback_fails";
     common::assert_failing_deck_matches_ccx(

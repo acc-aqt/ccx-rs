@@ -164,8 +164,13 @@ pub struct HardeningPoint {
 #[derive(Debug, Clone)]
 pub struct Plastic {
     pub elastic: IsotropicElastic,
-    /// The isotropic hardening curve, by increasing plastic strain.
+    /// The isotropic hardening curve, by increasing plastic strain: the data of `*PLASTIC`
+    /// with isotropic hardening, or of `*CYCLIC HARDENING` (combined hardening). Empty for
+    /// kinematic hardening.
     pub isotropic: Vec<HardeningPoint>,
+    /// The kinematic hardening curve: the data of `*PLASTIC, HARDENING=KINEMATIC` or
+    /// `COMBINED`. Empty for isotropic hardening.
+    pub kinematic: Vec<HardeningPoint>,
 }
 
 /// `*DEFORMATION PLASTICITY`: the constants of the Ramberg-Osgood law
