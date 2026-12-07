@@ -1,5 +1,5 @@
-//! The contact cards of the reader: `*SURFACE INTERACTION`, `*SURFACE BEHAVIOR` and
-//! `*CONTACT PAIR`. What ccx-rs does not handle is an error naming it (ADR 0002).
+//! The contact cards of the reader: `*SURFACE INTERACTION`, `*SURFACE BEHAVIOR`, `*FRICTION`
+//! and `*CONTACT PAIR`. What ccx-rs does not handle is an error naming it (ADR 0002).
 
 mod common;
 
@@ -247,7 +247,10 @@ fn contact_keywords_outside_the_scope_stay_unsupported_keywords() {
             "*CLEARANCE",
         ),
         ("*CONTACT DAMPING\n0.1\n", "*CONTACTDAMPING"),
-        ("*FRICTION\n0.2,1.e5\n", "*FRICTION"),
+        (
+            "*CHANGE FRICTION,INTERACTION=SI\n",
+            "*CHANGEFRICTION",
+        ),
     ] {
         assert_fails_with(
             solve_text(
@@ -257,6 +260,69 @@ fn contact_keywords_outside_the_scope_stay_unsupported_keywords() {
             &[&format!("unsupported keyword {keyword}")],
         );
     }
+}
+
+#[test]
+fn friction_with_a_coefficient_and_a_stick_slope_is_in_scope() {
+    let interaction = format!("{INTERACTION}*FRICTION\n0.2,1.e5\n");
+    assert_check_passes("friction", &deck(&format!("{interaction}{PAIR}"), ""));
+}
+
+#[test]
+fn a_friction_coefficient_that_is_not_positive_is_an_error_as_in_ccx() {
+    for line in ["0.,1.e5", "-0.2,1.e5"] {
+        let interaction = format!("{INTERACTION}*FRICTION\n{line}\n");
+        assert_fails_with(
+            solve_text("mu.inp", &deck(&format!("{interaction}{PAIR}"), "")),
+            &[
+                "friction coefficient must be strictly positive",
+                &format!("line {} of mu.inp", CONTACT_LINE + 4),
+            ],
+        );
+    }
+}
+
+#[test]
+fn friction_without_a_positive_stick_slope_is_unsupported() {
+    // ccx replaces a missing or non-positive stick slope by a default taken from the first
+    // material.
+    for line in ["0.2", "0.2,0.", "0.2,-1."] {
+        let interaction = format!("{INTERACTION}*FRICTION\n{line}\n");
+        assert_fails_with(
+            solve_text("slope.inp", &deck(&format!("{interaction}{PAIR}"), "")),
+            &["*FRICTION", "stick slope", "positive"],
+        );
+    }
+}
+
+#[test]
+fn friction_needs_a_surface_interaction_a_data_line_and_no_parameters() {
+    assert_fails_with(
+        solve_text("orphan.inp", &deck("*FRICTION\n0.2,1.e5\n", "")),
+        &["*FRICTION outside *SURFACE INTERACTION"],
+    );
+    let no_data = format!("{INTERACTION}*FRICTION\n");
+    assert_fails_with(
+        solve_text("data.inp", &deck(&format!("{no_data}{PAIR}"), "")),
+        &["*FRICTION needs a data line: friction coefficient, stick slope"],
+    );
+    let parameter = format!("{INTERACTION}*FRICTION,TAUMAX=1.\n0.2,1.e5\n");
+    assert_fails_with(
+        solve_text("parameter.inp", &deck(&format!("{parameter}{PAIR}"), "")),
+        &["unsupported parameter TAUMAX on *FRICTION"],
+    );
+}
+
+#[test]
+fn friction_inside_a_step_is_an_error() {
+    // ccx takes it there only after *CHANGE FRICTION.
+    assert_fails_with(
+        solve_text(
+            "step.inp",
+            &deck(&format!("{INTERACTION}{PAIR}"), "*FRICTION\n0.2,1.e5\n"),
+        ),
+        &["*FRICTION must be placed before the first *STEP"],
+    );
 }
 
 #[test]

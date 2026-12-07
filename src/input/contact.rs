@@ -1,11 +1,13 @@
-//! The contact cards: `*SURFACE INTERACTION`, `*SURFACE BEHAVIOR` and `*CONTACT PAIR` (ccx
-//! surfaceinteractions.f, surfacebehaviors.f, contactpairs.f). All three stand before the
-//! first step.
+//! The contact cards: `*SURFACE INTERACTION`, `*SURFACE BEHAVIOR`, `*FRICTION` and
+//! `*CONTACT PAIR` (ccx surfaceinteractions.f, surfacebehaviors.f, frictions.f,
+//! contactpairs.f). All four stand before the first step.
 
 use super::DeckReader;
 use super::cards::Card;
 use crate::error::{Error, Result};
-use crate::model::{ContactPair, Model, PressureOverclosure, Procedure, Step, SurfaceInteraction};
+use crate::model::{
+    ContactPair, Friction, Model, PressureOverclosure, Procedure, Step, SurfaceInteraction,
+};
 
 impl DeckReader {
     pub(super) fn read_surface_interaction(&mut self, card: &Card) -> Result<()> {
@@ -19,6 +21,7 @@ impl DeckReader {
         interactions.push(SurfaceInteraction {
             name: name.to_string(),
             behavior: None,
+            friction: None,
         });
         Ok(())
     }
@@ -54,6 +57,37 @@ impl DeckReader {
             return Err(no_slope());
         }
         interaction.behavior = Some(PressureOverclosure::Linear { slope });
+        Ok(())
+    }
+
+    /// `*FRICTION` with data lines `friction coefficient, stick slope`; as in ccx the last
+    /// line counts.
+    pub(super) fn read_friction(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        let interaction = self
+            .model
+            .surface_interactions
+            .last_mut()
+            .ok_or_else(|| card.error("*FRICTION outside *SURFACE INTERACTION"))?;
+        let data = card.data.last().ok_or_else(|| {
+            card.error("*FRICTION needs a data line: friction coefficient, stick slope")
+        })?;
+        let coefficient = data.real(0)?;
+        if coefficient <= 0.0 {
+            return Err(data.error("friction coefficient must be strictly positive"));
+        }
+        let stick_slope = data.real(1)?;
+        if stick_slope <= 0.0 {
+            // ccx then takes half the first constant of the first material, with a warning.
+            return Err(data.error(
+                "*FRICTION needs a positive stick slope; ccx's default stick slope is not \
+                 supported",
+            ));
+        }
+        interaction.friction = Some(Friction {
+            coefficient,
+            stick_slope,
+        });
         Ok(())
     }
 
@@ -112,4 +146,39 @@ pub(super) fn check_steps(model: &Model, steps: &[Step]) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::input::{DeckSource, read_deck};
+    use crate::model::Friction;
+
+    #[test]
+    fn friction_belongs_to_the_interaction_it_follows_and_its_last_line_counts() {
+        let deck = "*NODE\n1,0,0,0\n*SURFACE INTERACTION,NAME=SMOOTH\n\
+                    *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1.e7\n\
+                    *SURFACE INTERACTION,NAME=ROUGH\n*FRICTION\n0.1,2.e4\n0.2,1.e5\n\
+                    *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1.e7\n*STEP\n*STATIC\n\
+                    *END STEP\n";
+        let source = DeckSource::in_memory([("job.inp", deck)]);
+        let model = read_deck(&source, "job.inp", &mut Vec::new())
+            .expect("deck reads")
+            .model;
+
+        let friction: Vec<_> = model
+            .surface_interactions
+            .iter()
+            .map(|interaction| interaction.friction)
+            .collect();
+        assert_eq!(
+            friction,
+            [
+                None,
+                Some(Friction {
+                    coefficient: 0.2,
+                    stick_slope: 1.0e5
+                })
+            ]
+        );
+    }
 }
