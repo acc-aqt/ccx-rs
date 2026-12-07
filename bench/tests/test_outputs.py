@@ -2,7 +2,7 @@
 
 import math
 
-from outputs import Block, compare, gate_ratio, read_dat
+from outputs import Block, compare, gate_ratio, iteration_table, read_dat, read_frd, read_sta
 
 
 def block(title, rows):
@@ -91,3 +91,75 @@ def test_section_print_parts_are_blocks_named_after_their_surface(tmp_path):
     assert f"statistics for surface set S1: {area}" in titles
     s2 = blocks[titles.index(f"statistics for surface set S2: {area}")]
     assert s2.ids == [()] and s2.rows[0][2] == 7.0
+
+
+STA_HEADER = (
+    "SUMMARY OF JOB INFORMATION\n"
+    "  STEP      INC     ATT  ITRS     TOT TIME     STEP TIME      INC TIME\n"
+)
+# ccx 2.24 on the suite deck beamp2rotate, first rows: a cutback in increment 1 of step 2.
+STA_ROWS = [
+    "     1          1     1     6  0.100000E+01  0.100000E+01  0.100000E+01\n",
+    "     2          1     1U    8  0.100000E+01  0.000000E+00  0.100000E+01\n",
+    "     2          1     2     7  0.150000E+01  0.500000E+00  0.500000E+00\n",
+]
+
+
+def write_sta(path, rows):
+    path.write_text(STA_HEADER + "".join(rows))
+    return read_sta(path)
+
+
+def test_a_status_file_is_read_as_attempts_with_their_iterations(tmp_path):
+    # (step, increment, attempt, converged, iterations)
+    assert write_sta(tmp_path / "a.sta", STA_ROWS) == [
+        (1, 1, 1, True, 6),
+        (2, 1, 1, False, 8),
+        (2, 1, 2, True, 7),
+    ]
+
+
+def test_the_iteration_table_marks_the_first_row_that_differs(tmp_path):
+    reference = write_sta(tmp_path / "ref.sta", STA_ROWS)
+    converged_at_once = "     2          1     1     5  0.200000E+01  0.100000E+01  0.100000E+01\n"
+    actual = write_sta(tmp_path / "act.sta", [STA_ROWS[0], converged_at_once])
+    lines = iteration_table(actual, reference).splitlines()
+    marked = [line for line in lines if "first difference" in line]
+    assert marked == ["     2     1   1     5 |    2     1   1U    8  <-- first difference"]
+    assert "     1     1   1     6 |    1     1   1     6" in lines
+    # ccx-rs has no third row
+    assert lines[-1].split("|")[0].strip() == "-"
+
+
+def test_the_iteration_table_says_when_all_rows_match(tmp_path):
+    reference = write_sta(tmp_path / "ref.sta", STA_ROWS)
+    table = iteration_table(reference, reference)
+    assert "all 3 rows equal ccx 2.24's" in table
+    assert "first difference" not in table
+
+
+def test_linear_steps_have_no_iteration_table(tmp_path):
+    linear = [
+        "     1          1     1     1  0.100000E+01  0.100000E+01  0.100000E+01\n",
+        "     2          1     1     1  0.200000E+01  0.100000E+01  0.100000E+01\n",
+    ]
+    attempts = write_sta(tmp_path / "a.sta", linear)
+    assert iteration_table(attempts, attempts) is None
+    assert iteration_table(attempts, attempts[:1]) is None
+
+
+def test_frd_rows_of_more_than_six_components_continue_on_the_next_lines(tmp_path):
+    # ccx 2.24 on the suite deck anipla2: node 2 of an SDV block with 20 components.
+    (tmp_path / "a.frd").write_text(
+        "    1PSTEP                         1           1           1\n"
+        " -4  SDV        20    1\n"
+        " -1         2 1.99992E-02-9.99960E-03-9.99960E-03 1.99992E-02 1.26036E-16 1.76327E-16\n"
+        " -2          -5.60593E-17 1.99992E-02-9.99960E-03-9.99960E-03 1.99992E-02 1.26036E-16\n"
+        " -2           1.76327E-16-5.60593E-17 0.00000E+00 0.00000E+00 0.00000E+00 0.00000E+00\n"
+        " -2           0.00000E+00 0.00000E+00\n"
+        " -3\n"
+    )
+    (block,) = read_frd(tmp_path / "a.frd")
+    assert block.ids == [(2,)]
+    assert len(block.rows[0]) == 20 and len(block.last_digit[0]) == 20
+    assert block.rows[0][6] == -5.60593e-17 and block.rows[0][12] == 1.76327e-16

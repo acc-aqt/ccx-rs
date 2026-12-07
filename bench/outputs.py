@@ -1,7 +1,8 @@
 """Read .dat/.frd result blocks and compare two solvers' outputs with the spec accuracy gate:
 per block, max|a-b| <= 1e-6*max|b| + 1e-12, plus structural equality (same blocks, same rows).
 .frd values carry 6 significant digits, so one unit in the last printed digit is also allowed
-(same rule as tests/common/frd.rs)."""
+(same rule as tests/common/frd.rs). The status file (.sta) is read only to explain a failure: it
+is not gated."""
 
 import math
 import re
@@ -94,6 +95,11 @@ def read_frd(path):
             fields = [line[i : i + 12] for i in range(13, len(line.rstrip("\n")), 12)]
             block.rows.append([float(f) for f in fields])
             block.last_digit.append([_ulp(f) for f in fields])
+        elif line.startswith(" -2") and block is not None and block.rows:
+            # A block of more than six components continues its row on -2 lines.
+            fields = [line[i : i + 12] for i in range(13, len(line.rstrip("\n")), 12)]
+            block.rows[-1].extend(float(f) for f in fields)
+            block.last_digit[-1].extend(_ulp(f) for f in fields)
         elif line.startswith(" -3"):
             block = None
     return blocks
@@ -141,6 +147,62 @@ def gate_ratio(actual, reference, rel=REL):
                     return math.inf
                 worst = max(worst, abs(va - vb) / (tol + max(da, db)))
     return worst
+
+
+def read_sta(path):
+    """The attempts of a status file in file order, each (step, increment, attempt, converged,
+    iterations). ccx marks an abandoned attempt (a cutback, or the one that stops the run) with
+    a U after the attempt number."""
+    attempts = []
+    for line in open(path).read().splitlines()[2:]:
+        fields = line.split()
+        if fields:
+            step, increment, attempt, iterations = fields[:4]
+            attempts.append(
+                (
+                    int(step),
+                    int(increment),
+                    int(attempt.rstrip("U")),
+                    not attempt.endswith("U"),
+                    int(iterations),
+                )
+            )
+    return attempts
+
+
+def iteration_table(actual, reference):
+    """The attempts of both solvers (from read_sta) side by side with the first row that differs
+    marked, or one line saying that all rows match. None if neither run has a nonlinear step: a
+    linear step is one attempt of one iteration. Same text as tests/common/sta.rs."""
+    if all(a[1:] == (1, 1, True, 1) for a in actual + reference):
+        return None
+    if actual == reference:
+        return (
+            f"attempts and iterations (.sta): all {len(reference)} rows equal ccx 2.24's, "
+            "so the difference is not in the iterations"
+        )
+
+    def cell(row):
+        if row is None:
+            return f"{'-':>19}"
+        step, increment, attempt, converged, iterations = row
+        return f"{step:>4} {increment:>5} {attempt:>3}{' ' if converged else 'U'} {iterations:>4}"
+
+    heading = "step   inc att  itrs"
+    lines = [
+        "attempts and iterations (.sta; U: attempt abandoned):",
+        f"  {'ccx-rs':<19} | {'ccx 2.24':<19}",
+        f"  {heading:<19} | {heading:<19}",
+    ]
+    marked = False
+    for index in range(max(len(actual), len(reference))):
+        a = actual[index] if index < len(actual) else None
+        r = reference[index] if index < len(reference) else None
+        mark = ""
+        if a != r and not marked:
+            marked, mark = True, "  <-- first difference"
+        lines.append(f"  {cell(a)} | {cell(r)}{mark}")
+    return "\n".join(lines)
 
 
 def frd_field(blocks, name, step=1):

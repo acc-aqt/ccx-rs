@@ -458,3 +458,50 @@ def test_suite_tolerances_are_read_per_deck(tmp_path):
     path.write_text("# comment\nbeampis 1e-5 iterative solver\n\n")
     assert report.read_tolerances(path) == {"beampis": 1e-5}
     assert report.read_tolerances(tmp_path / "missing.txt") == {}
+
+
+FAKE_CCX_RS = """#!/bin/sh
+# Stands in for ccx-rs: writes prepared output for the job named after -i.
+cp "{outputs}/$2.dat" "{outputs}/$2.frd" "{outputs}/$2.sta" .
+"""
+STA_HEADER = (
+    "SUMMARY OF JOB INFORMATION\n"
+    "  STEP      INC     ATT  ITRS     TOT TIME     STEP TIME      INC TIME\n"
+)
+STA_ROW = "     1          1     1     {}  0.100000E+01  0.100000E+01  0.100000E+01\n"
+DAT = (
+    "\n displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n"
+    "         1  {}  0.000000E+00  0.000000E+00\n"
+)
+
+
+def suite_deck_run(tmp_path, value, iterations, reference_iterations):
+    """run_suite_deck on a deck whose ccx-rs output and reference are made up here."""
+    deck, produced, reference = tmp_path / "decks/beam", tmp_path / "out", tmp_path / "reference"
+    for directory in (deck, produced, reference):
+        directory.mkdir(parents=True)
+    (deck / "beam.inp").write_text("*NODE\n")
+    for directory, x, itrs in (
+        (produced, value, iterations),
+        (reference, "1.000000E+00", reference_iterations),
+    ):
+        (directory / "beam.dat").write_text(DAT.format(x))
+        (directory / "beam.frd").write_text("")
+        (directory / "beam.sta").write_text(STA_HEADER + STA_ROW.format(itrs))
+    ccx_rs = tmp_path / "ccx-rs"
+    ccx_rs.write_text(FAKE_CCX_RS.format(outputs=produced))
+    ccx_rs.chmod(0o755)
+    return report.run_suite_deck(deck, reference, ccx_rs)
+
+
+def test_a_failing_nonlinear_suite_deck_reports_both_solvers_iterations(tmp_path):
+    row, table = suite_deck_run(tmp_path, "2.000000E+00", iterations=5, reference_iterations=4)
+    assert row["status"] == "fail"
+    assert "     1     1   1     5 |    1     1   1     4  <-- first difference" in table
+
+
+def test_a_passing_suite_deck_has_no_iteration_table_and_the_same_row(tmp_path):
+    # The status file is not gated: other iterations alone do not fail the deck.
+    row, table = suite_deck_run(tmp_path, "1.000000E+00", iterations=5, reference_iterations=4)
+    assert (row["status"], row["gate_ratio"], table) == ("pass", "0", None)
+    assert list(row) == ["deck", "status", "gate_ratio", "seconds"]
