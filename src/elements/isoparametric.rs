@@ -67,7 +67,8 @@ pub(super) fn empty_state(nodes: usize, points: usize) -> ElementState {
 /// `f_a = B_a^T S det w` and to the upper block triangle of the tangent: material part
 /// `B^T C B`, and under large deformation `B = B(F)` plus the initial-stress part
 /// `dN_a S dN_b I`. Returns the law's tangent at the point. A law that asks for a cutback
-/// adds nothing but its request; a law that stops the run is the error.
+/// adds its request and the response it gives meanwhile, with the state left as committed; a
+/// law that stops the run is the error.
 pub(super) fn add_point(
     state: &mut ElementState,
     evaluation: &Evaluation<'_>,
@@ -117,13 +118,11 @@ pub(super) fn add_point(
     };
     let response = match law.evaluate(&input, &mut law_state) {
         Ok(response) => response,
-        Err(LawFailure::CutBack { factor }) => {
+        Err(LawFailure::CutBack { factor, response }) => {
             let smallest = state.cut_back.map_or(factor, |other| other.min(factor));
             state.cut_back = Some(smallest);
-            MaterialResponse {
-                stress: [0.0; 6],
-                tangent: [[0.0; 6]; 6],
-            }
+            law_state.copy_from_slice(input.committed.state);
+            *response
         }
         Err(LawFailure::Stop(message)) => return Err(message),
     };
