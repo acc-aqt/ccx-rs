@@ -42,7 +42,7 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**58 of 643 CalculiX test decks** (9.0%) pass the gate against ccx 2.24 (59 in scope, 1 excluded, 0 expected failures).
+**60 of 643 CalculiX test decks** (9.3%) pass the gate against ccx 2.24 (61 in scope, 1 excluded, 0 expected failures).
 
 Supported: 2 of 20 analysis procedures, 8 of 68 element types and 34 of 155 keywords (25 of these items partially; 17 more keywords are accepted but have no effect).
 
@@ -302,7 +302,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 34 of 155 keyw
 | `*UNCOUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 1 | 0 |
 | `*USE REFINED MESH` | Not supported |  | 1 | 1 |
 | `*USER ELEMENT` | Not supported |  | 9 | 0 |
-| `*USER MATERIAL` | Partial | CONSTANTS=n with the constants at one temperature, eight to a line as in ccx. The law is one of ccx's built-in laws, selected by the start of the material name as in ccx (umat_main.f); only LIN_ISO_EL (isotropic linear elasticity) is built. A name that selects another of ccx's built-in laws (ABAQUS, ABAQUSNL, ANISO_CREEP, CIARLET_EL, COMPRESSION_ONLY, ELASTIC_FIBER, IDEAL_GAS, JOHNSONCOOK, LIN_EL_COROT, SINGLE_CRYSTAL, SINGLE_CRYSTAL_CREEP, TENSION_ONLY, UNDO_NLGEOM_LIN_EL, UNDO_NLGEOM_LIN_ISO_EL) or none of them is an error: no user code is loaded (no USER routine, no @library). As in ccx the card makes every step nonlinear and switches NLGEOM off until a \*STEP, NLGEOM. A card without data lines (to be followed by \*ELASTIC), TYPE=THERMAL and temperature tables are not supported. | 20 | — |
+| `*USER MATERIAL` | Partial | CONSTANTS=n with the constants at one temperature, eight to a line as in ccx. The law is one of ccx's built-in laws, selected by the start of the material name as in ccx (umat_main.f); LIN_ISO_EL (isotropic linear elasticity), ABAQUS and ABAQUSNL are built. ABAQUS and ABAQUSNL are ccx's interfaces for Abaqus-style routines (ABAQUSNL hands the routine the logarithmic strain) and run ccx's sample routine umat.f only: isotropic linear elasticity from E, nu; no other routine can be supplied. A name that selects another of ccx's built-in laws (ANISO_CREEP, CIARLET_EL, COMPRESSION_ONLY, ELASTIC_FIBER, IDEAL_GAS, JOHNSONCOOK, LIN_EL_COROT, SINGLE_CRYSTAL, SINGLE_CRYSTAL_CREEP, TENSION_ONLY, UNDO_NLGEOM_LIN_EL, UNDO_NLGEOM_LIN_ISO_EL) or none of them is an error: no user code is loaded (no USER routine, no @library). As in ccx the card makes every step nonlinear and switches NLGEOM off until a \*STEP, NLGEOM. A card without data lines (to be followed by \*ELASTIC), TYPE=THERMAL and temperature tables are not supported. | 20 | — |
 | `*USER SECTION` | Not supported |  | 6 | 0 |
 | `*VALUES AT INFINITY` | Not supported |  | 1 | 0 |
 | `*VIEWFACTOR` | Not supported |  | 2 | 0 |
