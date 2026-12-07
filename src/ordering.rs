@@ -202,3 +202,227 @@ impl Dissection<'_> {
             .unwrap()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::solver::{FaerCholesky, LinearSolver, SymmetricMatrix};
+    use crate::timing::PhaseTimes;
+
+    const DOFS: usize = 3;
+
+    /// A structured grid of hexahedra with `nodes[axis]` nodes along each axis at unit
+    /// spacing, `DOFS` unknowns per node and the nodes numbered x-fastest.
+    struct Grid {
+        nodes: [usize; 3],
+    }
+
+    impl Grid {
+        fn node_count(&self) -> usize {
+            self.nodes.iter().product()
+        }
+
+        fn size(&self) -> usize {
+            DOFS * self.node_count()
+        }
+
+        fn coordinates(&self, node: usize) -> [usize; 3] {
+            let [nx, ny, _] = self.nodes;
+            [node % nx, node / nx % ny, node / (nx * ny)]
+        }
+
+        /// The position of every unknown: that of its node.
+        fn positions(&self) -> Vec<[f64; 3]> {
+            (0..self.size())
+                .map(|unknown| self.coordinates(unknown / DOFS).map(|i| i as f64))
+                .collect()
+        }
+
+        /// The sorted unknowns of every hexahedron.
+        fn groups(&self) -> Vec<Vec<usize>> {
+            let [nx, ny, nz] = self.nodes;
+            let mut groups = Vec::new();
+            for k in 0..nz - 1 {
+                for j in 0..ny - 1 {
+                    for i in 0..nx - 1 {
+                        let mut group = Vec::new();
+                        for corner in 0..8 {
+                            let [di, dj, dk] = [corner & 1, corner >> 1 & 1, corner >> 2];
+                            let node = (i + di) + nx * ((j + dj) + ny * (k + dk));
+                            group.extend((0..DOFS).map(|dof| DOFS * node + dof));
+                        }
+                        group.sort_unstable();
+                        groups.push(group);
+                    }
+                }
+            }
+            groups
+        }
+
+        fn pattern(&self) -> (Vec<usize>, Vec<usize>) {
+            pattern(self.size(), &self.groups())
+        }
+
+        fn order(&self) -> Vec<usize> {
+            let (col_ptr, row_idx) = self.pattern();
+            nested_dissection(&col_ptr, &row_idx, &self.positions())
+        }
+    }
+
+    /// The upper triangle, in compressed columns, of the pattern coupling the unknowns of
+    /// each group.
+    fn pattern(size: usize, groups: &[Vec<usize>]) -> (Vec<usize>, Vec<usize>) {
+        let mut columns = vec![BTreeSet::new(); size];
+        for group in groups {
+            for &col in group {
+                columns[col].extend(group.iter().copied().filter(|&row| row <= col));
+            }
+        }
+        let mut col_ptr = vec![0];
+        let mut row_idx = Vec::new();
+        for column in columns {
+            row_idx.extend(column);
+            col_ptr.push(row_idx.len());
+        }
+        (col_ptr, row_idx)
+    }
+
+    /// `weight` times the dense matrix with `2 * size` on the diagonal and -1 elsewhere.
+    fn positive_definite_block(size: usize, weight: f64) -> Vec<f64> {
+        let mut block = vec![-weight; size * size];
+        for i in 0..size {
+            block[i * size + i] = 2.0 * size as f64 * weight;
+        }
+        block
+    }
+
+    fn assert_is_permutation(order: &[usize], size: usize) {
+        let mut sorted = order.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (0..size).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_hex_grid_is_ordered_as_a_permutation() {
+        let grid = Grid { nodes: [6, 5, 4] };
+        assert!(grid.node_count() > LEAF_SIZE);
+        assert_is_permutation(&grid.order(), grid.size());
+    }
+
+    #[test]
+    fn a_single_node_is_ordered_as_a_permutation() {
+        let (col_ptr, row_idx) = pattern(DOFS, &[vec![0, 1, 2]]);
+        let order = nested_dissection(&col_ptr, &row_idx, &[[0.0; 3]; DOFS]);
+        assert_is_permutation(&order, DOFS);
+    }
+
+    #[test]
+    fn a_graph_below_the_leaf_size_is_ordered_as_a_permutation() {
+        let grid = Grid { nodes: [3, 3, 3] };
+        assert!(grid.node_count() < LEAF_SIZE);
+        assert_is_permutation(&grid.order(), grid.size());
+    }
+
+    #[test]
+    fn a_disconnected_graph_is_ordered_as_a_permutation() {
+        let grid = Grid { nodes: [4, 4, 4] };
+        let size = 2 * grid.size();
+        let mut groups = grid.groups();
+        let mut positions = grid.positions();
+        for group in grid.groups() {
+            groups.push(group.iter().map(|unknown| unknown + grid.size()).collect());
+        }
+        for [x, y, z] in grid.positions() {
+            positions.push([x + 10.0, y, z]);
+        }
+        let (col_ptr, row_idx) = pattern(size, &groups);
+        let order = nested_dissection(&col_ptr, &row_idx, &positions);
+        assert_is_permutation(&order, size);
+    }
+
+    #[test]
+    fn the_unknowns_of_one_node_form_one_supervariable() {
+        let grid = Grid { nodes: [6, 5, 4] };
+        let (col_ptr, row_idx) = grid.pattern();
+        let supervariables = Supervariables::new(&col_ptr, &row_idx);
+        let nodes: Vec<Vec<usize>> = (0..grid.node_count())
+            .map(|node| (DOFS * node..DOFS * (node + 1)).collect())
+            .collect();
+        assert_eq!(supervariables.members, nodes);
+    }
+
+    #[test]
+    fn the_unknowns_of_one_node_are_adjacent_in_the_order() {
+        let grid = Grid { nodes: [6, 5, 4] };
+        let order = grid.order();
+        let mut place = vec![0; grid.size()];
+        for (k, &unknown) in order.iter().enumerate() {
+            place[unknown] = k;
+        }
+        for (node, places) in place.chunks(DOFS).enumerate() {
+            assert!(
+                places.windows(2).all(|pair| pair[1] == pair[0] + 1),
+                "node {node} at {places:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_long_thin_grid_is_split_at_a_cross_section() {
+        let grid = Grid { nodes: [11, 3, 3] };
+        let cross_section = 9;
+        let layer = |node: usize| grid.coordinates(node)[0];
+        let nodes: Vec<usize> = grid
+            .order()
+            .chunks(DOFS)
+            .map(|unknowns| unknowns[0] / DOFS)
+            .collect();
+        let (halves, separator) = nodes.split_at(nodes.len() - cross_section);
+
+        let cut = layer(separator[0]);
+        assert!(
+            separator.iter().all(|&node| layer(node) == cut),
+            "{separator:?}"
+        );
+
+        // The halves lie on either side of the layer, so they share no edge, and each is
+        // eliminated as one block before it.
+        let (lower, upper) = halves.split_at(cut * cross_section);
+        assert!(!lower.is_empty() && !upper.is_empty(), "cut at layer {cut}");
+        assert!(lower.iter().all(|&node| layer(node) < cut), "{lower:?}");
+        assert!(upper.iter().all(|&node| layer(node) > cut), "{upper:?}");
+    }
+
+    #[test]
+    fn the_solution_does_not_depend_on_the_positions() {
+        let grid = Grid { nodes: [6, 5, 4] };
+        let groups = grid.groups();
+        let collapsed = vec![[0.0; 3]; grid.size()];
+        let (col_ptr, row_idx) = pattern(grid.size(), &groups);
+        assert_ne!(
+            nested_dissection(&col_ptr, &row_idx, &grid.positions()),
+            nested_dissection(&col_ptr, &row_idx, &collapsed)
+        );
+
+        let rhs: Vec<f64> = (0..grid.size()).map(|i| 1.0 + (i % 7) as f64).collect();
+        let solve = |positions: Vec<[f64; 3]>| {
+            let mut matrix = SymmetricMatrix::from_groups(&groups, positions);
+            for (g, group) in groups.iter().enumerate() {
+                matrix.add_block(
+                    group,
+                    &positive_definite_block(group.len(), 1.0 + (g % 3) as f64),
+                );
+            }
+            FaerCholesky::new(1)
+                .solve(matrix, &rhs, &mut PhaseTimes::default())
+                .expect("positive definite")
+        };
+        let expected = solve(grid.positions());
+        let actual = solve(collapsed);
+        for (unknown, (a, e)) in actual.iter().zip(&expected).enumerate() {
+            assert!((a - e).abs() < 1e-12, "unknown {unknown}: {a} vs {e}");
+        }
+    }
+}
