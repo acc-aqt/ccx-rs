@@ -25,6 +25,9 @@ pub struct StepResult {
     pub forces: Vec<[f64; 3]>,
     /// Per element (in `Model::elements` order), per integration point in ccx order.
     pub integration_points: Vec<Vec<IntegrationPointResult>>,
+    /// The internal energy of each element (in `Model::elements` order; ccx ELSE): its energy
+    /// per reference volume integrated over the element.
+    pub element_energies: Vec<f64>,
 }
 
 /// Components xx, yy, zz, xy, xz, yz, global axes.
@@ -429,15 +432,18 @@ pub(crate) fn result_from_states(
 ) -> StepResult {
     let mut forces = vec![[0.0; 3]; displacements.len()];
     let mut integration_points = Vec::with_capacity(model.elements.len());
+    let mut element_energies = Vec::with_capacity(model.elements.len());
     for (element, state) in model.elements.iter().zip(states) {
         scatter(&mut forces, element, &state.forces);
         integration_points.push(state.points.iter().map(output_point).collect());
+        element_energies.push(state.points.iter().map(|p| p.energy * p.volume).sum());
     }
     dofs.add_equation_reactions(&mut forces);
     StepResult {
         displacements,
         forces,
         integration_points,
+        element_energies,
     }
 }
 

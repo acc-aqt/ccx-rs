@@ -67,6 +67,21 @@ fn a_deck_in_memory_with_an_include_gives_the_exact_uniaxial_displacements() {
 }
 
 #[test]
+fn the_internal_energy_of_a_uniaxially_stretched_block_is_its_closed_form_value() {
+    let analysis = ccx_rs::analyze(&source(MAIN), "job.inp").expect("deck runs");
+
+    // Unit stress on a unit cube: U = sigma^2 / (2 E) V.
+    let exact = 1.0 / (2.0 * 210000.0);
+    let energies = &analysis.steps[0].result.element_energies;
+    assert_eq!(energies.len(), 1);
+    assert!(
+        (energies[0] - exact).abs() <= 1e-12 * exact,
+        "U = {:e}, exact {exact:e}",
+        energies[0]
+    );
+}
+
+#[test]
 fn a_missing_include_is_an_input_error_naming_file_and_line() {
     let source = DeckSource::in_memory([("job.inp", MAIN)]);
 
