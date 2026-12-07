@@ -372,10 +372,11 @@ fn single_crystal_decks_take_the_attempts_and_iterations_of_ccx() {
 
 /// Frictionless surface-to-surface contact without NLGEOM on 3360 integration points: 14
 /// iterations with the slope 1e15 (hueeber1), 5 with 1e12 and the other pair of surfaces
-/// (hueeber4).
+/// (hueeber4); and one slave face on a larger master face, which prints the energy of its 28
+/// contact springs and their total (contactenergy).
 #[test]
-fn hueeber_contact_decks_take_the_attempts_and_iterations_of_ccx() {
-    for name in ["hueeber1", "hueeber4"] {
+fn frictionless_contact_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["hueeber1", "hueeber4", "contactenergy"] {
         let run = common::run_suite_deck(name);
         let actual = common::sta::parse(&run.sta_text())
             .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
