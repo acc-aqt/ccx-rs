@@ -309,7 +309,7 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
             actual.node_header, reference.node_header
         ));
     }
-    compare_rows(&actual.nodes, &reference.nodes, relative)
+    compare_rows(&actual.nodes, &reference.nodes, relative, 0.0)
         .map_err(|e| format!("node block: {e}"))?;
     if actual.elements != reference.elements {
         return Err(format!(
@@ -352,7 +352,8 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
                 a.definition, b.definition
             ));
         }
-        compare_rows(&a.rows, &b.rows, relative).map_err(|e| format!("{context}: {e}"))?;
+        compare_rows(&a.rows, &b.rows, relative, noise_floor(b.name()))
+            .map_err(|e| format!("{context}: {e}"))?;
     }
     Ok(())
 }
@@ -392,7 +393,20 @@ fn compare_increments(actual: &FrdFile, reference: &FrdFile, relative: f64) -> R
     Ok(())
 }
 
-fn compare_rows(actual: &[FrdRow], reference: &[FrdRow], relative: f64) -> Result<(), String> {
+/// What a block may differ by on top of the gate. The stress error estimate (in percent) is a
+/// heuristic factor times the relative spread of a principal stress over the integration
+/// points of an element; under uniform stress that spread is what the iterations left of it,
+/// which no two solvers share.
+fn noise_floor(block: &str) -> f64 {
+    if block == "ERROR" { 1e-9 } else { 0.0 }
+}
+
+fn compare_rows(
+    actual: &[FrdRow],
+    reference: &[FrdRow],
+    relative: f64,
+    floor: f64,
+) -> Result<(), String> {
     let ids = |rows: &[FrdRow]| -> Vec<(usize, usize)> {
         rows.iter().map(|r| (r.node, r.values.len())).collect()
     };
@@ -407,7 +421,7 @@ fn compare_rows(actual: &[FrdRow], reference: &[FrdRow], relative: f64) -> Resul
         .iter()
         .flat_map(|r| &r.values)
         .fold(0.0_f64, |m, v| m.max(v.abs()));
-    let tolerance = gate_tolerance(relative, max_ref);
+    let tolerance = gate_tolerance(relative, max_ref) + floor;
     for (ra, rb) in actual.iter().zip(reference) {
         for (va, vb) in ra.values.iter().zip(&rb.values) {
             let excess = (va - vb).abs() - last_digit_unit(*va).max(last_digit_unit(*vb));

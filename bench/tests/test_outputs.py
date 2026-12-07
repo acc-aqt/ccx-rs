@@ -29,6 +29,17 @@ def test_gate_ratio_takes_the_worst_block_and_exceeds_one_when_compare_fails():
     assert compare(actual, reference) is not None
 
 
+def test_a_stress_error_estimate_of_round_off_size_passes_and_a_real_one_is_gated():
+    reference = [block("step 1 ERROR", [[4.62481e-11]])]
+    actual = [block("step 1 ERROR", [[4.28989e-11]])]
+    assert compare(actual, reference) is None
+    assert gate_ratio(actual, reference) < 1.0
+    assert compare(
+        [block("step 1 STRESS", [[4.28989e-11]])], [block("step 1 STRESS", [[4.62481e-11]])]
+    )
+    assert compare([block("step 1 ERROR", [[1.00001]])], [block("step 1 ERROR", [[1.0]])])
+
+
 def test_a_tolerance_decision_loosens_the_relative_part_of_the_gate():
     reference = [block("b", [[10.0]])]
     actual = [block("b", [[10.00003]])]
