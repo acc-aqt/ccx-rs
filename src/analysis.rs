@@ -15,7 +15,7 @@ use crate::model::{
     Dof, Element, ElementId, LawDefinition, Model, NodeId, Procedure, Step, to_global, to_local,
 };
 use crate::nonlinear;
-use crate::solver::{BlockMatrix, LinearSolver, SolverError, SymmetricMatrix};
+use crate::solver::{BlockMatrix, LinearSolver, SolverError, SymmetricMatrix, UnsymmetricMatrix};
 use crate::timing::{PhaseTimes, timed};
 
 /// Nodal results indexed by node id (unused ids hold zeros).
@@ -44,6 +44,12 @@ pub struct ContactElementResult {
     pub face: usize,
     /// Natural coordinates of the slave integration point in the face.
     pub natural: [f64; 2],
+    /// Where the slave integration point is.
+    pub position: [f64; 3],
+    /// Unit normal of the master face opposite to it, pointing out of the master body.
+    pub normal: [f64; 3],
+    /// The slave area the point stands for.
+    pub area: f64,
     /// Distance of the slave point from the master face (ccx CDIS normal, COPEN); negative
     /// where it penetrates.
     pub clearance: f64,
@@ -301,6 +307,18 @@ pub(crate) fn solve_tangent(
         .map_err(solver_error)
 }
 
+/// Solves with a tangent stiffness that is not symmetric: sliding friction.
+pub(crate) fn solve_unsymmetric(
+    solver: &dyn LinearSolver,
+    matrix: UnsymmetricMatrix,
+    rhs: &[f64],
+    times: &mut PhaseTimes,
+) -> Result<Vec<f64>> {
+    solver
+        .solve_unsymmetric(matrix, rhs, times)
+        .map_err(solver_error)
+}
+
 fn solver_error(error: SolverError) -> Error {
     match error {
         SolverError::Singular => Error::Singular,
@@ -328,14 +346,15 @@ fn assemble<M: BlockMatrix>(
 }
 
 /// The reduced tangent TᵀK_T·T of the element states and the contact elements, and the
-/// reduced residual Tᵀ(f_ext − f_int).
-pub(crate) fn assemble_states(
+/// reduced residual Tᵀ(f_ext − f_int). The symmetric matrix takes the upper triangle of each
+/// element tangent, so it is for symmetric tangents only.
+pub(crate) fn assemble_states<M: BlockMatrix>(
     model: &Model,
     dofs: &DofMap,
     states: &[ElementState],
     contact: &[ContactElement],
     external: &[[f64; 3]],
-) -> Result<(SymmetricMatrix, Vec<f64>)> {
+) -> Result<(M, Vec<f64>)> {
     let mut tangents = states.iter().map(|state| &state.tangent);
     let matrix = assemble_matrix(
         model,
@@ -722,7 +741,7 @@ fn output_point(point: &PointState) -> IntegrationPointResult {
 mod tests {
     use super::*;
     use crate::input;
-    use crate::solver::{FaerCholesky, UnsymmetricMatrix};
+    use crate::solver::FaerCholesky;
 
     /// (step number, total time, displacements) of every step of a deck in tests/decks.
     fn analyze_deck(name: &str) -> Vec<(usize, f64, Vec<[f64; 3]>)> {

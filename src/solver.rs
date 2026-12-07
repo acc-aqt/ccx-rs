@@ -16,10 +16,6 @@ use faer::{Conj, MatMut, Par, Side};
 use crate::ordering;
 use crate::timing::{PhaseTimes, timed};
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "first used by sliding friction (#150)")
-)]
 mod unsymmetric;
 
 pub use unsymmetric::UnsymmetricMatrix;
@@ -175,10 +171,6 @@ pub trait LinearSolver {
 
     /// Like [`LinearSolver::solve`], for a system that is not symmetric, such as a tangent
     /// stiffness with sliding friction.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "first used by sliding friction (#150)")
-    )]
     fn solve_unsymmetric(
         &self,
         matrix: UnsymmetricMatrix,

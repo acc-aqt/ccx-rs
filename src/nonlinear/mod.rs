@@ -22,7 +22,8 @@
 //! the correction and its convergence rules for surface-to-surface contact: a reattempt
 //! iterates on a softened contact until it converges, the first reattempt of an increment
 //! keeps its size, and a step that ends with tension in the contact area gets a zero-size
-//! increment appended.
+//! increment appended. From the moment a step has a contact element with friction its
+//! tangent is not symmetric and is solved as such, as in ccx.
 
 mod control;
 
@@ -65,6 +66,8 @@ pub struct Carry {
     /// The integration points at the end of the last nonlinear step, per element in model
     /// order (ccx `sti`, `eme`, `xstate`); `None` before the first one.
     points: Option<Vec<Vec<PointState>>>,
+    /// The friction states of the contact pair at the end of the last nonlinear step.
+    contact: contact::Carried,
 }
 
 impl Carry {
@@ -133,7 +136,8 @@ pub fn solve_step(
     let incrementation = step.incrementation;
     let period = step.time_period;
     let creep = step.procedure == Procedure::Visco;
-    let mut contact = Contact::new(model).map(|contact| ContactStep {
+    let carried_contact = std::mem::take(&mut carry.contact);
+    let mut contact = Contact::new(model, carried_contact).map(|contact| ContactStep {
         contact,
         count_before: 0,
     });
@@ -177,8 +181,9 @@ pub fn solve_step(
             start: sizes.done,
             end: fraction,
         };
+        let reattempt = sizes.cutbacks > 0;
         if let Some(ContactStep { contact, .. }) = &mut contact {
-            contact.start_increment(model, &u, contact_time, sizes.cutbacks > 0)?;
+            contact.start_increment(model, &u, contact_time, reattempt)?;
         }
         let (predicted, prediction) = predicted(&u, velocity.as_deref(), increment_time, &dofs);
         convergence.start_attempt(prediction);
@@ -220,6 +225,7 @@ pub fn solve_step(
             committed: committed_points,
             fraction,
             contact_time,
+            reattempt,
             linear_start,
             direct: incrementation.direct,
         };
@@ -269,6 +275,9 @@ pub fn solve_step(
                 .collect(),
         );
         u.clone_from(&trial);
+        if let Some(ContactStep { contact, .. }) = &mut contact {
+            contact.finish_increment();
+        }
         // ccx nonlingeo.c (jprint): every n-th converged increment and the last one.
         unwritten += 1;
         if unwritten == step.output_frequency || sizes.finished() {
@@ -289,6 +298,9 @@ pub fn solve_step(
         committed = Some(states.into_iter().map(|state| state.points).collect());
     }
     carry.points = committed;
+    if let Some(ContactStep { contact, .. }) = contact {
+        carry.contact = contact.into_carried();
+    }
     Ok(u)
 }
 
@@ -392,6 +404,8 @@ struct Equilibrium<'a> {
     /// The fraction of the step at the end of the increment.
     fraction: f64,
     contact_time: IncrementTime,
+    /// Whether this is a reattempt of the increment (ccx `icutb` > 0).
+    reattempt: bool,
     /// Whether the first iteration is the linear one of a step that changes its prescribed
     /// displacements.
     linear_start: bool,
@@ -448,7 +462,7 @@ impl Equilibrium<'_> {
                 let mut significant = false;
                 if iteration > 1 {
                     c.count_before = c.contact.count();
-                    c.contact.regenerate(model, &trial, time);
+                    c.contact.regenerate(model, &trial, time, self.reattempt);
                     let (before, now) = (c.count_before as f64, c.contact.count() as f64);
                     significant = now < before * (1.0 - CONTACT_COUNT_TOLERANCE)
                         || now > before * (1.0 + CONTACT_COUNT_TOLERANCE);
@@ -475,10 +489,21 @@ impl Equilibrium<'_> {
                 iterate.kinematics == Kinematics::Large && !(self.linear_start && iteration == 1);
             let geometry = follows.then_some(trial.as_slice());
             let external = self.ramp.external_at(model, self.fraction, geometry);
-            let (matrix, rhs) = timed(&mut times.assemble, || {
-                analysis::assemble_states(model, dofs, &states, &elements, &external)
-            })?;
-            let mut correction = analysis::solve_tangent(self.solver, matrix, &rhs, times)?;
+            // ccx nonlingeo.c (`nasym`): friction makes the tangent unsymmetric.
+            let unsymmetric = contact.as_ref().is_some_and(|c| c.contact.unsymmetric());
+            let (mut correction, rhs) = if unsymmetric {
+                let (matrix, rhs) = timed(&mut times.assemble, || {
+                    analysis::assemble_states(model, dofs, &states, &elements, &external)
+                })?;
+                let correction = analysis::solve_unsymmetric(self.solver, matrix, &rhs, times)?;
+                (correction, rhs)
+            } else {
+                let (matrix, rhs) = timed(&mut times.assemble, || {
+                    analysis::assemble_states(model, dofs, &states, &elements, &external)
+                })?;
+                let correction = analysis::solve_tangent(self.solver, matrix, &rhs, times)?;
+                (correction, rhs)
+            };
             let at = |unknowns: &[f64], times: &mut PhaseTimes| -> Result<_> {
                 let trial = dofs.displacements(unknowns, model.nodes.len());
                 let states = timed(&mut times.recovery, || {
