@@ -176,14 +176,16 @@ impl Contact {
         })
     }
 
-    /// Starts an increment from the displacements `u` of the end of the last one: places the
-    /// slave integration points, pairs each with the master face it faces and makes the
-    /// contact elements.
+    /// Starts an attempt of an increment from the displacements `u` of the end of the last
+    /// one: places the slave integration points, pairs each with the master face it faces and
+    /// makes the contact elements. A `reattempt` keeps the spring energies the points had in
+    /// the attempt before: ccx zeroes them only where an increment is new (nonlingeo.c).
     pub fn start_increment(
         &mut self,
         model: &Model,
         u: &[[f64; 3]],
         time: IncrementTime,
+        reattempt: bool,
     ) -> Result<()> {
         let position = |node: NodeId| position(model, u, node);
         let planes = self.master.planes(position);
@@ -236,7 +238,11 @@ impl Contact {
                 });
             }
         }
-        *self.energies.borrow_mut() = vec![0.0; self.points.len()];
+        let energies = self.energies.get_mut();
+        if !reattempt {
+            energies.clear();
+        }
+        energies.resize(self.points.len(), 0.0);
         Ok(())
     }
 
@@ -259,7 +265,8 @@ impl Contact {
         self.elements.len()
     }
 
-    /// The contact elements at the displacements `u`.
+    /// The contact elements at the displacements `u`, with the slope of the
+    /// pressure-overclosure divided by `softening` (ccx `kscale`).
     ///
     /// The spring energy in the result of the n-th element is the one ccx prints for it
     /// (printout.f reads `ener` by element number, resultsmech.f stores it by integration
@@ -271,14 +278,16 @@ impl Contact {
         model: &Model,
         u: &[[f64; 3]],
         time: IncrementTime,
+        softening: f64,
     ) -> Vec<ContactElement> {
         let mut elements: Vec<ContactElement> = self
             .elements
             .iter()
             .map(|&index| {
-                let point = self
+                let mut point = self
                     .contact_point(index, time)
                     .expect("an element is paired");
+                point.slope /= softening;
                 let (master, slave) = self.faces_of(model, u, index);
                 let state = point.state(&master, &slave);
                 let slave_point = &self.points[index];

@@ -6,7 +6,7 @@ environment.csv if present), <suite-dir>/classification.txt and expected_failure
 "report"-tagged entries of docs/ccx-notes.toml (shared with the README), and writes the Markdown
 report with PNG plots in <report dir>/plots. By default the existing CSVs are reused;
 --rerun measures again first (release build, then the named harnesses):
-  accuracy  bench/accuracy.py (analytical benchmarks, ccx-rs and ccx 2.24)      ~1 min
+  accuracy  bench/accuracy.py (analytical benchmarks, ccx-rs and ccx 2.24)      ~2 min
   models    bench/models.py (model picture and GIFs per benchmark, after accuracy)
   suite     every in-scope test-suite deck vs its stored ccx 2.24 reference    ~10 s
   perf      bench/perf.py under caffeinate (full sweep, 1 and 10 threads)      ~1-2 h
@@ -730,7 +730,7 @@ def agreement_section(rows, summary, suite, plots, notes):
     body = []
     for name, group in by_benchmark.items():
         decks = [r for r in rows if r["benchmark"] == name]
-        runs = {(r["element"], r["level"]) for r in decks}
+        runs = {(r["element"], r["level"]): r for r in decks}
         body.append(
             [
                 name,
@@ -738,6 +738,10 @@ def agreement_section(rows, summary, suite, plots, notes):
                 max(float(s["max_gate_ratio"]) for s in group),
                 f"{max(float(s['max_ccx_rs_vs_ccx_error_diff']) for s in group):.2g}",
                 "yes" if all(truthy(s["outputs_agree"]) for s in group) else "NO",
+                *(
+                    f"{sum(float(r[solver]) for r in runs.values()):.3g}"
+                    for solver in ("seconds_ccx_rs", "seconds_ccx")
+                ),
             ]
         )
     worst = max(rows, key=lambda r: float(r["gate_ratio"]))
@@ -749,11 +753,17 @@ def agreement_section(rows, summary, suite, plots, notes):
                 "max gate ratio",
                 "max error difference ccx-rs vs ccx",
                 "all within gate",
+                "run time ccx-rs (s)",
+                "run time ccx 2.24 (s)",
             ],
             body,
         )
     )
     out += [
+        "",
+        "Run time: wall time of all decks of the benchmark, one thread per run, measured "
+        "while the other decks of the harness ran in parallel (a rough figure; the timing "
+        "sweep is in the performance section).",
         "",
         f"Largest benchmark gate ratio: {worst['gate_ratio']} ({worst['benchmark']} "
         f"{worst['element']} level {worst['level']}, {int(worst['dof']):,} DOF).",

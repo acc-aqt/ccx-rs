@@ -55,6 +55,83 @@ HEX_CORNERS = [
 ]
 EVEN_PERMUTATIONS = [(0, 1, 2), (1, 2, 0), (2, 0, 1)]
 
+# The same plate on steeper and steeper pressure-overclosures, some with NLGEOM: the steeper,
+# the harder the iterations find which part of the surface is in contact, and the more of
+# ccx's rules for surface-to-surface contact that no suite deck exercises come into play
+# (#148). In the stiff units every force is 1e9 times larger, beyond the residual force from
+# which ccx lets an increment with contact diverge.
+# Name, comment, and what differs from contact_partial_opening.
+PLATE = "The plate of contact_partial_opening"
+NLGEOM = {"step": "*STEP,NLGEOM"}
+STIFF_UNITS = {**NLGEOM, "slope": "1.e15", "youngs": ("1.e12", "2.1e14")}
+PLATE_DECKS = [
+    (
+        "contact_partial_opening",
+        [
+            "A thin C3D15 plate (slave, eight-node faces) on a soft C3D6 block (master,",
+            "three-node faces), loaded near x = 0 only: the far end of the plate lifts off,",
+            "so contact opens over part of the surface.",
+        ],
+        {},
+    ),
+    (
+        "contact_tension_at_step_end",
+        [
+            f"{PLATE} on a ten times steeper pressure-overclosure:",
+            "the step ends with contact elements in tension (pressure ratio -0.24), so ccx",
+            "appends a zero-size increment.",
+        ],
+        {"slope": "1.e7"},
+    ),
+    (
+        "contact_reattempt",
+        [
+            f"{PLATE} on a pressure-overclosure of 1e9: the increment",
+            "and the zero-size increment ccx appends to it both reach 60 iterations and are",
+            "reattempted at the same size with the contact stiffness divided by 100, which is",
+            "restored once the iterations converge.",
+        ],
+        {"slope": "1.e9"},
+    ),
+    (
+        "contact_reattempt_nlgeom",
+        [
+            f"{PLATE} on a pressure-overclosure of 5e9, with NLGEOM:",
+            "the first increment reaches 60 iterations twice. Its first reattempt keeps the",
+            "size, its second halves it; both soften the contact.",
+        ],
+        {**NLGEOM, "slope": "5.e9"},
+    ),
+    (
+        "contact_zero_size_increment_fails",
+        [
+            f"{PLATE} on a pressure-overclosure of 1e9, with NLGEOM:",
+            "the increment converges, the zero-size increment ccx appends to it reaches 60",
+            "iterations twice, and its second reattempt would be smaller than the minimum",
+            "increment: ccx stops after writing the first increment.",
+        ],
+        {**NLGEOM, "slope": "1.e9"},
+    ),
+    (
+        "contact_divergence",
+        [
+            f"{PLATE} with NLGEOM, in units in which the forces are",
+            "1e9 times larger: the increment diverges with a residual force beyond 1e9, so ccx",
+            "reattempts it at the same size with the contact stiffness divided by 100. That",
+            "diverges too, and the second reattempt is a quarter of the size.",
+        ],
+        {**STIFF_UNITS, "pressure": "2.e10"},
+    ),
+    (
+        "contact_divergence_fails",
+        [
+            "contact_divergence under 25 times the pressure: nine increments converge, the",
+            "tenth diverges in each of its six attempts and ccx stops.",
+        ],
+        {**STIFF_UNITS, "pressure": "5.e11"},
+    ),
+]
+
 
 class Block:
     """A box meshed with one element type. Nodes sit on a lattice with two steps per cell, so
@@ -291,22 +368,22 @@ def decks():
             contact_file=("*CONTACT FILE", "CDIS"),
         ),
     )
-    yield (
-        "contact_partial_opening",
-        deck(
-            [
-                "A thin C3D15 plate (slave, eight-node faces) on a soft C3D6 block (master,",
-                "three-node faces), loaded near x = 0 only: the far end of the plate lifts off,",
-                "so contact opens over part of the surface.",
-            ],
-            Block("C3D6", (0, 0, 0), (4, 0.5, 1), (8, 1, 2), 1, 1),
-            Block("C3D15", (0, 0, 1), (4, 0.5, 0.1), (8, 1, 1), 101, 101, wedge_axis="y"),
-            slope="1.e6",
-            pressure="20.",
-            loaded=lambda key: key[0] <= 2,
-            youngs=("1000.", "210000."),
-        ),
-    )
+    for name, comment, changes in PLATE_DECKS:
+        plate = {
+            "slope": "1.e6",
+            "pressure": "20.",
+            "loaded": lambda key: key[0] <= 2,
+            "youngs": ("1000.", "210000."),
+        }
+        yield (
+            name,
+            deck(
+                comment,
+                Block("C3D6", (0, 0, 0), (4, 0.5, 1), (8, 1, 2), 1, 1),
+                Block("C3D15", (0, 0, 1), (4, 0.5, 0.1), (8, 1, 1), 101, 101, wedge_axis="y"),
+                **{**plate, **changes},
+            ),
+        )
     yield (
         "contact_output_frequency",
         deck(
