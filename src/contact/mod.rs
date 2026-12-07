@@ -11,6 +11,7 @@
 //! the states of the last converged increment are carried to them face by face
 //! (interpolatestatemain.c), also from one step to the next.
 
+mod adjust;
 mod element;
 mod interpolation;
 mod master;
@@ -21,6 +22,7 @@ mod projection;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 
+pub(crate) use adjust::adjust_slave_nodes;
 pub(crate) use element::tangents;
 use element::{ContactPoint, FaceNodes, SlipState};
 use master::Master;
@@ -115,7 +117,9 @@ pub(crate) struct ContactElement {
 
 /// A slave integration point of the current increment.
 struct Point {
-    /// Index of its slave face.
+    /// Index of its contact pair.
+    pair: usize,
+    /// Index of its slave face in the pair.
     face: usize,
     natural: [f64; 2],
     pairing: Option<Pairing>,
@@ -124,7 +128,7 @@ struct Point {
 /// The master face opposite a slave integration point, as found at the start of the
 /// increment.
 struct Pairing {
-    /// Index of the master face.
+    /// Index of the master face in the pair.
     face: usize,
     natural: [f64; 2],
     normal: [f64; 3],
@@ -139,17 +143,39 @@ struct Pairing {
 /// `islavsurfold`, `pslavsurfold` and `xstate`).
 #[derive(Debug, Default)]
 pub(crate) struct Carried {
-    /// Per point: the index of its slave face, its natural coordinates and its state.
-    points: Vec<(usize, [f64; 2], SlipState)>,
+    /// Per point: the index of its pair and of its slave face in the pair, its natural
+    /// coordinates and its state.
+    points: Vec<(usize, usize, [f64; 2], SlipState)>,
 }
 
-/// The contact pair of a model during a step.
-pub(crate) struct Contact {
+/// A contact pair: the faces of its slave surface and its master surface.
+struct Pair {
     slope: f64,
     friction: Option<Friction>,
     slave: Vec<SurfaceFace>,
     master: Master,
-    /// The slave integration points of the increment.
+}
+
+/// The faces of the surface `name` of `model`.
+fn surface_faces(model: &Model, name: &str) -> Vec<SurfaceFace> {
+    model.surfaces[name]
+        .iter()
+        .map(|&(id, face)| {
+            let element = &model.elements[model.element_index[&id]];
+            let nodes = face_nodes(element.kind, face);
+            SurfaceFace {
+                nodes: nodes.iter().map(|&n| element.nodes[n]).collect(),
+                shape: element.kind.spec().faces[face - 1].shape,
+                code: 10 * id + face,
+            }
+        })
+        .collect()
+}
+
+/// The contact pairs of a model during a step.
+pub(crate) struct Contact {
+    pairs: Vec<Pair>,
+    /// The slave integration points of the increment, pair by pair in deck order.
     points: Vec<Point>,
     /// The points that have a contact element, in point order.
     elements: Vec<usize>,
@@ -172,33 +198,29 @@ pub(crate) struct Contact {
 }
 
 impl Contact {
-    /// The contact pair of `model`, if it has one, with the friction states `carried` from
+    /// The contact pairs of `model`, if it has any, with the friction states `carried` from
     /// the step before.
     pub fn new(model: &Model, carried: Carried) -> Option<Self> {
-        let pair = model.contact_pairs.first()?;
-        let interaction = &model.surface_interactions[pair.interaction];
-        let Some(PressureOverclosure::Linear { slope }) = interaction.behavior else {
-            unreachable!("the reader checks that the interaction of a pair has a behaviour");
-        };
-        let faces = |surface: &str| -> Vec<SurfaceFace> {
-            model.surfaces[surface]
-                .iter()
-                .map(|&(id, face)| {
-                    let element = &model.elements[model.element_index[&id]];
-                    let nodes = face_nodes(element.kind, face);
-                    SurfaceFace {
-                        nodes: nodes.iter().map(|&n| element.nodes[n]).collect(),
-                        shape: element.kind.spec().faces[face - 1].shape,
-                        code: 10 * id + face,
-                    }
-                })
-                .collect()
-        };
-        Some(Contact {
-            slope,
-            friction: interaction.friction,
-            slave: faces(&pair.slave),
-            master: Master::new(faces(&pair.master)),
+        let pairs: Vec<Pair> = model
+            .contact_pairs
+            .iter()
+            .map(|pair| {
+                let interaction = &model.surface_interactions[pair.interaction];
+                let Some(PressureOverclosure::Linear { slope }) = interaction.behavior else {
+                    unreachable!(
+                        "the reader checks that the interaction of a pair has a behaviour"
+                    );
+                };
+                Pair {
+                    slope,
+                    friction: interaction.friction,
+                    slave: surface_faces(model, &pair.slave),
+                    master: Master::new(surface_faces(model, &pair.master)),
+                }
+            })
+            .collect();
+        (!pairs.is_empty()).then(|| Contact {
+            pairs,
             points: Vec::new(),
             elements: Vec::new(),
             energies: RefCell::default(),
@@ -217,14 +239,20 @@ impl Contact {
 
     /// Keeps the friction states of the increment that just converged for the next one.
     pub fn finish_increment(&mut self) {
-        if self.friction.is_none() {
+        if !self.friction() {
             return;
         }
         let slip = self.slip.borrow();
         let points = self.points.iter().zip(slip.iter());
         self.carried.points = points
-            .map(|(point, &state)| (point.face, point.natural, state))
+            .map(|(point, &state)| (point.pair, point.face, point.natural, state))
             .collect();
+    }
+
+    /// Whether a pair has friction: ccx then keeps friction states for the points of all
+    /// pairs (`nstate_`).
+    fn friction(&self) -> bool {
+        self.pairs.iter().any(|pair| pair.friction.is_some())
     }
 
     /// What the next step starts its friction from.
@@ -249,21 +277,32 @@ impl Contact {
         reattempt: bool,
     ) -> Result<()> {
         let position = |node: NodeId| position(model, u, node);
-        let planes = self.master.planes(position);
         self.points.clear();
         let mut penetrating = Vec::new();
-        for (index, face) in self.slave.iter().enumerate() {
+        let planes: Vec<_> = (self.pairs.iter())
+            .map(|pair| pair.master.planes(position))
+            .collect();
+        let slave_faces = self
+            .pairs
+            .iter()
+            .enumerate()
+            .flat_map(|(pair_index, pair)| {
+                let faces = pair.slave.iter().enumerate();
+                faces.map(move |(index, face)| (pair_index, pair, index, face))
+            });
+        for (pair_index, pair, index, face) in slave_faces {
+            let (master, planes) = (&pair.master, &planes[pair_index]);
             let nodes: Vec<[f64; 3]> = face.nodes.iter().map(|&n| position(n)).collect();
-            let points = points::slave_points(face, &self.master, &planes, &position)
+            let points = points::slave_points(face, master, planes, &position)
                 .map_err(|message| Error::Model(format!("contact: {message}")))?;
             for point in points {
                 let on_slave = face_sample(face.shape, &nodes, point.natural, 1.0);
                 let area = dot(on_slave.normal, on_slave.normal).sqrt() * point.weight;
                 // The tolerance lets structures that fit exactly at their borders be found.
-                let facing = planes.facing(&self.master, on_slave.position, 1e-3 * area.sqrt());
+                let facing = planes.facing(master, on_slave.position, 1e-3 * area.sqrt());
                 let pairing = facing.map(|triangle| {
-                    let master_face = self.master.triangles[triangle].face;
-                    let face = &self.master.faces[master_face];
+                    let master_face = master.triangles[triangle].face;
+                    let face = &master.faces[master_face];
                     let nodes: Vec<[f64; 3]> = face.nodes.iter().map(|&n| position(n)).collect();
                     let projection = projection::project(face.shape, &nodes, on_slave.position);
                     let normal =
@@ -275,7 +314,7 @@ impl Contact {
                     if time.first_step {
                         if clearance < 0.0 {
                             initial_penetration = clearance / (1.0 - time.start);
-                        } else if clearance < 1.0 / self.slope {
+                        } else if clearance < 1.0 / pair.slope {
                             clearance = 0.0;
                         }
                     }
@@ -293,6 +332,7 @@ impl Contact {
                     penetrating.push(self.points.len());
                 }
                 self.points.push(Point {
+                    pair: pair_index,
                     face: index,
                     natural: point.natural,
                     pairing: pairing.map(|(pairing, _)| pairing),
@@ -306,17 +346,20 @@ impl Contact {
         energies.resize(self.points.len(), 0.0);
         self.slip_start = self.carried_states();
         *self.slip.get_mut() = self.slip_start.clone();
-        let kept: Vec<usize> = (0..self.points.len())
-            .filter(|&index| self.points[index].pairing.is_some() && self.was_in_contact(index))
-            .collect();
-        if penetrating.is_empty() {
-            self.elements = kept;
-        } else if reattempt {
-            let both: BTreeSet<usize> = penetrating.into_iter().chain(kept).collect();
-            self.elements = both.into_iter().collect();
-        } else {
-            self.elements = penetrating;
+        // ccx decides pair by pair.
+        let mut elements = BTreeSet::new();
+        for pair in 0..self.pairs.len() {
+            let of_pair = |index: &usize| self.points[*index].pair == pair;
+            let penetrating: Vec<usize> = penetrating.iter().copied().filter(of_pair).collect();
+            let kept = (0..self.points.len()).filter(of_pair).filter(|&index| {
+                self.points[index].pairing.is_some() && self.was_in_contact(index)
+            });
+            if penetrating.is_empty() || reattempt {
+                elements.extend(kept);
+            }
+            elements.extend(penetrating);
         }
+        self.elements = elements.into_iter().collect();
         self.note_elements();
         Ok(())
     }
@@ -325,19 +368,21 @@ impl Contact {
     /// zero without friction.
     fn carried_states(&self) -> Vec<SlipState> {
         let mut states = vec![SlipState::default(); self.points.len()];
-        if self.friction.is_none() {
+        if !self.friction() {
             return states;
         }
-        for face in 0..self.slave.len() {
+        let faces = self.pairs.iter().enumerate();
+        let faces = faces.flat_map(|(pair, p)| (0..p.slave.len()).map(move |face| (pair, face)));
+        for face in faces {
             let old: Vec<([f64; 2], SlipState)> = self
                 .carried
                 .points
                 .iter()
-                .filter(|(of, ..)| *of == face)
-                .map(|&(_, natural, state)| (natural, state))
+                .filter(|&&(pair, of, ..)| (pair, of) == face)
+                .map(|&(.., natural, state)| (natural, state))
                 .collect();
             let new: Vec<usize> = (0..self.points.len())
-                .filter(|&index| self.points[index].face == face)
+                .filter(|&index| (self.points[index].pair, self.points[index].face) == face)
                 .collect();
             let naturals: Vec<[f64; 2]> = new.iter().map(|&i| self.points[i].natural).collect();
             let carried = interpolation::interpolate(&old, &naturals);
@@ -349,13 +394,17 @@ impl Contact {
     }
 
     /// Whether the point had a contact element at the end of the last increment, which ccx
-    /// reads off its friction state; never without friction.
+    /// reads off its friction state; never in a pair without friction.
     fn was_in_contact(&self, index: usize) -> bool {
-        self.friction.is_some() && self.slip_start[index].in_contact()
+        self.has_friction(index) && self.slip_start[index].in_contact()
+    }
+
+    fn has_friction(&self, index: usize) -> bool {
+        self.pairs[self.points[index].pair].friction.is_some()
     }
 
     fn note_elements(&mut self) {
-        if self.friction.is_some() && !self.elements.is_empty() {
+        if self.elements.iter().any(|&index| self.has_friction(index)) {
             self.unsymmetric = true;
         }
     }
@@ -433,9 +482,10 @@ impl Contact {
                 )
                 .position;
                 let slave_point = &self.points[index];
+                let pair = &self.pairs[slave_point.pair];
                 let pairing = slave_point.pairing.as_ref().expect("paired");
-                let slave_face = &self.slave[slave_point.face];
-                let nodes = self.master.faces[pairing.face]
+                let slave_face = &pair.slave[slave_point.face];
+                let nodes = pair.master.faces[pairing.face]
                     .nodes
                     .iter()
                     .chain(&slave_face.nodes)
@@ -473,23 +523,25 @@ impl Contact {
 
     fn contact_point(&self, index: usize, time: IncrementTime) -> Option<ContactPoint> {
         let point = &self.points[index];
+        let pair = &self.pairs[point.pair];
         let pairing = point.pairing.as_ref()?;
         Some(ContactPoint {
-            slave_shape: self.slave[point.face].shape,
+            slave_shape: pair.slave[point.face].shape,
             slave_natural: point.natural,
-            master_shape: self.master.faces[pairing.face].shape,
+            master_shape: pair.master.faces[pairing.face].shape,
             master_natural: pairing.natural,
             normal: pairing.normal,
             area: pairing.area,
             penetration: pairing.initial_penetration * (1.0 - time.end),
-            slope: self.slope,
-            friction: self.friction,
+            slope: pair.slope,
+            friction: pair.friction,
         })
     }
 
     /// The master and the slave face nodes of a paired point.
     fn faces_of(&self, model: &Model, u: &[[f64; 3]], index: usize) -> (FaceNodes, FaceNodes) {
         let point = &self.points[index];
+        let pair = &self.pairs[point.pair];
         let pairing = point.pairing.as_ref().expect("a paired point");
         let positions = |face: &SurfaceFace| FaceNodes {
             positions: face
@@ -500,8 +552,8 @@ impl Contact {
             displacements: face.nodes.iter().map(|&node| u[node]).collect(),
         };
         (
-            positions(&self.master.faces[pairing.face]),
-            positions(&self.slave[point.face]),
+            positions(&pair.master.faces[pairing.face]),
+            positions(&pair.slave[point.face]),
         )
     }
 }

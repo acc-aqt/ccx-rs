@@ -331,6 +331,18 @@ pub struct ContactPair {
     pub interaction: usize,
     pub slave: String,
     pub master: String,
+    pub adjust: Option<Adjust>,
+}
+
+/// `ADJUST=` on `*CONTACT PAIR`: the slave nodes that are moved onto the master surface
+/// before the first step.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Adjust {
+    /// The nodes that are no further from the master surface than this, and all that
+    /// penetrate it.
+    Distance(f64),
+    /// The nodes of this node set.
+    NodeSet(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -3,10 +3,11 @@
 //! contactpairs.f). All four stand before the first step.
 
 use super::DeckReader;
-use super::cards::Card;
+use super::cards::{Card, parse_fortran_real};
 use crate::error::{Error, Result};
 use crate::model::{
-    ContactPair, Friction, Model, PressureOverclosure, Procedure, Step, SurfaceInteraction,
+    Adjust, ContactPair, Elastic, Friction, LawDefinition, Model, PressureOverclosure, Procedure,
+    Step, SurfaceInteraction,
 };
 
 impl DeckReader {
@@ -27,37 +28,62 @@ impl DeckReader {
     }
 
     /// `*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR` with one line `slope[, tension value,
-    /// clearance]`; ccx uses the last two for node-to-surface contact only.
+    /// clearance]`; ccx uses the last two for node-to-surface contact only. `HARD` is the
+    /// same, and without a positive slope the slope is ccx's default.
     pub(super) fn read_surface_behavior(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["PRESSURE-OVERCLOSURE"])?;
-        let interaction = self
-            .model
-            .surface_interactions
-            .last_mut()
-            .ok_or_else(|| card.error("*SURFACE BEHAVIOR outside *SURFACE INTERACTION"))?;
-        let kind = card.required_param("PRESSURE-OVERCLOSURE")?;
-        if kind != "LINEAR" {
-            return Err(card.error(format!("unsupported PRESSURE-OVERCLOSURE={kind}")));
+        if self.model.surface_interactions.is_empty() {
+            return Err(card.error("*SURFACE BEHAVIOR outside *SURFACE INTERACTION"));
         }
-        // ccx replaces a missing or non-positive slope by 50 times the first constant of the
-        // first material, with a warning.
-        let no_slope = || {
-            card.error(
-                "*SURFACE BEHAVIOR needs one data line with a positive slope; ccx's default \
-                 slope is not supported",
-            )
-        };
-        let [data] = card.data.as_slice() else {
-            return Err(no_slope());
-        };
-        let slope = data.real(0)?;
-        data.real(1)?;
-        data.real(2)?;
+        match card.required_param("PRESSURE-OVERCLOSURE")? {
+            "LINEAR" => {}
+            "HARD" => self.diagnostics.push(card.warning(
+                "*SURFACE BEHAVIOR: PRESSURE-OVERCLOSURE=HARD is reduced to linear behaviour, \
+                 as in ccx 2.24",
+            )),
+            kind => return Err(card.error(format!("unsupported PRESSURE-OVERCLOSURE={kind}"))),
+        }
+        let mut slope = 0.0;
+        if let Some(data) = card.data.first() {
+            slope = data.real(0)?;
+            data.real(1)?;
+            data.real(2)?;
+        }
         if slope <= 0.0 {
-            return Err(no_slope());
+            slope = self.default_slope(card)?;
+            self.diagnostics.push(card.warning(format!(
+                "*SURFACE BEHAVIOR: the slope must be strictly positive; as in ccx 2.24, 50 \
+                 times the first elastic constant of the first material is used: {slope}"
+            )));
         }
-        interaction.behavior = Some(PressureOverclosure::Linear { slope });
+        let interaction = self.model.surface_interactions.last_mut();
+        interaction.expect("checked above").behavior = Some(PressureOverclosure::Linear { slope });
         Ok(())
+    }
+
+    /// ccx surfacebehaviors.f: `50 * elcon(1,1,1)`, the first constant of the first material
+    /// of the deck.
+    fn default_slope(&self, card: &Card) -> Result<f64> {
+        let no_default = |reason: String| {
+            card.error(format!(
+                "*SURFACE BEHAVIOR without a positive slope: ccx's default is 50 times the \
+                 first elastic constant of the first material, and {reason}"
+            ))
+        };
+        let material = (self.model.materials.first())
+            .ok_or_else(|| no_default("the deck has no material".to_string()))?;
+        let first_constant = match &material.law {
+            Some(LawDefinition::Elastic(Elastic::Isotropic(elastic))) => elastic.youngs_modulus,
+            Some(LawDefinition::Elastic(Elastic::Orthotropic(constants))) => constants[0],
+            Some(LawDefinition::Elastic(Elastic::Anisotropic(constants))) => constants[0],
+            _ => {
+                return Err(no_default(format!(
+                    "the first material of the deck, {}, is not linear elastic",
+                    material.name
+                )));
+            }
+        };
+        Ok(50.0 * first_constant)
     }
 
     /// `*FRICTION` with data lines `friction coefficient, stick slope`; as in ccx the last
@@ -91,13 +117,19 @@ impl DeckReader {
         Ok(())
     }
 
-    /// `*CONTACT PAIR, INTERACTION=, TYPE=SURFACE TO SURFACE` with one line `slave surface,
-    /// master surface`.
+    /// `*CONTACT PAIR, INTERACTION=, TYPE=SURFACE TO SURFACE[, ADJUST=][, SMALL SLIDING]` with
+    /// a line `slave surface, master surface` per contact pair.
     pub(super) fn read_contact_pair(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["INTERACTION", "TYPE"])?;
+        card.check_params(&["INTERACTION", "TYPE", "ADJUST", "SMALLSLIDING"])?;
         let kind = card.required_param("TYPE")?;
         if kind != "SURFACETOSURFACE" {
             return Err(card.error(format!("unsupported *CONTACT PAIR TYPE={kind}")));
+        }
+        if card.params.iter().any(|p| p.name == "SMALLSLIDING") {
+            self.diagnostics.push(card.warning(
+                "*CONTACT PAIR: SMALL SLIDING has no effect with TYPE=SURFACE TO SURFACE, as in \
+                 ccx 2.24",
+            ));
         }
         let name = card.required_param("INTERACTION")?;
         let interactions = &self.model.surface_interactions;
@@ -110,30 +142,48 @@ impl DeckReader {
                 "surface interaction {name} has no *SURFACE BEHAVIOR"
             )));
         }
-        let [data] = card.data.as_slice() else {
-            return Err(card.error(match card.data.len() {
-                0 => "*CONTACT PAIR needs a data line: slave surface, master surface",
-                _ => "more than one contact pair is not supported",
-            }));
-        };
-        if !self.model.contact_pairs.is_empty() {
-            return Err(card.error("more than one contact pair is not supported"));
+        let adjust = self.adjust_of(card)?;
+        if card.data.is_empty() {
+            return Err(
+                card.error("*CONTACT PAIR needs a data line: slave surface, master surface")
+            );
         }
-        let surface = |index: usize| {
-            let name = data.field(index);
-            match self.model.surfaces.contains_key(name) {
-                true => Ok(name.to_string()),
-                false => Err(data.error(format!("surface {name} is not defined"))),
-            }
-        };
-        let pair = ContactPair {
-            interaction,
-            slave: surface(0)?,
-            master: surface(1)?,
-        };
-        self.model.contact_pairs.push(pair);
+        for data in &card.data {
+            let surface = |index: usize| {
+                let name = data.field(index);
+                match self.model.surfaces.contains_key(name) {
+                    true => Ok(name.to_string()),
+                    false => Err(data.error(format!("surface {name} is not defined"))),
+                }
+            };
+            let pair = ContactPair {
+                interaction,
+                slave: surface(0)?,
+                master: surface(1)?,
+                adjust: adjust.clone(),
+            };
+            self.model.contact_pairs.push(pair);
+        }
         self.history.contact_pair();
         Ok(())
+    }
+
+    /// `ADJUST=`: a distance, or else the name of a node set (ccx contactpairs.f).
+    fn adjust_of(&self, card: &Card) -> Result<Option<Adjust>> {
+        if !card.params.iter().any(|p| p.name == "ADJUST") {
+            return Ok(None);
+        }
+        let value = card.required_param("ADJUST")?;
+        match parse_fortran_real(value) {
+            Some(distance) if distance < 0.0 => {
+                Err(card.error(format!("unsupported negative ADJUST={value}")))
+            }
+            Some(distance) => Ok(Some(Adjust::Distance(distance))),
+            None if self.model.node_sets.contains_key(value) => {
+                Ok(Some(Adjust::NodeSet(value.to_string())))
+            }
+            None => Err(card.error(format!("adjust node set {value} is not defined"))),
+        }
     }
 }
 

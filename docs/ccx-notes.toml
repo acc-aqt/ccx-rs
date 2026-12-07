@@ -33,7 +33,7 @@ note = "CDIS and CSTR (also written CDISP, CSTRE, CSTRESS), with FREQUENCY=. Eit
 
 [items."*CONTACT PAIR"]
 partial = true
-note = "One pair: TYPE=SURFACE TO SURFACE, INTERACTION= and one data line with the slave and the master surface, both element-face surfaces. It is ccx's face-to-face penalty contact without friction: the slave faces get integration points from the master faces opposite to them at the start of every increment, the contact elements are made anew in every iteration from the second on, the correction of an iteration is scaled by ccx's line search, and an increment converges only once the number of contact elements stays within 0.1 %. As in ccx the card makes every step nonlinear, and the increment size grows after il + 12 instead of il iterations (ig likewise) while the iteration limit ic does not apply. ccx's ways out of contact iterations that do not settle are ported: an increment that diverges (which ccx allows only with a residual force beyond 1e9 or with contact elements that come and go with the same residuals) or reaches 60 iterations is reattempted with the contact stiffness divided by 100 until its iterations converge, the first time at the same size; and a step that ends with more than 5 % of the largest contact pressure in tension gets a zero-size increment appended. Not ported: the removal of contact elements at random (the increment is reattempted instead), and a limit of iterations in a DIRECT step, which ccx does not have (the run stops at 60). No second pair, no TYPE=NODE TO SURFACE, MORTAR, LINMORTAR, PGLINMORTAR or MASSLESS, no SMALL SLIDING, ADJUST= or LINEAR, and no pair in a deck with a *VISCO step."
+note = "TYPE=SURFACE TO SURFACE, INTERACTION= and one data line per pair with the slave and the master surface, both element-face surfaces; several pairs, on one card or on several, may share a surface interaction. ADJUST= with a distance moves every slave node that is no further than it from the master surface, and every one that penetrates it, onto the surface before the first step; ADJUST= with the name of a node set moves the slave nodes of that set, however far they are. As in ccx a node moves along the normal of the flat master triangle it lies in front of, without strain, and the .frd file lists the moved coordinates. SMALL SLIDING is accepted with a warning and has no effect, as in ccx 2.24. It is ccx's face-to-face penalty contact without friction: the slave faces get integration points from the master faces opposite to them at the start of every increment, the contact elements are made anew in every iteration from the second on, the correction of an iteration is scaled by ccx's line search, and an increment converges only once the number of contact elements stays within 0.1 %. As in ccx the card makes every step nonlinear, and the increment size grows after il + 12 instead of il iterations (ig likewise) while the iteration limit ic does not apply. ccx's ways out of contact iterations that do not settle are ported: an increment that diverges (which ccx allows only with a residual force beyond 1e9 or with contact elements that come and go with the same residuals) or reaches 60 iterations is reattempted with the contact stiffness divided by 100 until its iterations converge, the first time at the same size; and a step that ends with more than 5 % of the largest contact pressure in tension gets a zero-size increment appended. Not ported: the removal of contact elements at random (the increment is reattempted instead), and a limit of iterations in a DIRECT step, which ccx does not have (the run stops at 60). No TYPE=NODE TO SURFACE, MORTAR, LINMORTAR, PGLINMORTAR or MASSLESS, no negative ADJUST=, no LINEAR, and no pair in a deck with a *VISCO step."
 
 [items."*CONTACT PRINT"]
 partial = true
@@ -153,7 +153,7 @@ note = "Element-face surfaces (TYPE=ELEMENT, faces S1-Sn). No TYPE=NODE."
 
 [items."*SURFACE BEHAVIOR"]
 partial = true
-note = "PRESSURE-OVERCLOSURE=LINEAR with a positive slope; the two further constants of the line (tension at large clearances, clearance at zero pressure) are read and, as in ccx, do nothing in surface-to-surface contact. No EXPONENTIAL, TABULAR, TIED or HARD, and no line without a slope (ccx then takes 50 times the first constant of the first material)."
+note = "PRESSURE-OVERCLOSURE=LINEAR with its slope; the two further constants of the line (tension at large clearances, clearance at zero pressure) are read and, as in ccx, do nothing in surface-to-surface contact. HARD is reduced to LINEAR with a warning, as in ccx 2.24. Without a positive slope (no data line, as HARD usually has none, or a slope of zero or less) the slope is ccx's default with a warning: 50 times the first elastic constant of the first material of the deck, which is its Young's modulus if it is isotropic. No EXPONENTIAL, TABULAR or TIED, and no default slope when the first material has another law than *ELASTIC alone."
 
 [items."*SURFACE INTERACTION"]
 partial = true
@@ -406,6 +406,20 @@ what = "An increment with contact that reaches 60 iterations in a DIRECT step"
 ccx = "Forces a reattempt at 60 iterations only with automatic incrementation; with DIRECT it has no limit of iterations for surface-to-surface contact and iterates until the increment converges or diverges."
 ccx_rs = "Stops at 60 iterations with an error naming the step and increment."
 why = "An iteration without a limit can run forever."
+
+[[differences]]
+render = ["readme", "report"]
+what = "The default slope of *SURFACE BEHAVIOR when the first material is not linear elastic"
+ccx = "Takes 50 times the first constant of the first material whatever its law, so C10 of a *HYPERELASTIC material, and zero in a deck without a material."
+ccx_rs = "Takes the default only from a first material defined by *ELASTIC alone and stops with an error otherwise."
+why = "The first constant of another law is not a stiffness the contact could be scaled by. A deck that means it can give the slope on the data line."
+
+[[differences]]
+render = ["readme", "report"]
+what = "ADJUST= with a negative distance on *CONTACT PAIR"
+ccx = "Accepts it without a message. It stores 2 plus the distance and reads the distance back from the amount of that sum, so a distance above -4 moves no node, not even a penetrating one, and one below -4 acts as its amount less 4."
+ccx_rs = "Stops with an error."
+why = "A negative distance has no meaning, and what ccx does with it follows from how it stores the value."
 
 # ------------------------------------------------------------------ report-only entries
 
