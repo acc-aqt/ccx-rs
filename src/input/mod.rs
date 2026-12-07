@@ -4,6 +4,7 @@
 //! prefix rule, so e.g. `*STATICXYZ` is an error rather than `*STATIC`.
 
 mod cards;
+mod equations;
 mod history;
 mod loads;
 mod materials;
@@ -19,12 +20,11 @@ use std::rc::Rc;
 use crate::constraints::Equations;
 use crate::error::{Error, Result};
 use crate::material::Axes;
-use crate::model::{Dof, EquationTerm, Model, NodeId, Step};
+use crate::model::{Model, Step};
 use cards::{Card, DataLine};
-use history::{Definitions, StepHistory};
+use history::StepHistory;
 use sets::SetKind;
 pub use source::DeckSource;
-use steps::op_param;
 
 /// A parsed deck: the model, its equations and its steps, ready for analysis.
 #[derive(Debug)]
@@ -333,136 +333,6 @@ impl DeckReader {
             heading: Vec::new(),
         })
     }
-
-    fn read_boundary(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["OP", "AMPLITUDE", "FIXED"])?;
-        let op = op_param(card)?;
-        let amplitude = self.amplitude_param(card)?;
-        // ccx bounadd.f: FIXED takes the value from the displacement at the end of the
-        // previous step (vold), ignoring any value on the data line.
-        let fixed = card.params.iter().any(|p| p.name == "FIXED");
-        if fixed && amplitude.is_some() {
-            return Err(card.error("AMPLITUDE together with FIXED is not supported"));
-        }
-        let mut definitions = Vec::new();
-        for data in &card.data {
-            let nodes = self.target_nodes(data)?;
-            let first = data.int(1)?;
-            let last = if data.field(2).is_empty() {
-                first
-            } else {
-                data.int(2)?
-            };
-            if !(1..=3).contains(&first) || !(first..=3).contains(&last) {
-                return Err(data.error(format!(
-                    "unsupported degree of freedom range {first}..{last}"
-                )));
-            }
-            let value = if fixed { 0.0 } else { data.real(3)? };
-            for node in nodes {
-                for dof in first..=last {
-                    definitions.push(((node, dof as Dof), value));
-                }
-            }
-        }
-        let definitions = Definitions::Boundaries {
-            values: definitions,
-            fixed,
-        };
-        self.history
-            .apply(op, amplitude, definitions)
-            .map_err(|message| card.error(message))
-    }
-
-    /// Line 1: number of terms; then (node, dof, coefficient) triples, any number per line,
-    /// until all terms are read. The first term is the dependent DOF.
-    fn read_equation(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&[])?;
-        if self.history.in_history_part() {
-            return Err(card.error("*EQUATION must be placed before the first *STEP"));
-        }
-        let mut lines = card.data.iter();
-        while let Some(header) = lines.next() {
-            let count = header.int(0)?;
-            if count < 1 || header.fields.len() > 1 {
-                return Err(header.error(format!(
-                    "the first line of an equation must hold only its number of terms (>= 1), got {}",
-                    header.fields.join(",")
-                )));
-            }
-            let count = count as usize;
-            let mut terms = Vec::with_capacity(count);
-            // ccx equations.f: a node set in place of the first node repeats the equation for
-            // every node of the set (other terms unchanged).
-            let mut set_nodes = None;
-            while terms.len() < count {
-                let data = lines.next().ok_or_else(|| {
-                    header.error(format!(
-                        "equation is incomplete: {count} terms announced, {} given",
-                        terms.len()
-                    ))
-                })?;
-                if data.fields.len() % 3 != 0 || terms.len() + data.fields.len() / 3 > count {
-                    return Err(data.error(format!(
-                        "expected (node, dof, coefficient) triples completing {count} terms"
-                    )));
-                }
-                for triple in 0..data.fields.len() / 3 {
-                    let first = 3 * triple;
-                    let node = if terms.is_empty() && data.field(first).parse::<i64>().is_err() {
-                        let nodes = self.equation_set_nodes(data, first)?;
-                        let node = nodes[0];
-                        set_nodes = Some(nodes);
-                        node
-                    } else {
-                        self.equation_node(data, first)?
-                    };
-                    terms.push(equation_term(data, first, node)?);
-                }
-            }
-            for node in set_nodes.unwrap_or_else(|| vec![terms[0].node]) {
-                terms[0].node = node;
-                self.equations
-                    .add(&self.model, &terms)
-                    .map_err(|message| header.error(message))?;
-            }
-        }
-        Ok(())
-    }
-
-    fn equation_node(&self, data: &DataLine, first: usize) -> Result<NodeId> {
-        let node = positive_id(data, first)?;
-        if self.model.node(node).is_none() {
-            return Err(data.error(format!("equation references undefined node {node}")));
-        }
-        Ok(node)
-    }
-
-    fn equation_set_nodes(&self, data: &DataLine, first: usize) -> Result<Vec<NodeId>> {
-        let name = data.field(first);
-        let nodes = self
-            .model
-            .node_sets
-            .get(name)
-            .ok_or_else(|| data.error(format!("node set {name} is not defined")))?;
-        if let Some(&node) = nodes.iter().find(|&&n| self.model.node(n).is_none()) {
-            return Err(data.error(format!("equation references undefined node {node}")));
-        }
-        Ok(nodes.clone())
-    }
-}
-
-/// One `node, dof, coefficient` triple of an `*EQUATION` line, starting at field `first`.
-fn equation_term(data: &DataLine, first: usize, node: NodeId) -> Result<EquationTerm> {
-    let dof = data.int(first + 1)?;
-    if !(1..=3).contains(&dof) {
-        return Err(data.error(format!("unsupported degree of freedom {dof} in *EQUATION")));
-    }
-    Ok(EquationTerm {
-        node,
-        dof: dof as Dof,
-        coefficient: data.real(first + 2)?,
-    })
 }
 
 fn positive_id(data: &DataLine, index: usize) -> Result<usize> {
