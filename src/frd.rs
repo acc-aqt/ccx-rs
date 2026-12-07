@@ -7,7 +7,7 @@ use crate::analysis::{IntegrationPointResult, StepResult};
 use crate::elements;
 use crate::error_estimator;
 use crate::material;
-use crate::model::{ElementType, Model, Step, to_local};
+use crate::model::{Model, Step, to_local};
 
 /// The `.frd` file being built: header and mesh first, then per-step result blocks.
 pub struct FrdWriter {
@@ -186,15 +186,15 @@ impl FrdWriter {
         let out = &mut self.out;
         writeln!(out, "    3C{:>30}{:>38}", elements.len(), 1).unwrap();
         for element in elements {
-            let (frd_type, order) = frd_element(element.kind);
+            let spec = element.kind.spec();
             let material = element.material.expect("validated section") + 1;
             writeln!(
                 out,
-                " -1{:>10}{frd_type:>5}{:>5}{material:>5}",
-                element.id, 0
+                " -1{:>10}{:>5}{:>5}{material:>5}",
+                element.id, spec.frd_code, 0
             )
             .unwrap();
-            for line in order.chunks(10) {
+            for line in spec.frd_node_order.chunks(10) {
                 write!(out, " -2").unwrap();
                 for &local in line {
                     write!(out, "{:>10}", element.nodes[local]).unwrap();
@@ -385,25 +385,6 @@ pub(crate) fn nodal_average(
         }
     }
     sums
-}
-
-/// ccx frd element type and the local node order written on the `-2` lines.
-fn frd_element(kind: ElementType) -> (u8, &'static [usize]) {
-    match kind {
-        ElementType::C3D8 | ElementType::C3D8R => (1, &[0, 1, 2, 3, 4, 5, 6, 7]),
-        ElementType::C3D4 => (3, &[0, 1, 2, 3]),
-        ElementType::C3D10 => (6, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
-        ElementType::C3D6 => (2, &[0, 1, 2, 3, 4, 5]),
-        // frd.c: nodes 1..9,13 | 14,15,10,11,12
-        ElementType::C3D15 => (5, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11]),
-        // frd.c: the second line lists the z-direction midsides 17-20 before 13-16.
-        ElementType::C3D20 | ElementType::C3D20R => (
-            4,
-            &[
-                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 16, 17, 18, 19, 12, 13, 14, 15,
-            ],
-        ),
-    }
 }
 
 /// frdheader.c: 10 significant digits for 1 <= time < 1e10, else `%12.5E`.
