@@ -106,6 +106,12 @@ supported item.
 **Excluded deck**:
 An in-scope deck that is ill-posed for a comparison with ccx and is therefore not compared.
 
+**Not-stored deck**:
+A suite deck that passes check mode but is neither stored in the repo nor compared, for a
+recorded reason such as its size (tests/suite/not_stored.txt). It is not in scope and does not
+count towards coverage.
+_Avoid_: skipped deck, unsupported deck (it is supported)
+
 **Expected failure**:
 An in-scope deck known to fail the gate, listed until it is fixed.
 
@@ -167,7 +173,8 @@ _Avoid_: accuracy
 The tolerance for agreement: in every output block, the largest difference from the reference
 output is at most 1e-6 of the reference's largest value plus 1e-12, with identical block
 structure, as refined by the tolerance decisions. In a block of state variables (SDV) every
-component is held to 1e-6 of its own largest reference value. A run that writes other increments
+component is held to 1e-6 of its own largest reference value; in the CONTACT block of a `.frd`
+file the relative displacements and the stresses are each held to 1e-6 of their own. A run that writes other increments
 than the reference fails the gate: another count or numbering, or an increment time further from
 the reference time than 1e-6 of it plus 1e-12.
 _Avoid_: threshold, release gate

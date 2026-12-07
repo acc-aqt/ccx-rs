@@ -271,6 +271,25 @@ def test_an_expected_failure_lowers_coverage_but_not_the_in_scope_count():
     assert (report.in_scope(counts), report.coverage(counts, ["beta"])) == (3, 1)
 
 
+def test_not_stored_decks_are_listed_with_their_reason_and_are_not_in_scope():
+    counts = {"decks": 7, "in-scope": 2, "excluded": 1, "not-stored": 1, "unsupported": 3}
+    assert (report.in_scope(counts), report.coverage(counts, [])) == (3, 2)
+    assert report.coverage_breakdown(counts, []) == (
+        "3 in scope, 1 excluded, 0 expected failures; 1 more supported but not stored"
+    )
+    decks = [("gamma", "excluded", "iterative solver"), ("eta", "not-stored", "2 MB input")]
+    lines = report.coverage_section((counts, decks, []), [])
+    listed = lines[lines.index("### Not-stored decks") :]
+    assert "- **eta**: 2 MB input" in listed
+    assert "- **gamma**: iterative solver" not in listed
+
+
+def test_a_suite_without_not_stored_decks_says_so(tmp_path):
+    text, _ = generate(tmp_path)
+    assert "### Not-stored decks\n\nNone." in text
+    assert "not stored" not in section(text, "Summary")
+
+
 def test_soft_goal_met_when_ccx_rs_single_thread_is_not_slower_at_100k_dof(tmp_path):
     text, _ = generate(tmp_path, ccx_rs_100k_1t=4.0)
     assert "Soft goal: **MET**" in text

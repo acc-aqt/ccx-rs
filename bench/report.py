@@ -131,7 +131,7 @@ def read_expected_failures(path):
 
 
 def in_scope(counts):
-    """Decks that pass check mode, excluded decks included."""
+    """Decks that pass check mode and are stored, excluded decks included."""
     return counts.get("in-scope", 0) + counts.get("excluded", 0)
 
 
@@ -142,9 +142,11 @@ def coverage(counts, expected_failures):
 
 def coverage_breakdown(counts, expected_failures):
     failures = len(expected_failures)
+    not_stored = counts.get("not-stored", 0)
     return (
         f"{in_scope(counts)} in scope, {counts.get('excluded', 0)} excluded, "
         f"{failures} expected failure{'' if failures == 1 else 's'}"
+        + (f"; {not_stored} more supported but not stored" if not_stored else "")
     )
 
 
@@ -791,7 +793,8 @@ def coverage_section(classification, expected_failures):
         "(tests/ccx_test_suite.rs in `cargo test`; re-checked here by bench/report.py), except "
         "the excluded ones. Coverage is the number of in-scope decks that pass the gate: "
         "in-scope decks minus excluded decks minus expected failures "
-        "(tests/suite/expected_failures.txt).",
+        "(tests/suite/expected_failures.txt). A not-stored deck (tests/suite/not_stored.txt) "
+        "passes check mode but is neither stored in the repo nor compared: it is not in scope.",
         "",
         table(
             ["suite decks", "coverage", "in scope", "excluded", "expected failures", "unsupported"],
@@ -812,6 +815,15 @@ def coverage_section(classification, expected_failures):
     ]
     excluded = [f"- **{name}**: {reason}" for name, status, reason in decks if status == "excluded"]
     out += excluded or ["None."]
+    out += [
+        "",
+        "### Not-stored decks",
+        "",
+    ]
+    not_stored = [
+        f"- **{name}**: {reason}" for name, status, reason in decks if status == "not-stored"
+    ]
+    out += not_stored or ["None."]
     out += [
         "",
         "### Top reasons for unsupported decks",

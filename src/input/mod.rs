@@ -371,6 +371,7 @@ impl DeckReader {
     fn finish(self) -> Result<Deck> {
         let mut steps = self.history.finish().map_err(Error::Model)?;
         drop_equivalent_plastic_strain(&self.model, &mut steps, &self.diagnostics);
+        check_energy_requested_from_start(&steps)?;
         if let Some(error) = self.nonlinear_only
             && steps.iter().any(Step::nonlinear)
         {
@@ -404,6 +405,27 @@ impl DeckReader {
             steps,
             heading: Vec::new(),
         })
+    }
+}
+
+/// ccx CalculiX.c: the internal energy sums the work of every increment, so a nonlinear step
+/// cannot be the first to ask for it after an earlier step. ccx stops there with an error.
+fn check_energy_requested_from_start(steps: &[Step]) -> Result<()> {
+    let requested = |step: &Step| {
+        step.prints.iter().any(|print| {
+            matches!(
+                print,
+                PrintRequest::Element(print) if print.output == ElementOutput::InternalEnergy
+            )
+        })
+    };
+    match steps.iter().position(requested) {
+        Some(first) if first > 0 && steps[first].nonlinear() => Err(Error::Model(format!(
+            "in nonlinear calculations energy output requests must be specified in the first \
+             step, and step {} is the first with ELSE on *EL PRINT",
+            first + 1
+        ))),
+        _ => Ok(()),
     }
 }
 

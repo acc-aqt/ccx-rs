@@ -1,5 +1,6 @@
 //! Linear solver interface and the faer sparse Cholesky implementation (with a pivoting
-//! LBLᵀ factorization for symmetric indefinite systems).
+//! LBLᵀ factorization for symmetric indefinite systems and an LU factorization for
+//! unsymmetric ones).
 
 use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::cholesky::llt::factor::LltRegularization;
@@ -14,6 +15,14 @@ use faer::{Conj, MatMut, Par, Side};
 
 use crate::ordering;
 use crate::timing::{PhaseTimes, timed};
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "first used by sliding friction (#150)")
+)]
+mod unsymmetric;
+
+pub use unsymmetric::UnsymmetricMatrix;
 
 /// Symmetric matrix stored as its upper triangle (row <= col) in compressed sparse columns
 /// with sorted row indices, plus the spatial position of each unknown (for the ordering).
@@ -31,41 +40,7 @@ impl SymmetricMatrix {
     /// unknowns of one element). `groups` must be sorted and free of duplicates.
     pub fn from_groups(groups: &[Vec<usize>], positions: Vec<[f64; 3]>) -> Self {
         let size = positions.len();
-        let mut group_ptr = vec![0; size + 1];
-        for group in groups {
-            for &unknown in group {
-                group_ptr[unknown + 1] += 1;
-            }
-        }
-        for i in 0..size {
-            group_ptr[i + 1] += group_ptr[i];
-        }
-        let mut next = group_ptr.clone();
-        let mut groups_of = vec![0; group_ptr[size]];
-        for (g, group) in groups.iter().enumerate() {
-            for &unknown in group {
-                groups_of[next[unknown]] = g;
-                next[unknown] += 1;
-            }
-        }
-
-        let mut col_ptr = Vec::with_capacity(size + 1);
-        let mut row_idx = Vec::new();
-        let mut marker = vec![usize::MAX; size];
-        col_ptr.push(0);
-        for col in 0..size {
-            let start = row_idx.len();
-            for &g in &groups_of[group_ptr[col]..group_ptr[col + 1]] {
-                for &row in groups[g].iter().take_while(|&&row| row <= col) {
-                    if marker[row] != col {
-                        marker[row] = col;
-                        row_idx.push(row);
-                    }
-                }
-            }
-            row_idx[start..].sort_unstable();
-            col_ptr.push(row_idx.len());
-        }
+        let (col_ptr, row_idx) = group_pattern(groups, size, Triangle::Upper);
         let values = vec![0.0; row_idx.len()];
         Self {
             size,
@@ -94,6 +69,84 @@ impl SymmetricMatrix {
     }
 }
 
+/// A sparse matrix that is assembled from dense blocks on groups of unknowns: the two
+/// matrices of this module, so that one assembly fills either.
+pub trait BlockMatrix {
+    /// Zero matrix whose pattern couples every pair of unknowns that share a group, with
+    /// the spatial position of each unknown. `groups` must be sorted and free of duplicates.
+    fn from_groups(groups: &[Vec<usize>], positions: Vec<[f64; 3]>) -> Self;
+
+    /// Adds the dense block `block` (row-major, `unknowns.len()` square) at the sorted
+    /// `unknowns`, which must form one group.
+    fn add_block(&mut self, unknowns: &[usize], block: &[f64]);
+}
+
+impl BlockMatrix for SymmetricMatrix {
+    fn from_groups(groups: &[Vec<usize>], positions: Vec<[f64; 3]>) -> Self {
+        Self::from_groups(groups, positions)
+    }
+
+    fn add_block(&mut self, unknowns: &[usize], block: &[f64]) {
+        self.add_block(unknowns, block);
+    }
+}
+
+/// The part of a matrix a pattern holds.
+#[derive(Clone, Copy, PartialEq)]
+enum Triangle {
+    /// Row <= column.
+    Upper,
+    Both,
+}
+
+/// Column pointers and sorted row indices of the pattern that couples every pair of
+/// unknowns that share a group. `groups` must be sorted and free of duplicates.
+fn group_pattern(
+    groups: &[Vec<usize>],
+    size: usize,
+    triangle: Triangle,
+) -> (Vec<usize>, Vec<usize>) {
+    let mut group_ptr = vec![0; size + 1];
+    for group in groups {
+        for &unknown in group {
+            group_ptr[unknown + 1] += 1;
+        }
+    }
+    for i in 0..size {
+        group_ptr[i + 1] += group_ptr[i];
+    }
+    let mut next = group_ptr.clone();
+    let mut groups_of = vec![0; group_ptr[size]];
+    for (g, group) in groups.iter().enumerate() {
+        for &unknown in group {
+            groups_of[next[unknown]] = g;
+            next[unknown] += 1;
+        }
+    }
+
+    let mut col_ptr = Vec::with_capacity(size + 1);
+    let mut row_idx = Vec::new();
+    let mut marker = vec![usize::MAX; size];
+    col_ptr.push(0);
+    for col in 0..size {
+        let start = row_idx.len();
+        for &g in &groups_of[group_ptr[col]..group_ptr[col + 1]] {
+            let rows = groups[g]
+                .iter()
+                .take_while(|&&row| triangle == Triangle::Both || row <= col);
+            for &row in rows {
+                if marker[row] != col {
+                    marker[row] = col;
+                    row_idx.push(row);
+                }
+            }
+        }
+        row_idx[start..].sort_unstable();
+        col_ptr.push(row_idx.len());
+    }
+    (col_ptr, row_idx)
+}
+
 #[derive(Debug)]
 pub enum SolverError {
     /// The matrix is singular or not positive definite (e.g. rigid-body modes).
@@ -119,10 +172,24 @@ pub trait LinearSolver {
         rhs: &[f64],
         times: &mut PhaseTimes,
     ) -> Result<Vec<f64>, SolverError>;
+
+    /// Like [`LinearSolver::solve`], for a system that is not symmetric, such as a tangent
+    /// stiffness with sliding friction.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "first used by sliding friction (#150)")
+    )]
+    fn solve_unsymmetric(
+        &self,
+        matrix: UnsymmetricMatrix,
+        rhs: &[f64],
+        times: &mut PhaseTimes,
+    ) -> Result<Vec<f64>, SolverError>;
 }
 
 /// Sparse LLᵀ with nested-dissection ordering (ordering.rs). The matrix is Jacobi-scaled to unit diagonal first, so a
-/// pivot below `PIVOT_TOLERANCE` means a (numerically) singular system.
+/// pivot below `PIVOT_TOLERANCE` means a (numerically) singular system. Unsymmetric systems
+/// are solved with a sparse LU with partial pivoting instead.
 pub struct FaerCholesky {
     par: Par,
 }
@@ -186,6 +253,18 @@ impl LinearSolver for FaerCholesky {
             }
             outcome => outcome,
         }
+    }
+
+    fn solve_unsymmetric(
+        &self,
+        matrix: UnsymmetricMatrix,
+        rhs: &[f64],
+        times: &mut PhaseTimes,
+    ) -> Result<Vec<f64>, SolverError> {
+        if matrix.size == 0 {
+            return Ok(Vec::new());
+        }
+        self.lu_solve(matrix, rhs, times, SupernodalThreshold::AUTO)
     }
 }
 
@@ -458,6 +537,32 @@ mod tests {
             }
         }
         product
+    }
+
+    #[test]
+    fn the_unsymmetric_solve_agrees_with_the_symmetric_one_on_a_positive_definite_system() {
+        let size = 400;
+        let reach = 60;
+        let groups: Vec<Vec<usize>> = (0..size - reach)
+            .map(|i| (i..=i + reach).collect())
+            .collect();
+        let mut matrix = UnsymmetricMatrix::from_groups(&groups, size);
+        for i in 0..size {
+            matrix.add_block(&[i], &[1.0]);
+            for j in i + 1..size.min(i + reach + 1) {
+                matrix.add_block(&[i, j], &[1.0, -1.0, -1.0, 1.0]);
+            }
+        }
+        let rhs: Vec<f64> = (0..size).map(|i| 1.0 + (i % 7) as f64).collect();
+
+        let expected = solve(banded(size, reach), &rhs).expect("positive definite");
+        let actual = FaerCholesky::new(1)
+            .solve_unsymmetric(matrix, &rhs, &mut PhaseTimes::default())
+            .expect("positive definite");
+        let largest = expected.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        for (i, (a, e)) in actual.iter().zip(&expected).enumerate() {
+            assert!((a - e).abs() < 1e-12 * largest, "unknown {i}: {a} vs {e}");
+        }
     }
 
     #[test]

@@ -141,6 +141,13 @@ pub trait MaterialLaw {
         input.strain
     }
 
+    /// The mechanical strain the law leaves at the point (ccx `emec` on return, kept as
+    /// `eme`), engineering shear: the strain the internal energy is the work on. The strain
+    /// the point reports, unless ccx's routine overwrites one and not the other.
+    fn mechanical_strain(&self, input: &LawInput<'_>) -> [f64; 6] {
+        self.reported_strain(input)
+    }
+
     /// What the point adds to the creep criterion of a `*VISCO` step (ccx `depvisc`, compared
     /// with `CETOL`): the difference between the creep strain of the increment and the one
     /// the creep rate at its start would have given. `state` is the state the evaluation of

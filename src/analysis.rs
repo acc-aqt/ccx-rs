@@ -15,7 +15,7 @@ use crate::model::{
     Dof, Element, ElementId, LawDefinition, Model, NodeId, Procedure, Step, to_global, to_local,
 };
 use crate::nonlinear;
-use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
+use crate::solver::{BlockMatrix, LinearSolver, SolverError, SymmetricMatrix};
 use crate::timing::{PhaseTimes, timed};
 
 /// Nodal results indexed by node id (unused ids hold zeros).
@@ -26,6 +26,9 @@ pub struct StepResult {
     pub forces: Vec<[f64; 3]>,
     /// Per element (in `Model::elements` order), per integration point in ccx order.
     pub integration_points: Vec<Vec<IntegrationPointResult>>,
+    /// The internal energy of each element (in `Model::elements` order; ccx ELSE): its energy
+    /// per reference volume integrated over the element.
+    pub element_energies: Vec<f64>,
 }
 
 /// Components xx, yy, zz, xy, xz, yz, global axes.
@@ -278,11 +281,11 @@ fn solver_error(error: SolverError) -> Error {
 }
 
 /// The reduced system TᵀKT·u_free = Tᵀ(f − K·u_p).
-fn assemble(
+fn assemble<M: BlockMatrix>(
     model: &Model,
     equations: &Equations,
     step: &Step,
-) -> Result<(DofMap, SymmetricMatrix, Vec<f64>)> {
+) -> Result<(DofMap, M, Vec<f64>)> {
     let dofs = DofMap::new(model, equations, step)?;
     let mut rhs = vec![0.0; dofs.count];
     let matrix = assemble_matrix(
@@ -340,13 +343,13 @@ pub(crate) fn residual(
 /// TᵀKT over the elements in model order, with K from `element_matrix`, and then over the
 /// contact elements, each one more group of unknowns; with `offsets`, also subtracts Tᵀ·K·u_p
 /// from it.
-fn assemble_matrix<K: std::borrow::Borrow<ElementStiffness>>(
+fn assemble_matrix<M: BlockMatrix, K: std::borrow::Borrow<ElementStiffness>>(
     model: &Model,
     dofs: &DofMap,
     mut element_matrix: impl FnMut(&Element) -> Result<K>,
     contact: &[ContactElement],
     mut offsets: Option<&mut [f64]>,
-) -> Result<SymmetricMatrix> {
+) -> Result<M> {
     let groups = model.elements.iter().map(|element| &element.nodes);
     let groups: Vec<&Vec<NodeId>> = groups.chain(contact.iter().map(|c| &c.nodes)).collect();
     let element_unknowns: Vec<Vec<usize>> = groups
@@ -366,7 +369,7 @@ fn assemble_matrix<K: std::borrow::Borrow<ElementStiffness>>(
         .iter()
         .map(|&node| model.node(node).expect("validated node"))
         .collect();
-    let mut matrix = SymmetricMatrix::from_groups(&element_unknowns, positions);
+    let mut matrix = M::from_groups(&element_unknowns, positions);
     // Position of an unknown within the current element's unknowns.
     let mut local = vec![0; dofs.count];
     let mut block = Vec::new();
@@ -447,9 +450,11 @@ pub(crate) fn result_from_states(
 ) -> StepResult {
     let mut forces = vec![[0.0; 3]; displacements.len()];
     let mut integration_points = Vec::with_capacity(model.elements.len());
+    let mut element_energies = Vec::with_capacity(model.elements.len());
     for (element, state) in model.elements.iter().zip(states) {
         scatter(&mut forces, &element.nodes, &state.forces);
         integration_points.push(state.points.iter().map(output_point).collect());
+        element_energies.push(state.points.iter().map(|p| p.energy * p.volume).sum());
     }
     for element in contact {
         scatter(&mut forces, &element.nodes, &element.forces);
@@ -459,6 +464,7 @@ pub(crate) fn result_from_states(
         displacements,
         forces,
         integration_points,
+        element_energies,
     }
 }
 
@@ -687,7 +693,7 @@ fn output_point(point: &PointState) -> IntegrationPointResult {
 mod tests {
     use super::*;
     use crate::input;
-    use crate::solver::FaerCholesky;
+    use crate::solver::{FaerCholesky, UnsymmetricMatrix};
 
     /// (step number, total time, displacements) of every step of a deck in tests/decks.
     fn analyze_deck(name: &str) -> Vec<(usize, f64, Vec<[f64; 3]>)> {
@@ -709,6 +715,45 @@ mod tests {
         })
         .unwrap();
         outcomes
+    }
+
+    #[test]
+    fn a_model_assembled_into_the_unsymmetric_matrix_gives_the_symmetric_displacements() {
+        let path = format!(
+            "{}/tests/decks/cantilever_c3d8_n4.inp",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let source = input::DeckSource::file_system();
+        let deck = input::read_deck(&source, &path, &mut Vec::new()).unwrap();
+        let (model, step) = (&deck.model, &deck.steps[0]);
+        let solver = FaerCholesky::new(1);
+        let mut times = PhaseTimes::default();
+
+        let (dofs, matrix, rhs) =
+            assemble::<SymmetricMatrix>(model, &deck.equations, step).unwrap();
+        assert!(dofs.count > 1000, "{} unknowns", dofs.count);
+        let solution = solver.solve(matrix, &rhs, &mut times).unwrap();
+        let symmetric = recover(model, &dofs, &solution).unwrap().displacements;
+
+        let (dofs, matrix, rhs) =
+            assemble::<UnsymmetricMatrix>(model, &deck.equations, step).unwrap();
+        let solution = solver.solve_unsymmetric(matrix, &rhs, &mut times).unwrap();
+        let unsymmetric = recover(model, &dofs, &solution).unwrap().displacements;
+
+        let largest = symmetric
+            .iter()
+            .flatten()
+            .fold(0.0_f64, |m, v| m.max(v.abs()));
+        assert!(largest > 0.0);
+        for (node, (u, s)) in unsymmetric.iter().zip(&symmetric).enumerate() {
+            for direction in 0..3 {
+                let (u, s) = (u[direction], s[direction]);
+                assert!(
+                    (u - s).abs() <= 1e-11 * largest,
+                    "node {node}, direction {direction}: {u} vs {s}"
+                );
+            }
+        }
     }
 
     #[test]

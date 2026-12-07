@@ -412,12 +412,18 @@ pub enum ElementOutput {
     Coordinates,
     /// CENT: the element's centrifugal speed squared, one row per element.
     Centrifugal,
+    /// ELSE: the element's internal energy, one row per element.
+    InternalEnergy,
 }
 
 #[derive(Debug, Clone)]
 pub struct ElementPrint {
     pub set: String,
     pub output: ElementOutput,
+    /// `TOTALS=`: the total over the set, after the rows (`Yes`) or in their place (`Only`).
+    /// Only [`ElementOutput::InternalEnergy`] has a total; ccx prints the other outputs the
+    /// same whatever the value (printout.f).
+    pub totals: Totals,
     /// `GLOBAL=YES`; otherwise elements with an orientation print in their material axes.
     pub global: bool,
 }
