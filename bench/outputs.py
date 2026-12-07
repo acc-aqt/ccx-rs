@@ -79,12 +79,9 @@ def _is_number(token):
 
 
 def _id_columns(title, tokens):
-    # element blocks print "element ip value..." ; node blocks "node value..."
-    if (
-        title.startswith(("stresses", "strains"))
-        and len(tokens) > 2
-        and re.fullmatch(r"\d+", tokens[1])
-    ):
+    # Integration-point blocks (stresses, strains, equivalent plastic strain, state variables)
+    # print "element point value..."; the others "node value..." or "element value...".
+    if "integ.pnt." in title and re.fullmatch(r"\d+", tokens[1]):
         return 2
     return 1
 

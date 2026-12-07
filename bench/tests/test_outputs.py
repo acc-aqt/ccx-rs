@@ -78,6 +78,20 @@ def test_dat_rows_in_an_orientation_system_keep_the_orientation_name_as_structur
     assert gate_ratio(a, b) == math.inf
 
 
+def test_the_integration_point_number_of_peeq_and_sdv_rows_is_an_id_not_a_value(tmp_path):
+    text = (
+        " equivalent plastic strain (elem, integ.pnt.,pe)for set EALL and time  0.1000000E+01\n\n"
+        "         5   8  1.250000E-03\n\n"
+        " internal state variables (elem, integ.pnt.,values) for set EALL and time  "
+        "0.1000000E+01\n\n"
+        "         5  27  1.250000E-03  2.000000E-04\n"
+    )
+    (tmp_path / "a.dat").write_text(text)
+    peeq, sdv = read_dat(tmp_path / "a.dat")
+    assert peeq.ids == [(5, 8)] and peeq.rows == [[1.25e-3]]
+    assert sdv.ids == [(5, 27)] and sdv.rows == [[1.25e-3, 2e-4]]
+
+
 def test_section_print_parts_are_blocks_named_after_their_surface(tmp_path):
     def section(surface, shear):
         return (
