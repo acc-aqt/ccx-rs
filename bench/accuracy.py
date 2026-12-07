@@ -49,6 +49,12 @@ _LOCKING = (
     "locking); converges at the expected rate but reaches 1% only beyond n=16 "
     "(70k DOF, the finest linear level)"
 )
+_CONTACT_SURFACE_STRESS = (
+    "linear {0}: both quantities are read from the nodal stress on the contact surface, a "
+    "first-order value that scatters from node to node where the two meshes do not match; "
+    "{1} (30k DOF, the finest level). ccx 2.24 gives the same values, and the quadratic "
+    "elements meet the limit"
+)
 EXCEPTIONS = {
     ("cantilever", "C3D4", "tip_deflection"): _LOCKING.format("tetrahedra"),
     ("cantilever", "C3D4", "root_stress"): _LOCKING.format("tetrahedra"),
@@ -101,6 +107,26 @@ EXCEPTIONS = {
             ("C3D8R", "1.04%", 135),
             ("C3D4", "1.17%", 150),
             ("C3D6", "1.30%", 170),
+        )
+    },
+    **{
+        ("hertz", kind, quantity): _CONTACT_SURFACE_STRESS.format(kind, what)
+        for kind, quantity, what in (
+            (
+                "C3D8",
+                "contact_radius",
+                "the radius is +1.2, +18.9, +5.7% off at n=8, 12, 16 without settling",
+            ),
+            (
+                "C3D8",
+                "peak_pressure",
+                "the peak pressure stays +5.8, +4.4, +5.3% high at n=8, 12, 16",
+            ),
+            (
+                "C3D4",
+                "contact_radius",
+                "the radius is -28.5, -19.0, -13.9% off at n=8, 12, 16 (rate about 1)",
+            ),
         )
     },
     (
