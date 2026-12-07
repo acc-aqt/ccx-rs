@@ -308,7 +308,11 @@ impl StepHistory {
             Some(true) => self.nonlinear_geometry = true,
             // ccx then still runs its nonlinear procedure, with small-strain elements.
             Some(false) if self.nonlinear_geometry => {
-                return Err("unsupported NLGEOM=NO after a step with NLGEOM".into());
+                return Err(
+                    "unsupported NLGEOM=NO after a step with NLGEOM or a material \
+                            card that switches NLGEOM on"
+                        .into(),
+                );
             }
             Some(false) | None => {}
         }

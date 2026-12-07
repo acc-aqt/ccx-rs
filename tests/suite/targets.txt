@@ -11,9 +11,6 @@ beamabq         epic D #123: *USER MATERIAL ABAQUS
 beamabqnl       epic D #123: *USER MATERIAL ABAQUSNL
 beamcr          epic D #123: *VISCO and *CREEP
 beamcr3         epic D #123: *VISCO and *CREEP
-beamhf          epic D #123: *HYPERFOAM
-beamnh          epic D #123: *HYPERELASTIC, NEO HOOKE
-beamog          epic D #123: *HYPERELASTIC, OGDEN
 beamp_ciarlet   epic D #123: *USER MATERIAL CIARLET_EL
 beampd          epic D #123: *PLASTIC, combined hardening
 beampik         epic D #123: *PLASTIC, combined hardening
