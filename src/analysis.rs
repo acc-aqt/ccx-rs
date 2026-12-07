@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::constraints::{Affine, DofMap, Equations};
+use crate::contact::ContactElement;
 use crate::elements::{
     self, BodyForce, ElementState, ElementStiffness, Evaluation, Kinematics, PointState, Rotation,
 };
@@ -288,18 +289,20 @@ fn assemble(
         model,
         &dofs,
         |element| element_stiffness(model, element),
+        &[],
         Some(&mut rhs),
     )?;
     add_nodal(&dofs, &mut rhs, &external_forces(model, step)?);
     Ok((dofs, matrix, rhs))
 }
 
-/// The reduced tangent TᵀK_T·T of the element states and the reduced residual
-/// Tᵀ(f_ext − f_int).
+/// The reduced tangent TᵀK_T·T of the element states and the contact elements, and the
+/// reduced residual Tᵀ(f_ext − f_int).
 pub(crate) fn assemble_states(
     model: &Model,
     dofs: &DofMap,
     states: &[ElementState],
+    contact: &[ContactElement],
     external: &[[f64; 3]],
 ) -> Result<(SymmetricMatrix, Vec<f64>)> {
     let mut tangents = states.iter().map(|state| &state.tangent);
@@ -307,41 +310,49 @@ pub(crate) fn assemble_states(
         model,
         dofs,
         |_| Ok(tangents.next().expect("one state per element")),
+        contact,
         None,
     )?;
-    Ok((matrix, residual(model, dofs, states, external)))
+    Ok((matrix, residual(model, dofs, states, contact, external)))
 }
 
-/// The reduced residual Tᵀ(f_ext − f_int) of the element states.
+/// The reduced residual Tᵀ(f_ext − f_int) of the element states and the contact elements.
 pub(crate) fn residual(
     model: &Model,
     dofs: &DofMap,
     states: &[ElementState],
+    contact: &[ContactElement],
     external: &[[f64; 3]],
 ) -> Vec<f64> {
     let mut nodal = external.to_vec();
-    for (element, state) in model.elements.iter().zip(states) {
-        let negative: Vec<f64> = state.forces.iter().map(|f| -f).collect();
-        scatter(&mut nodal, element, &negative);
+    let elements = model.elements.iter().zip(states);
+    let elements = elements.map(|(element, state)| (&element.nodes, &state.forces));
+    let contact = contact.iter().map(|c| (&c.nodes, &c.forces));
+    for (nodes, forces) in elements.chain(contact) {
+        let negative: Vec<f64> = forces.iter().map(|f| -f).collect();
+        scatter(&mut nodal, nodes, &negative);
     }
     let mut rhs = vec![0.0; dofs.count];
     add_nodal(dofs, &mut rhs, &nodal);
     rhs
 }
 
-/// TᵀKT over the elements in model order, with K from `element_matrix`; with `offsets`,
-/// also subtracts Tᵀ·K·u_p from it.
+/// TᵀKT over the elements in model order, with K from `element_matrix`, and then over the
+/// contact elements, each one more group of unknowns; with `offsets`, also subtracts Tᵀ·K·u_p
+/// from it.
 fn assemble_matrix<K: std::borrow::Borrow<ElementStiffness>>(
     model: &Model,
     dofs: &DofMap,
     mut element_matrix: impl FnMut(&Element) -> Result<K>,
+    contact: &[ContactElement],
     mut offsets: Option<&mut [f64]>,
 ) -> Result<SymmetricMatrix> {
-    let element_unknowns: Vec<Vec<usize>> = model
-        .elements
+    let groups = model.elements.iter().map(|element| &element.nodes);
+    let groups: Vec<&Vec<NodeId>> = groups.chain(contact.iter().map(|c| &c.nodes)).collect();
+    let element_unknowns: Vec<Vec<usize>> = groups
         .iter()
-        .map(|element| {
-            let mut unknowns: Vec<usize> = element_expansions(dofs, element)
+        .map(|nodes| {
+            let mut unknowns: Vec<usize> = node_expansions(dofs, nodes)
                 .iter()
                 .flat_map(|affine| affine.terms.iter().map(|&(eq, _)| eq))
                 .collect();
@@ -359,10 +370,16 @@ fn assemble_matrix<K: std::borrow::Borrow<ElementStiffness>>(
     // Position of an unknown within the current element's unknowns.
     let mut local = vec![0; dofs.count];
     let mut block = Vec::new();
-    for (element, unknowns) in model.elements.iter().zip(&element_unknowns) {
-        let k = element_matrix(element)?;
-        let k = k.borrow();
-        let expansions = element_expansions(dofs, element);
+    for (index, (nodes, unknowns)) in groups.iter().zip(&element_unknowns).enumerate() {
+        let element_k;
+        let k = match model.elements.get(index) {
+            Some(element) => {
+                element_k = element_matrix(element)?;
+                element_k.borrow()
+            }
+            None => &contact[index - model.elements.len()].tangent,
+        };
+        let expansions = node_expansions(dofs, nodes);
         for (p, &eq) in unknowns.iter().enumerate() {
             local[eq] = p;
         }
@@ -400,10 +417,9 @@ fn add_nodal(dofs: &DofMap, rhs: &mut [f64], nodal: &[[f64; 3]]) {
     }
 }
 
-/// Expansion of each element DOF (node-major) in terms of the free unknowns.
-fn element_expansions<'a>(dofs: &'a DofMap, element: &Element) -> Vec<&'a Affine> {
-    element
-        .nodes
+/// Expansion of each DOF of the nodes (node-major) in terms of the free unknowns.
+fn node_expansions<'a>(dofs: &'a DofMap, nodes: &[NodeId]) -> Vec<&'a Affine> {
+    nodes
         .iter()
         .flat_map(|&node| (0..3).map(move |direction| dofs.expansion(node, direction)))
         .collect()
@@ -416,22 +432,27 @@ fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<StepResult>
         .iter()
         .map(|element| element_state(model, element, &displacements, &Iterate::LINEAR, None, None))
         .collect::<Result<Vec<_>>>()?;
-    Ok(result_from_states(model, dofs, displacements, &states))
+    Ok(result_from_states(model, dofs, displacements, &states, &[]))
 }
 
-/// The results at `displacements` from the element states there: internal forces as
-/// reaction forces (with the equation reactions), Cauchy stress and strain per point.
+/// The results at `displacements` from the element states and the contact elements there:
+/// internal forces as reaction forces (with the equation reactions), Cauchy stress and strain
+/// per point.
 pub(crate) fn result_from_states(
     model: &Model,
     dofs: &DofMap,
     displacements: Vec<[f64; 3]>,
     states: &[ElementState],
+    contact: &[ContactElement],
 ) -> StepResult {
     let mut forces = vec![[0.0; 3]; displacements.len()];
     let mut integration_points = Vec::with_capacity(model.elements.len());
     for (element, state) in model.elements.iter().zip(states) {
-        scatter(&mut forces, element, &state.forces);
+        scatter(&mut forces, &element.nodes, &state.forces);
         integration_points.push(state.points.iter().map(output_point).collect());
+    }
+    for element in contact {
+        scatter(&mut forces, &element.nodes, &element.forces);
     }
     dofs.add_equation_reactions(&mut forces);
     StepResult {
@@ -462,7 +483,7 @@ pub(crate) fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]
         let force = body_force(model, step, element);
         let f = elements::body_forces(element.kind, &element_coords(model, element), &force)
             .map_err(|e| element_error(element, e))?;
-        scatter(&mut forces, element, &f);
+        scatter(&mut forces, &element.nodes, &f);
     }
     Ok(forces)
 }
@@ -487,7 +508,7 @@ pub(crate) fn add_pressure(
         }
     }
     let f = elements::pressure_forces(element.kind, &coords, face, pressure);
-    scatter(forces, element, &f);
+    scatter(forces, &element.nodes, &f);
 }
 
 /// Adds a concentrated load to the nodal forces. On a transformed node the load acts in
@@ -535,8 +556,8 @@ fn body_force(model: &Model, step: &Step, element: &Element) -> BodyForce {
     }
 }
 
-fn scatter(forces: &mut [[f64; 3]], element: &Element, element_forces: &[f64]) {
-    for (a, &node) in element.nodes.iter().enumerate() {
+fn scatter(forces: &mut [[f64; 3]], nodes: &[NodeId], element_forces: &[f64]) {
+    for (a, &node) in nodes.iter().enumerate() {
         for direction in 0..3 {
             forces[node][direction] += element_forces[3 * a + direction];
         }

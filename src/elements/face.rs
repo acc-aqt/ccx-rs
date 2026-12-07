@@ -220,16 +220,24 @@ pub struct FaceSample {
 pub fn samples(shape: FaceShape, nodes: &[[f64; 3]], points: &[FacePoint]) -> Vec<FaceSample> {
     points
         .iter()
-        .map(|&([xi, eta], weight)| {
-            let (shape, derivatives) = shape_functions(shape, xi, eta);
-            FaceSample {
-                normal: area_normal(nodes, &derivatives),
-                position: interpolate(&shape, nodes),
-                shape,
-                weight,
-            }
-        })
+        .map(|&(point, weight)| sample(shape, nodes, point, weight))
         .collect()
+}
+
+/// The face with nodes `nodes` (face-table order) at the natural coordinates `(xi, eta)`.
+pub fn sample(
+    shape: FaceShape,
+    nodes: &[[f64; 3]],
+    [xi, eta]: [f64; 2],
+    weight: f64,
+) -> FaceSample {
+    let (shape, derivatives) = shape_functions(shape, xi, eta);
+    FaceSample {
+        normal: area_normal(nodes, &derivatives),
+        position: interpolate(&shape, nodes),
+        shape,
+        weight,
+    }
 }
 
 /// Serendipity shape functions and their (xi, eta) derivatives.

@@ -8,6 +8,7 @@
 
 mod analysis;
 mod constraints;
+mod contact;
 mod dat;
 mod elements;
 mod error;

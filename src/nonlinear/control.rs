@@ -19,6 +19,30 @@ pub enum Verdict {
     Stop(&'static str),
 }
 
+/// What the contact elements did in an iteration (ccx `iflagact`, `ne - neold`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactChange {
+    /// Their number changed by more than ccx's tolerance when they were made anew.
+    pub significant: bool,
+    /// Their number less the number before they were last made anew.
+    pub difference: i64,
+}
+
+/// The rules of ccx for surface-to-surface contact that are not ported: a run that reaches
+/// one stops with its message.
+pub const CONTACT_REATTEMPT: &str = "the increment has to be reattempted; ccx reattempts an \
+    increment with contact with the contact stiffness reduced by a factor (kscale), which is \
+    not ported";
+pub const CONTACT_LOCAL_MINIMUM: &str = "the iterations are stuck with a stable number of \
+    contact elements; ccx removes contact elements at random then (ialeatoric), which is not \
+    ported";
+pub const CONTACT_ITERATION_LIMIT: &str = "the limit of 60 iterations with surface-to-surface \
+    contact is reached; ccx forces a reattempt of the increment then, which is not ported";
+
+/// ccx `itf2f`: the iteration in which an increment with surface-to-surface contact is
+/// reattempted.
+const CONTACT_ITERATION_LIMIT_AT: usize = 60;
+
 /// The norms ccx carries through a step: residual history (`ram`), time-averaged force
 /// (`qam`) and largest correction of the attempt (`uam`). The residual history and the
 /// averaged force are step-level: they carry over increments and attempts.
@@ -35,17 +59,25 @@ pub struct Convergence {
     /// Converged increments whose forces were not zero (`jnz`).
     nonzero_increments: usize,
     largest_correction: f64,
+    /// The model has a contact pair: ccx's rules for surface-to-surface contact apply.
+    contact: bool,
+    /// With contact, of the last three iterations, newest first: the sum of the largest
+    /// residual and the one before it (ccx `ram[4]`), and the change of the number of contact
+    /// elements as ccx truncates it (`(ITG)ram[5]`).
+    residual_pairs: [f64; 3],
+    count_changes: [i64; 3],
 }
 
 impl Convergence {
     /// At the start of a step; `previous_force` is the average force of the previous
     /// nonlinear step's last iteration (ccx `qaold`), 0 if none. `creep_tolerance` is the
-    /// `CETOL` of a `*VISCO` step.
+    /// `CETOL` of a `*VISCO` step. `contact` says whether the model has a contact pair.
     pub fn new(
         controls: Controls,
         direct: bool,
         previous_force: f64,
         creep_tolerance: Option<f64>,
+        contact: bool,
     ) -> Self {
         let averaged_force = [controls.qau, controls.qa0, previous_force]
             .into_iter()
@@ -60,6 +92,9 @@ impl Convergence {
             averaged_force_at_attempt: averaged_force,
             nonzero_increments: 0,
             largest_correction: 0.0,
+            contact,
+            residual_pairs: [0.0; 3],
+            count_changes: [0; 3],
         }
     }
 
@@ -77,8 +112,9 @@ impl Convergence {
     }
 
     /// After iteration `iteration` (from 1): the largest residual over the free DOFs, the
-    /// largest correction of a free DOF, the average element force, and the largest creep
-    /// strain error of a point (ccx `qa[3]`).
+    /// largest correction of a free DOF, the average element force, the largest creep
+    /// strain error of a point (ccx `qa[3]`), and with a contact pair what the contact
+    /// elements did.
     pub fn check(
         &mut self,
         iteration: usize,
@@ -86,8 +122,18 @@ impl Convergence {
         correction: f64,
         average_force: f64,
         creep_error: f64,
+        contact: Option<ContactChange>,
     ) -> Verdict {
         let c = self.controls;
+        if let Some(change) = contact {
+            let [pair, pair1, _] = self.residual_pairs;
+            self.residual_pairs = [residual + self.residuals[0], pair, pair1];
+            let [count, count1, _] = self.count_changes;
+            // ccx stores the change plus a half in a double and casts it to an integer.
+            let truncated = (change.difference as f64 + 0.5) as i64;
+            self.count_changes = [truncated, count, count1];
+        }
+        let contact_changed = contact.is_some_and(|change| change.significant);
         self.largest_correction = self.largest_correction.max(correction);
         if c.qau < 1e-10 {
             self.averaged_force = if average_force > c.ea * self.averaged_force {
@@ -119,6 +165,7 @@ impl Convergence {
             .filter(|&tolerance| creep_error > tolerance)
             .map(|tolerance| creep_error / tolerance);
         let converged = iteration > 1
+            && !contact_changed
             && creep_excess.is_none()
             && ram <= c1 * qam
             && (cam <= c2 * uam
@@ -129,11 +176,31 @@ impl Convergence {
         if converged {
             return Verdict::Converged;
         }
-        if iteration > c.ic {
+        if iteration > c.ic && !self.contact {
             return Verdict::Stop("too many iterations needed");
         }
         if iteration >= c.i0 || ram.abs() > 1e20 || cam.abs() > 1e20 {
-            if ram1 > ram2 && ram > ram2 && ram > c1 * qam {
+            let diverging = ram1 > ram2 && ram > ram2 && ram > c1 * qam;
+            if self.contact {
+                // With contact a growing residual alone is no divergence: the residual has
+                // to be huge, or the number of contact elements has to go up and down with
+                // the same residuals again and again.
+                let [count, count1, count2] = self.count_changes;
+                let [pair, pair1, pair2] = self.residual_pairs;
+                let near = |other: f64| pair > 0.98 * other && pair < 1.02 * other;
+                let repetitive = count * count1 < 0 && count1 * count2 < 0;
+                let allowed = ram > 1e9 || (repetitive && near(pair1) && near(pair2));
+                if diverging && !allowed && !contact_changed && cam <= c2 * uam {
+                    return Verdict::Stop(CONTACT_LOCAL_MINIMUM);
+                }
+                if diverging && allowed {
+                    return Verdict::Stop(if self.direct {
+                        "the increment diverged"
+                    } else {
+                        CONTACT_REATTEMPT
+                    });
+                }
+            } else if diverging {
                 if self.direct {
                     return Verdict::Stop("the increment diverged");
                 }
@@ -152,7 +219,12 @@ impl Convergence {
                 };
             }
         }
-        if iteration >= c.ir {
+        if self.contact {
+            // No estimate of the iterations still needed with contact: only the limit.
+            if iteration == CONTACT_ITERATION_LIMIT_AT {
+                return Verdict::Stop(CONTACT_ITERATION_LIMIT);
+            }
+        } else if iteration >= c.ir {
             // ccx casts with C's (int)ceil, which saturates on arm64; `as` does the same.
             let estimate =
                 (iteration as f64 + (c.ran * qam / ram).ln() / (ram / ram1).ln()).ceil() as i64;
@@ -274,14 +346,14 @@ mod tests {
     const CETOL: f64 = 8e-4;
 
     fn visco(direct: bool) -> Convergence {
-        Convergence::new(Controls::default(), direct, 0.0, Some(CETOL))
+        Convergence::new(Controls::default(), direct, 0.0, Some(CETOL), false)
     }
 
     /// Iterations in equilibrium (no residual, no correction) with the creep error `error`.
     fn verdicts(convergence: &mut Convergence, error: f64) -> Vec<Verdict> {
         convergence.start_attempt(0.0);
         (1..=4)
-            .map(|iteration| convergence.check(iteration, 0.0, 0.0, 1.0, error))
+            .map(|iteration| convergence.check(iteration, 0.0, 0.0, 1.0, error, None))
             .collect()
     }
 
@@ -309,9 +381,120 @@ mod tests {
         assert!(matches!(beyond[3], Verdict::Stop(_)), "{:?}", beyond[3]);
     }
 
+    fn with_contact() -> Convergence {
+        let mut convergence = Convergence::new(Controls::default(), false, 0.0, None, true);
+        convergence.start_attempt(1.0);
+        convergence
+    }
+
+    const QUIET: Option<ContactChange> = Some(ContactChange {
+        significant: false,
+        difference: 0,
+    });
+
+    #[test]
+    fn an_iteration_that_changed_the_number_of_contact_elements_does_not_converge() {
+        let changed = Some(ContactChange {
+            significant: true,
+            difference: 3,
+        });
+        let mut convergence = with_contact();
+        convergence.check(1, 0.0, 0.0, 1.0, 0.0, QUIET);
+        assert_eq!(
+            convergence.check(2, 0.0, 0.0, 1.0, 0.0, changed),
+            Verdict::Continue
+        );
+        assert_eq!(
+            convergence.check(3, 0.0, 0.0, 1.0, 0.0, QUIET),
+            Verdict::Converged
+        );
+    }
+
+    #[test]
+    fn a_growing_residual_alone_is_no_divergence_with_contact() {
+        let mut without = Convergence::new(Controls::default(), false, 0.0, None, false);
+        without.start_attempt(1.0);
+        let mut with = with_contact();
+        for iteration in 1..=3 {
+            let residual = iteration as f64;
+            without.check(iteration, residual, 1.0, 1.0, 0.0, None);
+            with.check(iteration, residual, 1.0, 1.0, 0.0, QUIET);
+        }
+        assert!(matches!(
+            without.check(4, 4.0, 1.0, 1.0, 0.0, None),
+            Verdict::CutBack { .. }
+        ));
+        assert_eq!(with.check(4, 4.0, 1.0, 1.0, 0.0, QUIET), Verdict::Continue);
+    }
+
+    #[test]
+    fn a_growing_residual_with_small_corrections_and_stable_contact_stops_at_the_random_removal() {
+        let mut convergence = with_contact();
+        for iteration in 1..=3 {
+            let verdict = convergence.check(iteration, iteration as f64, 1e-3, 1.0, 0.0, QUIET);
+            assert_eq!(verdict, Verdict::Continue);
+        }
+        assert_eq!(
+            convergence.check(4, 4.0, 1e-3, 1.0, 0.0, QUIET),
+            Verdict::Stop(CONTACT_LOCAL_MINIMUM)
+        );
+    }
+
+    #[test]
+    fn contact_elements_that_come_and_go_with_the_same_residuals_stop_at_the_reattempt() {
+        let mut convergence = with_contact();
+        let change = |difference| {
+            Some(ContactChange {
+                significant: true,
+                difference,
+            })
+        };
+        let iterations = [(1.0, 0), (1.01, 2), (1.02, -2)];
+        for (iteration, (residual, difference)) in iterations.into_iter().enumerate() {
+            let verdict =
+                convergence.check(iteration + 1, residual, 1.0, 1.0, 0.0, change(difference));
+            assert_eq!(verdict, Verdict::Continue);
+        }
+        assert_eq!(
+            convergence.check(4, 1.03, 1.0, 1.0, 0.0, change(2)),
+            Verdict::Stop(CONTACT_REATTEMPT)
+        );
+    }
+
+    #[test]
+    fn one_contact_element_less_does_not_count_as_going() {
+        // ccx truncates the change plus a half: -1 becomes 0.
+        let mut convergence = with_contact();
+        let change = |difference| {
+            Some(ContactChange {
+                significant: true,
+                difference,
+            })
+        };
+        let iterations = [(1.0, 0), (1.01, 1), (1.02, -1), (1.03, 1)];
+        for (iteration, (residual, difference)) in iterations.into_iter().enumerate() {
+            let verdict =
+                convergence.check(iteration + 1, residual, 1.0, 1.0, 0.0, change(difference));
+            assert_eq!(verdict, Verdict::Continue);
+        }
+    }
+
+    #[test]
+    fn contact_iterates_beyond_the_iteration_limit_up_to_sixty() {
+        let mut convergence = with_contact();
+        for iteration in 1..CONTACT_ITERATION_LIMIT_AT {
+            let verdict = convergence.check(iteration, 1.0, 1.0, 1.0, 0.0, QUIET);
+            assert_eq!(verdict, Verdict::Continue, "iteration {iteration}");
+        }
+        assert_eq!(
+            convergence.check(CONTACT_ITERATION_LIMIT_AT, 1.0, 1.0, 1.0, 0.0, QUIET),
+            Verdict::Stop(CONTACT_ITERATION_LIMIT)
+        );
+    }
+
     #[test]
     fn a_static_step_ignores_the_creep_error() {
-        let mut convergence = Convergence::new(Controls::default(), false, 0.0, None);
+        let mut convergence = Convergence::new(Controls::default(), false, 0.0, None, false);
         assert_eq!(verdicts(&mut convergence, 1.0)[1], Verdict::Converged);
     }
 }
