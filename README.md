@@ -40,7 +40,7 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**80 of 643 CalculiX test decks** (12.4%) pass the gate against ccx 2.24 (81 in scope, 1 excluded, 0 expected failures).
+**82 of 643 CalculiX test decks** (12.8%) pass the gate against ccx 2.24 (83 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
 
 Supported: 3 of 20 analysis procedures, 8 of 68 element types and 45 of 155 keywords (37 of these items partially; 17 more keywords are accepted but have no effect).
 

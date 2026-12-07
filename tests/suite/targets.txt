@@ -17,7 +17,5 @@ cubes spec #134: surface-to-surface contact with friction
 cubespring spec #134: node-to-surface contact
 fricloop spec #134: friction loop over several steps
 friction1 spec #134: node-to-surface contact with friction
-hueeber1 spec #134: frictionless surface-to-surface contact without NLGEOM
-hueeber4 spec #134: frictionless surface-to-surface contact without NLGEOM
 punch1 spec #134: surface-to-surface contact with NLGEOM
 punch2 spec #134: surface-to-surface contact with NLGEOM

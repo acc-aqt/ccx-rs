@@ -370,6 +370,24 @@ fn single_crystal_decks_take_the_attempts_and_iterations_of_ccx() {
     }
 }
 
+/// Frictionless surface-to-surface contact without NLGEOM on 3360 integration points: 14
+/// iterations with the slope 1e15 (hueeber1), 5 with 1e12 and the other pair of surfaces
+/// (hueeber4).
+#[test]
+fn hueeber_contact_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["hueeber1", "hueeber4"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
 /// beamcr's first attempt exceeds `CETOL` and is cut back by the creep criterion.
 #[test]
 fn beamcr_takes_the_attempts_and_iterations_of_ccx() {
