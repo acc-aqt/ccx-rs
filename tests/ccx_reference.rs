@@ -493,6 +493,16 @@ fn benchmark_lame_c3d20_n4_curved_mesh_with_bore_pressure_matches_ccx() {
 }
 
 #[test]
+fn benchmark_kirsch_c3d20_n4_graded_mesh_with_traction_forces_matches_ccx() {
+    common::assert_deck_matches_ccx("kirsch_c3d20_n4");
+}
+
+#[test]
+fn benchmark_torsion_c3d20_n4_twisted_end_faces_matches_ccx() {
+    common::assert_deck_matches_ccx("torsion_c3d20_n4");
+}
+
+#[test]
 fn benchmark_lame_sphere_c3d20_n2_sector_held_by_equations_matches_ccx() {
     common::assert_deck_matches_ccx("lame_sphere_c3d20_n2");
 }

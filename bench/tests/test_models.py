@@ -17,14 +17,17 @@ def test_media_level_is_the_second_coarsest_c3d8_level():
         assert media.level == sorted(BENCHMARKS[name].levels("C3D8"))[1], name
 
 
-@pytest.mark.parametrize("benchmark", ["nafems_le1", "lame", "rotating_disk"])
+@pytest.mark.parametrize("benchmark", ["nafems_le1", "lame", "rotating_disk", "kirsch"])
 def test_plates_and_rings_are_viewed_from_the_top_in_both_cameras(benchmark):
     media = models.MEDIA[benchmark]
     assert media.view == "xy"  # PyVista, looking along -z
     assert media.cgx_camera[0] == "rot z"
 
 
-@pytest.mark.parametrize("benchmark", ["cantilever", "gravity_bar", "rotating_bar", "nafems_le10"])
+@pytest.mark.parametrize(
+    "benchmark",
+    ["cantilever", "gravity_bar", "rotating_bar", "nafems_le10", "torsion", "lame_sphere"],
+)
 def test_solids_are_viewed_isometrically_in_both_cameras(benchmark):
     media = models.MEDIA[benchmark]
     assert media.view == "isometric"

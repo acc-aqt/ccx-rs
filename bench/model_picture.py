@@ -2,7 +2,8 @@
 load arrows, rendered off-screen with PyVista (no display needed).
 
 The render plan parses the deck (*NODE, *ELEMENT, *NSET, *BOUNDARY, *EQUATION, *CLOAD, *DLOAD,
-*DENSITY), marks the nodes of an *EQUATION as coupled without drawing its terms, and lumps the loads to nodal forces, only for drawing them, never as solver input:
+*DENSITY), marks the nodes of an *EQUATION as coupled without drawing its terms, and lumps the
+loads to nodal forces, only for drawing them, never as solver input:
 CLOAD as given; face pressure p as -p * area * outward normal shared equally among the face's
 nodes; GRAV as rho * g * element volume shared equally among the element's nodes; CENTRIF as
 rho * omega^2 * r at each node, pointing away from the axis. Only C3D8 is supported.

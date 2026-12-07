@@ -24,6 +24,7 @@ DECKS = [
     ("gravity_bar", "C3D15", 1),
     ("hertz", "C3D20", 4),
     ("inflated_cylinder", "C3D20", 4),
+    ("kirsch", "C3D20", 4),
     ("lame", "C3D20", 4),
     ("lame", "C3D8", 4),
     ("lame", "C3D8", 8),
@@ -37,6 +38,7 @@ DECKS = [
     ("rotating_disk", "C3D8", 4),
     ("rotating_disk", "C3D8", 8),
     ("rotating_disk", "C3D10", 2),
+    ("torsion", "C3D20", 4),
 ]
 
 if __name__ == "__main__":
