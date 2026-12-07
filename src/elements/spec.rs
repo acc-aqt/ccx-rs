@@ -311,3 +311,50 @@ impl ElementType {
             .map(|spec| spec.kind)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_descriptor_is_consistent() {
+        for spec in &SPECS {
+            let label = spec.label;
+            assert!(std::ptr::eq(spec.kind.spec(), spec), "{label}: spec()");
+            assert_eq!(ElementType::from_label(label), Some(spec.kind), "{label}");
+
+            assert!(spec.vertices <= spec.nodes, "{label}: vertices");
+            let midsides = spec.nodes - spec.vertices;
+            assert_eq!(spec.midside_edges.len(), midsides, "{label}: midside edges");
+            for &[a, b] in spec.midside_edges {
+                assert!(
+                    a != b && a < spec.vertices && b < spec.vertices,
+                    "{label}: edge {a}-{b}"
+                );
+            }
+
+            for (index, face) in spec.faces.iter().enumerate() {
+                let number = index + 1;
+                assert!(
+                    face.nodes.iter().all(|&n| n < spec.nodes),
+                    "{label}: face {number}"
+                );
+                let (face_nodes, quadratic) = match face.shape {
+                    FaceShape::Tri3 => (3, false),
+                    FaceShape::Tri6 => (6, true),
+                    FaceShape::Quad4 => (4, false),
+                    FaceShape::Quad8 => (8, true),
+                };
+                assert_eq!(face.nodes.len(), face_nodes, "{label}: face {number}");
+                assert_eq!(quadratic, midsides > 0, "{label}: face {number}");
+            }
+
+            let mut order = spec.frd_node_order.to_vec();
+            order.sort_unstable();
+            assert!(
+                order.into_iter().eq(0..spec.nodes),
+                "{label}: frd node order"
+            );
+        }
+    }
+}
