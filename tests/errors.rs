@@ -522,3 +522,13 @@ fn a_material_with_neither_elastic_nor_another_law_is_an_error() {
         &["material STEEL has no law"],
     );
 }
+
+#[test]
+fn a_user_material_without_constants_and_without_elastic_has_no_law() {
+    let mesh = mesh_with_material("LIN_ISO_EL", "*USER MATERIAL,CONSTANTS=2\n");
+    let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+    assert_fails_with(
+        solve_text("nolaw.inp", &deck),
+        &["material LIN_ISO_EL has no law"],
+    );
+}

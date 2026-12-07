@@ -66,7 +66,9 @@ impl DeckReader {
     /// `*USER MATERIAL, CONSTANTS=n` (ccx usermaterials.f): the constants eight to a line. The
     /// start of the material's name selects one of ccx's built-in laws; a name that selects
     /// none is an error, as no user code is loaded. The card makes every step nonlinear and
-    /// resets NLGEOM, as in ccx.
+    /// resets NLGEOM, as in ccx. Without a data line the card takes the law the material had
+    /// and gives none: a following `*ELASTIC` is then the law (ccx elastics.f overwrites the
+    /// material kind), and without one the material has no law.
     pub(super) fn read_user_material(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["CONSTANTS"])?;
         let count = card.required_param("CONSTANTS")?;
@@ -78,10 +80,14 @@ impl DeckReader {
             .materials
             .last_mut()
             .ok_or_else(|| card.error("*USER MATERIAL outside *MATERIAL"))?;
+        material.law = None;
+        self.history.nonlinear_material(Some(false));
+        if card.data.is_empty() {
+            return Ok(());
+        }
         let constants = read_user_constants(card, count)?;
         material::user::law(&material.name, &constants).map_err(|message| card.error(message))?;
         material.law = Some(LawDefinition::User(UserMaterial { constants }));
-        self.history.nonlinear_material(Some(false));
         Ok(())
     }
 

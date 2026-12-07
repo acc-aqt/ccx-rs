@@ -381,6 +381,22 @@ fn a_nonlinear_material_makes_a_step_without_nlgeom_nonlinear() {
 }
 
 #[test]
+fn elastic_after_a_user_material_without_constants_is_the_law_in_a_nonlinear_step() {
+    // ccx elastics.f overwrites the material kind; the card still makes the step nonlinear.
+    let cards = "*USER MATERIAL,CONSTANTS=2\n*ELASTIC\n";
+    let replaced = deck("", "")
+        .replace("*ELASTIC\n", cards)
+        .replace("STEEL", "CIARLET_ELEL");
+    let replaced = succeeded(solve_text("umat.inp", &replaced));
+    let user = succeeded(solve_text("umat.inp", &user_material_deck("")));
+    assert_same_results(&replaced, &user);
+    let [Diagnostic::Warning(warning)] = replaced.diagnostics.as_slice() else {
+        panic!("expected one warning, got {:?}", replaced.diagnostics);
+    };
+    assert!(warning.contains("in a nonlinear step"), "{warning}");
+}
+
+#[test]
 fn a_user_material_without_nlgeom_gives_the_results_of_the_same_elastic_constants() {
     let elastic = succeeded(solve_text("elastic.inp", &deck("", "")));
     let user = succeeded(solve_text("umat.inp", &user_material_deck("")));
