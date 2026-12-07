@@ -40,6 +40,18 @@ def test_a_stress_error_estimate_of_round_off_size_passes_and_a_real_one_is_gate
     assert compare([block("step 1 ERROR", [[1.00001]])], [block("step 1 ERROR", [[1.0]])])
 
 
+def test_a_tolerance_decision_loosens_the_error_block_alone():
+    # 5e-6 of the largest estimate: beyond the plain gate, within 1e-5.
+    reference = [block("step 1 STRESS", [[100.0]]), block("step 1 ERROR", [[100.0]])]
+    actual = [block("step 1 STRESS", [[100.0]]), block("step 1 ERROR", [[100.0005]])]
+    assert "ERROR" in compare(actual, reference)
+    assert compare(actual, reference, error_rel=1e-5) is None
+    assert math.isclose(gate_ratio(actual, reference, error_rel=1e-5), 0.5, rel_tol=1e-3)
+    stress = [block("step 1 STRESS", [[100.0005]]), block("step 1 ERROR", [[100.0]])]
+    assert "STRESS" in compare(stress, reference, error_rel=1e-5)
+    assert gate_ratio(stress, reference, error_rel=1e-5) > 1.0
+
+
 def test_state_variables_are_gated_component_by_component():
     # A hardening stress of 100 next to a slip of 2e-4: 1e-6 of each, not of the largest.
     for title in (

@@ -718,7 +718,7 @@ def agreement_section(rows, summary, suite, plots, notes):
         "Gate (spec): per output block and step, max|a-b| <= 1e-6 max|b| + 1e-12, with "
         "identical block structure. Gate ratio = worst max|a-b| / allowed difference over all "
         "blocks of a run: <= 1 passes, 0 = identical. These decisions refine the spec gate "
-        "(maintainer-approved during v1):",
+        "(maintainer-approved):",
         "",
     ]
     out += entry_lines(notes["tolerance_decisions"]) + [""]

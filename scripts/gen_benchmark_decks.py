@@ -33,6 +33,7 @@ DECKS = [
     ("nafems_le1", "C3D8", 4),
     ("nafems_le10", "C3D20", 2),
     ("nafems_le10", "C3D10", 1),
+    ("nafems_r0031_1", "C3D20", 1),
     ("rotating_bar", "C3D20", 2),
     ("rotating_disk", "C3D20", 4),
     ("rotating_disk", "C3D8", 4),

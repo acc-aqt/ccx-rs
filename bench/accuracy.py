@@ -189,6 +189,20 @@ EXCEPTIONS = {
     ): "linear tetrahedra in plate bending (constant strain through each element, shear "
     "locking): error +48.7, +23.3, +7.9, +2.3% at n=2..16 with the rate rising to 1.8; "
     "under 2% needs n=32 (~620k DOF), beyond the finest linear level (82k DOF)",
+    **{
+        (
+            "nafems_r0031_1",
+            kind,
+            "szx_shear_span",
+        ): f"linear {name}: the interlaminar shear stress on the interface is a first-order nodal "
+        f"value of a stress that rises from zero at the bottom face to 4.1 MPa across the 0.1 mm "
+        f"of the first ply; the magnitude is {errors}% low at n=2, 4, 8 (rate {rate}; 177k DOF, "
+        f"the finest level), 5% needs n of about {needed}. sxx and uz meet the limit"
+        for kind, name, errors, rate, needed in (
+            ("C3D4", "tetrahedra", "54.0, 30.1, 14.7", "1.03", 24),
+            ("C3D6", "wedges", "16.8, 8.7, 5.25", "0.72", 9),
+        )
+    },
     (
         "torsion",
         "C3D8R",
@@ -207,6 +221,10 @@ EXCEPTIONS = {
     "With unrounded literals the rates are 1.31, 1.64, 1.82, 1.91 rising toward 2 and the error "
     "at n=32 is 0.017%",
 }
+
+# benchmark -> relative part of the gate in the .frd ERROR block, where it is not the plain 1e-6.
+# Each entry is a [[tolerance_decisions]] entry of docs/ccx-notes.toml.
+ERROR_BLOCK_REL = {"nafems_r0031_1": 1e-5}
 
 
 def run_solver(exe, case, workdir):
@@ -228,8 +246,12 @@ def run_solver(exe, case, workdir):
 def evaluate(benchmark, case, ccx_rs, ccx, work):
     dat_rs, frd_rs, seconds_rs = run_solver(ccx_rs, case, work / case.name / "ccx-rs")
     dat_cx, frd_cx, seconds_cx = run_solver(ccx, case, work / case.name / "ccx")
-    mismatch = outputs.compare(dat_rs, dat_cx) or outputs.compare(frd_rs, frd_cx)
-    ratio = max(outputs.gate_ratio(dat_rs, dat_cx), outputs.gate_ratio(frd_rs, frd_cx))
+    error_rel = ERROR_BLOCK_REL.get(benchmark.name)
+    mismatch = outputs.compare(dat_rs, dat_cx) or outputs.compare(frd_rs, frd_cx, error_rel)
+    ratio = max(
+        outputs.gate_ratio(dat_rs, dat_cx),
+        outputs.gate_ratio(frd_rs, frd_cx, error_rel=error_rel),
+    )
     shutil.rmtree(work / case.name)
     values_rs = benchmark.extract(case, dat_rs, frd_rs)
     values_cx = benchmark.extract(case, dat_cx, frd_cx)

@@ -20,15 +20,18 @@ def _absolute(title):
     return ABS + (ERROR_NOISE if title.endswith(" ERROR") else 0.0)
 
 
-def _tolerances(block, rel):
+def _tolerances(block, rel, error_rel=None):
     """What each column of the reference `block` may differ by, before the last-digit unit:
-    rel times the largest value of the block. In an SDV block (.frd SDV, .dat internal state
+    rel times the largest value of the block (error_rel, if given, in the .frd ERROR block: a
+    tolerance decision for a benchmark). In an SDV block (.frd SDV, .dat internal state
     variables) the columns are the state variables of the material laws, quantities of
     different size (a hardening stress next to a slip), so each is gated against its own
     largest value. The .frd CONTACT block has the relative displacements (COPEN, CSLIP1,
     CSLIP2) and the stresses (CPRESS, CSHEAR1, CSHEAR2), which the .dat file has in two blocks:
     each triple is gated against its own largest value."""
     width = max((len(row) for row in block.rows), default=0)
+    if error_rel is not None and block.title.endswith(" ERROR"):
+        rel = error_rel
     if block.title.endswith(" SDV") or block.title.startswith("internal state variables"):
         columns_per_scale = 1
     elif block.title.endswith(" CONTACT"):
@@ -151,14 +154,15 @@ def _ulp(text):
     return 10.0 ** (int(exponent) - decimals)
 
 
-def compare(actual, reference):
-    """None if equal within the gate, else a message naming the first offending block."""
+def compare(actual, reference, error_rel=None):
+    """None if equal within the gate, else a message naming the first offending block.
+    `error_rel` is the relative part of the gate in the .frd ERROR block, if not the plain one."""
     if [b.title for b in actual] != [b.title for b in reference]:
         return f"block structure differs: {[b.title for b in actual]} vs {[b.title for b in reference]}"
     for a, b in zip(actual, reference, strict=True):
         if a.ids != b.ids or [len(r) for r in a.rows] != [len(r) for r in b.rows]:
             return f"{a.title}: rows differ"
-        tolerances = _tolerances(b, REL)
+        tolerances = _tolerances(b, REL, error_rel)
         for ident, ra, rb, ua, ub in zip(
             a.ids, a.rows, b.rows, a.last_digit, b.last_digit, strict=True
         ):
@@ -168,17 +172,18 @@ def compare(actual, reference):
     return None
 
 
-def gate_ratio(actual, reference, rel=REL):
+def gate_ratio(actual, reference, rel=REL, error_rel=None):
     """Worst |a-b| over its allowed difference (tolerance plus last-digit unit) across all
     blocks: <= 1 passes the gate; inf if the structure differs or a value is not finite.
-    `rel` is the gate's relative part, loosened only by a tolerance decision for a deck."""
+    `rel` is the gate's relative part, loosened only by a tolerance decision for a deck;
+    `error_rel` the one of the .frd ERROR block, as in compare()."""
     if [b.title for b in actual] != [b.title for b in reference]:
         return math.inf
     worst = 0.0
     for a, b in zip(actual, reference, strict=True):
         if a.ids != b.ids or [len(r) for r in a.rows] != [len(r) for r in b.rows]:
             return math.inf
-        tolerances = _tolerances(b, rel)
+        tolerances = _tolerances(b, rel, error_rel)
         for ra, rb, ua, ub in zip(a.rows, b.rows, a.last_digit, b.last_digit, strict=True):
             for tol, va, vb, da, db in zip(tolerances, ra, rb, ua, ub, strict=False):
                 if not math.isfinite(va):
