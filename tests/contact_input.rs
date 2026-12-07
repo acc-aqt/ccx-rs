@@ -4,57 +4,17 @@
 mod common;
 
 use ccx_rs::Diagnostic;
+use common::contact::{assert_check_passes, two_cubes};
 use common::in_memory::{assert_fails_with, assert_same_results, solve_text, succeeded};
 
-/// Two unit cubes, the upper one resting on the lower one; `{CONTACT}` marks where the tests
-/// put the contact cards and `{STEP}` extra step cards.
-const DECK: &str = "\
-*NODE,NSET=NALL
-1,0,0,0
-2,1,0,0
-3,1,1,0
-4,0,1,0
-5,0,0,1
-6,1,0,1
-7,1,1,1
-8,0,1,1
-11,0,0,1
-12,1,0,1
-13,1,1,1
-14,0,1,1
-15,0,0,2
-16,1,0,2
-17,1,1,2
-18,0,1,2
-*ELEMENT,TYPE=C3D8,ELSET=EALL
-1,1,2,3,4,5,6,7,8
-2,11,12,13,14,15,16,17,18
-*NSET,NSET=BOTTOM
-1,2,3,4
-*NSET,NSET=TOP
-15,16,17,18
-*BOUNDARY
-BOTTOM,1,3
-TOP,1,2
-*MATERIAL,NAME=STEEL
-*ELASTIC
-210000.,0.3
-*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL
+/// The slave surface of the pair: the bottom of the upper cube.
+const SLAVE: &str = "\
 *SURFACE,NAME=SLAVE
 2,S1
-*SURFACE,NAME=MASTER
-1,S2
-{CONTACT}*STEP
-*STATIC
-{STEP}*BOUNDARY
-TOP,3,3,-0.001
-*NODE PRINT,NSET=NALL
-U
-*END STEP
 ";
 
-/// Line number of the first card put in at `{CONTACT}`.
-const CONTACT_LINE: usize = 36;
+/// Line number of the first card the tests put in after the slave surface.
+const CONTACT_LINE: usize = common::contact::CONTACT_LINE + 2;
 
 const INTERACTION: &str = "\
 *SURFACE INTERACTION,NAME=SI
@@ -68,12 +28,7 @@ SLAVE,MASTER
 ";
 
 fn deck(contact: &str, step: &str) -> String {
-    DECK.replace("{CONTACT}", contact).replace("{STEP}", step)
-}
-
-fn assert_check_passes(job: &str, deck: &str) {
-    let run = common::run_deck_with_args(job, deck, &["--check"]);
-    assert!(run.succeeded(), "stderr:\n{}", run.stderr);
+    two_cubes(&format!("{SLAVE}{contact}"), step)
 }
 
 #[test]
@@ -96,18 +51,20 @@ fn the_contact_cards_are_read_before_the_steps_wherever_they_stand_among_the_mod
 
 #[test]
 fn a_contact_pair_without_type_is_an_error_as_in_ccx() {
+    // ccx 2.24 stops with "no TYPE specified" (contactpairs.f): the card has no default.
     let pair = PAIR.replace(",TYPE=SURFACE TO SURFACE", "");
     assert_fails_with(
         solve_text("type.inp", &deck(&format!("{INTERACTION}{pair}"), "")),
         &[
             "*CONTACT PAIR needs TYPE=",
+            "ccx 2.24 has no default",
             &format!("line {} of type.inp", CONTACT_LINE + 3),
         ],
     );
 }
 
 #[test]
-fn contact_formulations_other_than_surface_to_surface_are_unsupported() {
+fn the_mortar_and_massless_contact_formulations_are_unsupported() {
     for kind in ["MORTAR", "LINMORTAR", "PGLINMORTAR", "MASSLESS"] {
         let pair = PAIR.replace("SURFACE TO SURFACE", kind);
         let stripped = kind.replace(' ', "");

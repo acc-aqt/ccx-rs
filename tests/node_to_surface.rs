@@ -4,6 +4,7 @@ mod common;
 
 use std::f64::consts::PI;
 
+use common::contact::{BALANCE, FRICTION_COEFFICIENT, STICK_SLOPE};
 use common::in_memory::{solve_stored_deck, solve_text, succeeded};
 
 /// Two unit cubes of E = 210000 and nu = 0.3 that cannot widen, the upper one resting on the
@@ -116,14 +117,8 @@ fn a_block_pressed_on_another_penetrates_it_as_the_linear_law_says() {
     assert_carries(&analysis, 0.75 * 1e7 * eps, -eps);
 }
 
-/// The decks contact_n2s_friction_*: the friction coefficient and the stick slope of their
-/// `*FRICTION`, and the first node of the block, which lies on the base.
-const FRICTION_COEFFICIENT: f64 = 0.2;
-const STICK_SLOPE: f64 = 1.0e5;
+/// The decks contact_n2s_friction_*: the first node of the block, which lies on the base.
 const FIRST_BLOCK_NODE: usize = 101;
-/// ccx ends the iterations of an increment once the largest residual force is below 0.5 % of
-/// the average force, so that is how well the forces of a converged increment balance.
-const BALANCE: f64 = 5e-3;
 
 /// What the stored deck `name` gives at the end of step `step` (from 1): the force along x
 /// that holds the top of the block, and the contact elements.

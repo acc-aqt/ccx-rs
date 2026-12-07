@@ -2,6 +2,7 @@
 
 mod common;
 
+use common::contact::{BALANCE, FRICTION_COEFFICIENT, STICK_SLOPE};
 use common::in_memory::{solve_stored_deck, solve_text, succeeded};
 
 /// The contact patch test: a block of 3x3 C3D8 elements pressed with the pressure 100 onto a
@@ -549,11 +550,6 @@ fn friction_block(step: usize) -> (f64, f64, Vec<ccx_rs::ContactElementResult>) 
 
 /// The normal force of contact_friction_block: the pressure 100 on the top of area 1.
 const NORMAL_FORCE: f64 = 100.0;
-const FRICTION_COEFFICIENT: f64 = 0.2;
-const STICK_SLOPE: f64 = 1.0e5;
-/// ccx ends the iterations of an increment once the largest residual force is below 0.5 % of
-/// the average force, so that is how well the forces of a converged increment balance.
-const BALANCE: f64 = 5e-3;
 
 /// A block pressed onto a base and pulled sideways by less than friction can hold sticks:
 /// the shear stress of every contact point is the stick slope times its tangential

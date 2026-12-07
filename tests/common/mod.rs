@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod contact;
 pub mod dat;
 pub mod frd;
 pub mod in_memory;

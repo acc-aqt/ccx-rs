@@ -4,57 +4,8 @@
 
 mod common;
 
+use common::contact::{CONTACT_LINE, assert_check_passes, two_cubes};
 use common::in_memory::{assert_fails_with, solve_text};
-
-/// Two unit cubes, the upper one resting on the lower one; `{CONTACT}` marks where the tests
-/// put the surface and contact cards.
-const DECK: &str = "\
-*NODE,NSET=NALL
-1,0,0,0
-2,1,0,0
-3,1,1,0
-4,0,1,0
-5,0,0,1
-6,1,0,1
-7,1,1,1
-8,0,1,1
-11,0,0,1
-12,1,0,1
-13,1,1,1
-14,0,1,1
-15,0,0,2
-16,1,0,2
-17,1,1,2
-18,0,1,2
-*ELEMENT,TYPE=C3D8,ELSET=EALL
-1,1,2,3,4,5,6,7,8
-2,11,12,13,14,15,16,17,18
-*NSET,NSET=BOTTOM
-1,2,3,4
-*NSET,NSET=TOP
-15,16,17,18
-*NSET,NSET=UNDER
-11,12
-*BOUNDARY
-BOTTOM,1,3
-TOP,1,2
-*MATERIAL,NAME=STEEL
-*ELASTIC
-210000.,0.3
-*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL
-*SURFACE,NAME=MASTER
-1,S2
-{CONTACT}*STEP
-*STATIC
-*BOUNDARY
-TOP,3,3,-0.001
-*NODE PRINT,NSET=NALL
-U
-*END STEP
-";
-
-/// Line number of the first card put in at `{CONTACT}`.
-const CONTACT_LINE: usize = 36;
 
 const SLAVE: &str = "\
 *SURFACE,NAME=SLAVE,TYPE=NODE
@@ -75,12 +26,7 @@ SLAVE,MASTER
 ";
 
 fn deck(contact: &str) -> String {
-    DECK.replace("{CONTACT}", contact)
-}
-
-fn assert_check_passes(job: &str, deck: &str) {
-    let run = common::run_deck_with_args(job, deck, &["--check"]);
-    assert!(run.succeeded(), "stderr:\n{}", run.stderr);
+    two_cubes(contact, "")
 }
 
 #[test]
@@ -152,20 +98,6 @@ fn a_linear_behaviour_without_a_tension_value_is_unsupported_for_node_to_surface
             ],
         );
     }
-}
-
-#[test]
-fn a_contact_pair_without_type_is_an_error_as_in_ccx() {
-    // ccx 2.24 stops with "no TYPE specified" (contactpairs.f): the card has no default.
-    let pair = PAIR.replace(",TYPE=NODE TO SURFACE", "");
-    assert_fails_with(
-        solve_text("type.inp", &deck(&format!("{SLAVE}{INTERACTION}{pair}"))),
-        &[
-            "*CONTACT PAIR needs TYPE=",
-            "ccx 2.24 has no default",
-            &format!("line {} of type.inp", CONTACT_LINE + 7),
-        ],
-    );
 }
 
 #[test]
