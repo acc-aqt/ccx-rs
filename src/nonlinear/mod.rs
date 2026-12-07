@@ -34,7 +34,9 @@ use crate::elements::{ElementState, Kinematics, PointState};
 use crate::error::{Error, Result};
 use crate::input::Deck;
 use crate::material::{Response, Time};
-use crate::model::{AmplitudeValue, Dof, ElementId, Model, NodeId, Procedure, Step};
+use crate::model::{
+    AmplitudeValue, ContactFormulation, Dof, ElementId, Model, NodeId, Procedure, Step,
+};
 use crate::solver::LinearSolver;
 use crate::timing::{PhaseTimes, timed};
 
@@ -134,7 +136,8 @@ pub fn solve_step(
         contact,
         count_before: 0,
     });
-    let (mut convergence, mut sizes) = controls_of(step, carry.average_force, contact.is_some());
+    let formulation = contact.as_ref().map(|c| c.contact.formulation());
+    let (mut convergence, mut sizes) = controls_of(step, carry.average_force, formulation);
     let fail = |increment: usize, message: &str| Error::NoConvergence {
         step: start.number,
         increment,
@@ -296,8 +299,18 @@ struct ContactStep {
     count_before: usize,
 }
 
-/// ccx `delcon`: the relative change of the number of contact elements up to which an
-/// iteration may converge.
+impl ContactStep {
+    fn node_to_surface(&self) -> bool {
+        self.contact.formulation() == ContactFormulation::NodeToSurface
+    }
+}
+
+/// ccx nonlingeo.c: with node-to-surface contact the contact elements are made anew up to
+/// this iteration of an attempt and kept as they are from then on.
+const LAST_NODE_TO_SURFACE_REGENERATION: usize = 8;
+
+/// ccx `delcon`: the relative change of the number of surface-to-surface contact elements
+/// up to which an iteration may converge.
 const CONTACT_COUNT_TOLERANCE: f64 = 0.001;
 
 /// ccx `sminls` and `smaxls`: the limits of the line search factor.
@@ -308,33 +321,43 @@ const TENSION_AT_STEP_END: &str = "tension in the contact area at the end of the
     appends a zero-size increment then, which is not ported";
 
 /// The convergence check and the increment sizes of a step, from its controls.
-/// `average_force` is the one the previous nonlinear step ended with; `contact` says whether
-/// the model has a contact pair.
-fn controls_of(step: &Step, average_force: f64, contact: bool) -> (Convergence, StepSize) {
+/// `average_force` is the one the previous nonlinear step ended with; `contact` is the
+/// formulation of the contact pair of the model, if it has one.
+fn controls_of(
+    step: &Step,
+    average_force: f64,
+    contact: Option<ContactFormulation>,
+) -> (Convergence, StepSize) {
     let incrementation = step.incrementation;
     let period = step.time_period;
     let mut controls = incrementation.controls;
     let creep = step.procedure == Procedure::Visco;
-    let convergence = Convergence::new(
+    let node_to_surface = contact == Some(ContactFormulation::NodeToSurface);
+    let surface_to_surface = contact == Some(ContactFormulation::SurfaceToSurface);
+    let mut convergence = Convergence::new(
         controls,
         incrementation.direct,
         average_force,
         creep.then_some(controls.cetol),
-        contact,
+        surface_to_surface,
     );
-    if contact {
+    if surface_to_surface {
         // ccx checkconvergence.c: with surface-to-surface contact an increment counts as easy,
         // and as hard, twelve iterations later.
         controls.ig += 12;
         controls.il += 12;
     }
-    let sizes = StepSize::new(
+    let mut sizes = StepSize::new(
         controls,
         incrementation.direct,
         incrementation.initial / period,
         incrementation.minimum / period,
         incrementation.maximum / period,
     );
+    if node_to_surface {
+        convergence = convergence.node_to_surface();
+        sizes = sizes.node_to_surface();
+    }
     (convergence, sizes)
 }
 
@@ -441,17 +464,24 @@ impl Equilibrium<'_> {
         let mut iteration = 1;
         let outcome = loop {
             // ccx nonlingeo.c: from the second iteration on the contact elements are made
-            // anew; a change of their number beyond the tolerance keeps the iteration from
-            // converging.
+            // anew, with node-to-surface contact up to the eighth; a change of their number,
+            // with surface-to-surface contact one beyond the tolerance, keeps the iteration
+            // from converging.
             let mut contact_change = None;
             if let Some(c) = contact.as_deref_mut() {
                 let mut significant = false;
-                if iteration > 1 {
+                let node_to_surface = c.node_to_surface();
+                let frozen = node_to_surface && iteration > LAST_NODE_TO_SURFACE_REGENERATION;
+                if iteration > 1 && !frozen {
                     c.count_before = c.contact.count();
                     c.contact.regenerate(model, &trial, time);
                     let (before, now) = (c.count_before as f64, c.contact.count() as f64);
-                    significant = now < before * (1.0 - CONTACT_COUNT_TOLERANCE)
-                        || now > before * (1.0 + CONTACT_COUNT_TOLERANCE);
+                    significant = if node_to_surface {
+                        now != before
+                    } else {
+                        now < before * (1.0 - CONTACT_COUNT_TOLERANCE)
+                            || now > before * (1.0 + CONTACT_COUNT_TOLERANCE)
+                    };
                 }
                 contact_change = Some(ContactChange {
                     significant,
@@ -493,7 +523,11 @@ impl Equilibrium<'_> {
             // ccx nonlingeo.c: the line search of static surface-to-surface contact, not in
             // the first iteration: the correction is scaled to where the residual along it,
             // taken as linear between its start and its end, vanishes.
-            if iteration != 1 && contact.as_ref().is_some_and(|c| c.contact.count() > 0) {
+            let surface_to_surface = contact.as_ref().is_some_and(|c| !c.node_to_surface());
+            if iteration != 1
+                && surface_to_surface
+                && contact.as_ref().is_some_and(|c| c.contact.count() > 0)
+            {
                 let (.., full_residual) = at(&corrected(&correction), times)?;
                 let along = |residual: &[f64]| -> f64 {
                     correction.iter().zip(residual).map(|(c, r)| c * r).sum()
@@ -523,21 +557,23 @@ impl Equilibrium<'_> {
                 // ccx nonlingeo.c: after the last increment of a step it checks the contact
                 // pressures for tension.
                 Verdict::Converged
-                    if contact.is_some()
+                    if surface_to_surface
                         && 1.0 - self.fraction <= 1e-6
                         && contact::pressure_ratio(&elements) < -0.05 =>
                 {
                     break failed(TENSION_AT_STEP_END);
                 }
-                // ccx reattempts an increment with contact with the contact stiffness
-                // reduced, and its first reattempt at the same size.
-                Verdict::CutBack { .. } if contact.is_some() => {
+                // ccx reattempts an increment with surface-to-surface contact with the
+                // contact stiffness reduced, and its first reattempt at the same size.
+                Verdict::CutBack { .. } if surface_to_surface => {
                     break failed(control::CONTACT_REATTEMPT);
                 }
                 Verdict::Converged => {
                     convergence.finish_increment(average_force);
-                    sizes.converged(iteration);
-                    break Outcome::Converged;
+                    break match sizes.converged(iteration) {
+                        Ok(()) => Outcome::Converged,
+                        Err(message) => failed(message),
+                    };
                 }
                 Verdict::CutBack { factor, .. } => {
                     convergence.cut_back();

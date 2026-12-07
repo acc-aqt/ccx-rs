@@ -99,7 +99,7 @@ fn a_contact_pair_without_type_is_an_error_as_in_ccx() {
     assert_fails_with(
         solve_text("type.inp", &deck(&format!("{INTERACTION}{pair}"), "")),
         &[
-            "*CONTACTPAIR requires TYPE=",
+            "*CONTACT PAIR needs TYPE=",
             &format!("line {} of type.inp", CONTACT_LINE + 3),
         ],
     );
@@ -107,13 +107,7 @@ fn a_contact_pair_without_type_is_an_error_as_in_ccx() {
 
 #[test]
 fn contact_formulations_other_than_surface_to_surface_are_unsupported() {
-    for kind in [
-        "NODE TO SURFACE",
-        "MORTAR",
-        "LINMORTAR",
-        "PGLINMORTAR",
-        "MASSLESS",
-    ] {
+    for kind in ["MORTAR", "LINMORTAR", "PGLINMORTAR", "MASSLESS"] {
         let pair = PAIR.replace("SURFACE TO SURFACE", kind);
         let stripped = kind.replace(' ', "");
         assert_fails_with(
@@ -140,7 +134,7 @@ fn contact_pair_parameters_ccx_rs_does_not_handle_are_errors() {
 
 #[test]
 fn pressure_overclosure_other_than_linear_is_unsupported() {
-    for kind in ["TABULAR", "EXPONENTIAL", "TIED", "HARD"] {
+    for kind in ["TABULAR", "TIED", "HARD"] {
         let interaction = INTERACTION.replace("LINEAR", kind);
         assert_fails_with(
             solve_text("behavior.inp", &deck(&format!("{interaction}{PAIR}"), "")),

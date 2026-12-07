@@ -1,5 +1,6 @@
-//! Surface-to-surface penalty contact as ccx does it (face-to-face penalty contact:
-//! precontact.c, gencontelem_f2f.f, springforc_f2f.f, springstiff_f2f.f).
+//! Penalty contact as ccx does it. Node-to-surface contact is in `node_to_surface`; the rest
+//! of this file is surface-to-surface contact (face-to-face penalty contact: precontact.c,
+//! gencontelem_f2f.f, springforc_f2f.f, springstiff_f2f.f).
 //!
 //! At the start of an increment every slave face gets integration points that depend on the
 //! master faces opposite to it, and each point is paired with a master face: its projection
@@ -9,6 +10,8 @@
 
 mod element;
 mod master;
+mod node_element;
+mod node_to_surface;
 mod output;
 mod points;
 mod projection;
@@ -17,6 +20,7 @@ use std::cell::RefCell;
 
 use element::ContactPoint;
 use master::Master;
+use node_to_surface::NodeToSurface;
 pub(crate) use output::nodal_values;
 
 use crate::analysis::ContactElementResult;
@@ -24,7 +28,7 @@ use crate::analysis::ContactElementResult;
 use crate::elements::{ElementStiffness, ElementType, FaceShape, face_sample};
 use crate::error::{Error, Result};
 use crate::material::dot;
-use crate::model::{Model, NodeId, PressureOverclosure};
+use crate::model::{ContactFormulation, Model, NodeId, PressureOverclosure};
 
 /// A face of a contact surface.
 pub(crate) struct SurfaceFace {
@@ -129,7 +133,100 @@ struct Pairing {
 }
 
 /// The contact pair of a model during a step.
-pub(crate) struct Contact {
+pub(crate) enum Contact {
+    NodeToSurface(NodeToSurface),
+    SurfaceToSurface(SurfaceToSurface),
+}
+
+impl Contact {
+    /// The contact pair of `model`, if it has one.
+    pub fn new(model: &Model) -> Option<Self> {
+        let pair = model.contact_pairs.first()?;
+        Some(match pair.formulation {
+            ContactFormulation::NodeToSurface => Contact::NodeToSurface(NodeToSurface::new(
+                model,
+                pair,
+                surface_faces(model, &pair.master),
+            )),
+            ContactFormulation::SurfaceToSurface => {
+                Contact::SurfaceToSurface(SurfaceToSurface::new(model)?)
+            }
+        })
+    }
+
+    /// The formulation of the pair: ccx's convergence rules depend on it.
+    pub fn formulation(&self) -> ContactFormulation {
+        match self {
+            Contact::NodeToSurface(_) => ContactFormulation::NodeToSurface,
+            Contact::SurfaceToSurface(_) => ContactFormulation::SurfaceToSurface,
+        }
+    }
+
+    /// Starts an increment from the displacements `u` of the end of the last one and makes
+    /// the first contact elements.
+    pub fn start_increment(
+        &mut self,
+        model: &Model,
+        u: &[[f64; 3]],
+        time: IncrementTime,
+    ) -> Result<()> {
+        match self {
+            Contact::NodeToSurface(contact) => {
+                contact.start_increment(model, u, time);
+                Ok(())
+            }
+            Contact::SurfaceToSurface(contact) => contact.start_increment(model, u, time),
+        }
+    }
+
+    /// Makes the contact elements anew at the displacements `u` of an iteration.
+    pub fn regenerate(&mut self, model: &Model, u: &[[f64; 3]], time: IncrementTime) {
+        match self {
+            Contact::NodeToSurface(contact) => contact.regenerate(model, u, time),
+            Contact::SurfaceToSurface(contact) => contact.regenerate(model, u, time),
+        }
+    }
+
+    /// The number of contact elements.
+    pub fn count(&self) -> usize {
+        match self {
+            Contact::NodeToSurface(contact) => contact.count(),
+            Contact::SurfaceToSurface(contact) => contact.count(),
+        }
+    }
+
+    /// The contact elements at the displacements `u`.
+    pub fn elements(
+        &self,
+        model: &Model,
+        u: &[[f64; 3]],
+        time: IncrementTime,
+    ) -> Vec<ContactElement> {
+        match self {
+            Contact::NodeToSurface(contact) => contact.elements(model, u, time),
+            Contact::SurfaceToSurface(contact) => contact.elements(model, u, time),
+        }
+    }
+}
+
+/// The faces of the element-face surface `surface` of `model`.
+fn surface_faces(model: &Model, surface: &str) -> Vec<SurfaceFace> {
+    model.surfaces[surface]
+        .iter()
+        .map(|&(id, face)| {
+            let element = &model.elements[model.element_index[&id]];
+            let nodes = face_nodes(element.kind, face);
+            SurfaceFace {
+                nodes: nodes.iter().map(|&n| element.nodes[n]).collect(),
+                shape: element.kind.spec().faces[face - 1].shape,
+                code: 10 * id + face,
+            }
+        })
+        .collect()
+}
+
+/// The surface-to-surface contact pair of a model during a step.
+pub(crate) struct SurfaceToSurface {
     slope: f64,
     slave: Vec<SurfaceFace>,
     master: Master,
@@ -144,29 +241,16 @@ pub(crate) struct Contact {
     energies: RefCell<Vec<f64>>,
 }
 
-impl Contact {
+impl SurfaceToSurface {
     /// The contact pair of `model`, if it has one.
     pub fn new(model: &Model) -> Option<Self> {
         let pair = model.contact_pairs.first()?;
         let interaction = &model.surface_interactions[pair.interaction];
-        let Some(PressureOverclosure::Linear { slope }) = interaction.behavior else {
-            unreachable!("the reader checks that the interaction of a pair has a behaviour");
+        let Some(PressureOverclosure::Linear { slope, .. }) = interaction.behavior else {
+            unreachable!("the reader checks the behaviour of the interaction of a pair");
         };
-        let faces = |surface: &str| -> Vec<SurfaceFace> {
-            model.surfaces[surface]
-                .iter()
-                .map(|&(id, face)| {
-                    let element = &model.elements[model.element_index[&id]];
-                    let nodes = face_nodes(element.kind, face);
-                    SurfaceFace {
-                        nodes: nodes.iter().map(|&n| element.nodes[n]).collect(),
-                        shape: element.kind.spec().faces[face - 1].shape,
-                        code: 10 * id + face,
-                    }
-                })
-                .collect()
-        };
-        Some(Contact {
+        let faces = |surface: &str| surface_faces(model, surface);
+        Some(SurfaceToSurface {
             slope,
             slave: faces(&pair.slave),
             master: Master::new(faces(&pair.master)),
@@ -295,6 +379,7 @@ impl Contact {
                     forces: state.forces,
                     tangent: state.tangent,
                     result: ContactElementResult {
+                        slave_node: None,
                         element: slave_face.code / 10,
                         face: slave_face.code % 10,
                         natural: slave_point.natural,
