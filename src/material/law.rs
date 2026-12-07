@@ -118,7 +118,8 @@ pub enum LawFailure {
     /// law that asks uses 0.25). With `*STATIC, DIRECT` the run stops instead. Until the
     /// procedure acts on the request the point contributes `response`: ccx's laws return
     /// early and leave the stress and tangent as they are at that moment (a law gives its
-    /// elastic trial stress and tangent).
+    /// elastic trial stress and tangent; the element takes the tangent of its point before
+    /// in place of this one, as ccx is left with that).
     CutBack {
         factor: f64,
         response: Box<MaterialResponse>,

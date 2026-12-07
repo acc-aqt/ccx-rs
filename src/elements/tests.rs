@@ -752,6 +752,51 @@ fn an_element_reports_the_smallest_cutback_its_laws_ask_for() {
     assert_eq!(beyond.points.len(), 8);
 }
 
+/// A law with half the stiffness of steel that cannot integrate a strain above its limit: it
+/// then asks for a cutback and gives the response of steel meanwhile.
+struct SoftUntilItsLimit;
+
+impl MaterialLaw for SoftUntilItsLimit {
+    fn evaluate(
+        &self,
+        input: &LawInput<'_>,
+        _state: &mut [f64],
+    ) -> Result<MaterialResponse, LawFailure> {
+        let elastic = linear_elastic(steel()).evaluate(input, &mut [])?;
+        if input.strain[0] > 0.01 {
+            return Err(LawFailure::CutBack {
+                factor: 0.25,
+                response: Box::new(elastic),
+            });
+        }
+        Ok(MaterialResponse {
+            stress: elastic.stress.map(|s| 0.5 * s),
+            tangent: elastic.tangent.map(|row| row.map(|c| 0.5 * c)),
+        })
+    }
+}
+
+#[test]
+fn a_point_whose_law_asks_for_a_cutback_takes_the_tangent_of_the_point_before_it() {
+    let law = SoftUntilItsLimit;
+    let evaluation = Evaluation::new(&law, Kinematics::Small);
+    let (coords, _) = element(ElementType::C3D8, 0.0);
+    // A strain growing along x: some points are beyond the limit, and the first is not.
+    let u: Vec<f64> = coords
+        .iter()
+        .flat_map(|x| [0.05 * (x[0] - SHIFT[0]).powi(2), 0.0, 0.0])
+        .collect();
+    let state = element_state(ElementType::C3D8, &coords, &u, &evaluation).unwrap();
+    let beyond: Vec<bool> = state.points.iter().map(|p| p.strain[0] > 0.01).collect();
+    assert!(!beyond[0] && beyond.contains(&true), "{beyond:?}");
+    assert_eq!(state.cut_back, Some(0.25));
+    // So the tangent of the element is the one of the soft law at every point.
+    let steel = stiffness(ElementType::C3D8, &coords, &steel(), 0.0).unwrap();
+    for (actual, steel) in state.tangent.values.iter().zip(&steel.values) {
+        assert!((actual - 0.5 * steel).abs() < 1e-9 * YOUNGS_MODULUS);
+    }
+}
+
 #[test]
 fn a_law_that_stops_the_run_fails_the_element_with_its_message() {
     let law = Limited { stops: true };

@@ -52,19 +52,28 @@ pub fn evaluate(
         kinematics: Kinematics::Small,
         ..*input
     };
-    let response = law.evaluate(&small, state)?;
     // The pull-back of `Stretch` scales by det U.
     let scale = match input.kinematics {
         Kinematics::Large => 1.0,
         Kinematics::Small => small_strain_volume_ratio(input) / stretch.jacobian(),
     };
-    let stress = stretch
-        .second_piola_kirchhoff(&response.stress)
-        .map(|value| value * scale);
-    let tangent = stretch
-        .tangent(&response.stress, &response.tangent)
-        .map(|row| row.map(|value| value * scale));
-    Ok(MaterialResponse { stress, tangent })
+    let pulled_back = |response: &MaterialResponse| MaterialResponse {
+        stress: stretch
+            .second_piola_kirchhoff(&response.stress)
+            .map(|value| value * scale),
+        tangent: stretch
+            .tangent(&response.stress, &response.tangent)
+            .map(|row| row.map(|value| value * scale)),
+    };
+    match law.evaluate(&small, state) {
+        Ok(response) => Ok(pulled_back(&response)),
+        // ccx goes on after a routine that asked for a cutback, with what the routine left.
+        Err(LawFailure::CutBack { factor, response }) => Err(LawFailure::CutBack {
+            factor,
+            response: Box::new(pulled_back(&response)),
+        }),
+        Err(stop) => Err(stop),
+    }
 }
 
 /// ccx's stress factor without NLGEOM: `det F` over the square of the ratio of the total to
@@ -177,6 +186,38 @@ mod tests {
         }
         let (small, large) = (small.tangent[0][0], large.tangent[0][0]);
         assert!((small - ratio * large).abs() < 1e-9, "{small}, {large}");
+    }
+
+    /// A law that always asks for a cutback, with the response of the Hencky law meanwhile.
+    struct Failing;
+
+    impl MaterialLaw for Failing {
+        fn evaluate(
+            &self,
+            input: &LawInput<'_>,
+            state: &mut [f64],
+        ) -> Result<MaterialResponse, LawFailure> {
+            let response = LinIsoEl::new(&[210_000.0, 0.3])
+                .unwrap()
+                .evaluate(input, state)?;
+            Err(LawFailure::CutBack {
+                factor: 0.25,
+                response: Box::new(response),
+            })
+        }
+    }
+
+    #[test]
+    fn the_response_of_a_law_that_asks_for_a_cutback_is_pulled_back_like_any_other() {
+        let input = input_at([0.08, -0.03, 0.05, 0.04, -0.06, 0.02], Kinematics::Large);
+        let failure = AtLogarithmicStrain(Failing)
+            .evaluate(&input, &mut [])
+            .unwrap_err();
+        let LawFailure::CutBack { factor, response } = failure else {
+            panic!("{failure:?}");
+        };
+        assert_eq!(factor, 0.25);
+        assert_eq!(*response, hencky().evaluate(&input, &mut []).unwrap());
     }
 
     #[test]
