@@ -435,6 +435,32 @@ fn friction_decks_take_the_attempts_and_iterations_of_ccx() {
     }
 }
 
+/// Contact over several steps: a block slid forth and back with the line search limits of
+/// `*CONTROLS` (fricloop, 39 increments), with a friction that `*CHANGE FRICTION` replaces
+/// (changefric, 139 increments), and with a tied interaction that `*CHANGE SURFACE BEHAVIOR`
+/// makes linear (changesurfbeh).
+#[test]
+fn decks_that_change_contact_between_steps_take_the_attempts_and_iterations_of_ccx() {
+    for (name, increments) in [
+        ("fricloop", Some(39)),
+        ("changefric", Some(139)),
+        ("changesurfbeh", None),
+    ] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+        if let Some(increments) = increments {
+            assert_eq!(actual.len(), increments, "{name}");
+        }
+    }
+}
+
 /// Node-to-surface contact with NLGEOM: a slave surface of nodes on an exponential
 /// pressure-overclosure (contact1) and on a linear one (contact3, contact6), and a slave
 /// surface of element faces whose contact output goes to the .frd file (cubespring).
