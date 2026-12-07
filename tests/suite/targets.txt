@@ -2,3 +2,29 @@
 # stores their ccx 2.24 reference output while they are still unsupported, so the gate finds it
 # once they come into scope. Remove a deck when it is in scope; the list is empty between epics.
 # Format: <deck name> <reason>. Read by scripts/classify_test_suite.py and tests/ccx_test_suite.rs.
+anipla          epic D #123: *PLASTIC on orthotropic elasticity with *CREEP
+anipla2         epic D #123: *PLASTIC on orthotropic elasticity
+anipla3         epic D #123: *PLASTIC on orthotropic elasticity
+anipla4         epic D #123: *PLASTIC on orthotropic elasticity
+anipla_nl_st    epic D #123: *PLASTIC on orthotropic elasticity, NLGEOM
+beamabq         epic D #123: *USER MATERIAL ABAQUS
+beamabqnl       epic D #123: *USER MATERIAL ABAQUSNL
+beamcr          epic D #123: *VISCO and *CREEP
+beamcr3         epic D #123: *VISCO and *CREEP
+beamhf          epic D #123: *HYPERFOAM
+beamnh          epic D #123: *HYPERELASTIC, NEO HOOKE
+beamog          epic D #123: *HYPERELASTIC, OGDEN
+beamp_ciarlet   epic D #123: *USER MATERIAL CIARLET_EL
+beampd          epic D #123: *PLASTIC, combined hardening
+beampik         epic D #123: *PLASTIC, combined hardening
+beampiso        epic D #123: *PLASTIC, isotropic hardening
+beampkin        epic D #123: *PLASTIC, kinematic hardening
+beampl          epic D #123: *DEFORMATION PLASTICITY
+beamu           epic D #123: *USER MATERIAL
+largerot2       epic D #123: *USER MATERIAL
+largerot4       epic D #123: *USER MATERIAL
+largerot5       epic D #123: *USER MATERIAL
+mohr1           epic D #123: *MOHR COULOMB
+mohr2           epic D #123: *MOHR COULOMB
+sc123           epic D #123: *USER MATERIAL SINGLE_CRYSTAL
+sc123creep      epic D #123: *USER MATERIAL SINGLE_CRYSTAL_CREEP

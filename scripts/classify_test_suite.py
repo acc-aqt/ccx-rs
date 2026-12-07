@@ -12,7 +12,7 @@ stored even while unsupported, so the gate finds it once they come into scope.
 
 For every remaining in-scope deck this writes
   tests/suite/decks/<deck>/      the unmodified deck and its include files (the job dir)
-  tests/suite/reference/<deck>.dat, .frd   ccx 2.24 output (single-threaded)
+  tests/suite/reference/<deck>.dat, .frd, .sta   ccx 2.24 output (single-threaded)
 and tests/suite/classification.txt (one line per deck plus a summary). Both directories are
 owned by this script: decks are re-copied on every run, references of decks neither in scope
 nor targets are deleted, and a reference is rewritten only if more than ccx's run stamps
@@ -36,6 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from regenerate_references import (
     EXPECTED_VERSION,
+    REFERENCE_SUFFIXES,
     REPO,
     store_reference,
 )
@@ -117,7 +118,7 @@ def run_ccx(ccx: str, job_dir: Path, name: str) -> str | None:
         )
         if result.returncode != 0:
             return f"ccx 2.24 fails (exit {result.returncode})"
-        for suffix in (".dat", ".frd"):
+        for suffix in REFERENCE_SUFFIXES:
             store_reference(work / f"{name}{suffix}", REFERENCE / f"{name}{suffix}")
     return None
 
@@ -189,7 +190,7 @@ def main() -> None:
     (REFERENCE / "CCX_VERSION").write_text(f"CalculiX Version {version}\n")
     in_scope = {name for name, status, _ in rows if status == "in-scope"}
     for stale in REFERENCE.glob("*.*"):
-        if stale.suffix in (".dat", ".frd") and stale.stem not in in_scope | set(targets):
+        if stale.suffix in REFERENCE_SUFFIXES and stale.stem not in in_scope | set(targets):
             stale.unlink()
     write_classification(rows, set(excluded) - {d.stem for d in decks})
     unknown_targets = set(targets) - {d.stem for d in decks}

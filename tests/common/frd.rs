@@ -187,10 +187,35 @@ impl<'a> Cursor<'a> {
         while self.peek().is_some_and(|l| l.starts_with(" -1")) {
             let line_number = self.at + 1;
             let line = self.next()?;
-            rows.push(parse_row(line).map_err(|e| format!("line {line_number}: {e}"))?);
+            let mut row = parse_row(line).map_err(|e| format!("line {line_number}: {e}"))?;
+            let mut last = row.values.len();
+            // A block of more than six components continues on `-2` lines of up to six.
+            while self.peek().is_some_and(|l| l.starts_with(" -2")) {
+                let line_number = self.at + 1;
+                let line = self.next()?;
+                let more = parse_continuation(line, last)
+                    .map_err(|e| format!("line {line_number}: {e}"))?;
+                last = more.len();
+                row.values.extend(more);
+            }
+            rows.push(row);
         }
         Ok(rows)
     }
+}
+
+/// Most values on one line of a result row.
+const VALUES_PER_LINE: usize = 6;
+
+/// The values of a `-2` line, which continues a line of `before` values.
+fn parse_continuation(line: &str, before: usize) -> Result<Vec<f64>, String> {
+    if before != VALUES_PER_LINE {
+        return Err(format!("-2 line after a line of {before} values: {line:?}"));
+    }
+    if line.get(3..13) != Some("          ") {
+        return Err(format!("-2 line without ten blanks: {line:?}"));
+    }
+    parse_values(line)
 }
 
 fn parse_row(line: &str) -> Result<FrdRow, String> {
@@ -202,11 +227,20 @@ fn parse_row(line: &str) -> Result<FrdRow, String> {
     if format!("{node:>10}") != id_text {
         return Err(format!("node id not %10d: {line:?}"));
     }
+    let values = parse_values(line)?;
+    Ok(FrdRow { node, values })
+}
+
+/// The `%12.5E` columns after the 13-character start of a `-1` or `-2` line.
+fn parse_values(line: &str) -> Result<Vec<f64>, String> {
     let rest = &line[13..];
-    if rest.is_empty() || !rest.len().is_multiple_of(VALUE_WIDTH) {
+    if rest.is_empty()
+        || !rest.len().is_multiple_of(VALUE_WIDTH)
+        || rest.len() > VALUES_PER_LINE * VALUE_WIDTH
+    {
         return Err(format!("values are not %12.5E columns: {line:?}"));
     }
-    let values = (0..rest.len() / VALUE_WIDTH)
+    (0..rest.len() / VALUE_WIDTH)
         .map(|k| {
             let token = &rest[k * VALUE_WIDTH..(k + 1) * VALUE_WIDTH];
             if !is_e12_5(token) {
@@ -217,8 +251,7 @@ fn parse_row(line: &str) -> Result<FrdRow, String> {
                 .parse::<f64>()
                 .map_err(|_| format!("bad number {token:?}"))
         })
-        .collect::<Result<_, _>>()?;
-    Ok(FrdRow { node, values })
+        .collect()
 }
 
 /// C `%12.5E`: ` 1.23457E-04` or `-1.23457E+04`.

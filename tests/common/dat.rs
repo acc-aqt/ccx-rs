@@ -225,13 +225,21 @@ fn parse_increment(line: &str) -> Option<u32> {
     (line == format!("                                INCREMENT {n:>5}")).then_some(n)
 }
 
+/// The block kinds ccx writes without a blank before `for set` (printoutint.f).
+const KINDS_WITHOUT_BLANK: [&str; 1] = ["equivalent plastic strain (elem, integ.pnt.,pe)"];
+
 fn parse_block_header(line: &str) -> Result<(String, String, f64), String> {
     let body = line
         .strip_prefix(' ')
         .ok_or("header must start with one blank")?;
     let (kind, rest) = body
-        .split_once(" for set ")
+        .split_once("for set ")
         .ok_or_else(|| format!("not a block header: {line:?}"))?;
+    let kind = match kind.strip_suffix(' ') {
+        Some(kind) if !KINDS_WITHOUT_BLANK.contains(&kind) => kind,
+        None if KINDS_WITHOUT_BLANK.contains(&kind) => kind,
+        _ => return Err(format!("not a block header: {line:?}")),
+    };
     let (set, time_text) = rest
         .split_once(" and time ")
         .ok_or_else(|| format!("no time in header: {line:?}"))?;
