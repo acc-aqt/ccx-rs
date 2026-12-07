@@ -253,7 +253,7 @@ impl Cutter<'_> {
             let a = natural(corners[k]);
             let b = natural(corners[(k + 1) % corners.len()]);
             let (p1, p2) = ([a[0] - c[0], a[1] - c[1]], [b[0] - c[0], b[1] - c[1]]);
-            let area = (p1[0] * p2[1] - p2[0] * p1[1]).abs() / 2.0;
+            let area = p1[1].mul_add(p2[0], -(p1[0] * p2[1])).abs() / 2.0;
             if area < 1e-4 {
                 continue;
             }
@@ -263,8 +263,10 @@ impl Cutter<'_> {
                 return Ok(());
             }
             self.area += area;
+            // Fused as in the ccx 2.24 binary: the carry-over of the friction state hangs on
+            // the last bit of these coordinates where points lie on the edge of the old ones.
             for ([g1, g2], weight) in TRIANGLE_RULE {
-                let at = |i: usize| c[i] * g1 + a[i] * g2 + b[i] * (1.0 - g1 - g2);
+                let at = |i: usize| (1.0 - g1 - g2).mul_add(b[i], g1.mul_add(c[i], g2 * a[i]));
                 self.points.push(SlavePoint {
                     natural: [at(0), at(1)],
                     weight: 2.0 * area * weight,

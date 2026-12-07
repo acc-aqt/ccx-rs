@@ -8,6 +8,12 @@
 //! qsorti.f, delaun.f, triloc.f, edg.f, swap.f). The integration points of a face lie in
 //! symmetric patterns with many points on one circle, where the triangulation hangs on the
 //! order of insertion and on round-off, so the port keeps ccx's order of operations.
+//!
+//! That includes the fused multiply-adds (`mul_add`) of the ccx 2.24 binary the references
+//! come from, which contracts `a * b + c`. They decide ties: scaled back with a fused
+//! multiply-add, old points on the line x = 0 come back a rounding error off it, and only so
+//! the plane through three of them whose states are equal keeps a determinant other than zero
+//! and with it the state. Without them a point that slid lost its state where ccx keeps it.
 
 use super::element::PointState;
 
@@ -107,7 +113,7 @@ fn locate(
     let distances: [f64; 3] = std::array::from_fn(|edge| beyond(triangle, edge));
     let corner = |local: usize| points[triangles[triangle].vertices[local]];
     let onto = |edge: usize| -> [f64; 2] {
-        std::array::from_fn(|i| point[i] - distances[edge] * edges[triangle][edge][i])
+        std::array::from_fn(|i| (-distances[edge]).mul_add(edges[triangle][edge][i], point[i]))
     };
     let moved = if distances[0] > 0.0 {
         if distances[1] > 0.0 {
@@ -130,7 +136,7 @@ fn locate(
 }
 
 fn signed_distance(line: &[f64; 3], point: [f64; 2]) -> f64 {
-    line[0] * point[0] + line[1] * point[1] + line[2]
+    line[0].mul_add(point[0], line[1] * point[1]) + line[2]
 }
 
 /// The lines through the edges of a triangle (ccx straighteq2d.f): entry `k` is the edge
@@ -141,13 +147,13 @@ fn edge_lines(corners: [[f64; 2]; 3]) -> [[f64; 3]; 3] {
         let from = corners[(k + 1) % 3];
         let to = corners[(k + 2) % 3];
         let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
-        let length = (dx * dx + dy * dy).sqrt();
-        let (a, b) = (dy / length, -dx / length);
-        let line = [a, b, -(a * to[0] + b * to[1])];
-        if signed_distance(&line, corners[k]) > 0.0 {
-            line.map(|value| -value)
+        let length = dx.mul_add(dx, dy * dy).sqrt();
+        let (a, b) = (dy / length, -(dx / length));
+        let offset = a.mul_add(to[0], b * to[1]);
+        if a.mul_add(corners[k][0], b * corners[k][1]) - offset > 0.0 {
+            [-a, -b, offset]
         } else {
-            line
+            [a, b, -offset]
         }
     })
 }
@@ -161,14 +167,29 @@ fn plane_value(
     ([x3, y3], z3): ([f64; 2], f64),
     [x0, y0]: [f64; 2],
 ) -> f64 {
-    let d = x1 * y2 * z3 + y1 * z2 * x3 + z1 * x2 * y3 - x1 * z2 * y3 - y1 * x2 * z3 - z1 * y2 * x3;
+    let d = (y1 * z2) * x3;
+    let d = (x1 * y2).mul_add(z3, d);
+    let d = (z1 * x2).mul_add(y3, d);
+    let d = (-y3).mul_add(x1 * z2, d);
+    let d = (-z3).mul_add(y1 * x2, d);
+    let d = (-x3).mul_add(y2 * z1, d);
     if d == 0.0 {
         return 0.0;
     }
-    let a = 1.0 / d * (y2 * z3 + y1 * z2 + z1 * y3 - z2 * y3 - y1 * z3 - z1 * y2);
-    let b = 1.0 / d * (x1 * z3 + z2 * x3 + z1 * x2 - x1 * z2 - x2 * z3 - z1 * x3);
-    let c = 1.0 / d * (x1 * y2 + y1 * x3 + x2 * y3 - x1 * y3 - y1 * x2 - y2 * x3);
-    1.0 / c * (1.0 - a * x0 - b * y0)
+    let a = y2.mul_add(z3, y1 * z2);
+    let a = z1.mul_add(y3, a);
+    let a = (-z2).mul_add(y3, a);
+    let a = (-z3).mul_add(y1, a) - y2 * z1;
+    let b = x1.mul_add(z3, z2 * x3) + z1 * x2 - x1 * z2;
+    let b = (-z3).mul_add(x2, b);
+    let b = (-x3).mul_add(z1, b);
+    let c = y1.mul_add(x3, x1 * y2);
+    let c = x2.mul_add(y3, c);
+    let c = (-x1).mul_add(y3, c) - y1 * x2;
+    let c = (-y2).mul_add(x3, c);
+    let inverse = 1.0 / d;
+    let (a, b, c) = (a * inverse, b * inverse, c * inverse);
+    (-y0).mul_add(b, (-x0).mul_add(a, 1.0)) * (1.0 / c)
 }
 
 /// A triangle of the triangulation.
@@ -211,7 +232,10 @@ fn delaunay(points: &mut [[f64; 2]]) -> Result<Vec<Triangle>, &'static str> {
     let list = insertion_order(&x, &y, n, [xmax - xmin, ymax - ymin], dmax);
     let (v, e, numtri) = triangulate(&mut x, &mut y, &list, n)?;
     for (index, point) in points.iter_mut().enumerate() {
-        *point = [x[index + 1] * dmax + xmin, y[index + 1] * dmax + ymin];
+        *point = [
+            x[index + 1].mul_add(dmax, xmin),
+            y[index + 1].mul_add(dmax, ymin),
+        ];
     }
     let triangles = (1..=numtri).map(|t| Triangle {
         vertices: v[t].map(|vertex| vertex - 1),
@@ -441,16 +465,16 @@ fn swaps([x1, y1]: [f64; 2], [x2, y2]: [f64; 2], [x3, y3]: [f64; 2], [xp, yp]: [
     let (x23, y23) = (x2 - x3, y2 - y3);
     let (x1p, y1p) = (x1 - xp, y1 - yp);
     let (x2p, y2p) = (x2 - xp, y2 - yp);
-    let cosa = x13 * x23 + y13 * y23;
-    let cosb = x2p * x1p + y1p * y2p;
+    let cosa = x13.mul_add(x23, y13 * y23);
+    let cosb = x1p.mul_add(x2p, y1p * y2p);
     if cosa >= 0.0 && cosb >= 0.0 {
         false
     } else if cosa < 0.0 && cosb < 0.0 {
         true
     } else {
-        let sina = x13 * y23 - x23 * y13;
-        let sinb = x2p * y1p - x1p * y2p;
-        sina * cosb + sinb * cosa < 0.0
+        let sina = x13.mul_add(y23, -(y13 * x23));
+        let sinb = y1p.mul_add(x2p, -(x1p * y2p));
+        cosb.mul_add(sina, sinb * cosa) < 0.0
     }
 }
 
