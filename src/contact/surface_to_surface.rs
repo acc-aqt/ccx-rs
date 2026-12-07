@@ -476,3 +476,133 @@ impl SurfaceToSurface {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{self, Deck, DeckSource};
+
+    /// The deck contact_friction_block: a block (nodes from 101 on) on a base, with friction.
+    fn friction_block() -> Deck {
+        let path = format!(
+            "{}/tests/decks/contact_friction_block.inp",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        input::read_deck(&DeckSource::file_system(), &path, &mut Vec::new()).unwrap()
+    }
+
+    fn contact_of(deck: &Deck) -> SurfaceToSurface {
+        SurfaceToSurface::new(&deck.model, &deck.steps[0], CommittedPoints::default()).unwrap()
+    }
+
+    /// Displacements that move every node of the block by `by` of its position.
+    fn block_moved(model: &Model, by: impl Fn([f64; 3]) -> [f64; 3]) -> Vec<[f64; 3]> {
+        let mut u = vec![[0.0; 3]; model.nodes.len()];
+        for (node, u) in u.iter_mut().enumerate().skip(101) {
+            if let Some(position) = model.node(node) {
+                *u = by(position);
+            }
+        }
+        u
+    }
+
+    const TIME: IncrementTime = IncrementTime {
+        first_step: false,
+        start: 0.0,
+        end: 1.0,
+    };
+
+    /// Runs an increment in which the block is pressed onto the base and moved along x;
+    /// returns the number of contact elements it ends with.
+    fn press(model: &Model, contact: &mut SurfaceToSurface) -> usize {
+        let pressed = block_moved(model, |_| [1e-6, 0.0, -1e-6]);
+        contact
+            .start_increment(model, &pressed, TIME, false)
+            .unwrap();
+        let elements = contact.elements(model, &pressed, TIME, 1.0);
+        contact.commit(&elements);
+        contact.count()
+    }
+
+    #[test]
+    fn an_increment_in_which_no_point_penetrates_starts_with_the_elements_of_the_last_one() {
+        let deck = friction_block();
+        let model = &deck.model;
+        let mut contact = contact_of(&deck);
+        let before = press(model, &mut contact);
+        assert!(before > 0);
+        let lifted = block_moved(model, |_| [1e-6, 0.0, 1e-3]);
+
+        contact
+            .start_increment(model, &lifted, TIME, false)
+            .unwrap();
+
+        assert_eq!(contact.count(), before);
+        // From the second iteration on the clearance decides.
+        contact.regenerate(model, &lifted, TIME, false);
+        assert_eq!(contact.count(), 0);
+    }
+
+    #[test]
+    fn points_that_were_never_in_contact_get_no_element_while_they_are_open() {
+        let deck = friction_block();
+        let model = &deck.model;
+        let mut contact = contact_of(&deck);
+        let lifted = block_moved(model, |_| [1e-6, 0.0, 1e-3]);
+
+        contact.start_increment(model, &lifted, TIME, true).unwrap();
+
+        assert_eq!(contact.count(), 0);
+        contact.regenerate(model, &lifted, TIME, true);
+        assert_eq!(contact.count(), 0);
+    }
+
+    #[test]
+    fn where_a_point_penetrates_only_a_reattempt_keeps_the_elements_of_the_open_points() {
+        let deck = friction_block();
+        let model = &deck.model;
+        // Tilted about the line x = 0.3: the points before it penetrate, the others are open.
+        let tilted = block_moved(model, |[x, ..]| [1e-6, 0.0, 1e-3 * (x - 0.3)]);
+
+        let mut contact = contact_of(&deck);
+        let before = press(model, &mut contact);
+        contact
+            .start_increment(model, &tilted, TIME, false)
+            .unwrap();
+        let penetrating = contact.count();
+        assert!(0 < penetrating && penetrating < before, "{penetrating}");
+
+        let mut contact = contact_of(&deck);
+        press(model, &mut contact);
+        contact.start_increment(model, &tilted, TIME, true).unwrap();
+        assert_eq!(contact.count(), before);
+        // A reattempt keeps them in every iteration.
+        contact.regenerate(model, &tilted, TIME, true);
+        assert_eq!(contact.count(), before);
+    }
+
+    #[test]
+    fn softening_divides_the_stick_slope_like_the_slope_of_the_pressure_overclosure() {
+        let deck = friction_block();
+        let model = &deck.model;
+        let mut contact = contact_of(&deck);
+        // Far below the friction limit: every point sticks.
+        let pressed = block_moved(model, |_| [1e-8, 0.0, -1e-4]);
+        contact
+            .start_increment(model, &pressed, TIME, false)
+            .unwrap();
+
+        let stiff = contact.elements(model, &pressed, TIME, 1.0);
+        let soft = contact.elements(model, &pressed, TIME, 100.0);
+
+        assert!(!stiff.is_empty());
+        for (stiff, soft) in stiff.iter().zip(&soft) {
+            let (stiff, soft) = (&stiff.result, &soft.result);
+            assert!(stiff.shear[0].abs() > 0.0);
+            let shear = stiff.shear[0] / soft.shear[0];
+            assert!((shear - 100.0).abs() < 1e-9, "{shear}");
+            let pressure = stiff.pressure / soft.pressure;
+            assert!((pressure - 100.0).abs() < 1e-9, "{pressure}");
+        }
+    }
+}
