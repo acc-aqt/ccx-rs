@@ -26,6 +26,14 @@ The cards between `*STEP` and `*END STEP`: one analysis procedure with its loads
 and output requests.
 _Avoid_: load case
 
+**Increment**:
+One part of a nonlinear step's time period that the solver brought to convergence. An attempt
+that is abandoned and retried with a smaller part (a cutback) is not an increment.
+_Avoid_: load step, substep
+
+**Iteration**:
+One correction of the solution within an increment.
+
 **Step history**:
 What carries over from one step to the next: loads and boundaries (kept, modified or replaced),
 fixed displacements and output requests.
@@ -127,7 +135,8 @@ _Avoid_: accuracy
 **Gate**:
 The tolerance for agreement: in every output block, the largest difference from the reference
 output is at most 1e-6 of the reference's largest value plus 1e-12, with identical block
-structure, as refined by the tolerance decisions.
+structure, as refined by the tolerance decisions. A run that writes other increments than the
+reference (another count, numbering or time) fails the gate.
 _Avoid_: threshold, release gate
 
 **Tolerance decision**:

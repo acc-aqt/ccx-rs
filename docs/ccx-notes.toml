@@ -297,6 +297,11 @@ text = "beampic solves with SOLVER=ITERATIVE CHOLESKY, which ccx 2.24 runs itera
 
 [[comparison_notes]]
 render = ["report"]
+title = "Nonlinear steps: same increments, same gate"
+text = "A nonlinear step is compared increment by increment. ccx-rs must write the same increments as ccx 2.24 (same count, numbering and times), and every output block of every increment must pass the plain 1e-6 gate; there is no looser rule tied to ccx's convergence tolerance and no comparison of end-of-step results only. That requires both solvers to take the same number of iterations in every increment, which holds for all 12 in-scope NLGEOM suite decks: their largest gate ratio is 0.0028 (beamp2rotate, measured 2026-12-07). A deck that writes other increments is first treated as a ccx-rs bug and listed as an expected failure; it becomes an excluded deck only once the investigation shows both runs are correct. A deck that keeps the increments but cannot meet 1e-6 gets its own tolerance decision."
+
+[[comparison_notes]]
+render = ["report"]
 title = "ERROR block in the .frd"
 text = "ccx 2.24 writes the stress error estimate as an ERROR block whenever *EL FILE requests S, with 0 for element types without a heuristic (C3D8R, C3D4, C3D6); ccx-rs implements the same estimator, block and block numbering. Under exactly uniform hydrostatic stress the block is cube-root round-off noise in both solvers, so such decks request E instead of S for the comparison."
 
