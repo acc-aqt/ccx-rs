@@ -627,6 +627,22 @@ fn creep_on_orthotropic_elasticity_under_nlgeom_takes_the_increments_of_ccx() {
     assert_status_file_matches_ccx(name);
 }
 
+/// The isotropic `*PLASTIC` of the neighbouring element has 13 state variables, which the
+/// SDV block pads to the 20 of the orthotropic material.
+#[test]
+fn combined_hardening_on_oriented_orthotropic_elasticity_yields_back_like_ccx() {
+    let name = "ortho_plastic_combined_oriented";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn creep_after_plastic_on_orthotropic_elasticity_under_nlgeom_takes_the_increments_of_ccx() {
+    let name = "ortho_plastic_creep_nlgeom";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
 #[test]
 fn a_direct_visco_increment_beyond_cetol_stops_like_ccx() {
     let name = "visco_cetol_direct_fails";

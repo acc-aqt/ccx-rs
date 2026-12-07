@@ -285,6 +285,24 @@ fn beampiso_takes_the_attempts_and_iterations_of_ccx() {
     );
 }
 
+/// `*PLASTIC` on `*ELASTIC, TYPE=ORTHO` (ccx ortho_plas.f): isotropic hardening (anipla2;
+/// anipla4 with a knee in its curve), kinematic hardening (anipla3) and NLGEOM on a C3D8R
+/// with two abandoned attempts (anipla_nl_st).
+#[test]
+fn orthotropic_plasticity_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["anipla2", "anipla3", "anipla4", "anipla_nl_st"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
 /// beamcr's first attempt exceeds `CETOL` and is cut back by the creep criterion.
 #[test]
 fn beamcr_takes_the_attempts_and_iterations_of_ccx() {
