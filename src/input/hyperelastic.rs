@@ -99,7 +99,7 @@ impl DeckReader {
             .materials
             .last_mut()
             .ok_or_else(|| card.error(format!("{} outside *MATERIAL", card.keyword)))?;
-        material.law = Some(law);
+        material.replace_law(Some(law));
         self.history.nonlinear_material(Some(true));
         self.diagnostics.push(Diagnostic::Info(format!(
             " *INFO reading {}: nonlinear geometric\n       effects are turned on\n",

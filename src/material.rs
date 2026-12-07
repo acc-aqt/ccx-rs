@@ -70,17 +70,25 @@ pub fn law_of(material: &Material, orientation: Option<&Axes>) -> Box<dyn Materi
 
 /// The number of state variables ccx keeps and writes for every integration point of `model`
 /// (ccx `nstate_`): the largest count over the laws and the `*DEPVAR` of all its materials,
-/// used or not.
+/// used or not. ccx raises the count when it reads a card, so a law that a later card of its
+/// material replaced counts as well.
 pub fn state_variables(model: &Model) -> usize {
     model
         .materials
         .iter()
         .map(|material| {
+            let replaced = material.replaced.iter().map(|law| {
+                let before = Material {
+                    law: Some(law.clone()),
+                    ..material.clone()
+                };
+                law_of(&before, None).state_variables()
+            });
             let law = material
                 .law
                 .as_ref()
                 .map_or(0, |_| law_of(material, None).state_variables());
-            law.max(material.depvar.unwrap_or(0))
+            replaced.fold(law.max(material.depvar.unwrap_or(0)), usize::max)
         })
         .max()
         .unwrap_or(0)

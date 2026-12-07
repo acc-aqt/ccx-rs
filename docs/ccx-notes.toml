@@ -73,7 +73,7 @@ note = "Outputs S, E, PEEQ, PE, CEEQ, SDV, COORD and CENT, with ELSET=, GLOBAL= 
 
 [items."*ELASTIC"]
 partial = true
-note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature; as in ccx, constants 11-16 missing from the second ANISO line read as 0. No temperature tables."
+note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature; as in ccx, constants 11-16 missing from the second ANISO line read as 0. As in ccx an *ELASTIC after another card that gave the material a law (*PLASTIC, *USER MATERIAL, ...) replaces that law by linear elasticity, while the output keeps what the replaced card added: PEEQ and its number of state variables in SDV are still written, as zeros. No temperature tables."
 
 [items."*ELEMENT"]
 partial = true

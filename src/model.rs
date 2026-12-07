@@ -284,6 +284,10 @@ pub struct Material {
     /// `*DEPVAR`: the number of state variables the deck reserves per integration point. A
     /// user material that keeps state needs at least its own count here.
     pub depvar: Option<usize>,
+    /// The laws a later card of the material replaced. ccx counts the state variables and
+    /// the equivalent plastic strain of a law when it reads its card and keeps both for the
+    /// output of the deck, whatever becomes of the law.
+    pub replaced: Vec<LawDefinition>,
 }
 
 impl Material {
@@ -294,7 +298,19 @@ impl Material {
             law: None,
             density: None,
             depvar: None,
+            replaced: Vec::new(),
         }
+    }
+
+    /// Gives the material the law of a card that does not build on the law it has (`None`:
+    /// takes its law away).
+    pub fn replace_law(&mut self, law: Option<LawDefinition>) {
+        self.replaced.extend(std::mem::replace(&mut self.law, law));
+    }
+
+    /// The law of the material and the laws it replaced.
+    pub fn laws_read(&self) -> impl Iterator<Item = &LawDefinition> {
+        self.law.iter().chain(&self.replaced)
     }
 }
 

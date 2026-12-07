@@ -83,7 +83,7 @@ impl DeckReader {
             .materials
             .last_mut()
             .ok_or_else(|| card.error("*USER MATERIAL outside *MATERIAL"))?;
-        material.law = None;
+        material.replace_law(None);
         self.history.nonlinear_material(Some(false));
         if card.data.is_empty() {
             return Ok(());
@@ -154,7 +154,7 @@ impl DeckReader {
                  yield offset > 0)",
             ));
         }
-        material.law = Some(LawDefinition::DeformationPlasticity(constants));
+        material.replace_law(Some(LawDefinition::DeformationPlasticity(constants)));
         self.history.nonlinear_material(Some(true));
         Ok(())
     }
@@ -181,7 +181,7 @@ impl DeckReader {
             .materials
             .last_mut()
             .ok_or_else(|| card.error("*ELASTIC outside *MATERIAL"))?;
-        material.law = Some(LawDefinition::Elastic(elastic));
+        material.replace_law(Some(LawDefinition::Elastic(elastic)));
         Ok(())
     }
 

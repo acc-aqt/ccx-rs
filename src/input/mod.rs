@@ -22,7 +22,7 @@ use std::rc::Rc;
 use crate::constraints::Equations;
 use crate::error::{Error, Result};
 use crate::material::Axes;
-use crate::model::{ElementOutput, LawDefinition, Model, PrintRequest, Step};
+use crate::model::{ElementOutput, LawDefinition, Material, Model, PrintRequest, Step};
 use cards::{Card, DataLine};
 use history::StepHistory;
 use sets::SetKind;
@@ -383,21 +383,24 @@ impl DeckReader {
     }
 }
 
-/// ccx calinput.f: without a material that keeps an equivalent plastic strain (ccx `iplas`),
-/// the requests for it are dropped with a warning.
+/// ccx calinput.f: without a material card that keeps an equivalent plastic strain (ccx
+/// `iplas`, set when the card is read and kept when a later card replaces the law), the
+/// requests for it are dropped with a warning.
 fn drop_equivalent_plastic_strain(model: &Model, steps: &mut [Step], diagnostics: &DiagnosticLog) {
-    let kept = model.materials.iter().any(|material| {
-        matches!(
-            material.law,
-            Some(
+    let kept = model
+        .materials
+        .iter()
+        .flat_map(Material::laws_read)
+        .any(|law| {
+            matches!(
+                law,
                 LawDefinition::Creep(_)
                     | LawDefinition::DeformationPlasticity(_)
                     | LawDefinition::MohrCoulomb(_)
                     | LawDefinition::OrthotropicPlastic(_)
                     | LawDefinition::Plastic(_)
             )
-        )
-    });
+        });
     if kept {
         return;
     }
