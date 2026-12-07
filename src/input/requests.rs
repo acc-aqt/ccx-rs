@@ -155,11 +155,19 @@ impl DeckReader {
     }
 
     /// `*CONTACT PRINT` (ccx contactprints.f): CDIS, CSTR and CELS for every contact element,
-    /// and CF for the contact pair whose surfaces `SLAVE=` and `MASTER=` name.
+    /// whatever `NSET=` says, and CF for the contact pair whose surfaces `SLAVE=` and
+    /// `MASTER=` name.
     /// ccx reads the first four characters of a label; the names it documents are accepted.
     pub(super) fn read_contact_print(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["TOTALS", "FREQUENCY", "SLAVE", "MASTER"])?;
+        card.check_params(&["TOTALS", "FREQUENCY", "SLAVE", "MASTER", "NSET"])?;
         self.check_contact_pair(card, "*CONTACT PRINT")?;
+        // ccx contactprints.f does not know the parameter and warns.
+        if card.params.iter().any(|p| p.name == "NSET") {
+            self.diagnostics.push(card.warning(
+                "*CONTACT PRINT: NSET= has no effect, as in ccx 2.24, which does not recognize \
+                 the parameter and prints every contact element",
+            ));
+        }
         let totals = totals_param(card)?;
         let surfaces = (card.param("SLAVE"), card.param("MASTER"));
         let pair =
@@ -665,7 +673,6 @@ mod contact_tests {
     #[test]
     fn contact_card_parameters_ccx_rs_does_not_handle_are_errors() {
         for (card, parameter) in [
-            ("*CONTACT PRINT,NSET=NALL\nCDIS", "NSET"),
             ("*CONTACT PRINT,TIME POINTS=T1\nCDIS", "TIMEPOINTS"),
             ("*CONTACT PRINT,GLOBAL=YES\nCDIS", "GLOBAL"),
             ("*CONTACT FILE,TOTALS=YES\nCDIS", "TOTALS"),
