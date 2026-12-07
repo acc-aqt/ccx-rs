@@ -770,6 +770,46 @@ fn contact_that_opens_over_a_part_of_the_surface_takes_the_iterations_of_ccx() {
     assert_contact_deck_matches_ccx("contact_partial_opening");
 }
 
+#[test]
+fn a_step_that_ends_with_contact_in_tension_gets_the_zero_size_increment_of_ccx() {
+    assert_contact_deck_matches_ccx("contact_tension_at_step_end");
+}
+
+#[test]
+fn an_increment_with_contact_that_reaches_sixty_iterations_is_reattempted_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_reattempt");
+}
+
+#[test]
+fn only_the_first_reattempt_of_an_increment_with_contact_keeps_its_size_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_reattempt_nlgeom");
+}
+
+#[test]
+fn an_increment_with_contact_that_diverges_is_reattempted_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_divergence");
+}
+
+#[test]
+fn a_zero_size_increment_that_cannot_converge_stops_after_the_converged_increment_like_ccx() {
+    let name = "contact_zero_size_increment_fails";
+    common::assert_failing_deck_matches_ccx(
+        name,
+        &["*ERROR in step 1, increment 2: increment size smaller than minimum"],
+    );
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn contact_that_diverges_in_every_attempt_stops_after_the_converged_increments_like_ccx() {
+    let name = "contact_divergence_fails";
+    common::assert_failing_deck_matches_ccx(
+        name,
+        &["*ERROR in step 1, increment 10: too many cutbacks"],
+    );
+    assert_status_file_matches_ccx(name);
+}
+
 /// `*CONTACT PRINT, FREQUENCY=2` followed by `*CONTACT FILE, FREQUENCY=3` in a step of four
 /// increments: the last value read holds for both files.
 #[test]
@@ -791,6 +831,11 @@ fn frequency_on_the_contact_output_cards_sets_the_written_increments_like_ccx() 
         .map(|block| block.increment())
         .collect();
     assert_eq!(contact_blocks, [3, 4]);
+}
+
+#[test]
+fn benchmark_hertz_c3d20_n4_sphere_on_a_flat_takes_the_iterations_of_ccx() {
+    assert_contact_deck_matches_ccx("hertz_c3d20_n4");
 }
 
 #[test]

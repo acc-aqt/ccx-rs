@@ -3,7 +3,8 @@
 
 mod common;
 
-use common::in_memory::{assert_fails_with, solve_text};
+use ccx_rs::Diagnostic;
+use common::in_memory::{assert_fails_with, assert_same_results, solve_text, succeeded};
 
 /// Two unit cubes, the upper one resting on the lower one; `{CONTACT}` marks where the tests
 /// put the contact cards and `{STEP}` extra step cards.
@@ -127,20 +128,60 @@ fn contact_formulations_other_than_surface_to_surface_are_unsupported() {
 }
 
 #[test]
-fn contact_pair_parameters_ccx_rs_does_not_handle_are_errors() {
-    for parameter in ["SMALL SLIDING", "ADJUST=0.01", "LINEAR"] {
-        let pair = PAIR.replace("*CONTACT PAIR", &format!("*CONTACT PAIR,{parameter}"));
-        let name = parameter.split('=').next().unwrap().replace(' ', "");
-        assert_fails_with(
-            solve_text("param.inp", &deck(&format!("{INTERACTION}{pair}"), "")),
-            &[&format!("unsupported parameter {name} on *CONTACTPAIR")],
-        );
+fn the_linear_parameter_of_a_contact_pair_is_unsupported() {
+    let pair = PAIR.replace("*CONTACT PAIR", "*CONTACT PAIR,LINEAR");
+    assert_fails_with(
+        solve_text("param.inp", &deck(&format!("{INTERACTION}{pair}"), "")),
+        &["unsupported parameter LINEAR on *CONTACTPAIR"],
+    );
+}
+
+#[test]
+fn small_sliding_on_a_surface_to_surface_pair_has_no_effect_and_warns_as_in_ccx() {
+    let plain = succeeded(solve_text(
+        "sliding.inp",
+        &deck(&format!("{INTERACTION}{PAIR}"), ""),
+    ));
+    let pair = PAIR.replace("*CONTACT PAIR", "*CONTACT PAIR,SMALL SLIDING");
+    let analysis = succeeded(solve_text(
+        "sliding.inp",
+        &deck(&format!("{INTERACTION}{pair}"), ""),
+    ));
+
+    assert_same_results(&analysis, &plain);
+    let [warning] = contact_warnings(&analysis)[..] else {
+        panic!("expected one warning, got {:?}", analysis.diagnostics);
+    };
+    for needle in [
+        &format!("line {} of sliding.inp", CONTACT_LINE + 3),
+        "*CONTACT PAIR: SMALL SLIDING has no effect with TYPE=SURFACE TO SURFACE",
+    ] {
+        assert!(warning.contains(needle), "{warning}");
     }
 }
 
 #[test]
-fn pressure_overclosure_other_than_linear_and_tied_is_unsupported() {
-    for kind in ["TABULAR", "EXPONENTIAL", "HARD"] {
+fn adjust_takes_a_distance_that_is_not_negative_or_a_defined_node_set() {
+    for (value, needle) in [
+        ("-0.01", "unsupported negative ADJUST=-0.01"),
+        ("NONE", "adjust node set NONE is not defined"),
+        ("", "*CONTACTPAIR requires ADJUST="),
+    ] {
+        let pair = PAIR.replace("*CONTACT PAIR", &format!("*CONTACT PAIR,ADJUST={value}"));
+        assert_fails_with(
+            solve_text("adjust.inp", &deck(&format!("{INTERACTION}{pair}"), "")),
+            &[needle, &format!("line {} of adjust.inp", CONTACT_LINE + 3)],
+        );
+    }
+    for value in ["0.01", "1.e-2", "BOTTOM"] {
+        let pair = PAIR.replace("*CONTACT PAIR", &format!("*CONTACT PAIR,ADJUST={value}"));
+        assert_check_passes("adjust", &deck(&format!("{INTERACTION}{pair}"), ""));
+    }
+}
+
+#[test]
+fn pressure_overclosure_other_than_linear_hard_and_tied_is_unsupported() {
+    for kind in ["TABULAR", "EXPONENTIAL"] {
         let interaction = INTERACTION.replace("LINEAR", kind);
         assert_fails_with(
             solve_text("behavior.inp", &deck(&format!("{interaction}{PAIR}"), "")),
@@ -152,17 +193,43 @@ fn pressure_overclosure_other_than_linear_and_tied_is_unsupported() {
     }
 }
 
+/// The warnings of an analysis about `*SURFACE BEHAVIOR` and `*CONTACT PAIR`.
+fn contact_warnings(analysis: &ccx_rs::Analysis) -> Vec<&str> {
+    analysis
+        .diagnostics
+        .iter()
+        .filter_map(|diagnostic| match diagnostic {
+            Diagnostic::Warning(warning) => Some(warning.as_str()),
+            Diagnostic::Info(_) => None,
+        })
+        .filter(|warning| {
+            warning.contains("*SURFACE BEHAVIOR") || warning.contains("*CONTACT PAIR")
+        })
+        .collect()
+}
+
 #[test]
-fn a_linear_behaviour_without_a_positive_slope_is_unsupported() {
-    // ccx replaces a missing or non-positive slope by a default taken from the first material.
-    for interaction in [
-        INTERACTION.replace("1.e7\n", ""),
-        INTERACTION.replace("1.e7", "0."),
+fn hard_pressure_overclosure_is_reduced_to_linear_with_a_warning_as_in_ccx() {
+    let linear = succeeded(solve_text(
+        "hard.inp",
+        &deck(&format!("{INTERACTION}{PAIR}"), ""),
+    ));
+    assert_eq!(contact_warnings(&linear), [""; 0]);
+    let interaction = INTERACTION.replace("LINEAR", "HARD");
+    let hard = succeeded(solve_text(
+        "hard.inp",
+        &deck(&format!("{interaction}{PAIR}"), ""),
+    ));
+
+    assert_same_results(&hard, &linear);
+    let [warning] = contact_warnings(&hard)[..] else {
+        panic!("expected one warning, got {:?}", hard.diagnostics);
+    };
+    for needle in [
+        &format!("line {} of hard.inp", CONTACT_LINE + 1),
+        "PRESSURE-OVERCLOSURE=HARD is reduced to linear behaviour",
     ] {
-        assert_fails_with(
-            solve_text("slope.inp", &deck(&format!("{interaction}{PAIR}"), "")),
-            &["*SURFACE BEHAVIOR", "slope", "positive"],
-        );
+        assert!(warning.contains(needle), "{warning}");
     }
 }
 
@@ -262,6 +329,60 @@ fn every_line_of_a_friction_card_is_checked_as_in_ccx() {
 }
 
 #[test]
+fn a_behaviour_without_a_positive_slope_takes_50_times_the_youngs_modulus_of_the_first_material() {
+    // The first material of the deck is STEEL with E = 210000 (ccx surfacebehaviors.f:
+    // 50 * elcon(1,1,1)).
+    let explicit = INTERACTION.replace("1.e7", "1.05e7");
+    let expected = succeeded(solve_text(
+        "slope.inp",
+        &deck(&format!("{explicit}{PAIR}"), ""),
+    ));
+    let rubber = "*MATERIAL,NAME=SOFT\n*ELASTIC\n10.,0.3\n";
+    for (interaction, kinds) in [
+        (INTERACTION.replace("1.e7\n", ""), 1),
+        (INTERACTION.replace("1.e7", "0."), 1),
+        (INTERACTION.replace("1.e7", "-1.,3."), 1),
+        (INTERACTION.replace("LINEAR\n1.e7\n", "HARD\n"), 2),
+        (format!("{rubber}{}", INTERACTION.replace("1.e7\n", "")), 1),
+    ] {
+        let analysis = succeeded(solve_text(
+            "slope.inp",
+            &deck(&format!("{interaction}{PAIR}"), ""),
+        ));
+
+        assert_same_results(&analysis, &expected);
+        let warnings = contact_warnings(&analysis);
+        assert_eq!(warnings.len(), kinds, "{warnings:?}");
+        let warning = warnings.last().unwrap();
+        for needle in [
+            "of slope.inp",
+            "*SURFACE BEHAVIOR: the slope must be strictly positive",
+            "50 times the first elastic constant of the first material is used: 10500000",
+        ] {
+            assert!(warning.contains(needle), "{warning}");
+        }
+    }
+}
+
+#[test]
+fn the_default_slope_needs_a_first_material_that_is_linear_elastic() {
+    let rubber = "*MATERIAL,NAME=RUBBER\n*HYPERELASTIC,NEO HOOKE\n1.,0.01\n";
+    let text = deck(&format!("{INTERACTION}{PAIR}"), "")
+        .replace("1.e7\n", "")
+        .replace(
+            "*MATERIAL,NAME=STEEL",
+            &format!("{rubber}*MATERIAL,NAME=STEEL"),
+        );
+    assert_fails_with(
+        solve_text("first.inp", &text),
+        &[
+            "*SURFACE BEHAVIOR without a positive slope",
+            "the first material of the deck, RUBBER, is not linear elastic",
+        ],
+    );
+}
+
+#[test]
 fn a_surface_behavior_needs_a_surface_interaction_and_a_pressure_overclosure() {
     let behavior = "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1.e7\n";
     assert_fails_with(
@@ -302,15 +423,6 @@ fn a_contact_pair_must_name_a_defined_interaction_with_a_behaviour_and_two_surfa
     assert_fails_with(
         solve_text("bare.inp", &deck(&format!("{bare}{PAIR}"), "")),
         &["surface interaction SI has no *SURFACE BEHAVIOR"],
-    );
-}
-
-#[test]
-fn a_second_contact_pair_is_unsupported() {
-    let pair = format!("{PAIR}MASTER,SLAVE\n");
-    assert_fails_with(
-        solve_text("two.inp", &deck(&format!("{INTERACTION}{pair}"), "")),
-        &["more than one contact pair is not supported"],
     );
 }
 

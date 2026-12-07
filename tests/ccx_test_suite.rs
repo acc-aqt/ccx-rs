@@ -389,12 +389,22 @@ fn frictionless_contact_decks_take_the_attempts_and_iterations_of_ccx() {
     }
 }
 
-/// Two cubes tied by surface-to-surface contact and sheared in two increments: a C3D10 mesh
-/// against a C3D20 mesh, with the slave surface on the C3D10 side (cubef2f1) and on the
+/// Surface-to-surface contact with NLGEOM: the default slope of HARD behaviour (contact4),
+/// slave nodes adjusted by a distance (punch1) and by a node set (punch2), and two pairs that
+/// share a surface interaction (beamcontact, whose second increment is the 0.001 left of the
+/// step). Two cubes tied by surface-to-surface contact and sheared in two increments: a C3D10
+/// mesh against a C3D20 mesh, with the slave surface on the C3D10 side (cubef2f1) and on the
 /// C3D20 side (cubef2f2).
 #[test]
-fn tied_contact_decks_take_the_attempts_and_iterations_of_ccx() {
-    for name in ["cubef2f1", "cubef2f2"] {
+fn nlgeom_and_tied_contact_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in [
+        "contact4",
+        "punch1",
+        "punch2",
+        "beamcontact",
+        "cubef2f1",
+        "cubef2f2",
+    ] {
         let run = common::run_suite_deck(name);
         let actual = common::sta::parse(&run.sta_text())
             .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
