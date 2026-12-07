@@ -10,6 +10,7 @@ mod lin_iso_el;
 mod linear_elastic;
 mod logarithmic;
 pub mod logarithmic_total;
+mod plastic;
 mod rubber;
 #[cfg(test)]
 pub mod tangent_check;
@@ -48,6 +49,7 @@ pub fn law_of(material: &Material, orientation: Option<&Axes>) -> Box<dyn Materi
         LawDefinition::Elastic(elastic) => Box::new(LinearElastic::of(elastic, orientation)),
         LawDefinition::Hyperelastic(hyperelastic) => Box::new(*hyperelastic),
         LawDefinition::Hyperfoam(hyperfoam) => Box::new(*hyperfoam),
+        LawDefinition::Plastic(plastic) => Box::new(plastic::Plastic::new(plastic)),
         LawDefinition::User(user) => {
             user::law(&material.name, &user.constants).expect("validated user material")
         }

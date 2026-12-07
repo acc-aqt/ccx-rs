@@ -42,9 +42,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**65 of 643 CalculiX test decks** (10.1%) pass the gate against ccx 2.24 (66 in scope, 1 excluded, 0 expected failures).
+**66 of 643 CalculiX test decks** (10.3%) pass the gate against ccx 2.24 (67 in scope, 1 excluded, 0 expected failures).
 
-Supported: 2 of 20 analysis procedures, 8 of 68 element types and 35 of 155 keywords (26 of these items partially; 17 more keywords are accepted but have no effect).
+Supported: 2 of 20 analysis procedures, 8 of 68 element types and 36 of 155 keywords (27 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -55,10 +55,10 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 35 of 155 keyw
 | `*COMPLEX FREQUENCY` | Not supported |  | 2 | 0 |
 | `*COUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 9 | 0 |
 | `*CRACK PROPAGATION` | Not supported |  | 5 | 0 |
-| `*DYNAMIC` | Not supported |  | 54 | 19 |
+| `*DYNAMIC` | Not supported |  | 54 | 23 |
 | `*ELECTROMAGNETICS` | Not supported |  | 3 | 0 |
 | `*FEASIBLE DIRECTION` | Not supported |  | 3 | 0 |
-| `*FREQUENCY` | Not supported |  | 90 | 7 |
+| `*FREQUENCY` | Not supported |  | 90 | 8 |
 | `*GREEN` | Not supported |  | 6 | 3 |
 | `*HEAT TRANSFER` | Not supported |  | 131 | 4 |
 | `*MODAL DYNAMIC` | Not supported |  | 19 | 0 |
@@ -148,7 +148,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 35 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 35 of 155 supported</summary>
+<summary>Keywords: 36 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -184,7 +184,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 35 of 155 keyw
 | `*COUPLING` | Not supported |  | 15 | 0 |
 | `*CRACK PROPAGATION` | Not supported |  | 5 | 0 |
 | `*CREEP` | Not supported |  | 6 | 0 |
-| `*CYCLIC HARDENING` | Not supported |  | 1 | 0 |
+| `*CYCLIC HARDENING` | Not supported |  | 1 | 1 |
 | `*CYCLIC SYMMETRY MODEL` | Not supported |  | 32 | 0 |
 | `*DAMAGE INITIATION` | Not supported |  | 2 | 0 |
 | `*DAMPING` | Accepted (no effect) | Only used by dynamic analyses, which ccx-rs does not support. | 6 | — |
@@ -201,7 +201,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 35 of 155 keyw
 | `*DISTRIBUTIONTABLE` † | Not supported |  | 0 | 0 |
 | `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a \*BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. Under NLGEOM a pressure Pn follows the deformed face as in ccx's static steps: it acts on the geometry of the previous iteration and adds nothing to the tangent stiffness. A nonlinear step takes no PnNP or CENTRIF loads (a CENTRIF load removed by OP=NEW ramps down over the step that removes it and stops counting after it) and no AMPLITUDE= on GRAV, CENTRIF or BX/BY/BZ (\*STEP, AMPLITUDE=STEP applies their full value from the first increment). No NEWTON, non-uniform (user subroutine) or edge loads. | 159 | — |
 | `*DSLOAD` | Partial | Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=; under NLGEOM it follows the deformed faces, as \*DLOAD Pn does. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET. | 4 | — |
-| `*DYNAMIC` | Not supported |  | 54 | 19 |
+| `*DYNAMIC` | Not supported |  | 54 | 23 |
 | `*EL FILE` | Partial | Outputs S, E, ERR and NOE, with GLOBAL= and FREQUENCY=. No NSET, TIME POINTS or OUTPUT=. | 140 | — |
 | `*EL PRINT` | Partial | Outputs S, E, COORD and CENT, with ELSET=, GLOBAL= and FREQUENCY=. No TOTALS or TIME POINTS. | 183 | — |
 | `*ELASTIC` | Partial | All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature; as in ccx, constants 11-16 missing from the second ANISO line read as 0. No temperature tables. | 476 | — |
@@ -221,7 +221,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 35 of 155 keyw
 | `*FILTER` | Not supported |  | 14 | 0 |
 | `*FLUID CONSTANTS` | Accepted (no effect) | Only used by fluid and network analyses, which ccx-rs does not support. | 115 | — |
 | `*FLUID SECTION` | Not supported |  | 105 | 0 |
-| `*FREQUENCY` | Not supported |  | 90 | 7 |
+| `*FREQUENCY` | Not supported |  | 90 | 8 |
 | `*FRICTION` | Not supported |  | 34 | 0 |
 | `*GAP` | Not supported |  | 2 | 0 |
 | `*GAP CONDUCTANCE` | Not supported |  | 3 | 0 |
@@ -267,7 +267,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 35 of 155 keyw
 | `*OUTPUT` | Partial | FREQUENCY=n sets which increments of a nonlinear step are written, from this step on, like FREQUENCY= on \*NODE PRINT, \*EL PRINT, \*NODE FILE and \*EL FILE (every n-th and the last; 0 and negative values change nothing); a linear static step has one increment. FIELD and HISTORY are accepted with no effect, as ccx ignores them. No FREQUENCYF= or other parameters. | 1 | — |
 | `*PART` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 1 | — |
 | `*PHYSICAL CONSTANTS` | Accepted (no effect) | Absolute zero, Stefan-Boltzmann and gravitational constants: only used by thermal, radiation and NEWTON loads, which ccx-rs does not support. | 34 | — |
-| `*PLASTIC` | Not supported |  | 23 | 7 |
+| `*PLASTIC` | Partial | Isotropic hardening (the default, or HARDENING=ISOTROPIC) on isotropic \*ELASTIC: the yield stress against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain (ccx does not check the order). Small-strain without NLGEOM and finite-strain under NLGEOM, as in ccx; as in ccx the card makes every step nonlinear. HARDENING=KINEMATIC, COMBINED, USER and JOHNSON COOK, \*PLASTIC on orthotropic \*ELASTIC and temperature tables are errors. | 23 | — |
 | `*PRE-TENSION SECTION` | Not supported |  | 9 | 0 |
 | `*RADIATE` | Not supported |  | 10 | 0 |
 | `*RANDOMFIELD` † | Not supported |  | 0 | 0 |

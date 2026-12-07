@@ -709,14 +709,16 @@ impl MaterialLaw for Limited {
         _state: &mut [f64],
     ) -> Result<MaterialResponse, LawFailure> {
         let strain = input.strain[0];
+        let elastic = linear_elastic(steel()).evaluate(input, &mut [])?;
         if strain <= 0.01 {
-            return linear_elastic(steel()).evaluate(input, &mut []);
+            return Ok(elastic);
         }
         Err(if self.stops {
             LawFailure::Stop("no solution".to_string())
         } else {
             LawFailure::CutBack {
                 factor: 0.0025 / strain,
+                response: Box::new(elastic),
             }
         })
     }

@@ -11,7 +11,6 @@ beamcr          epic D #123: *VISCO and *CREEP
 beamcr3         epic D #123: *VISCO and *CREEP
 beampd          epic D #123: *PLASTIC, combined hardening
 beampik         epic D #123: *PLASTIC, combined hardening
-beampiso        epic D #123: *PLASTIC, isotropic hardening
 beampkin        epic D #123: *PLASTIC, kinematic hardening
 beampl          epic D #123: *DEFORMATION PLASTICITY
 mohr1           epic D #123: *MOHR COULOMB

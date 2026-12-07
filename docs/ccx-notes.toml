@@ -91,6 +91,10 @@ note = "Outputs U and RF, with NSET=, TOTALS=, GLOBAL= and FREQUENCY=. No TIME P
 partial = true
 note = "Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation, or by a *DISTRIBUTION (without an extra rotation). No SYSTEM=C or other DEFINITION."
 
+[items."*PLASTIC"]
+partial = true
+note = "Isotropic hardening (the default, or HARDENING=ISOTROPIC) on isotropic *ELASTIC: the yield stress against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain (ccx does not check the order). Small-strain without NLGEOM and finite-strain under NLGEOM, as in ccx; as in ccx the card makes every step nonlinear. HARDENING=KINEMATIC, COMBINED, USER and JOHNSON COOK, *PLASTIC on orthotropic *ELASTIC and temperature tables are errors."
+
 [items."*SECTION PRINT"]
 partial = true
 note = "SOF, SOM and SOAREA (all three print the same force and moment statistics) on an element-face surface. No DRAG or FLUX, FREQUENCYF or TIME POINTS."

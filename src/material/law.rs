@@ -100,7 +100,7 @@ pub struct LawInput<'a> {
 }
 
 /// Stress and tangent `dS/dE` of a material at an integration point.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MaterialResponse {
     pub stress: [f64; 6],
     pub tangent: ElasticityMatrix,
@@ -115,8 +115,14 @@ pub struct MaterialResponse {
 )]
 pub enum LawFailure {
     /// The increment is to be retried with `factor` times its size (ccx `pnewdt`; every ccx
-    /// law that asks uses 0.25). With `*STATIC, DIRECT` the run stops instead.
-    CutBack { factor: f64 },
+    /// law that asks uses 0.25). With `*STATIC, DIRECT` the run stops instead. Until the
+    /// procedure acts on the request the point contributes `response`: ccx's laws return
+    /// early and leave the stress and tangent as they are at that moment (a law gives its
+    /// elastic trial stress and tangent).
+    CutBack {
+        factor: f64,
+        response: Box<MaterialResponse>,
+    },
     /// The run stops with this message (ccx `call exit(201)` inside a law).
     Stop(String),
 }

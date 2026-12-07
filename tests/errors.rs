@@ -652,3 +652,60 @@ fn more_constants_than_a_hyperelastic_or_hyperfoam_model_has_are_an_error() {
         assert_fails_with(solve_text("rubber.inp", &deck), &[message, "line 14"]);
     }
 }
+
+#[test]
+fn plastic_hardening_other_than_isotropic_names_the_card_and_the_value() {
+    for (parameter, value) in [
+        ("HARDENING=USER", "USER"),
+        ("HARDENING=JOHNSON COOK", "JOHNSONCOOK"),
+        ("HARDENING=KINEMATIC", "KINEMATIC"),
+        ("HARDENING=COMBINED", "COMBINED"),
+    ] {
+        let cards = format!("*ELASTIC\n210000.,0.3\n*PLASTIC,{parameter}\n800.,0.\n");
+        let mesh = mesh_with_material("STEEL", &cards);
+        let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+        assert_fails_with(
+            solve_text("plastic.inp", &deck),
+            &[
+                &format!("unsupported *PLASTIC HARDENING={value}"),
+                "line 15 of plastic.inp",
+            ],
+        );
+    }
+}
+
+#[test]
+fn plastic_needs_isotropic_elastic_before_it_in_its_material() {
+    for (cards, message) in [
+        ("*PLASTIC\n800.,0.\n", "*PLASTIC must follow the *ELASTIC"),
+        (
+            "*ELASTIC,TYPE=ORTHO\n500.,157.2,400.,157.2,157.2,300.,126.2,126.2\n126.2\n\
+             *PLASTIC\n800.,0.\n",
+            "*PLASTIC on *ELASTIC, TYPE=ORTHO or ANISO is not supported",
+        ),
+    ] {
+        let mesh = mesh_with_material("STEEL", cards);
+        let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+        assert_fails_with(solve_text("plastic.inp", &deck), &[message]);
+    }
+}
+
+#[test]
+fn a_plastic_hardening_curve_ccx_rs_cannot_use_is_an_error() {
+    for (lines, message) in [
+        ("", "*PLASTIC needs at least one data line"),
+        (
+            "800.,0.,20.\n700.,0.,100.\n",
+            "temperature tables are unsupported",
+        ),
+        (
+            "800.,0.\n900.,0.1\n950.,0.1\n",
+            "the plastic strains of *PLASTIC must increase",
+        ),
+    ] {
+        let cards = format!("*ELASTIC\n210000.,0.3\n*PLASTIC\n{lines}");
+        let mesh = mesh_with_material("STEEL", &cards);
+        let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+        assert_fails_with(solve_text("plastic.inp", &deck), &[message]);
+    }
+}
