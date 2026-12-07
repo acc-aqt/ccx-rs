@@ -164,8 +164,11 @@ impl FrdWriter {
         writeln!(out, "{}", user_line("COMPILETIME", "")).unwrap();
         writeln!(out, "{}", user_line("DIR", "")).unwrap();
         writeln!(out, "{}", user_line("DBN", "")).unwrap();
-        for (index, material) in model.materials.iter().enumerate() {
-            writeln!(out, "    1UMAT{:>5}{:<58}", index + 1, material.name).unwrap();
+        // ccx stores a surface interaction as a material, after the materials.
+        let materials = model.materials.iter().map(|material| &material.name);
+        let interactions = model.surface_interactions.iter().map(|i| &i.name);
+        for (index, name) in materials.chain(interactions).enumerate() {
+            writeln!(out, "    1UMAT{:>5}{:<58}", index + 1, name).unwrap();
         }
     }
 

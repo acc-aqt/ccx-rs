@@ -4,6 +4,7 @@
 //! prefix rule, so e.g. `*STATICXYZ` is an error rather than `*STATIC`.
 
 mod cards;
+mod contact;
 mod equations;
 mod history;
 mod hyperelastic;
@@ -118,8 +119,11 @@ fn read_logged_deck(
                 continue;
             }
             "*STEP" => seen_step = true,
-            "*TRANSFORM" if seen_step => {
-                return Err(card.error("*TRANSFORM must be placed before the first *STEP"));
+            keyword if seen_step => {
+                if let Some(name) = before_first_step(keyword) {
+                    let message = format!("{name} must be placed before the first *STEP");
+                    return Err(card.error(message));
+                }
             }
             _ => {}
         }
@@ -146,6 +150,18 @@ fn read_logged_deck(
     let mut deck = reader.finish()?;
     deck.heading = heading;
     Ok(deck)
+}
+
+/// The cards that are read before the steps wherever they stand in the file, by their name
+/// with blanks: their place has to be checked while the file is read.
+fn before_first_step(keyword: &str) -> Option<&'static str> {
+    match keyword {
+        "*TRANSFORM" => Some("*TRANSFORM"),
+        "*SURFACEINTERACTION" => Some("*SURFACE INTERACTION"),
+        "*SURFACEBEHAVIOR" => Some("*SURFACE BEHAVIOR"),
+        "*CONTACTPAIR" => Some("*CONTACT PAIR"),
+        _ => None,
+    }
 }
 
 /// How the reader treats a keyword.
@@ -260,7 +276,14 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*USERMATERIAL", 60, DeckReader::read_user_material),
     Keyword::ordered("*DISTRIBUTION", 65, DeckReader::read_distribution),
     Keyword::ordered("*ORIENTATION", 70, DeckReader::read_orientation),
+    Keyword::ordered(
+        "*SURFACEINTERACTION",
+        75,
+        DeckReader::read_surface_interaction,
+    ),
+    Keyword::ordered("*SURFACEBEHAVIOR", 75, DeckReader::read_surface_behavior),
     Keyword::ordered("*AMPLITUDE", 80, DeckReader::read_amplitude),
+    Keyword::ordered("*CONTACTPAIR", 90, DeckReader::read_contact_pair),
     Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),
     Keyword::ordered("*BOUNDARY", 100, DeckReader::read_boundary),
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
@@ -360,6 +383,7 @@ impl DeckReader {
             materials::check_law(&self.model.materials[material])?;
         }
         materials::check_laws_in_steps(&self.model, &steps)?;
+        contact::check_steps(&self.model, &steps)?;
         let density_loads = steps.iter().flat_map(|step| {
             let gravity = step.gravity.keys().map(|id| (id, "GRAV"));
             gravity.chain(step.centrifugal.keys().map(|id| (id, "CENTRIF")))

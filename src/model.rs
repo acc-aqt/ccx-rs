@@ -292,6 +292,34 @@ pub struct Model {
     pub transforms: Vec<Transform>,
     /// Index into `transforms` per transformed node (the last `*TRANSFORM` naming it wins).
     pub node_transforms: HashMap<NodeId, usize>,
+    pub surface_interactions: Vec<SurfaceInteraction>,
+    pub contact_pairs: Vec<ContactPair>,
+}
+
+/// `*SURFACE INTERACTION`: a named set of contact properties.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SurfaceInteraction {
+    pub name: String,
+    /// Its `*SURFACE BEHAVIOR`; a contact pair needs one.
+    pub behavior: Option<PressureOverclosure>,
+}
+
+/// `*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=`: the contact pressure as a function of the
+/// clearance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PressureOverclosure {
+    /// The pressure is `slope` times the penetration.
+    Linear { slope: f64 },
+}
+
+/// `*CONTACT PAIR, TYPE=SURFACE TO SURFACE`: the slave surface (the first one on the card)
+/// may not penetrate the master surface.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContactPair {
+    /// Index into `Model::surface_interactions`.
+    pub interaction: usize,
+    pub slave: String,
+    pub master: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

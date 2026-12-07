@@ -117,15 +117,12 @@ fn unsupported_keyword_in_an_included_file_names_file_keyword_and_line() {
         &deck("*INCLUDE,INPUT=inc/a.inp\n", ""),
         &[
             ("inc/a.inp", "*INCLUDE,INPUT=inc/b.inp\n"),
-            ("inc/b.inp", "** comment\n\n*Surface Interaction,Name=X\n"),
+            ("inc/b.inp", "** comment\n\n*Rigid Body,Nset=X\n"),
         ],
     );
     assert_fails_with(
         result,
-        &[
-            "unsupported keyword *SURFACEINTERACTION",
-            "line 3 of inc/b.inp",
-        ],
+        &["unsupported keyword *RIGIDBODY", "line 3 of inc/b.inp"],
     );
 }
 
@@ -248,13 +245,13 @@ fn binary_reports_an_error_in_an_included_file_on_stderr_with_exit_code_201() {
         &deck("*INCLUDE,INPUT=inc/a.inp\n", ""),
         &[
             ("inc/a.inp", "*INCLUDE,INPUT=inc/b.inp\n"),
-            ("inc/b.inp", "** comment\n\n*Surface Interaction,Name=X\n"),
+            ("inc/b.inp", "** comment\n\n*Rigid Body,Nset=X\n"),
         ],
     );
     assert_eq!(run.exit_code, Some(201), "stdout:\n{}", run.stdout);
     for needle in [
-        "*ERROR reading input, line 3 of inc/b.inp: unsupported keyword *SURFACEINTERACTION",
-        "card: *SURFACEINTERACTION,NAME=X",
+        "*ERROR reading input, line 3 of inc/b.inp: unsupported keyword *RIGIDBODY",
+        "card: *RIGIDBODY,NSET=X",
     ] {
         assert!(
             run.stderr.contains(needle),
