@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use super::nearest::Nearest;
 use super::{SurfaceFace, corner_natural, unit};
 use crate::elements::{FaceShape, face_sample};
 use crate::material::{cross, dot};
@@ -137,7 +138,10 @@ impl Master {
                 triangle.nodes.map(|n| normals[&n]),
             ));
         }
-        Planes { centres, planes }
+        Planes {
+            centres: Nearest::new(centres),
+            planes,
+        }
     }
 }
 
@@ -212,29 +216,13 @@ impl TrianglePlanes {
 /// The triangulation of a master surface at given nodal positions.
 pub(super) struct Planes {
     /// Centre of gravity per triangle (ccx `cg`).
-    centres: Vec<[f64; 3]>,
+    centres: Nearest,
     planes: Vec<TrianglePlanes>,
 }
 
 impl Planes {
     pub fn of(&self, triangle: usize) -> &TrianglePlanes {
         &self.planes[triangle]
-    }
-
-    /// The triangle whose centre of gravity is closest to `point` (ccx near3d.f with one
-    /// neighbour).
-    fn nearest(&self, point: [f64; 3]) -> usize {
-        let mut nearest = 0;
-        let mut smallest = f64::INFINITY;
-        for (index, centre) in self.centres.iter().enumerate() {
-            let apart: [f64; 3] = std::array::from_fn(|i| centre[i] - point[i]);
-            let distance = dot(apart, apart);
-            if distance < smallest {
-                smallest = distance;
-                nearest = index;
-            }
-        }
-        nearest
     }
 
     /// The triangle a line through `point` along `direction` crosses (ccx neartriangle.f):
@@ -249,7 +237,7 @@ impl Planes {
         if self.planes.is_empty() {
             return None;
         }
-        let mut triangle = self.nearest(point);
+        let mut triangle = self.centres.nearest(point);
         'walk: for _ in 0..self.planes.len() {
             let planes = &self.planes[triangle];
             let along = -planes.face.distance(point) / dot(planes.face.normal, direction);
@@ -272,7 +260,7 @@ impl Planes {
         if self.planes.is_empty() {
             return None;
         }
-        let mut triangle = self.nearest(point);
+        let mut triangle = self.centres.nearest(point);
         let mut previous = None;
         let mut visited: Vec<usize> = Vec::new();
         'walk: loop {

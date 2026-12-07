@@ -354,15 +354,14 @@ fn check_interaction(
              slope using the *FRICTION card is mandatory"
         )));
     }
-    check_behavior(card, formulation, behavior, friction.is_some())
+    check_behavior(card, formulation, behavior)
 }
 
-/// What a formulation takes of a pressure-overclosure and of `*FRICTION`.
+/// What a formulation takes of a pressure-overclosure.
 fn check_behavior(
     card: &Card,
     formulation: ContactFormulation,
     behavior: PressureOverclosure,
-    friction: bool,
 ) -> Result<()> {
     match (formulation, behavior) {
         // ccx has no tied behaviour in its node-to-surface contact: such a pair would carry
@@ -370,9 +369,6 @@ fn check_behavior(
         (ContactFormulation::NodeToSurface, PressureOverclosure::Tied { .. }) => {
             Err(card
                 .error("PRESSURE-OVERCLOSURE=TIED needs TYPE=SURFACE TO SURFACE on *CONTACT PAIR"))
-        }
-        (ContactFormulation::NodeToSurface, _) if friction => {
-            Err(card.error("*FRICTION with TYPE=NODE TO SURFACE is not supported"))
         }
         (ContactFormulation::SurfaceToSurface, PressureOverclosure::Exponential { .. }) => {
             Err(card.error(

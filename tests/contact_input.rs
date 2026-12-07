@@ -154,6 +154,32 @@ fn small_sliding_on_a_surface_to_surface_pair_has_no_effect_and_warns_as_in_ccx(
     }
 }
 
+/// ccx contactprints.f does not know NSET= and warns; it prints every contact element.
+#[test]
+fn nset_on_contact_print_has_no_effect_and_warns_as_in_ccx() {
+    let contact = format!("{INTERACTION}{PAIR}");
+    let plain = common::run_deck("nset", &deck(&contact, "*CONTACT PRINT\nCDIS,CSTR\n"));
+    // No slave node is in the set BOTTOM.
+    let card = "*CONTACT PRINT,NSET=BOTTOM\nCDIS,CSTR\n";
+    let run = common::run_deck("nset", &deck(&contact, card));
+
+    assert!(run.succeeded(), "stderr:\n{}", run.stderr);
+    assert!(run.dat_text().contains("contact stress"));
+    assert_eq!(run.dat_text(), plain.dat_text());
+    let warning = (run.stderr.lines())
+        .find(|line| line.contains("*CONTACT PRINT"))
+        .unwrap_or_else(|| panic!("no warning:\n{}", run.stderr));
+    for needle in [
+        "*WARNING",
+        &format!("line {} of nset.inp", CONTACT_LINE + 7),
+        "NSET= has no effect",
+        "every contact element",
+    ] {
+        assert!(warning.contains(needle), "{warning}");
+    }
+    assert!(!plain.stderr.contains("*CONTACT PRINT"), "{}", plain.stderr);
+}
+
 #[test]
 fn adjust_takes_a_distance_that_is_not_negative_or_a_defined_node_set() {
     for (value, needle) in [
