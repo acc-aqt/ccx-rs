@@ -1,12 +1,16 @@
 //! Material laws (one module per law, behind the interface of `law`) and the elasticity and
 //! orientation helpers they share.
 
+mod abaqus;
+mod abaqus_nl;
 mod ciarlet_el;
 mod law;
 mod lin_iso_el;
 mod linear_elastic;
+mod logarithmic;
 #[cfg(test)]
 pub mod tangent_check;
+mod umat;
 mod undo_nlgeom;
 pub mod user;
 
