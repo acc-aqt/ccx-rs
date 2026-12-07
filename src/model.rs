@@ -201,6 +201,17 @@ pub enum LawDefinition {
     User(UserMaterial),
 }
 
+impl LawDefinition {
+    /// Whether the law's first state variable is an equivalent plastic strain, which the
+    /// output PEEQ reports (ccx `iplas`, set by the readers of these cards).
+    pub fn has_equivalent_plastic_strain(&self) -> bool {
+        matches!(
+            self,
+            LawDefinition::DeformationPlasticity(_) | LawDefinition::Plastic(_)
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Material {
     pub name: String,
@@ -360,6 +371,9 @@ pub enum ElementOutput {
     Coordinates,
     /// CENT: the element's centrifugal speed squared, one row per element.
     Centrifugal,
+    /// PEEQ: the first state variable of each integration point (ccx `xstate(1)`), zero
+    /// for a law without state variables.
+    EquivalentPlasticStrain,
 }
 
 #[derive(Debug, Clone)]
@@ -387,7 +401,7 @@ pub enum PrintRequest {
 }
 
 /// `.frd` output requests. ccx writes the blocks in a fixed order (DISP, STRESS,
-/// TOSTRAIN, FORC, ERROR), independent of the request order.
+/// TOSTRAIN, FORC, PE, ERROR), independent of the request order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FileRequests {
     /// `*NODE FILE` U.
@@ -402,6 +416,8 @@ pub struct FileRequests {
     pub stress: bool,
     /// `*EL FILE` E.
     pub strain: bool,
+    /// `*EL FILE` PEEQ: the PE block.
+    pub equivalent_plastic_strain: bool,
     /// The stress error estimate (ERROR block): `*EL FILE` ERR, also turned on by S and off
     /// by NOE, label by label (ccx noelfiles.f).
     pub stress_error: bool,

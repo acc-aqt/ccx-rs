@@ -281,9 +281,12 @@ pub fn integration_point_coordinates(kind: ElementType, coords: &[[f64; 3]]) -> 
     }
 }
 
-/// Tensors given at the integration points (ccx order) extrapolated to the element nodes
-/// exactly as ccx extrapolate.f does (before nodal averaging).
-pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
+/// Values of `N` components given at the integration points (ccx order) extrapolated to the
+/// element nodes exactly as ccx extrapolate.f does (before nodal averaging).
+pub fn extrapolate_to_nodes<const N: usize>(
+    kind: ElementType,
+    at_points: &[[f64; N]],
+) -> Vec<[f64; N]> {
     match kind {
         ElementType::C3D8 => c3d8::extrapolate(at_points),
         ElementType::C3D8R => vec![at_points[0]; 8],
@@ -297,14 +300,14 @@ pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f
 }
 
 /// `matrix · at_points` per tensor component: row = node, column = integration point.
-fn extrapolate_with<const POINTS: usize>(
+fn extrapolate_with<const POINTS: usize, const N: usize>(
     matrix: &[[f64; POINTS]],
-    at_points: &[[f64; 6]],
-) -> Vec<[f64; 6]> {
+    at_points: &[[f64; N]],
+) -> Vec<[f64; N]> {
     matrix
         .iter()
         .map(|weights| {
-            let mut value = [0.0; 6];
+            let mut value = [0.0; N];
             for (weight, point) in weights.iter().zip(at_points) {
                 for (v, p) in value.iter_mut().zip(point) {
                     *v += weight * p;
@@ -316,7 +319,7 @@ fn extrapolate_with<const POINTS: usize>(
 }
 
 /// Appends one value per midside node: the mean of its two edge corners (extrapolate.f).
-fn push_midside_means(nodes: &mut Vec<[f64; 6]>, edges: &[[usize; 2]]) {
+fn push_midside_means<const N: usize>(nodes: &mut Vec<[f64; N]>, edges: &[[usize; 2]]) {
     for &[a, b] in edges {
         let mean = std::array::from_fn(|k| 0.5 * (nodes[a][k] + nodes[b][k]));
         nodes.push(mean);

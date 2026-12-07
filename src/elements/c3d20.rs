@@ -234,7 +234,10 @@ const A27: [[f64; 27]; NODES] = [
 /// Integration-point tensors extrapolated to the 20 nodes (extrapolate.f): C3D20 maps its 27
 /// points straight to all nodes; C3D20R maps its 8 points to the corners like C3D8 and
 /// gives each midside node the mean of its edge corners.
-pub fn extrapolate(integration: Integration, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
+pub fn extrapolate<const N: usize>(
+    integration: Integration,
+    at_points: &[[f64; N]],
+) -> Vec<[f64; N]> {
     match integration {
         Integration::Full => super::extrapolate_with(&A27, at_points),
         Integration::Reduced => {

@@ -38,6 +38,15 @@ pub struct IntegrationPointResult {
     pub state: Vec<f64>,
 }
 
+impl IntegrationPointResult {
+    /// The state variable `index` (0-based) as ccx outputs it: ccx stores the largest
+    /// number of state variables of all materials at every point, so a law with fewer has
+    /// zero there.
+    pub fn state_variable(&self, index: usize) -> f64 {
+        self.state.get(index).copied().unwrap_or(0.0)
+    }
+}
+
 /// One written increment of a step of the deck (a linear step has one).
 #[derive(Debug)]
 pub struct SolvedStep {

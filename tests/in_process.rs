@@ -114,6 +114,21 @@ fn op_new_after_the_first_cload_of_a_step_is_reported_as_an_info_diagnostic() {
 }
 
 #[test]
+fn a_peeq_request_without_a_plastic_material_is_dropped_with_a_warning_diagnostic() {
+    let deck = MAIN.replace("*END STEP", "*EL FILE\nPEEQ\n*END STEP");
+
+    let analysis = ccx_rs::analyze(&source(&deck), "job.inp").expect("deck runs");
+
+    match analysis.diagnostics.as_slice() {
+        [Diagnostic::Warning(message)] => assert!(
+            message.starts_with("*WARNING reading input, line 21 of job.inp: PEEQ output"),
+            "{message}"
+        ),
+        other => panic!("expected one warning, got {other:?}"),
+    }
+}
+
+#[test]
 fn a_real_field_longer_than_ccx_reads_is_reported_as_a_warning_diagnostic() {
     let deck = MAIN.replace("210000.,0.3", "210000.,0.3000000000000000000");
 

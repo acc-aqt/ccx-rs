@@ -5,7 +5,14 @@ use super::DeckReader;
 use super::cards::Card;
 use super::history::{ElementFileLabel, Request};
 use crate::error::Result;
-use crate::model::{ElementOutput, ElementPrint, NodeOutput, NodePrint, SectionPrint, Totals};
+use crate::model::{
+    ElementOutput, ElementPrint, LawDefinition, NodeOutput, NodePrint, SectionPrint, Totals,
+};
+
+/// The labels of the equivalent plastic strain on `*EL PRINT` and `*EL FILE`. ccx has one
+/// such output, the first state variable of each integration point, and rewrites the other
+/// spellings to PEEQ with a warning (elprints.f, noelfiles.f).
+const EQUIVALENT_PLASTIC_STRAIN_LABELS: &[&str] = &["PEEQ"];
 
 impl DeckReader {
     pub(super) fn read_node_print(&mut self, card: &Card) -> Result<()> {
@@ -59,6 +66,12 @@ impl DeckReader {
                     "E" => ElementOutput::Strain,
                     "COORD" => ElementOutput::Coordinates,
                     "CENT" => ElementOutput::Centrifugal,
+                    label if EQUIVALENT_PLASTIC_STRAIN_LABELS.contains(&label) => {
+                        if !self.has_equivalent_plastic_strain(card) {
+                            continue;
+                        }
+                        ElementOutput::EquivalentPlasticStrain
+                    }
                     other => {
                         return Err(data.error(format!("unsupported *EL PRINT output {other}")));
                     }
@@ -117,17 +130,41 @@ impl DeckReader {
     }
 
     pub(super) fn read_element_file(&mut self, card: &Card) -> Result<()> {
-        let (labels, _) = file_labels(card, &["S", "E", "ERR", "NOE"])?;
-        let labels = labels
-            .iter()
-            .map(|label| match label.as_str() {
+        let supported = [&["S", "E", "ERR", "NOE"], EQUIVALENT_PLASTIC_STRAIN_LABELS].concat();
+        let (labels, _) = file_labels(card, &supported)?;
+        let mut file_labels = Vec::new();
+        for label in &labels {
+            file_labels.push(match label.as_str() {
                 "S" => ElementFileLabel::Stress,
                 "E" => ElementFileLabel::Strain,
                 "ERR" => ElementFileLabel::StressError,
-                _ => ElementFileLabel::NoStressError,
-            })
-            .collect();
-        self.add_request(card, Request::ElementFile(labels))
+                "NOE" => ElementFileLabel::NoStressError,
+                _ if self.has_equivalent_plastic_strain(card) => {
+                    ElementFileLabel::EquivalentPlasticStrain
+                }
+                _ => continue,
+            });
+        }
+        self.add_request(card, Request::ElementFile(file_labels))
+    }
+
+    /// Whether a material of the deck has an equivalent plastic strain to report (material
+    /// cards are read before the output requests). Without one ccx drops a PEEQ request
+    /// with a warning (calinput.f), and so does this, for the request on `card`.
+    fn has_equivalent_plastic_strain(&self, card: &Card) -> bool {
+        let plastic = self
+            .model
+            .materials
+            .iter()
+            .filter_map(|material| material.law.as_ref())
+            .any(LawDefinition::has_equivalent_plastic_strain);
+        if !plastic {
+            self.diagnostics.push(card.warning(
+                "PEEQ output requested, yet no material has an equivalent plastic strain; \
+                 the request is dropped",
+            ));
+        }
+        plastic
     }
 
     /// Adds a print or file card's requests, honouring its `FREQUENCY=` (ccx nodeprints.f,

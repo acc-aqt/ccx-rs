@@ -327,6 +327,16 @@ fn deformation_plasticity_scales_c3d8r_hourglass_control_by_its_tangent_like_ccx
     assert_deck_and_status_file_match_ccx("deformation_plasticity_c3d8r");
 }
 
+#[test]
+fn the_equivalent_plastic_strain_prints_and_files_like_ccx_with_zero_for_an_elastic_element() {
+    assert_deck_and_status_file_match_ccx("plastic_peeq");
+}
+
+#[test]
+fn a_peeq_request_in_a_deck_without_a_plastic_material_is_dropped_like_ccx() {
+    common::assert_deck_matches_ccx("peeq_without_plasticity");
+}
+
 fn assert_deck_and_status_file_match_ccx(name: &str) {
     let run = common::run_stored_deck(name);
     common::assert_run_matches_ccx(name, &run);

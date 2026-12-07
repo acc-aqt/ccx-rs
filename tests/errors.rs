@@ -173,9 +173,9 @@ fn equation_inside_a_step_is_reported() {
 #[test]
 fn unsupported_el_print_output_names_label_and_line() {
     let deck = format!(
-        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=EALL\nS,PEEQ\n*END STEP\n"
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=EALL\nS,ENER\n*END STEP\n"
     );
-    assert_fails_with(solve_text("peeq.inp", &deck), &["PEEQ", "line 24"]);
+    assert_fails_with(solve_text("ener.inp", &deck), &["ENER", "line 24"]);
 }
 
 #[test]

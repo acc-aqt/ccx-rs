@@ -53,11 +53,11 @@ note = "Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=; 
 
 [items."*EL FILE"]
 partial = true
-note = "Outputs S, E, ERR and NOE, with GLOBAL= and FREQUENCY=. No NSET, TIME POINTS or OUTPUT=."
+note = "Outputs S, E, PEEQ, ERR and NOE, with GLOBAL= and FREQUENCY=. PEEQ is the equivalent plastic strain (the PE block); as in ccx the request is dropped with a warning in a deck without a plastic material. No NSET, TIME POINTS or OUTPUT=."
 
 [items."*EL PRINT"]
 partial = true
-note = "Outputs S, E, COORD and CENT, with ELSET=, GLOBAL= and FREQUENCY=. No TOTALS or TIME POINTS."
+note = "Outputs S, E, PEEQ, COORD and CENT, with ELSET=, GLOBAL= and FREQUENCY=. PEEQ is the equivalent plastic strain, zero for an element whose material has none; as in ccx the request is dropped with a warning in a deck without a plastic material. No TOTALS or TIME POINTS."
 
 [items."*ELASTIC"]
 partial = true
