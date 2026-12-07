@@ -769,3 +769,8 @@ fn an_initial_penetration_is_taken_off_over_the_first_step_like_ccx() {
 fn contact_that_opens_over_a_part_of_the_surface_takes_the_iterations_of_ccx() {
     assert_contact_deck_matches_ccx("contact_partial_opening");
 }
+
+#[test]
+fn benchmark_hertz_c3d20_n4_sphere_on_a_flat_takes_the_iterations_of_ccx() {
+    assert_contact_deck_matches_ccx("hertz_c3d20_n4");
+}
