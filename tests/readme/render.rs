@@ -31,30 +31,61 @@ impl Inputs {
     }
 }
 
-/// tests/suite/classification.txt: every CalculiX test deck and whether ccx-rs runs it.
+/// Every suite deck (tests/suite/classification.txt) and how many of them count towards coverage.
 pub struct Classification {
     pub decks: Vec<String>,
-    pub in_scope: usize,
+    compared: usize,
+    excluded: usize,
+    expected_failures: usize,
 }
 
 impl Classification {
     const PATH: &str = "tests/suite/classification.txt";
+    const EXPECTED_FAILURES_PATH: &str = "tests/suite/expected_failures.txt";
 
     fn load() -> Self {
+        Self::parse(
+            &crate::read(Self::PATH),
+            &crate::read(Self::EXPECTED_FAILURES_PATH),
+        )
+    }
+
+    /// `classification` has one `<deck>\t<status>[\t<reason>]` line per suite deck,
+    /// `expected_failures` one `<deck> <reason>` line per expected failure; `#` starts a comment.
+    fn parse(classification: &str, expected_failures: &str) -> Self {
         let mut decks = Vec::new();
-        let mut in_scope = 0;
-        for line in crate::read(Self::PATH).lines() {
-            if line.trim().is_empty() || line.starts_with('#') {
-                continue;
-            }
+        let (mut compared, mut excluded) = (0, 0);
+        for line in data_lines(classification) {
             let mut fields = line.split('\t');
             decks.push(fields.next().unwrap().to_string());
-            if fields.next() == Some("in-scope") {
-                in_scope += 1;
+            match fields.next() {
+                Some("in-scope") => compared += 1,
+                Some("excluded") => excluded += 1,
+                _ => {}
             }
         }
-        Classification { decks, in_scope }
+        Classification {
+            decks,
+            compared,
+            excluded,
+            expected_failures: data_lines(expected_failures).count(),
+        }
     }
+
+    /// Decks that pass check mode, excluded decks included.
+    pub fn in_scope(&self) -> usize {
+        self.compared + self.excluded
+    }
+
+    /// In-scope decks that pass the gate: neither excluded nor an expected failure.
+    pub fn coverage(&self) -> usize {
+        self.compared - self.expected_failures
+    }
+}
+
+fn data_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,19 +267,23 @@ pub fn region(inputs: &Inputs) -> String {
 
 fn headline(classification: &Classification, tables: &Tables) -> String {
     let total = classification.decks.len();
-    let in_scope = classification.in_scope;
+    let coverage = classification.coverage();
+    let expected_failures = classification.expected_failures;
     let accepted = count(&tables.keywords, Status::AcceptedNoEffect);
     let partial = tables
         .rows()
         .filter(|row| row.status() == Status::Partial)
         .count();
     format!(
-        "**{in_scope} of {total} CalculiX test decks** ({:.1}%) are in scope: ccx-rs runs them and \
-         their output is compared with ccx 2.24.\n\n\
+        "**{coverage} of {total} CalculiX test decks** ({:.1}%) pass the gate against ccx 2.24 \
+         ({} in scope, {} excluded, {expected_failures} expected failure{}).\n\n\
          Supported: {} of {} analysis procedures, {} of {} element types and {} of {} keywords \
          ({partial} of these items partially; {accepted} more keywords are accepted but have no \
          effect).\n\n",
-        100.0 * in_scope as f64 / total as f64,
+        100.0 * coverage as f64 / total as f64,
+        classification.in_scope(),
+        classification.excluded,
+        if expected_failures == 1 { "" } else { "s" },
         supported(&tables.procedures),
         tables.procedures.len(),
         supported(&tables.elements),
@@ -327,15 +362,45 @@ mod tests {
                 row(Kind::Keyword, "*PART", false),
             ],
         };
-        let classification = Classification {
-            decks: vec!["a".to_string(), "b".to_string()],
-            in_scope: 1,
-        };
+        let classification = Classification::parse("a\tin-scope\nb\tunsupported\tkeyword\n", "");
         let text = headline(&classification, &tables);
         assert!(
             text.contains(
                 "Supported: 1 of 1 analysis procedures, 1 of 2 element types and 2 of 3 keywords \
                  (3 of these items partially; 1 more keywords are accepted but have no effect)."
+            ),
+            "{text}"
+        );
+    }
+
+    const CLASSIFIED: &str = "# decks: 4\n\
+        a\tin-scope\n\
+        b\tin-scope\n\
+        c\texcluded\till-posed\n\
+        d\tunsupported\tunsupported keyword *TIE\n";
+
+    #[test]
+    fn an_expected_failure_lowers_coverage_but_not_the_in_scope_count() {
+        let passing = Classification::parse(CLASSIFIED, "# none\n");
+        assert_eq!((passing.in_scope(), passing.coverage()), (3, 2));
+
+        let failing = Classification::parse(CLASSIFIED, "# one\nb differs from ccx\n");
+        assert_eq!((failing.in_scope(), failing.coverage()), (3, 1));
+    }
+
+    #[test]
+    fn headline_states_coverage_with_its_breakdown() {
+        let tables = Tables {
+            procedures: vec![],
+            elements: vec![],
+            keywords: vec![],
+        };
+        let classification = Classification::parse(CLASSIFIED, "b differs from ccx\n");
+        let text = headline(&classification, &tables);
+        assert!(
+            text.starts_with(
+                "**1 of 4 CalculiX test decks** (25.0%) pass the gate against ccx 2.24 \
+                 (3 in scope, 1 excluded, 1 expected failure).\n\n"
             ),
             "{text}"
         );

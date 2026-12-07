@@ -65,6 +65,9 @@ delta\tunsupported\tunsupported keyword *FREQUENCY
 eps\tunsupported\tunsupported keyword *FREQUENCY
 zeta\tunsupported\tunsupported keyword *TIE
 """
+EXPECTED_FAILURES = """# Format: <deck name> <short reason>.
+beta differs from ccx in the stresses
+"""
 NOTES = """
 [[differences]]
 render = ["readme", "report"]
@@ -190,6 +193,7 @@ def make_results(tmp_path, ccx_rs_100k_1t=4.0):
     write_csv(results / "perf.csv", perf_rows(ccx_rs_100k_1t))
     write_csv(results / "suite.csv", SUITE)
     (suite / "classification.txt").write_text(CLASSIFICATION)
+    (suite / "expected_failures.txt").write_text(EXPECTED_FAILURES)
     (tmp_path / "notes.toml").write_text(NOTES)
     return results, suite
 
@@ -247,11 +251,24 @@ def test_ccx_agreement_reports_the_largest_gate_ratio(tmp_path):
 
 def test_coverage_counts_exclusions_and_top_unsupported_reasons(tmp_path):
     text, _ = generate(tmp_path)
-    assert (
-        "| 6 | 2 | 2 | 1 | 3 |" in text
-    )  # decks, in scope (compared), passing, excluded, unsupported
+    # suite decks, coverage, in scope, excluded, expected failures, unsupported
+    assert "| 6 | 1 | 3 | 1 | 1 | 3 |" in text
     assert "ccx reference uses an iterative solver" in text
     assert "| unsupported keyword *FREQUENCY | 2 |" in text
+
+
+def test_summary_states_coverage_with_its_breakdown(tmp_path):
+    text, _ = generate(tmp_path)
+    assert (
+        "- Test suite: coverage 1 of 6 suite decks (3 in scope, 1 excluded, 1 expected failure), "
+        "3 unsupported." in section(text, "Summary")
+    )
+
+
+def test_an_expected_failure_lowers_coverage_but_not_the_in_scope_count():
+    counts = {"decks": 6, "in-scope": 2, "excluded": 1, "unsupported": 3}
+    assert (report.in_scope(counts), report.coverage(counts, [])) == (3, 2)
+    assert (report.in_scope(counts), report.coverage(counts, ["beta"])) == (3, 1)
 
 
 def test_soft_goal_met_when_ccx_rs_single_thread_is_not_slower_at_100k_dof(tmp_path):

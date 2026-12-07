@@ -34,7 +34,7 @@ Terms as in [GLOSSARY.md](../GLOSSARY.md).
 3. Draft the release:
    - Add an entry at the top of `CHANGELOG.md` (format below).
    - Bump `version` in `Cargo.toml` to `X.Y.Z` and run `cargo build --release` so `Cargo.lock` follows.
-   - Run `scripts/check.sh`. Its changelog test checks that the newest entry's version matches the crate version and that its deck count matches the in-scope count of `tests/suite/classification.txt`, which is also what the README shows. The deck count is checked only once the entry is dated: while it says `unreleased`, epic tickets change the count.
+   - Run `scripts/check.sh`. Its changelog test checks that the newest entry's version matches the crate version and that its Coverage matches coverage, which is also what the README shows. Coverage is checked only once the entry is dated: while it says `unreleased`, epic tickets change it.
    - Open a PR titled `Release vX.Y.Z`.
 4. **Human:** review the draft and the numbers. If the PR has to be rebased and the rebase pulls in solver changes (anything under `src/`), go back to step 2: the tag and the numbers must describe the same code.
 5. **Human:** tag the PR's head commit (not the merge commit) and publish:
@@ -63,7 +63,7 @@ Same steps, with these differences:
 ## [X.Y.Z] - YYYY-MM-DD - [Epic: <title>](https://github.com/acc-aqt/ccx-rs/issues/<n>)
 
 ### Coverage
-<new> of <total> CalculiX test decks in scope (was <old>; epic estimate: +<n>).
+<coverage> of <total> CalculiX test decks pass the gate (was <old>; epic estimate: +<n>).
 
 ### Performance
 ccx-rs/ccx wall-time ratio per size, at 1 and 10 threads, and the change since vX.Y.Z.
@@ -75,7 +75,7 @@ ccx-rs/ccx wall-time ratio per size, at 1 and 10 threads, and the change since v
 
 How to draft each section (`vPREV` is the previous release tag):
 
-- **Coverage:** `<new>` is the in-scope count of `tests/suite/classification.txt` (also shown in the README's migration-status section) and must come first, before " of ": the changelog test reads it there. `<old>` is the previous entry's count. `<n>` is the epic's own estimate, the "only this N" from the `**Decks:**` line of the epic issue (not #71's counts, which are cumulative in roadmap order). If `<new> - <old>` falls short of it, file a follow-up ticket on the epic.
+- **Coverage:** `<coverage>` is coverage as `GLOSSARY.md` defines it: the `in-scope` count of `tests/suite/classification.txt` (which already leaves out excluded decks) minus the decks listed in `tests/suite/expected_failures.txt`. The README's migration-status section shows the same number. It must come first, before " of ": the changelog test reads it there. `<old>` is the previous entry's coverage. `<n>` is the epic's own estimate, the "only this N" from the `**Decks:**` line of the epic issue (not #71's counts, which are cumulative in roadmap order). If `<coverage> - <old>` falls short of it, file a follow-up ticket on the epic.
 - **Performance:** for each sweep size and thread count (1, 10), divide the ccx-rs `median_s` by the ccx `median_s` from `bench/results/perf.csv`. Both come from the same session, so ratios stay comparable across machines and loads; absolute times stay in `bench/REPORT.md`. Give each ratio's change since the previous entry. Any ratio that got worse is a regression: say so here and file an issue.
 - **Added:** keywords and element types that became Supported or Partial, from `git diff vPREV -- docs/ccx-inventory.toml`.
 - **Changed:** behaviour differences from ccx 2.24 that were added or removed, from `git diff vPREV -- docs/ccx-notes.toml`.
