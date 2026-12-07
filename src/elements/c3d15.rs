@@ -2,9 +2,9 @@
 //! Corners as C3D6; midsides 7(1-2) 8(2-3) 9(3-1) 10(4-5) 11(5-6) 12(6-4) 13(1-4)
 //! 14(2-5) 15(3-6).
 
-use super::face::{self, QUAD_GAUSS_2X2, TRI_GAUSS_3};
+use super::face::{self, Face, FaceShape};
 use super::isoparametric::{self, Point, Shape};
-use super::{BodyForce, ElementState, ElementStiffness, Evaluation};
+use super::{BodyForce, ElementState, ElementStiffness, ElementType, Evaluation};
 use crate::material::ElasticityMatrix;
 
 /// ccx gauss3d8 / weight3d8 literals: 3-point triangle rule (fastest) times 3-point Gauss
@@ -105,15 +105,6 @@ fn shape_functions([xi, et, ze]: [f64; 3]) -> (Vec<f64>, Vec<[f64; 3]>) {
     (n, dn)
 }
 
-/// Face node tables (ccx e_c3d.f `ifacew`, 0-based), corners then midsides, ordered for an
-/// outward normal. Faces 1-2 are triangles, 3-5 quads.
-pub(super) const TRIANGLES: [[usize; 6]; 2] = [[0, 2, 1, 8, 7, 6], [3, 4, 5, 9, 10, 11]];
-pub(super) const QUADS: [[usize; 8]; 3] = [
-    [0, 1, 4, 3, 6, 13, 9, 12],
-    [1, 2, 5, 4, 7, 14, 10, 13],
-    [3, 5, 2, 0, 11, 14, 8, 12],
-];
-
 pub fn stiffness(coords: &[[f64; 3]], d: &ElasticityMatrix) -> Result<ElementStiffness, String> {
     isoparametric::stiffness(&Wedge15, &RULE, coords, d)
 }
@@ -134,38 +125,18 @@ pub fn integration_point_coordinates(coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
     isoparametric::point_coordinates(&Wedge15, &RULE, coords)
 }
 
-/// Triangular faces use the 3-point gauss2d5 rule, quad faces 2x2 gauss2d2.
-pub fn pressure_forces(coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f64> {
-    let (nodes, face_forces): (&[usize], Vec<[f64; 3]>) = if face <= 2 {
-        let nodes = &TRIANGLES[face - 1];
-        let points = nodes.map(|n| coords[n]);
-        (
-            nodes,
-            face::tri6_pressure(&points, pressure, &TRI_GAUSS_3).to_vec(),
-        )
-    } else {
-        let nodes = &QUADS[face - 3];
-        let points = nodes.map(|n| coords[n]);
-        (
-            nodes,
-            face::quad8_pressure(&points, pressure, &QUAD_GAUSS_2X2).to_vec(),
-        )
+pub fn pressure_forces(coords: &[[f64; 3]], face: &Face, pressure: f64) -> Vec<f64> {
+    let face_forces = match face.shape {
+        FaceShape::Tri6 => {
+            face::tri6_pressure(&face.coords(coords), pressure, face.points).to_vec()
+        }
+        FaceShape::Quad8 => {
+            face::quad8_pressure(&face.coords(coords), pressure, face.points).to_vec()
+        }
+        FaceShape::Tri3 | FaceShape::Quad4 => unreachable!("C3D15 faces are quadratic"),
     };
-    face::scatter(coords.len(), nodes, &face_forces)
+    face::scatter(coords.len(), face.nodes, &face_forces)
 }
-
-/// Midside nodes 7..15 as 0-based (corner, corner) pairs (extrapolate.f `nonei15`).
-pub const MIDSIDE_EDGES: [[usize; 2]; 9] = [
-    [0, 1],
-    [1, 2],
-    [2, 0],
-    [3, 4],
-    [4, 5],
-    [5, 3],
-    [0, 3],
-    [1, 4],
-    [2, 5],
-];
 
 /// ccx extrapolate.f `a9` (literal values, rows = corner nodes, columns = gauss3d8 points).
 const EXTRAPOLATION: [[f64; 9]; 6] = [
@@ -193,6 +164,6 @@ const EXTRAPOLATION: [[f64; 9]; 6] = [
 /// their edge corners.
 pub fn extrapolate(at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     let mut nodes = super::extrapolate_with(&EXTRAPOLATION, at_points);
-    super::push_midside_means(&mut nodes, &MIDSIDE_EDGES);
+    super::push_midside_means(&mut nodes, ElementType::C3D15.spec().midside_edges);
     nodes
 }

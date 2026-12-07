@@ -410,7 +410,7 @@ impl DeckReader {
 
     pub(super) fn check_face(&self, data: &DataLine, id: ElementId, face: usize) -> Result<()> {
         let kind = self.model.elements[self.model.element_index[&id]].kind;
-        if !(1..=kind.face_count()).contains(&face) {
+        if !(1..=kind.spec().faces.len()).contains(&face) {
             return Err(data.error(format!("element {id} has no face {face}")));
         }
         Ok(())

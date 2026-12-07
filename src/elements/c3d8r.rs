@@ -2,7 +2,7 @@
 //! hourglass control (ccx shape8hr.f, hgstiffness.f). Shares geometry with C3D8.
 
 use super::c3d8::{self, Hex8, NODES};
-use super::face::QUAD_GAUSS_1;
+use super::face::Face;
 use super::isoparametric::{self, Shape};
 use super::{BodyForce, ElementState, ElementStiffness, Evaluation};
 use crate::material::ElasticityMatrix;
@@ -145,9 +145,8 @@ fn add_hourglass(k: &mut [f64], hourglass: &[[f64; NODES]; NODES]) {
     }
 }
 
-/// One-point face rule (ccx gauss2d1), unlike C3D8's 2x2.
-pub fn pressure_forces(coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f64> {
-    c3d8::quad_face_forces(coords, face, pressure, &QUAD_GAUSS_1)
+pub fn pressure_forces(coords: &[[f64; 3]], face: &Face, pressure: f64) -> Vec<f64> {
+    c3d8::pressure_forces(coords, face, pressure)
 }
 
 /// One-point rule with N = 1/8 at the centroid of the nodes (ccx shape8hr.f): each node

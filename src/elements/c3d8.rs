@@ -1,7 +1,7 @@
 //! C3D8: 8-node trilinear hexahedron, full 2x2x2 Gauss integration (ccx shape8h.f,
 //! gauss3d2, e_c3d.f). Strain order xx, yy, zz, xy, xz, yz with engineering shear.
 
-use super::face::{self, FacePoint, QUAD_GAUSS_2X2};
+use super::face::{self, Face};
 use super::isoparametric::{self, Point, Shape};
 use super::{BodyForce, ElementState, ElementStiffness, Evaluation};
 use crate::material::ElasticityMatrix;
@@ -18,16 +18,6 @@ const CORNERS: [[f64; 3]; NODES] = [
     [1.0, -1.0, 1.0],
     [1.0, 1.0, 1.0],
     [-1.0, 1.0, 1.0],
-];
-
-/// Face node tables (ccx e_c3d.f `ifaceq`, 0-based), ordered for an outward normal.
-pub(super) const FACES: [[usize; 4]; 6] = [
-    [3, 2, 1, 0],
-    [4, 5, 6, 7],
-    [0, 1, 5, 4],
-    [1, 2, 6, 5],
-    [2, 3, 7, 6],
-    [3, 0, 4, 7],
 ];
 
 /// ccx extrapolate.f `a8` (literal rounded values), rows = nodes, columns = integration
@@ -88,21 +78,11 @@ pub fn element_state(
     isoparametric::element_state(&Hex8, &integration_points(), evaluation, coords, u)
 }
 
-pub fn pressure_forces(coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f64> {
-    quad_face_forces(coords, face, pressure, &QUAD_GAUSS_2X2)
-}
-
-/// Nodal forces of a pressure on a quad face, integrated with `points` (C3D8 and C3D8R).
-pub(super) fn quad_face_forces(
-    coords: &[[f64; 3]],
-    face: usize,
-    pressure: f64,
-    points: &[FacePoint],
-) -> Vec<f64> {
-    let nodes = FACES[face - 1];
-    let corners = nodes.map(|n| coords[n]);
-    let face_forces = face::quad4_pressure(&corners, pressure, points);
-    face::scatter(coords.len(), &nodes, &face_forces)
+/// Nodal forces of a pressure on a quad face, integrated with the face's rule (C3D8 and
+/// C3D8R).
+pub fn pressure_forces(coords: &[[f64; 3]], face: &Face, pressure: f64) -> Vec<f64> {
+    let face_forces = face::quad4_pressure(&face.coords(coords), pressure, face.points);
+    face::scatter(coords.len(), face.nodes, &face_forces)
 }
 
 pub fn body_forces(coords: &[[f64; 3]], force: &BodyForce) -> Result<Vec<f64>, String> {

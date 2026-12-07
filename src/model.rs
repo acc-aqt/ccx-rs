@@ -3,86 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+pub use crate::elements::ElementType;
 use crate::material::Axes;
 
 pub type NodeId = usize;
 pub type ElementId = usize;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ElementType {
-    C3D8,
-    /// Reduced (1-point) integration with hourglass control.
-    C3D8R,
-    C3D4,
-    C3D10,
-    C3D6,
-    C3D15,
-    C3D20,
-    C3D20R,
-}
-
-impl ElementType {
-    /// Every supported element type, by node count.
-    pub const ALL: [ElementType; 8] = [
-        ElementType::C3D4,
-        ElementType::C3D6,
-        ElementType::C3D8,
-        ElementType::C3D8R,
-        ElementType::C3D10,
-        ElementType::C3D15,
-        ElementType::C3D20,
-        ElementType::C3D20R,
-    ];
-
-    /// The `*ELEMENT, TYPE=` value.
-    pub fn label(self) -> &'static str {
-        match self {
-            ElementType::C3D8 => "C3D8",
-            ElementType::C3D8R => "C3D8R",
-            ElementType::C3D4 => "C3D4",
-            ElementType::C3D10 => "C3D10",
-            ElementType::C3D6 => "C3D6",
-            ElementType::C3D15 => "C3D15",
-            ElementType::C3D20 => "C3D20",
-            ElementType::C3D20R => "C3D20R",
-        }
-    }
-
-    pub fn from_label(label: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.label() == label)
-    }
-
-    pub fn node_count(self) -> usize {
-        match self {
-            ElementType::C3D8 | ElementType::C3D8R => 8,
-            ElementType::C3D4 => 4,
-            ElementType::C3D10 => 10,
-            ElementType::C3D6 => 6,
-            ElementType::C3D15 => 15,
-            ElementType::C3D20 | ElementType::C3D20R => 20,
-        }
-    }
-
-    /// Number of corner (vertex) nodes; they come first in the node list.
-    pub fn vertex_count(self) -> usize {
-        match self {
-            ElementType::C3D8 | ElementType::C3D8R => 8,
-            ElementType::C3D4 | ElementType::C3D10 => 4,
-            ElementType::C3D6 | ElementType::C3D15 => 6,
-            ElementType::C3D20 | ElementType::C3D20R => 8,
-        }
-    }
-
-    /// Number of faces addressable by `Pn` / `Sn` labels (ccx face numbering).
-    pub fn face_count(self) -> usize {
-        match self {
-            ElementType::C3D8 | ElementType::C3D8R => 6,
-            ElementType::C3D4 | ElementType::C3D10 => 4,
-            ElementType::C3D6 | ElementType::C3D15 => 5,
-            ElementType::C3D20 | ElementType::C3D20R => 6,
-        }
-    }
-}
 
 #[derive(Debug, Clone)]
 pub struct Element {

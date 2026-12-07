@@ -3,9 +3,9 @@
 //! nodes 2, 3, 4 on the xi, eta, zeta axes; C3D10 midside nodes 5 (1-2), 6 (2-3),
 //! 7 (3-1), 8 (1-4), 9 (2-4), 10 (3-4).
 
-use super::face::{self, TRI_GAUSS_1, TRI_GAUSS_3};
+use super::face::{self, Face};
 use super::isoparametric::{self, Point, Shape};
-use super::{BodyForce, ElementState, ElementStiffness, Evaluation};
+use super::{BodyForce, ElementState, ElementStiffness, ElementType, Evaluation};
 use crate::material::ElasticityMatrix;
 
 #[derive(Debug, Clone, Copy)]
@@ -13,15 +13,6 @@ pub enum Tet {
     Linear,
     Quadratic,
 }
-
-/// Face node tables (ccx e_c3d.f `ifacet`, 0-based): corners, then midside nodes,
-/// ordered for an outward normal.
-pub(super) const FACES: [[usize; 6]; 4] = [
-    [0, 2, 1, 6, 5, 4],
-    [0, 1, 3, 4, 8, 7],
-    [1, 2, 3, 5, 9, 8],
-    [0, 3, 2, 7, 9, 6],
-];
 
 /// ccx gauss3d4 / weight3d4 literals.
 const GAUSS_1: [Point; 1] = [([0.25, 0.25, 0.25], 0.166_666_666_666_667)];
@@ -101,20 +92,15 @@ pub fn stiffness(
     isoparametric::stiffness(&tet, tet.rule(), coords, d)
 }
 
-/// C3D4 faces use the 1-point gauss2d4 rule, C3D10 faces the 3-point gauss2d5 rule.
-pub fn pressure_forces(tet: Tet, coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f64> {
-    let table = FACES[face - 1];
+pub fn pressure_forces(tet: Tet, coords: &[[f64; 3]], face: &Face, pressure: f64) -> Vec<f64> {
     match tet {
         Tet::Linear => {
-            let nodes = [table[0], table[1], table[2]];
-            let corners = nodes.map(|n| coords[n]);
-            let face_forces = face::tri3_pressure(&corners, pressure, &TRI_GAUSS_1);
-            face::scatter(coords.len(), &nodes, &face_forces)
+            let face_forces = face::tri3_pressure(&face.coords(coords), pressure, face.points);
+            face::scatter(coords.len(), face.nodes, &face_forces)
         }
         Tet::Quadratic => {
-            let points = table.map(|n| coords[n]);
-            let face_forces = face::tri6_pressure(&points, pressure, &TRI_GAUSS_3);
-            face::scatter(coords.len(), &table, &face_forces)
+            let face_forces = face::tri6_pressure(&face.coords(coords), pressure, face.points);
+            face::scatter(coords.len(), face.nodes, &face_forces)
         }
     }
 }
@@ -137,9 +123,6 @@ pub fn integration_point_coordinates(tet: Tet, coords: &[[f64; 3]]) -> Vec<[f64;
     isoparametric::point_coordinates(&tet, tet.rule(), coords)
 }
 
-/// C3D10 midside nodes 5..10 as their edge corners (ccx extrapolate.f `nonei10`, 0-based).
-const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
-
 /// ccx extrapolate.f `a4` literals: IP i (gauss3d5) to corner node i.
 const A4: [[f64; 4]; 4] = {
     const D: f64 = 1.92705;
@@ -155,16 +138,8 @@ pub fn extrapolate(tet: Tet, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
         Tet::Linear => vec![at_points[0]; 4],
         Tet::Quadratic => {
             let mut nodes = super::extrapolate_with(&A4, at_points);
-            super::push_midside_means(&mut nodes, &EDGES);
+            super::push_midside_means(&mut nodes, ElementType::C3D10.spec().midside_edges);
             nodes
         }
-    }
-}
-
-/// Midside nodes of C3D10 as their two edge corners (0-based); empty for C3D4.
-pub fn midside_edges(tet: Tet) -> &'static [[usize; 2]] {
-    match tet {
-        Tet::Linear => &[],
-        Tet::Quadratic => &EDGES,
     }
 }
