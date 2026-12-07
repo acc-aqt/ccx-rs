@@ -6,8 +6,8 @@ use super::DeckReader;
 use super::cards::{Card, parse_fortran_real};
 use crate::error::{Error, Result};
 use crate::model::{
-    Adjust, ContactPair, Elastic, Friction, LawDefinition, Model, PressureOverclosure, Procedure,
-    Step, SurfaceInteraction,
+    Adjust, ContactFormulation, ContactPair, Elastic, Friction, LawDefinition, Model,
+    PressureOverclosure, Procedure, Step, SurfaceInteraction,
 };
 
 impl DeckReader {
@@ -30,6 +30,7 @@ impl DeckReader {
     /// `*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR` or `TIED` with one line `slope[,
     /// tension value, clearance]`; ccx uses the last two for node-to-surface contact only.
     /// `HARD` is the same as `LINEAR`, and without a positive slope the slope is ccx's default.
+    /// `PRESSURE-OVERCLOSURE=EXPONENTIAL` has one line `c0, p0`.
     pub(super) fn read_surface_behavior(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["PRESSURE-OVERCLOSURE"])?;
         if self.model.surface_interactions.is_empty() {
@@ -38,17 +39,23 @@ impl DeckReader {
         let kind = card.required_param("PRESSURE-OVERCLOSURE")?;
         match kind {
             "LINEAR" | "TIED" => {}
+            "EXPONENTIAL" => {
+                let behavior = exponential_behavior(card)?;
+                let interaction = self.model.surface_interactions.last_mut();
+                interaction.expect("checked above").behavior = Some(behavior);
+                return Ok(());
+            }
             "HARD" => self.diagnostics.push(card.warning(
                 "*SURFACE BEHAVIOR: PRESSURE-OVERCLOSURE=HARD is reduced to linear behaviour, \
                  as in ccx 2.24",
             )),
             kind => return Err(card.error(format!("unsupported PRESSURE-OVERCLOSURE={kind}"))),
         }
-        let mut slope = 0.0;
+        let (mut slope, mut tension, mut clearance) = (0.0, 0.0, 0.0);
         if let Some(data) = card.data.first() {
             slope = data.real(0)?;
-            data.real(1)?;
-            data.real(2)?;
+            tension = data.real(1)?;
+            clearance = data.real(2)?;
         }
         if slope <= 0.0 {
             slope = self.default_slope(card)?;
@@ -57,11 +64,18 @@ impl DeckReader {
                  times the first elastic constant of the first material is used: {slope}"
             )));
         }
-        let interaction = self.model.surface_interactions.last_mut();
-        interaction.expect("checked above").behavior = Some(match kind {
+        // ccx: a clearance constant that is missing or not positive is 1e-3; a tension
+        // value that is, the first elastic constant of the first material over 70000.
+        let behavior = match kind {
             "TIED" => PressureOverclosure::Tied { slope },
-            _ => PressureOverclosure::Linear { slope },
-        });
+            _ => PressureOverclosure::Linear {
+                slope,
+                tension: (tension > 0.0).then_some(tension),
+                clearance: if clearance > 0.0 { clearance } else { 1e-3 },
+            },
+        };
+        let interaction = self.model.surface_interactions.last_mut();
+        interaction.expect("checked above").behavior = Some(behavior);
         Ok(())
     }
 
@@ -125,32 +139,42 @@ impl DeckReader {
         Ok(50.0 * first_constant)
     }
 
-    /// `*CONTACT PAIR, INTERACTION=, TYPE=SURFACE TO SURFACE[, ADJUST=][, SMALL SLIDING]` with
-    /// a line `slave surface, master surface` per contact pair.
+    /// `*CONTACT PAIR, INTERACTION=, TYPE=SURFACE TO SURFACE[, ADJUST=][, SMALL SLIDING]` or
+    /// `*CONTACT PAIR, INTERACTION=, TYPE=NODE TO SURFACE` with a line `slave surface, master
+    /// surface` per contact pair.
     pub(super) fn read_contact_pair(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["INTERACTION", "TYPE", "ADJUST", "SMALLSLIDING"])?;
-        let kind = card.required_param("TYPE")?;
-        let surface_to_surface = kind == "SURFACETOSURFACE";
+        let formulation = match card.param("TYPE").filter(|kind| !kind.is_empty()) {
+            Some("SURFACETOSURFACE") => ContactFormulation::SurfaceToSurface,
+            Some("NODETOSURFACE") => ContactFormulation::NodeToSurface,
+            Some(kind) => return Err(card.error(format!("unsupported *CONTACT PAIR TYPE={kind}"))),
+            None => {
+                return Err(card.error(
+                    "*CONTACT PAIR needs TYPE=: ccx 2.24 has no default and stops with \"no \
+                     TYPE specified\"",
+                ));
+            }
+        };
         let name = card.param("INTERACTION").unwrap_or_default();
         let interactions = &self.model.surface_interactions;
         let found = interactions.iter().position(|i| i.name == name);
-        let tied = found.is_some_and(|i| {
-            matches!(
-                interactions[i].behavior,
-                Some(PressureOverclosure::Tied { .. })
-            )
-        });
-        // ccx has no tied behaviour in its node-to-surface contact: such a pair would carry
-        // nothing.
-        if tied && !surface_to_surface {
-            return Err(card.error(
-                "PRESSURE-OVERCLOSURE=TIED needs TYPE=SURFACE TO SURFACE on *CONTACT PAIR",
-            ));
+        // ccx has one formulation for all pairs of a model: that of the last card.
+        if (self.model.contact_pairs.iter()).any(|pair| pair.formulation != formulation) {
+            return Err(card
+                .error("*CONTACT PAIR cards with different TYPE= in one deck are not supported"));
         }
-        if !surface_to_surface {
-            return Err(card.error(format!("unsupported *CONTACT PAIR TYPE={kind}")));
+        let node_to_surface = formulation == ContactFormulation::NodeToSurface;
+        let has = |name: &str| card.params.iter().any(|p| p.name == name);
+        if node_to_surface {
+            for (name, parameter) in [("ADJUST", "ADJUST="), ("SMALLSLIDING", "SMALL SLIDING")] {
+                if has(name) {
+                    return Err(card.error(format!(
+                        "{parameter} with TYPE=NODE TO SURFACE is not supported"
+                    )));
+                }
+            }
         }
-        if card.params.iter().any(|p| p.name == "SMALLSLIDING") {
+        if has("SMALLSLIDING") {
             self.diagnostics.push(card.warning(
                 "*CONTACT PAIR: SMALL SLIDING has no effect with TYPE=SURFACE TO SURFACE, as in \
                  ccx 2.24",
@@ -176,6 +200,12 @@ impl DeckReader {
             }
             _ => {}
         }
+        check_behavior(
+            card,
+            formulation,
+            behavior.expect("checked above"),
+            friction.is_some(),
+        )?;
         let adjust = self.adjust_of(card)?;
         if card.data.is_empty() {
             return Err(
@@ -183,17 +213,24 @@ impl DeckReader {
             );
         }
         for data in &card.data {
-            let surface = |index: usize| {
+            let nodal = |name: &str| self.model.node_surfaces.contains_key(name);
+            let surface = |index: usize, role: &str, nodes_allowed: bool| {
                 let name = data.field(index);
-                match self.model.surfaces.contains_key(name) {
-                    true => Ok(name.to_string()),
-                    false => Err(data.error(format!("surface {name} is not defined"))),
+                if self.model.surfaces.contains_key(name) || (nodes_allowed && nodal(name)) {
+                    Ok(name.to_string())
+                } else if nodal(name) {
+                    Err(data.error(format!(
+                        "{role} surface {name} is not a surface of element faces"
+                    )))
+                } else {
+                    Err(data.error(format!("surface {name} is not defined")))
                 }
             };
             let pair = ContactPair {
                 interaction,
-                slave: surface(0)?,
-                master: surface(1)?,
+                formulation,
+                slave: surface(0, "slave", node_to_surface)?,
+                master: surface(1, "master", false)?,
                 adjust: adjust.clone(),
             };
             self.model.contact_pairs.push(pair);
@@ -218,6 +255,60 @@ impl DeckReader {
             }
             None => Err(card.error(format!("adjust node set {value} is not defined"))),
         }
+    }
+}
+
+/// ccx surfacebehaviors.f, exponential.
+fn exponential_behavior(card: &Card) -> Result<PressureOverclosure> {
+    let [data] = card.data.as_slice() else {
+        return Err(card.error(
+            "*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=EXPONENTIAL needs one data line: c0, p0",
+        ));
+    };
+    let clearance = data.real(0)?;
+    let pressure = data.real(1)?;
+    if clearance <= 0.0 {
+        return Err(data.error("*SURFACE BEHAVIOR: c0 must exceed zero"));
+    }
+    if pressure < 0.0 {
+        return Err(data.error("*SURFACE BEHAVIOR: p0 must not be smaller than zero"));
+    }
+    Ok(PressureOverclosure::Exponential {
+        clearance,
+        pressure,
+    })
+}
+
+/// What a formulation takes of a pressure-overclosure and of `*FRICTION`.
+fn check_behavior(
+    card: &Card,
+    formulation: ContactFormulation,
+    behavior: PressureOverclosure,
+    friction: bool,
+) -> Result<()> {
+    match (formulation, behavior) {
+        // ccx has no tied behaviour in its node-to-surface contact: such a pair would carry
+        // nothing.
+        (ContactFormulation::NodeToSurface, PressureOverclosure::Tied { .. }) => {
+            Err(card
+                .error("PRESSURE-OVERCLOSURE=TIED needs TYPE=SURFACE TO SURFACE on *CONTACT PAIR"))
+        }
+        (ContactFormulation::NodeToSurface, _) if friction => {
+            Err(card.error("*FRICTION with TYPE=NODE TO SURFACE is not supported"))
+        }
+        (ContactFormulation::SurfaceToSurface, PressureOverclosure::Exponential { .. }) => {
+            Err(card.error(
+                "PRESSURE-OVERCLOSURE=EXPONENTIAL with TYPE=SURFACE TO SURFACE is not supported",
+            ))
+        }
+        // ccx takes the first elastic constant of the first material over 70000 instead.
+        (ContactFormulation::NodeToSurface, PressureOverclosure::Linear { tension: None, .. }) => {
+            Err(card.error(
+                "node-to-surface contact needs the tension value of the linear \
+                 *SURFACE BEHAVIOR (its second constant); ccx's default is not supported",
+            ))
+        }
+        _ => Ok(()),
     }
 }
 

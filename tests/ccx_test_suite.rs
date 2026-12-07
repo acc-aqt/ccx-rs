@@ -435,6 +435,24 @@ fn friction_decks_take_the_attempts_and_iterations_of_ccx() {
     }
 }
 
+/// Node-to-surface contact with NLGEOM: a slave surface of nodes on an exponential
+/// pressure-overclosure (contact1) and on a linear one (contact3, contact6), and a slave
+/// surface of element faces whose contact output goes to the .frd file (cubespring).
+#[test]
+fn node_to_surface_contact_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["contact1", "contact3", "contact6", "cubespring"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
 /// beamcr's first attempt exceeds `CETOL` and is cut back by the creep criterion.
 #[test]
 fn beamcr_takes_the_attempts_and_iterations_of_ccx() {

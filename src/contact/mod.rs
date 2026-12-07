@@ -1,5 +1,6 @@
-//! Surface-to-surface penalty contact as ccx does it (face-to-face penalty contact:
-//! precontact.c, gencontelem_f2f.f, springforc_f2f.f, springstiff_f2f.f).
+//! Penalty contact as ccx does it. Node-to-surface contact is in `node_to_surface`; the rest
+//! of this file is surface-to-surface contact (face-to-face penalty contact: precontact.c,
+//! gencontelem_f2f.f, springforc_f2f.f, springstiff_f2f.f).
 //!
 //! At the start of an increment every slave face gets integration points that depend on the
 //! master faces opposite to it, and each point is paired with a master face: its projection
@@ -19,6 +20,8 @@
 mod adjust;
 mod element;
 mod master;
+mod node_element;
+mod node_to_surface;
 mod output;
 mod points;
 mod projection;
@@ -30,6 +33,7 @@ pub(crate) use adjust::adjust_slave_nodes;
 pub(crate) use element::tangential_directions;
 use element::{ContactPoint, PointState, Stick};
 use master::Master;
+use node_to_surface::NodeToSurface;
 pub(crate) use output::nodal_values;
 
 use crate::analysis::ContactElementResult;
@@ -37,7 +41,7 @@ use crate::analysis::ContactElementResult;
 use crate::elements::{ElementStiffness, ElementType, FaceShape, face_sample};
 use crate::error::{Error, Result};
 use crate::material::dot;
-use crate::model::{Model, NodeId, PressureOverclosure};
+use crate::model::{ContactFormulation, Model, NodeId, PressureOverclosure};
 
 /// A face of a contact surface.
 pub(crate) struct SurfaceFace {
@@ -121,12 +125,18 @@ pub(crate) struct ContactElement {
     state: PointState,
 }
 
-/// The slave integration points of the last converged increment and their state variables,
-/// per contact pair and slave face: what the points of the next increment, also of the next
-/// step, start from (ccx `pslavsurfold` and `xstate`). Empty before the first increment and
-/// where no contact pair has points with a state.
+/// What the contact pairs keep from one increment to the next, also to the next step.
 #[derive(Debug, Default)]
-pub(crate) struct Committed(Vec<Vec<FacePoints>>);
+pub(crate) struct Committed {
+    /// The slave integration points of the last converged increment and their state
+    /// variables, per contact pair and slave face: what the points of the next increment
+    /// start from (ccx `pslavsurfold` and `xstate`). Empty before the first increment and
+    /// where no contact pair has points with a state.
+    points: Vec<Vec<FacePoints>>,
+    /// The spring energies of node-to-surface contact per slave node, which ccx keeps for
+    /// the whole job.
+    node_energies: Vec<f64>,
+}
 
 /// The slave integration points of a slave face, by their natural coordinates, and their
 /// state variables.
@@ -189,8 +199,129 @@ fn surface_faces(model: &Model, name: &str) -> Vec<SurfaceFace> {
         .collect()
 }
 
-/// The contact pairs of a model during a step.
-pub(crate) struct Contact {
+/// The contact pairs of a model during a step. ccx has one formulation for all pairs of a
+/// model.
+pub(crate) enum Contact {
+    NodeToSurface(NodeToSurface),
+    SurfaceToSurface(SurfaceToSurface),
+}
+
+impl Contact {
+    /// The contact pairs of `model`, if it has any, with what the last step left of them.
+    pub fn new(model: &Model, committed: Committed) -> Option<Self> {
+        if model.node_to_surface_contact() {
+            let energies = committed.node_energies;
+            Some(Contact::NodeToSurface(NodeToSurface::new(model, energies)))
+        } else {
+            SurfaceToSurface::new(model, committed).map(Contact::SurfaceToSurface)
+        }
+    }
+
+    /// The formulation of the pairs: ccx's convergence rules depend on it.
+    pub fn formulation(&self) -> ContactFormulation {
+        match self {
+            Contact::NodeToSurface(_) => ContactFormulation::NodeToSurface,
+            Contact::SurfaceToSurface(_) => ContactFormulation::SurfaceToSurface,
+        }
+    }
+
+    /// Starts an attempt of an increment from the displacements `u` of the end of the last
+    /// one and makes the first contact elements; `reattempt` after a cutback.
+    pub fn start_increment(
+        &mut self,
+        model: &Model,
+        u: &[[f64; 3]],
+        time: IncrementTime,
+        reattempt: bool,
+    ) -> Result<()> {
+        match self {
+            Contact::NodeToSurface(contact) => {
+                contact.start_increment(model, u, time);
+                Ok(())
+            }
+            Contact::SurfaceToSurface(contact) => {
+                contact.start_increment(model, u, time, reattempt)
+            }
+        }
+    }
+
+    /// Makes the contact elements anew at the displacements `u` of an iteration.
+    /// In a `reattempt` pairs with friction keep the elements of the last increment.
+    pub fn regenerate(
+        &mut self,
+        model: &Model,
+        u: &[[f64; 3]],
+        time: IncrementTime,
+        reattempt: bool,
+    ) {
+        match self {
+            Contact::NodeToSurface(contact) => contact.regenerate(model, u, time),
+            Contact::SurfaceToSurface(contact) => contact.regenerate(model, u, time, reattempt),
+        }
+    }
+
+    /// Whether the tangent of the step is to be solved as an unsymmetric matrix.
+    pub fn unsymmetric(&self) -> bool {
+        match self {
+            Contact::NodeToSurface(_) => false,
+            Contact::SurfaceToSurface(contact) => contact.unsymmetric(),
+        }
+    }
+
+    /// The number of contact elements.
+    pub fn count(&self) -> usize {
+        match self {
+            Contact::NodeToSurface(contact) => contact.count(),
+            Contact::SurfaceToSurface(contact) => contact.count(),
+        }
+    }
+
+    /// Whether a pair is tied; ccx has no tied node-to-surface contact.
+    pub fn tied(&self) -> bool {
+        match self {
+            Contact::NodeToSurface(_) => false,
+            Contact::SurfaceToSurface(contact) => contact.tied(),
+        }
+    }
+
+    /// Keeps the state of the contact points of a converged increment. Node-to-surface
+    /// contact without friction has none.
+    pub fn commit(&mut self, elements: &[ContactElement]) {
+        match self {
+            Contact::NodeToSurface(_) => {}
+            Contact::SurfaceToSurface(contact) => contact.commit(elements),
+        }
+    }
+
+    /// What the next step takes over.
+    pub fn into_committed(self) -> Committed {
+        match self {
+            Contact::NodeToSurface(contact) => Committed {
+                node_energies: contact.into_energies(),
+                ..Committed::default()
+            },
+            Contact::SurfaceToSurface(contact) => contact.into_committed(),
+        }
+    }
+
+    /// The contact elements at the displacements `u`; with surface-to-surface contact the
+    /// slope of the pressure-overclosure is divided by `softening` (ccx `kscale`).
+    pub fn elements(
+        &self,
+        model: &Model,
+        u: &[[f64; 3]],
+        time: IncrementTime,
+        softening: f64,
+    ) -> Vec<ContactElement> {
+        match self {
+            Contact::NodeToSurface(contact) => contact.elements(model, u, time),
+            Contact::SurfaceToSurface(contact) => contact.elements(model, u, time, softening),
+        }
+    }
+}
+
+/// The surface-to-surface contact pairs of a model during a step.
+pub(crate) struct SurfaceToSurface {
     pairs: Vec<Pair>,
     committed: Committed,
     /// The slave integration points of the increment, pair by pair in deck order.
@@ -207,7 +338,7 @@ pub(crate) struct Contact {
     unsymmetric: bool,
 }
 
-impl Contact {
+impl SurfaceToSurface {
     /// The contact pairs of `model`, if it has any, with the contact points the last step
     /// ended with.
     pub fn new(model: &Model, committed: Committed) -> Option<Self> {
@@ -217,7 +348,7 @@ impl Contact {
             .map(|pair| {
                 let interaction = &model.surface_interactions[pair.interaction];
                 let Some(
-                    PressureOverclosure::Linear { slope } | PressureOverclosure::Tied { slope },
+                    PressureOverclosure::Linear { slope, .. } | PressureOverclosure::Tied { slope },
                 ) = interaction.behavior
                 else {
                     unreachable!(
@@ -237,7 +368,7 @@ impl Contact {
                 }
             })
             .collect();
-        (!pairs.is_empty()).then(|| Contact {
+        (!pairs.is_empty()).then(|| SurfaceToSurface {
             pairs,
             committed,
             points: Vec::new(),
@@ -301,7 +432,7 @@ impl Contact {
             let naturals: Vec<[f64; 2]> = points.iter().map(|point| point.natural).collect();
             let old = self
                 .committed
-                .0
+                .points
                 .get(pair_index)
                 .and_then(|faces| faces.get(index));
             let starts = match old {
@@ -487,6 +618,7 @@ impl Contact {
                     forces: state.forces,
                     tangent: state.tangent,
                     result: ContactElementResult {
+                        slave_node: None,
                         element: slave_face.code / 10,
                         face: slave_face.code % 10,
                         natural: slave_point.natural,
@@ -554,7 +686,10 @@ impl Contact {
                 .unwrap_or_default();
             faces[point.pair][point.face].push((point.natural, state));
         }
-        self.committed = Committed(faces);
+        self.committed = Committed {
+            points: faces,
+            ..Committed::default()
+        };
     }
 
     /// The contact points the step ends with, for the next step.

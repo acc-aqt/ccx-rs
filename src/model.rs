@@ -287,6 +287,9 @@ pub struct Model {
     pub element_sets: HashMap<String, Vec<ElementId>>,
     /// Element-face surfaces: (element, 1-based face), input order, duplicates kept.
     pub surfaces: HashMap<String, Vec<(ElementId, usize)>>,
+    /// `*SURFACE, TYPE=NODE`: surfaces of nodes, input order, duplicates kept. ccx keeps them
+    /// apart from the element-face surfaces, so one name may stand for one of each.
+    pub node_surfaces: HashMap<String, Vec<NodeId>>,
     pub materials: Vec<Material>,
     pub orientations: Vec<Orientation>,
     pub transforms: Vec<Transform>,
@@ -318,19 +321,41 @@ pub struct Friction {
 /// clearance.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PressureOverclosure {
-    /// The pressure is `slope` times the penetration.
-    Linear { slope: f64 },
+    /// The pressure is `slope` times the penetration. Node-to-surface contact rounds the
+    /// kink at zero clearance off: `tension` is the tension it lets the pressure go to at a
+    /// large clearance (`None`: not given), and a slave node gets a contact element up to
+    /// the clearance `clearance` times the root of its area.
+    Linear {
+        slope: f64,
+        tension: Option<f64>,
+        clearance: f64,
+    },
     /// As `Linear`, but the surfaces also hold together in tension and never slide: the
     /// stick slope of `*FRICTION` holds them in the tangential directions.
     Tied { slope: f64 },
+    /// The pressure is `pressure` at zero clearance and a hundredth of it at the clearance
+    /// `clearance`, exponential in between and beyond.
+    Exponential { clearance: f64, pressure: f64 },
 }
 
-/// `*CONTACT PAIR, TYPE=SURFACE TO SURFACE`: the slave surface (the first one on the card)
-/// may not penetrate the master surface.
+/// `*CONTACT PAIR, TYPE=`: how the slave surface is kept out of the master surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactFormulation {
+    /// One contact element per slave node.
+    NodeToSurface,
+    /// One contact element per integration point of the slave faces.
+    SurfaceToSurface,
+}
+
+/// `*CONTACT PAIR`: the slave surface (the first one on the card) may not penetrate the
+/// master surface.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContactPair {
     /// Index into `Model::surface_interactions`.
     pub interaction: usize,
+    pub formulation: ContactFormulation,
+    /// A surface of element faces, or with [`ContactFormulation::NodeToSurface`] one of
+    /// nodes: if both have the name, that of nodes.
     pub slave: String,
     pub master: String,
     pub adjust: Option<Adjust>,
@@ -372,6 +397,14 @@ impl Equation {
 }
 
 impl Model {
+    /// Whether the contact of the model is node-to-surface. ccx has one formulation for
+    /// all pairs of a model, and writes the contact output of the two differently.
+    pub fn node_to_surface_contact(&self) -> bool {
+        self.contact_pairs
+            .iter()
+            .any(|pair| pair.formulation == ContactFormulation::NodeToSurface)
+    }
+
     pub fn node(&self, id: NodeId) -> Option<[f64; 3]> {
         self.nodes.get(id).copied().flatten()
     }

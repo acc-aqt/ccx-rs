@@ -30,7 +30,7 @@ pub struct StepResult {
     /// per reference volume integrated over the element.
     pub element_energies: Vec<f64>,
     /// The contact elements of the increment in the order ccx makes them: by slave face, then
-    /// by slave integration point.
+    /// by slave integration point; with node-to-surface contact by slave node.
     pub contact: Vec<ContactElementResult>,
 }
 
@@ -38,6 +38,9 @@ pub struct StepResult {
 /// `ener` of a contact spring element).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContactElementResult {
+    /// With node-to-surface contact the slave node of the element; the element, the face
+    /// and the natural coordinates below are not used then.
+    pub slave_node: Option<NodeId>,
     /// The element of the slave face.
     pub element: ElementId,
     /// The face of that element, from 1.
@@ -48,7 +51,8 @@ pub struct ContactElementResult {
     pub pair: usize,
     /// Where the slave integration point is.
     pub position: [f64; 3],
-    /// Unit normal of the master face opposite to it, pointing out of the master body.
+    /// Unit normal of the master face opposite to it, pointing out of the master body; zero
+    /// with node-to-surface contact, which does not report it.
     pub normal: [f64; 3],
     /// The slave area the point stands for.
     pub area: f64,

@@ -48,7 +48,7 @@ pub fn write_increment(
             PrintRequest::Section(section) => sections.push(section),
             PrintRequest::Contact(request) => match request.output {
                 ContactOutput::Force { pair } => contact_forces.push(pair),
-                _ => write_contact_print(out, request, time, result),
+                _ => write_contact_print(out, model, request, time, result),
             },
         }
     }
@@ -340,30 +340,48 @@ fn write_internal_energies(
     }
 }
 
-/// printout.f, printoutelem.f for surface-to-surface contact: one row per contact element,
-/// named by the element and the face of its slave face, so the rows of a face share their
-/// ids. CELS has a total as ELSE has; with TOTALS=ONLY ccx prints nothing for CDIS and CSTR.
-fn write_contact_print(out: &mut String, request: &ContactPrint, time: f64, result: &StepResult) {
+/// printout.f, printoutelem.f: one row per contact element. With surface-to-surface contact
+/// it is named by the element and the face of its slave face, so the rows of a face share
+/// their ids; with node-to-surface contact by its slave node. CELS has a total as ELSE has;
+/// with TOTALS=ONLY ccx prints nothing for CDIS and CSTR.
+fn write_contact_print(
+    out: &mut String,
+    model: &Model,
+    request: &ContactPrint,
+    time: f64,
+    result: &StepResult,
+) {
     let time = e14_7(time);
-    let (title, values): (_, fn(&ContactElementResult) -> Vec<f64>) = match request.output {
-        ContactOutput::Displacement => (
-            "relative contact displacement (slave element+face,normal,tang1,tang2)",
-            |e| vec![e.clearance, e.slip[0], e.slip[1]],
-        ),
-        ContactOutput::Stress => (
-            "contact stress (slave element+face,press,tang1,tang2)",
-            |e| vec![e.pressure, e.shear[0], e.shear[1]],
-        ),
-        ContactOutput::SpringEnergy => ("contact spring energy (slave element+face,energy)", |e| {
-            vec![e.energy]
-        }),
-        ContactOutput::Force { .. } => unreachable!("written by write_contact_forces"),
+    let (title, columns, values): (_, _, fn(&ContactElementResult) -> Vec<f64>) =
+        match request.output {
+            ContactOutput::Displacement => {
+                ("relative contact displacement", "normal,tang1,tang2", |e| {
+                    vec![e.clearance, e.slip[0], e.slip[1]]
+                })
+            }
+            ContactOutput::Stress => ("contact stress", "press,tang1,tang2", |e| {
+                vec![e.pressure, e.shear[0], e.shear[1]]
+            }),
+            ContactOutput::SpringEnergy => ("contact spring energy", "energy", |e| vec![e.energy]),
+            ContactOutput::Force { .. } => unreachable!("written by write_contact_forces"),
+        };
+    let slave = if model.node_to_surface_contact() {
+        "slave node"
+    } else {
+        "slave element+face"
     };
     if request.totals != Totals::Only {
         // ccx's format has no blank between `time` and the field.
-        writeln!(out, "\n {title} for all contact elements and time{time}\n").unwrap();
+        writeln!(
+            out,
+            "\n {title} ({slave},{columns}) for all contact elements and time{time}\n"
+        )
+        .unwrap();
         for element in &result.contact {
-            let ids = format!("{:>10} {:>10}", element.element, element.face);
+            let ids = match element.slave_node {
+                Some(node) => format!("{node:>10}"),
+                None => format!("{:>10} {:>10}", element.element, element.face),
+            };
             writeln!(out, "{ids}{}", e13_6_columns(&values(element))).unwrap();
         }
     }

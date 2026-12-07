@@ -825,6 +825,46 @@ fn contact_that_diverges_in_every_attempt_stops_after_the_converged_increments_l
     assert_status_file_matches_ccx(name);
 }
 
+#[test]
+fn slave_nodes_that_lift_off_a_node_to_surface_pair_match_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_partial_opening");
+}
+
+#[test]
+fn a_slow_increment_of_node_to_surface_contact_shortens_the_next_one_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_slow_convergence");
+}
+
+#[test]
+fn a_slave_surface_of_nodes_on_an_exponential_pressure_overclosure_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_nodes_exponential");
+}
+
+#[test]
+fn node_to_surface_contact_takes_an_initial_penetration_off_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_initial_penetration");
+}
+
+#[test]
+fn slave_nodes_that_slide_under_nlgeom_match_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_nlgeom");
+}
+
+#[test]
+fn node_to_surface_contact_keeps_its_spring_energies_over_two_steps_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_two_steps");
+}
+
+#[test]
+fn node_to_surface_contact_that_diverges_in_every_attempt_stops_like_ccx() {
+    let name = "contact_n2s_cutbacks_fails";
+    common::assert_failing_deck_matches_ccx(
+        name,
+        &["*ERROR in step 1, increment 2: too many cutbacks"],
+    );
+    assert_status_file_matches_ccx(name);
+}
+
 /// `*CONTACT PRINT, FREQUENCY=2` followed by `*CONTACT FILE, FREQUENCY=3` in a step of four
 /// increments: the last value read holds for both files.
 #[test]

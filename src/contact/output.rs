@@ -242,6 +242,7 @@ mod tests {
     /// pressure `pressure`.
     fn element(natural: [f64; 2], clearance: f64, pressure: f64) -> ContactElementResult {
         ContactElementResult {
+            slave_node: None,
             element: 1,
             face: 1,
             natural,

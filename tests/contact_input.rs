@@ -100,7 +100,7 @@ fn a_contact_pair_without_type_is_an_error_as_in_ccx() {
     assert_fails_with(
         solve_text("type.inp", &deck(&format!("{INTERACTION}{pair}"), "")),
         &[
-            "*CONTACTPAIR requires TYPE=",
+            "*CONTACT PAIR needs TYPE=",
             &format!("line {} of type.inp", CONTACT_LINE + 3),
         ],
     );
@@ -108,13 +108,7 @@ fn a_contact_pair_without_type_is_an_error_as_in_ccx() {
 
 #[test]
 fn contact_formulations_other_than_surface_to_surface_are_unsupported() {
-    for kind in [
-        "NODE TO SURFACE",
-        "MORTAR",
-        "LINMORTAR",
-        "PGLINMORTAR",
-        "MASSLESS",
-    ] {
+    for kind in ["MORTAR", "LINMORTAR", "PGLINMORTAR", "MASSLESS"] {
         let pair = PAIR.replace("SURFACE TO SURFACE", kind);
         let stripped = kind.replace(' ', "");
         assert_fails_with(
@@ -180,17 +174,15 @@ fn adjust_takes_a_distance_that_is_not_negative_or_a_defined_node_set() {
 }
 
 #[test]
-fn pressure_overclosure_other_than_linear_hard_and_tied_is_unsupported() {
-    for kind in ["TABULAR", "EXPONENTIAL"] {
-        let interaction = INTERACTION.replace("LINEAR", kind);
-        assert_fails_with(
-            solve_text("behavior.inp", &deck(&format!("{interaction}{PAIR}"), "")),
-            &[
-                &format!("unsupported PRESSURE-OVERCLOSURE={kind}"),
-                &format!("line {} of behavior.inp", CONTACT_LINE + 1),
-            ],
-        );
-    }
+fn a_tabular_pressure_overclosure_is_unsupported() {
+    let interaction = INTERACTION.replace("LINEAR", "TABULAR");
+    assert_fails_with(
+        solve_text("behavior.inp", &deck(&format!("{interaction}{PAIR}"), "")),
+        &[
+            "unsupported PRESSURE-OVERCLOSURE=TABULAR",
+            &format!("line {} of behavior.inp", CONTACT_LINE + 1),
+        ],
+    );
 }
 
 /// The warnings of an analysis about `*SURFACE BEHAVIOR` and `*CONTACT PAIR`.
@@ -498,5 +490,23 @@ fn a_contact_pair_in_a_deck_with_a_visco_step_is_unsupported() {
     assert_fails_with(
         solve_text("visco.inp", &deck),
         &["*CONTACT PAIR in a deck with a *VISCO step is not supported"],
+    );
+}
+
+#[test]
+fn force_statistics_of_a_node_to_surface_pair_are_unsupported() {
+    // A linear behaviour needs its tension value with node to surface.
+    let interaction = INTERACTION.replace("1.e7\n", "1.e7,1.\n");
+    let pair = PAIR.replace("SURFACE TO SURFACE", "NODE TO SURFACE");
+    assert!(interaction != INTERACTION && pair != PAIR);
+    assert_fails_with(
+        solve_text(
+            "force.inp",
+            &deck(
+                &format!("{interaction}{pair}"),
+                "*CONTACT PRINT,SLAVE=SLAVE,MASTER=MASTER\nCF\n",
+            ),
+        ),
+        &["*CONTACT PRINT: CF with node-to-surface contact is not supported"],
     );
 }
