@@ -5,4 +5,3 @@
 changefric spec #134: *CHANGE FRICTION over several steps
 changesurfbeh spec #134: *CHANGE SURFACE BEHAVIOR over several steps
 fricloop spec #134: friction loop over several steps
-friction1 spec #134: node-to-surface contact with friction
