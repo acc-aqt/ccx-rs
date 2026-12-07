@@ -23,7 +23,7 @@ pub const QUAD_GAUSS_2X2: [FacePoint; 4] = {
 pub const QUAD_GAUSS_1: [FacePoint; 1] = [([0.0, 0.0], 4.0)];
 
 /// Natural coordinates of the 4-node quad face corners (shape4q.f).
-const QUAD4_CORNERS: [[f64; 2]; 4] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+pub const QUAD4_CORNERS: [[f64; 2]; 4] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
 
 /// Nodal forces on a bilinear quad face: `f_a = -N_a p (t_xi x t_eta) w` summed over `points`.
 pub fn quad4_pressure(
@@ -144,6 +144,16 @@ pub enum FaceShape {
     Quad4,
     /// shape8q.f.
     Quad8,
+}
+
+impl FaceShape {
+    /// The number of corner nodes; they come first in the node list of a face.
+    pub fn corners(self) -> usize {
+        match self {
+            FaceShape::Tri3 | FaceShape::Tri6 => 3,
+            FaceShape::Quad4 | FaceShape::Quad8 => 4,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

@@ -9,7 +9,7 @@
 
 use super::face_nodes;
 use crate::analysis::ContactElementResult;
-use crate::elements::FaceShape;
+use crate::elements::{FaceShape, QUAD4_CORNERS};
 use crate::model::Model;
 
 /// COPEN, CSLIP1, CSLIP2, CPRESS, CSHEAR1, CSHEAR2 by node id; zero at a node of no slave
@@ -29,7 +29,7 @@ pub(crate) fn nodal_values(model: &Model, elements: &[ContactElementResult]) -> 
         for (&local, value) in face_nodes.iter().zip(corner_values(shape, group)) {
             at_nodes[local] = value;
         }
-        for &local in &face_nodes[corner_count(shape)..] {
+        for &local in &face_nodes[shape.corners()..] {
             let [a, b] = spec.midside_edges[local - spec.vertices];
             at_nodes[local] = std::array::from_fn(|k| (at_nodes[a][k] + at_nodes[b][k]) / 2.0);
         }
@@ -52,13 +52,6 @@ pub(crate) fn nodal_values(model: &Model, elements: &[ContactElementResult]) -> 
     sums
 }
 
-fn corner_count(shape: FaceShape) -> usize {
-    match shape {
-        FaceShape::Tri3 | FaceShape::Tri6 => 3,
-        FaceShape::Quad4 | FaceShape::Quad8 => 4,
-    }
-}
-
 /// The corner shape functions of a face at `natural` (ccx shape3tri.f, shape4q.f).
 fn corner_shape(shape: FaceShape, [xi, et]: [f64; 2]) -> Vec<f64> {
     match shape {
@@ -75,8 +68,6 @@ fn corner_shape(shape: FaceShape, [xi, et]: [f64; 2]) -> Vec<f64> {
     }
 }
 
-const QUAD_CORNERS: [[f64; 2]; 4] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
-
 /// The values at the corners of a slave face from its contact elements `group`.
 ///
 /// How ccx fits depends on their number: one element gives its values, two their mean, as
@@ -86,7 +77,7 @@ const QUAD_CORNERS: [[f64; 2]; 4] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.
 /// strictly. For one or two elements ccx takes the range from the first element alone, so
 /// one element gives zero and two give the values of the first.
 fn corner_values(shape: FaceShape, group: &[ContactElementResult]) -> Vec<[f64; 6]> {
-    let corners = corner_count(shape);
+    let corners = shape.corners();
     let values: Vec<[f64; 6]> = group.iter().map(stored_values).collect();
     let shapes: Vec<Vec<f64>> = group
         .iter()
@@ -98,7 +89,7 @@ fn corner_values(shape: FaceShape, group: &[ContactElementResult]) -> Vec<[f64; 
             let mean = std::array::from_fn(|k| 0.0 + values[0][k] * 0.5 + values[1][k] * 0.5);
             vec![mean; corners]
         }
-        3 if corners == 4 => QUAD_CORNERS
+        3 if corners == 4 => QUAD4_CORNERS
             .iter()
             .map(|&corner| {
                 std::array::from_fn(|k| {

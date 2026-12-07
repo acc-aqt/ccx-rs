@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use super::element::PointState;
 use super::master::Master;
 use super::node_element::{Friction, NodeContact, Spring};
-use super::{ContactElement, IncrementTime, face_nodes, position, projection, surface_faces};
+use super::{ContactElement, IncrementTime, element_face, position, projection, surface_faces};
 use crate::analysis::ContactElementResult;
 use crate::elements::{FaceShape, face_sample};
 use crate::material::dot;
@@ -54,7 +54,7 @@ struct Element {
 }
 
 /// A contact pair: its master surface, its slave nodes and the faces they take area from.
-struct Pair {
+struct NodePair {
     behavior: Spring,
     /// `*FRICTION` of the surface interaction.
     friction: Option<model::Friction>,
@@ -68,7 +68,7 @@ struct Pair {
 
 /// The node-to-surface contact pairs of a model during a step.
 pub(crate) struct NodeToSurface {
-    pairs: Vec<Pair>,
+    pairs: Vec<NodePair>,
     /// The contact elements have been made before in this step.
     started: bool,
     /// The contact elements, pair by pair in deck order, then by slave node.
@@ -114,20 +114,11 @@ fn area_share(shape: FaceShape, local: usize) -> f64 {
     }
 }
 
-fn corners(shape: FaceShape) -> usize {
-    match shape {
-        FaceShape::Tri3 | FaceShape::Tri6 => 3,
-        FaceShape::Quad4 | FaceShape::Quad8 => 4,
-    }
-}
-
 /// The face `face` (from 1) of element `id`.
 fn slave_face(model: &Model, id: usize, face: usize) -> SlaveFace {
-    let element = &model.elements[model.element_index[&id]];
-    let spec = &element.kind.spec().faces[face - 1];
-    let nodes = face_nodes(element.kind, face);
+    let (nodes, spec) = element_face(model, id, face);
     SlaveFace {
-        nodes: nodes.iter().map(|&n| element.nodes[n]).collect(),
+        nodes,
         shape: spec.shape,
         points: spec.points,
     }
@@ -162,7 +153,7 @@ fn from_nodes(model: &Model, surface: &[NodeId]) -> (Vec<SlaveFace>, Vec<SlaveNo
     for &id in &ids {
         let element = &model.elements[model.element_index[&id]];
         for (index, face) in element.kind.spec().faces.iter().enumerate() {
-            let mut key: Vec<NodeId> = face.nodes[..corners(face.shape)]
+            let mut key: Vec<NodeId> = face.nodes[..face.shape.corners()]
                 .iter()
                 .map(|&n| element.nodes[n])
                 .collect();
@@ -225,7 +216,7 @@ impl NodeToSurface {
             mut energies,
             mut states,
         } = committed;
-        let mut pairs: Vec<Pair> = Vec::new();
+        let mut pairs: Vec<NodePair> = Vec::new();
         let mut first_node = 0;
         for pair in &model.contact_pairs {
             let interaction = step.surface_interaction(model, pair.interaction);
@@ -238,7 +229,7 @@ impl NodeToSurface {
                 None => from_faces(model, &model.surfaces[&pair.slave]),
             };
             let count = nodes.len();
-            pairs.push(Pair {
+            pairs.push(NodePair {
                 behavior: Spring::of(behavior),
                 friction: interaction.friction,
                 master: Master::new(surface_faces(model, &pair.master)),

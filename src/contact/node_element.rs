@@ -12,7 +12,7 @@ use std::f64::consts::PI;
 
 use super::element::{PointState, tangential_directions};
 use super::projection;
-use crate::elements::{ElementStiffness, FaceShape};
+use crate::elements::{ElementStiffness, FaceShape, QUAD4_CORNERS};
 use crate::material::{cross, dot};
 use crate::model::PressureOverclosure;
 
@@ -119,7 +119,6 @@ struct Shape {
 }
 
 fn shape(shape: FaceShape, [xi, eta]: [f64; 2]) -> Shape {
-    const CORNERS: [[f64; 2]; 4] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
     let (mut value, mut first, mut second) = (Vec::new(), Vec::new(), Vec::new());
     let mut push = |n: f64, d: [f64; 2], dd: [f64; 3]| {
         value.push(n);
@@ -158,7 +157,7 @@ fn shape(shape: FaceShape, [xi, eta]: [f64; 2]) -> Shape {
             );
         }
         FaceShape::Quad4 => {
-            for [a_xi, a_eta] in CORNERS {
+            for [a_xi, a_eta] in QUAD4_CORNERS {
                 let (p, q) = (1.0 + a_xi * xi, 1.0 + a_eta * eta);
                 push(
                     p * q / 4.0,
@@ -168,7 +167,7 @@ fn shape(shape: FaceShape, [xi, eta]: [f64; 2]) -> Shape {
             }
         }
         FaceShape::Quad8 => {
-            for [a_xi, a_eta] in CORNERS {
+            for [a_xi, a_eta] in QUAD4_CORNERS {
                 let (p, q) = (1.0 + a_xi * xi, 1.0 + a_eta * eta);
                 let r = a_xi * xi + a_eta * eta - 1.0;
                 push(

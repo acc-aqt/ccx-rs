@@ -17,7 +17,7 @@ mod tests;
 mod tet;
 
 use c3d20::Integration;
-pub use face::{FaceSample, FaceShape, sample as face_sample};
+pub use face::{Face, FaceSample, FaceShape, QUAD4_CORNERS, sample as face_sample};
 pub use spec::{ElementType, ErrorHeuristic};
 
 pub use crate::material::Kinematics;
