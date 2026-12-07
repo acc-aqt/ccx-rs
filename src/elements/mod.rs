@@ -104,6 +104,12 @@ pub struct Evaluation<'a> {
     /// The element's points at the start of the increment, in ccx order; `None` before the
     /// first increment (undeformed, stress-free, zero state).
     pub committed: Option<&'a [PointState]>,
+    /// In ccx's linear first iteration of an increment (resultsmech.f, `iperturb(1)=-1`):
+    /// the element's node-major displacements at the start of the increment. The element is
+    /// then evaluated at the change of the displacements, with [`Kinematics::Small`]; each
+    /// law is evaluated at the Green-Lagrange strain of the start, and its stress is replaced
+    /// by its tangent times the linear strain of the change.
+    pub linear_from: Option<&'a [f64]>,
 }
 
 impl<'a> Evaluation<'a> {
@@ -118,6 +124,7 @@ impl<'a> Evaluation<'a> {
             time: Time::default(),
             orientation: None,
             committed: None,
+            linear_from: None,
         }
     }
 }

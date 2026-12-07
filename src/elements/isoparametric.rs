@@ -68,7 +68,8 @@ pub(super) fn empty_state(nodes: usize, points: usize) -> ElementState {
 /// `B^T C B`, and under large deformation `B = B(F)` plus the initial-stress part
 /// `dN_a S dN_b I`. Returns the law's tangent at the point. A law that asks for a cutback
 /// adds its request and the response it gives meanwhile, with the state left as committed; a
-/// law that stops the run is the error.
+/// law that stops the run is the error. In a linear first iteration
+/// (`Evaluation::linear_from`) `u` is the change of the displacements.
 pub(super) fn add_point(
     state: &mut ElementState,
     evaluation: &Evaluation<'_>,
@@ -87,6 +88,17 @@ pub(super) fn add_point(
         let strain = linear_strain(&b, u);
         (b, strain)
     };
+    // ccx calctotstrain.f, resultsmech.f (`iperturb(1)=-1`): in a linear first iteration the
+    // law sees the Green-Lagrange strain of the start of the increment, whatever the
+    // kinematics, and the deformation gradient of all displacements.
+    let (law_strain, law_f) = match evaluation.linear_from {
+        Some(start) => {
+            let total: Vec<f64> = u.iter().zip(start).map(|(u, start)| u + start).collect();
+            let strain = green_lagrange(&deformation_gradient(dn, start));
+            (strain, deformation_gradient(dn, &total))
+        }
+        None => (strain, f),
+    };
     let law = evaluation.law;
     let committed = evaluation
         .committed
@@ -97,8 +109,8 @@ pub(super) fn add_point(
     };
     let virgin_state = vec![0.0; law_state.len()];
     let input = LawInput {
-        strain,
-        deformation_gradient: f,
+        strain: law_strain,
+        deformation_gradient: law_f,
         committed: match committed {
             Some(point) => Committed {
                 strain: point.strain,
@@ -126,7 +138,15 @@ pub(super) fn add_point(
         }
         Err(LawFailure::Stop(message)) => return Err(message),
     };
-    let MaterialResponse { stress, tangent } = response;
+    let MaterialResponse {
+        mut stress,
+        tangent,
+    } = response;
+    if evaluation.linear_from.is_some() {
+        // ... and its stress is replaced by its tangent times the strain of the change,
+        // whatever stress the law returned.
+        stress = tangent.map(|row| row.iter().zip(&strain).map(|(c, e)| c * e).sum());
+    }
     add_material_part(&mut state.tangent.values, &b, &tangent, det, weight);
     if large {
         add_initial_stress_part(&mut state.tangent.values, dn, &stress, det * weight);

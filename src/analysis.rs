@@ -570,13 +570,17 @@ fn element_displacements(element: &Element, displacements: &[[f64; 3]]) -> Vec<f
 
 /// What a procedure hands to every element when it evaluates them at given displacements.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Iterate {
+pub(crate) struct Iterate<'a> {
     pub kinematics: Kinematics,
     pub response: Response,
     pub time: Time,
+    /// In ccx's linear first iteration of an increment: the displacements at its start. The
+    /// elements are then evaluated at the change of the displacements (see
+    /// `Evaluation::linear_from`).
+    pub linear_from: Option<&'a [[f64; 3]]>,
 }
 
-impl Iterate {
+impl Iterate<'_> {
     /// The recovery of a linear step.
     const LINEAR: Self = Iterate {
         kinematics: Kinematics::Small,
@@ -586,6 +590,7 @@ impl Iterate {
             total: 0.0,
             increment: 0.0,
         },
+        linear_from: None,
     };
 }
 
@@ -596,11 +601,14 @@ pub(crate) fn element_state(
     model: &Model,
     element: &Element,
     displacements: &[[f64; 3]],
-    iterate: &Iterate,
+    iterate: &Iterate<'_>,
     committed: Option<&[PointState]>,
 ) -> Result<ElementState> {
     let orientation = element_orientation(model, element);
     let law = material::law_of(model.material_of(element), orientation);
+    let linear_from = iterate
+        .linear_from
+        .map(|start| element_displacements(element, start));
     let evaluation = Evaluation {
         law: law.as_ref(),
         kinematics: iterate.kinematics,
@@ -608,6 +616,7 @@ pub(crate) fn element_state(
         time: iterate.time,
         orientation,
         committed,
+        linear_from: linear_from.as_deref(),
     };
     elements::element_state(
         element.kind,

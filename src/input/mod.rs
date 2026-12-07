@@ -6,6 +6,7 @@
 mod cards;
 mod equations;
 mod history;
+mod hyperelastic;
 mod loads;
 mod materials;
 mod requests;
@@ -209,7 +210,14 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*TRANSFORM", 50, DeckReader::read_transform),
     Keyword::ordered("*MATERIAL", 60, DeckReader::read_material),
     Keyword::ordered("*ELASTIC", 60, DeckReader::read_elastic),
+    Keyword::ordered(
+        "*DEFORMATIONPLASTICITY",
+        60,
+        DeckReader::read_deformation_plasticity,
+    ),
     Keyword::ordered("*DENSITY", 60, DeckReader::read_density),
+    Keyword::ordered("*HYPERELASTIC", 60, DeckReader::read_hyperelastic),
+    Keyword::ordered("*HYPERFOAM", 60, DeckReader::read_hyperfoam),
     Keyword::ordered("*PLASTIC", 60, DeckReader::read_plastic),
     Keyword::ordered("*USERMATERIAL", 60, DeckReader::read_user_material),
     Keyword::ordered("*DISTRIBUTION", 65, DeckReader::read_distribution),
@@ -312,7 +320,8 @@ impl DeckReader {
             if self.model.materials[material].law.is_none() {
                 let name = &self.model.materials[material].name;
                 return Err(Error::Model(format!(
-                    "material {name} has no law (no *ELASTIC and no *USER MATERIAL)"
+                    "material {name} has no law (no *DEFORMATION PLASTICITY, *ELASTIC or \
+                     *USER MATERIAL)"
                 )));
             }
         }

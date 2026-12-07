@@ -42,9 +42,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**56 of 643 CalculiX test decks** (8.7%) pass the gate against ccx 2.24 (57 in scope, 1 excluded, 0 expected failures).
+**62 of 643 CalculiX test decks** (9.6%) pass the gate against ccx 2.24 (63 in scope, 1 excluded, 0 expected failures).
 
-Supported: 2 of 20 analysis procedures, 8 of 68 element types and 33 of 155 keywords (24 of these items partially; 17 more keywords are accepted but have no effect).
+Supported: 2 of 20 analysis procedures, 8 of 68 element types and 36 of 155 keywords (27 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -148,7 +148,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 33 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 33 of 155 supported</summary>
+<summary>Keywords: 36 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -189,7 +189,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 33 of 155 keyw
 | `*DAMAGE INITIATION` | Not supported |  | 2 | 0 |
 | `*DAMPING` | Accepted (no effect) | Only used by dynamic analyses, which ccx-rs does not support. | 6 | — |
 | `*DASHPOT` | Not supported |  | 4 | 0 |
-| `*DEFORMATION PLASTICITY` | Not supported |  | 4 | 1 |
+| `*DEFORMATION PLASTICITY` | Partial | The Ramberg-Osgood law from E, nu, yield stress, exponent and yield offset at one temperature. As in ccx the card makes every step nonlinear and switches NLGEOM on, and the law is evaluated at the logarithmic strain. Constants the law cannot be evaluated with (yield stress or yield offset not positive, exponent below 1) are an error. Temperature tables are not supported. | 4 | — |
 | `*DENSITY` | Partial | One constant value (used by GRAV and CENTRIF loads). No temperature dependence. | 342 | — |
 | `*DEPVAR` | Not supported |  | 3 | 2 |
 | `*DESIGN RESPONSE` | Not supported |  | 27 | 0 |
@@ -232,8 +232,8 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 33 of 155 keyw
 | `*HCF` | Not supported |  | 2 | 0 |
 | `*HEADING` | Supported |  | 304 | — |
 | `*HEAT TRANSFER` | Not supported |  | 131 | 4 |
-| `*HYPERELASTIC` | Not supported |  | 2 | 2 |
-| `*HYPERFOAM` | Not supported |  | 1 | 1 |
+| `*HYPERELASTIC` | Partial | NEO HOOKE (C10, D1) and OGDEN with N=1 (mu1, alpha1, D1), at one temperature. As in ccx the card makes every step nonlinear and switches NLGEOM on for every step, and a zero D1 is replaced by the value that gives a Poisson's ratio of 0.475, with a warning. ARRUDA-BOYCE, MOONEY-RIVLIN, POLYNOMIAL (ccx's default without a model), REDUCED POLYNOMIAL, VAN DER WAALS, YEOH, OGDEN with N=2 or N=3 and temperature tables are errors. | 2 | — |
+| `*HYPERFOAM` | Partial | N=2 (mu1, alpha1, mu2, alpha2, nu1, nu2), at one temperature. As in ccx the card makes every step nonlinear and switches NLGEOM on for every step. N=1 (ccx's default without N=), N=3 and temperature tables are errors. | 1 | — |
 | `*INCLUDE` | Supported |  | 1 | — |
 | `*INITIAL CONDITIONS` | Not supported |  | 167 | 4 |
 | `*INITIAL MESH` | Not supported |  | 0 | 0 |
@@ -302,7 +302,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 33 of 155 keyw
 | `*UNCOUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 1 | 0 |
 | `*USE REFINED MESH` | Not supported |  | 1 | 1 |
 | `*USER ELEMENT` | Not supported |  | 9 | 0 |
-| `*USER MATERIAL` | Partial | CONSTANTS=n with the constants at one temperature, eight to a line as in ccx. The law is one of ccx's built-in laws, selected by the start of the material name as in ccx (umat_main.f); only LIN_ISO_EL (isotropic linear elasticity) is built. A name that selects another of ccx's built-in laws (ABAQUS, ABAQUSNL, ANISO_CREEP, CIARLET_EL, COMPRESSION_ONLY, ELASTIC_FIBER, IDEAL_GAS, JOHNSONCOOK, LIN_EL_COROT, SINGLE_CRYSTAL, SINGLE_CRYSTAL_CREEP, TENSION_ONLY, UNDO_NLGEOM_LIN_EL, UNDO_NLGEOM_LIN_ISO_EL) or none of them is an error: no user code is loaded (no USER routine, no @library). As in ccx the card makes every step nonlinear and switches NLGEOM off until a \*STEP, NLGEOM. A card without data lines (to be followed by \*ELASTIC), TYPE=THERMAL and temperature tables are not supported. | 20 | — |
+| `*USER MATERIAL` | Partial | CONSTANTS=n with the constants at one temperature, eight to a line as in ccx. The law is one of ccx's built-in laws, selected by the start of the material name as in ccx (umat_main.f); LIN_ISO_EL (isotropic linear elasticity), ABAQUS and ABAQUSNL are built. ABAQUS and ABAQUSNL are ccx's interfaces for Abaqus-style routines (ABAQUSNL hands the routine the logarithmic strain) and run ccx's sample routine umat.f only: isotropic linear elasticity from E, nu; no other routine can be supplied. A name that selects another of ccx's built-in laws (ANISO_CREEP, CIARLET_EL, COMPRESSION_ONLY, ELASTIC_FIBER, IDEAL_GAS, JOHNSONCOOK, LIN_EL_COROT, SINGLE_CRYSTAL, SINGLE_CRYSTAL_CREEP, TENSION_ONLY, UNDO_NLGEOM_LIN_EL, UNDO_NLGEOM_LIN_ISO_EL) or none of them is an error: no user code is loaded (no USER routine, no @library). As in ccx the card makes every step nonlinear and switches NLGEOM off until a \*STEP, NLGEOM. A card without data lines (to be followed by \*ELASTIC), TYPE=THERMAL and temperature tables are not supported. | 20 | — |
 | `*USER SECTION` | Not supported |  | 6 | 0 |
 | `*VALUES AT INFINITY` | Not supported |  | 1 | 0 |
 | `*VIEWFACTOR` | Not supported |  | 2 | 0 |
@@ -328,7 +328,7 @@ Supported: 2 of 20 analysis procedures, 8 of 68 element types and 33 of 155 keyw
 | \*STATIC solver choice | Solves with the direct solver named by SOLVER= (SPOOLES, PARDISO, PASTIX) or with ITERATIVE SCALING / ITERATIVE CHOLESKY. | Accepts the direct and the iterative solvers and solves all of them with its own direct sparse Cholesky (in Newton iterations, an indefinite tangent falls back to a pivoting LBLT factorization); for ITERATIVE SCALING / ITERATIVE CHOLESKY it prints a warning. Unknown values are hard errors. | The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance, so the warning says results differ from ccx within that tolerance. The test deck beampis is compared at a looser tolerance and beampic is excluded (see the tolerance decision and comparison note in bench/REPORT.md). |
 | Nonlinear increments that do not converge | Reattempts an increment with a smaller size after divergence or too slow convergence (not under DIRECT). It stops with exit status 201 after too many cutbacks or iterations, divergence under DIRECT, an increment below the minimum or INC= reached, keeping the output of the converged increments and adding the last iterate and its residual forces to the .frd. It prints no error message when an increment diverges under DIRECT. | Reattempts and stops at the same increments, with exit status 201 and the same .dat and .frd. Every stop prints an error naming the step, the increment and the reason, also for divergence under DIRECT. | A failed run should never look like a finished one. |
 | A face pressure added in a later nonlinear step | Keeps face pressures sorted by element and label (loadadd.f) but does not shift their end-of-step values of the previous step (xloadold) when a new pressure is inserted before existing ones, so in the next nonlinear step the pressures after the inserted one ramp from the previous value of their neighbour. | Ramps every face pressure from its own value at the end of the previous step (zero for a new one). | This is a ccx 2.24 defect. A pressure added after all existing ones in that order, or a step whose loaded faces were all loaded before, ramps the same in both. |
-| \*STEP, NLGEOM=NO after an NLGEOM step | Keeps its nonlinear procedure (Newton iterations) with small-strain elements. | Rejects the card with a hard error; before any NLGEOM step, NLGEOM=NO is a step without NLGEOM as in ccx. | No suite deck needs the combination. |
+| \*STEP, NLGEOM=NO after an NLGEOM step, or in a deck with \*HYPERELASTIC or \*HYPERFOAM | Keeps its nonlinear procedure (Newton iterations) with small-strain elements; a rubber or foam law then takes the linear strain as its Green-Lagrange strain. | Rejects the card with a hard error; before any NLGEOM step and without such a material, NLGEOM=NO is a step without NLGEOM as in ccx. | No suite deck needs the combination. |
 | \*USER MATERIAL whose name selects no law | Reads the card and stops at the first stress evaluation ("no user material subroutine defined"). A name starting with USER calls the routine umat_user.f, which is empty unless ccx was rebuilt with the user's code, and a name starting with @ loads a library. | Stops when it reads the card, with an error naming the material and the line, also for USER and @ names and for the built-in laws ccx-rs does not have yet. | ccx-rs loads no user code, and check mode must be able to tell from the input alone whether a deck runs. |
 | Steps after \*NO ANALYSIS | Reads and runs the deck one step at a time and stops after a \*NO ANALYSIS step, so later steps are neither run nor read: an error in them goes unreported. | Reads and checks the whole deck first, then also stops after the \*NO ANALYSIS step and writes the same .dat and .frd as ccx. | ccx-rs checks all input before it solves anything, so an unsupported or wrong card is never silently skipped. |
 | Status and convergence files | Writes the status file job.sta, with one row per attempt of an increment (step, increment, attempt, iterations, total, step and increment time; an abandoned attempt is marked U), and job.cvg, with the residuals of every iteration. | Writes the same job.sta, also for linear steps (one attempt of one iteration each) and for a run stopped by an error. Writes no job.cvg. | The status file shows whether both solvers took the same iterations. It is a diagnostic: comparisons with ccx do not gate it. |

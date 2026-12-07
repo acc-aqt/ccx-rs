@@ -24,7 +24,10 @@ pub enum Response {
     /// The law's stress and consistent tangent, and its new state.
     Full,
     /// The elastic stress and tangent, with the state left as committed (ccx `ielas=1`): the
-    /// linear first iteration of an increment whose prescribed displacements change.
+    /// linear first iteration of an increment whose prescribed displacements change. The
+    /// strain is then the one of the start of the increment and the deformation gradient the
+    /// one of its end (ccx calctotstrain.f), and only the tangent is used: the stress of the
+    /// iteration is the tangent times the linear strain of the displacement change.
     Elastic,
 }
 
