@@ -6,6 +6,12 @@
 //! plastic strain (tensor shear; under NLGEOM of `(I - Cp^-1) / 2`) and six of the back
 //! stress, each in the order xx, yy, zz, xy, xz, yz.
 //!
+//! Hardening is isotropic, kinematic or both (`*CYCLIC HARDENING`), see [`Hardening`]. The
+//! two routines disagree on the back stress: incplas.f moves it with the plastic flow,
+//! incplas_lin.f against it, so without NLGEOM a kinematically hardened point of ccx does not
+//! yield back early after a reversal and its stress depends on the increments taken. Both
+//! are built as they are in ccx.
+//!
 //! With `*CREEP` (kind -52) the same routines integrate the Norton law in a `*VISCO` step: the
 //! equivalent creep strain rate is `A q^n t^m`, with `q` the von Mises stress above the yield
 //! stress, taken at the end of the increment. A 14th state variable then holds the creep
@@ -46,7 +52,7 @@ impl Plastic {
             poissons_ratio: plastic.elastic.poissons_ratio,
             hardening: Hardening {
                 isotropic: plastic.isotropic.clone(),
-                kinematic: Vec::new(),
+                kinematic: plastic.kinematic.clone(),
             },
             creep: None,
         }
@@ -517,7 +523,7 @@ impl MaterialLaw for Plastic {
 }
 
 /// The hardening curves of a material (ccx `plconloc`). `HARDENING=KINEMATIC` and `COMBINED`
-/// fill the kinematic curve.
+/// fill the kinematic curve, `*CYCLIC HARDENING` adds the isotropic one to it.
 struct Hardening {
     isotropic: Vec<HardeningPoint>,
     kinematic: Vec<HardeningPoint>,
@@ -633,22 +639,7 @@ mod tests {
 
     /// Steel that hardens linearly from `yield_stress` to `hardened` at 10 % plastic strain.
     fn hardening_from(yield_stress: f64, hardened: f64) -> Plastic {
-        Plastic::new(&model::Plastic {
-            elastic: IsotropicElastic {
-                youngs_modulus: 210_000.0,
-                poissons_ratio: 0.3,
-            },
-            isotropic: vec![
-                HardeningPoint {
-                    strain: 0.0,
-                    stress: yield_stress,
-                },
-                HardeningPoint {
-                    strain: 0.1,
-                    stress: hardened,
-                },
-            ],
-        })
+        law(curve(yield_stress, hardened), Vec::new())
     }
 
     const INCREMENT: Time = Time {
@@ -875,6 +866,7 @@ mod tests {
                     poissons_ratio: 0.3,
                 },
                 isotropic,
+                kinematic: Vec::new(),
             },
             norton: model::Norton { a, n, m: 0.0 },
         })
@@ -1081,6 +1073,197 @@ mod tests {
             assert!(state[0] > 5e-5, "the point creeps: {state:?}");
             let tolerance = von_mises(&response.stress) / 250_000.0;
             assert_tangent_is_the_stress_derivative(&law, &input, tolerance);
+        }
+    }
+
+    fn curve(yield_stress: f64, hardened: f64) -> Vec<HardeningPoint> {
+        vec![
+            HardeningPoint {
+                strain: 0.0,
+                stress: yield_stress,
+            },
+            HardeningPoint {
+                strain: 0.1,
+                stress: hardened,
+            },
+        ]
+    }
+
+    fn law(isotropic: Vec<HardeningPoint>, kinematic: Vec<HardeningPoint>) -> Plastic {
+        Plastic::new(&model::Plastic {
+            elastic: IsotropicElastic {
+                youngs_modulus: 210_000.0,
+                poissons_ratio: 0.3,
+            },
+            isotropic,
+            kinematic,
+        })
+    }
+
+    /// Steel whose yield surface moves: 800 at first yield, the back stress grows by 800
+    /// over 10 % plastic strain.
+    fn kinematic_steel() -> Plastic {
+        law(Vec::new(), curve(YIELD_STRESS, 1_600.0))
+    }
+
+    /// Steel whose yield surface moves as that of [`kinematic_steel`] and grows by 400 over
+    /// 10 % plastic strain (`*CYCLIC HARDENING`).
+    fn combined_steel() -> Plastic {
+        law(curve(YIELD_STRESS, 1_200.0), curve(YIELD_STRESS, 1_600.0))
+    }
+
+    /// The state after `strain` from the virgin state.
+    fn state_after(law: &Plastic, strain: [f64; 6], kinematics: Kinematics) -> [f64; 13] {
+        let mut state = [0.0; 13];
+        law.evaluate(&input_in_an_increment(strain, kinematics), &mut state)
+            .unwrap();
+        state
+    }
+
+    #[test]
+    fn kinematic_hardening_gives_the_stress_of_isotropic_hardening_in_a_first_yielding() {
+        for kinematics in [Kinematics::Small, Kinematics::Large] {
+            let input = LawInput {
+                committed: Committed {
+                    state: &[0.0; 13],
+                    ..Committed::VIRGIN
+                },
+                ..input_in_an_increment(shear(0.02), kinematics)
+            };
+            let (isotropic, isotropic_state) = evaluate(&input);
+            let mut state = [0.0; 13];
+            let kinematic = kinematic_steel().evaluate(&input, &mut state).unwrap();
+            // The finite-strain form differs by terms of the order of the strain.
+            let tolerance = match kinematics {
+                Kinematics::Small => 1e-12,
+                Kinematics::Large => 1e-2,
+            };
+            for i in 0..6 {
+                let difference = kinematic.stress[i] - isotropic.stress[i];
+                assert!(
+                    difference.abs() < tolerance * YIELD_STRESS,
+                    "{i}: {difference}"
+                );
+            }
+            assert!((state[0] / isotropic_state[0] - 1.0).abs() < tolerance);
+        }
+    }
+
+    #[test]
+    fn under_nlgeom_the_back_stress_follows_the_plastic_flow() {
+        let state = state_after(&kinematic_steel(), shear(0.02), Kinematics::Large);
+        let (peeq, _) = sheared_past_yield(0.02);
+        let back_stress = HARDENING * peeq / 3.0_f64.sqrt();
+        // The finite-strain form differs by terms of the order of the strain.
+        assert!(
+            (state[BACK_STRESS + 3] / back_stress - 1.0).abs() < 0.05,
+            "{state:?}"
+        );
+    }
+
+    /// incplas_lin.f subtracts the growth of the back stress where incplas.f adds it, so
+    /// without NLGEOM the yield surface of ccx moves away from the stress. ccx-rs follows.
+    #[test]
+    fn without_nlgeom_the_back_stress_moves_against_the_plastic_flow_as_in_ccx() {
+        let state = state_after(&kinematic_steel(), shear(0.02), Kinematics::Small);
+        let (peeq, _) = sheared_past_yield(0.02);
+        let back_stress = -HARDENING * peeq / 3.0_f64.sqrt();
+        assert!(
+            (state[BACK_STRESS + 3] - back_stress).abs() < 1e-9,
+            "{state:?}"
+        );
+    }
+
+    /// The Bauschinger effect: after a reversal the point yields once the stress has dropped
+    /// by twice the size of the yield surface, which kinematic hardening leaves at the first
+    /// yield stress and combined hardening grows by its isotropic part only.
+    #[test]
+    fn under_nlgeom_a_point_yields_back_after_twice_the_size_of_its_yield_surface() {
+        let shear_stress = |law: &Plastic, gamma: f64, committed: &[f64; 13]| {
+            let input = LawInput {
+                committed: Committed {
+                    state: committed,
+                    ..Committed::VIRGIN
+                },
+                ..input_in_an_increment(shear(gamma), Kinematics::Large)
+            };
+            let mut state = *committed;
+            let response = law.evaluate(&input, &mut state).unwrap();
+            (response.stress[3], state[0])
+        };
+        for (law, isotropic_slope) in [(kinematic_steel(), 0.0), (combined_steel(), 4_000.0)] {
+            let loaded = state_after(&law, shear(0.02), Kinematics::Large);
+            let (stress, _) = shear_stress(&law, 0.02, &[0.0; 13]);
+            let size = (YIELD_STRESS + isotropic_slope * loaded[0]) / 3.0_f64.sqrt();
+            let back = |drop: f64| 0.02 - drop * 2.0 * size / SHEAR_MODULUS;
+            let (before, peeq_before) = shear_stress(&law, back(0.97), &loaded);
+            let (after, peeq_after) = shear_stress(&law, back(1.2), &loaded);
+            assert_eq!(peeq_before, loaded[0]);
+            assert!(peeq_after > loaded[0] + 1e-4);
+            assert!(((stress - before) / (0.97 * 2.0 * size) - 1.0).abs() < 0.02);
+            assert!(stress - after < 1.1 * 2.0 * size);
+        }
+    }
+
+    #[test]
+    fn the_small_strain_tangent_of_kinematic_and_combined_hardening_is_the_stress_derivative() {
+        let strain = [0.012, -0.004, 0.003, 0.01, -0.006, 0.004];
+        for law in [kinematic_steel(), combined_steel()] {
+            let virgin = [0.0; 13];
+            let yielded = state_after(&law, strain.map(|e| 0.6 * e), Kinematics::Small);
+            assert!(yielded[BACK_STRESS + 3].abs() > 1.0, "{yielded:?}");
+            for committed in [virgin, yielded] {
+                let input = LawInput {
+                    committed: Committed {
+                        state: &committed,
+                        ..Committed::VIRGIN
+                    },
+                    ..input_in_an_increment(strain, Kinematics::Small)
+                };
+                let mut state = committed;
+                law.evaluate(&input, &mut state).unwrap();
+                assert!(
+                    state[0] > committed[0] + 1e-3,
+                    "the point yields: {state:?}"
+                );
+                assert_tangent_is_the_stress_derivative(&law, &input, 1e-7);
+            }
+        }
+    }
+
+    /// As with isotropic hardening (see above), ccx's finite-strain tangent of a yielding
+    /// point is the derivative of its stress up to terms of the order of the yield stress
+    /// against the moduli; the back stress adds nothing to that.
+    #[test]
+    fn the_finite_strain_tangent_of_kinematic_and_combined_hardening_is_as_close_as_isotropic() {
+        let strain = [0.012, -0.004, 0.003, 0.01, -0.006, 0.004];
+        for (yield_stress, scale) in [(800.0, 1.0), (8.0, 0.01)] {
+            let kinematic = curve(yield_stress, yield_stress + 800.0);
+            let isotropic = curve(yield_stress, yield_stress + 400.0);
+            for law in [
+                law(Vec::new(), kinematic.clone()),
+                law(isotropic, kinematic),
+            ] {
+                let virgin = [0.0; 13];
+                let yielded = state_after(&law, strain.map(|e| 0.6 * e * scale), Kinematics::Large);
+                assert!(yielded[BACK_STRESS + 3].abs() > 0.01, "{yielded:?}");
+                for committed in [virgin, yielded] {
+                    let input = LawInput {
+                        committed: Committed {
+                            state: &committed,
+                            ..Committed::VIRGIN
+                        },
+                        ..input_in_an_increment(strain.map(|e| e * scale), Kinematics::Large)
+                    };
+                    let mut state = committed;
+                    law.evaluate(&input, &mut state).unwrap();
+                    assert!(
+                        state[0] > committed[0] + 3e-5,
+                        "the point yields: {state:?}"
+                    );
+                    assert_tangent_is_the_stress_derivative(&law, &input, yield_stress / 250_000.0);
+                }
+            }
         }
     }
 }

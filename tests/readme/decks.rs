@@ -164,13 +164,13 @@ mod tests {
         assert_eq!(counts.blocked_only(&DeckItem::Keyword("*NODE".into())), 0);
     }
 
-    /// Hand-checked on the suite: one deck (beampik) uses *CYCLIC HARDENING, and its other
-    /// keywords and its element type are supported.
+    /// Hand-checked on the suite: three decks (beam8b, beamb, beamb2) use *BUCKLE, and their
+    /// other keywords and their element types are supported.
     #[test]
-    fn cyclic_hardening_blocks_only_the_hand_checked_deck() {
+    fn buckle_blocks_only_the_hand_checked_decks() {
         let row = Row {
             kind: Kind::Keyword,
-            name: "*CYCLIC HARDENING".to_string(),
+            name: "*BUCKLE".to_string(),
             source: None,
             partial: false,
         };
@@ -178,6 +178,6 @@ mod tests {
             .iter()
             .map(|c| (c.cell)(&row))
             .collect();
-        assert_eq!(cells, ["1", "1"]);
+        assert_eq!(cells, ["3", "3"]);
     }
 }
