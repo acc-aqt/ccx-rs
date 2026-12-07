@@ -1,0 +1,233 @@
+//! The mesh cards: `*NODE`, `*ELEMENT`, `*NSET`, `*ELSET` and `*SURFACE`.
+
+use super::cards::{Card, DataLine};
+use super::{DeckReader, positive_id};
+use crate::error::Result;
+use crate::model::{Element, ElementType};
+
+impl DeckReader {
+    pub(super) fn read_nodes(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["NSET"])?;
+        let set = card.param("NSET").map(str::to_string);
+        for data in &card.data {
+            let id = positive_id(data, 0)?;
+            let coords = [data.real(1)?, data.real(2)?, data.real(3)?];
+            if self.model.nodes.len() <= id {
+                self.model.nodes.resize(id + 1, None);
+            }
+            self.model.nodes[id] = Some(coords);
+            if let Some(set) = &set {
+                self.model
+                    .node_sets
+                    .entry(set.clone())
+                    .or_default()
+                    .push(id);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn read_elements(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["TYPE", "ELSET"])?;
+        let label = card.required_param("TYPE")?;
+        let kind = ElementType::from_label(label)
+            .ok_or_else(|| card.error(format!("unsupported element type {label}")))?;
+        let set = card.param("ELSET").map(str::to_string);
+        let mut lines = card.data.iter();
+        while let Some(first) = lines.next() {
+            let id = positive_id(first, 0)?;
+            let mut nodes = Vec::with_capacity(kind.node_count());
+            let mut current = first;
+            let mut field = 1;
+            while nodes.len() < kind.node_count() {
+                if field >= current.fields.len() {
+                    current = lines.next().ok_or_else(|| {
+                        first.error(format!("element {id} needs {} nodes", kind.node_count()))
+                    })?;
+                    field = 0;
+                    continue;
+                }
+                let node = positive_id(current, field)?;
+                if self.model.node(node).is_none() {
+                    return Err(current.error(format!("element {id} uses undefined node {node}")));
+                }
+                nodes.push(node);
+                field += 1;
+            }
+            if self
+                .model
+                .element_index
+                .insert(id, self.model.elements.len())
+                .is_some()
+            {
+                return Err(first.error(format!("element {id} is defined twice")));
+            }
+            self.model.elements.push(Element {
+                id,
+                kind,
+                nodes,
+                material: None,
+                orientation: None,
+            });
+            if let Some(set) = &set {
+                self.model
+                    .element_sets
+                    .entry(set.clone())
+                    .or_default()
+                    .push(id);
+            }
+        }
+        Ok(())
+    }
+
+    /// `*NSET`/`*ELSET` (ccx noelsets.f). Sets are ordered lists with duplicates; re-opening
+    /// a set appends; a set name in a data line copies that set's current contents (a
+    /// reference to the set itself is ignored).
+    pub(super) fn read_set(&mut self, card: &Card, kind: SetKind) -> Result<()> {
+        let name_param = kind.parameter();
+        card.check_params(&[name_param, "GENERATE"])?;
+        let name = card.required_param(name_param)?.to_string();
+        let generate = card.params.iter().any(|p| p.name == "GENERATE");
+        let mut ids = Vec::new();
+        for data in &card.data {
+            if generate {
+                ids.extend(self.generated_set_ids(data, kind, &name)?);
+            } else {
+                for index in 0..data.fields.len() {
+                    ids.extend(self.listed_set_ids(data, index, kind, &name)?);
+                }
+            }
+        }
+        let sets = match kind {
+            SetKind::Node => &mut self.model.node_sets,
+            SetKind::Element => &mut self.model.element_sets,
+        };
+        // ccx drops a newly opened set that received no entries.
+        if !ids.is_empty() || sets.contains_key(&name) {
+            sets.entry(name).or_default().extend(ids);
+        }
+        Ok(())
+    }
+
+    /// A GENERATE line `first, last[, increment=1]`. As in ccx, `last` beyond the highest
+    /// id is clamped; element ids inside the range that are not defined are skipped.
+    fn generated_set_ids(&self, data: &DataLine, kind: SetKind, set: &str) -> Result<Vec<usize>> {
+        let first = positive_id(data, 0)?;
+        let last = data.int(1)?;
+        let increment = if data.field(2).is_empty() {
+            1
+        } else {
+            data.int(2)?
+        };
+        let highest = self.highest_id(kind);
+        if first > highest {
+            return Err(data.error(format!(
+                "start value {first} of set {set} exceeds the highest {} id {highest}",
+                kind.noun()
+            )));
+        }
+        let increment = usize::try_from(increment)
+            .ok()
+            .filter(|&inc| inc > 0)
+            .ok_or_else(|| data.error(format!("increment of set {set} must be positive")))?;
+        let last = usize::try_from(last).unwrap_or(0).min(highest);
+        Ok((first..=last)
+            .step_by(increment)
+            .filter(|&id| kind == SetKind::Node || self.model.element_index.contains_key(&id))
+            .collect())
+    }
+
+    /// One field of a non-GENERATE line: an id, or else the name of a set of the same kind.
+    fn listed_set_ids(
+        &self,
+        data: &DataLine,
+        index: usize,
+        kind: SetKind,
+        set: &str,
+    ) -> Result<Vec<usize>> {
+        let field = data.field(index);
+        if field.is_empty() {
+            return Ok(Vec::new());
+        }
+        if field.parse::<i64>().is_err() {
+            if field == set {
+                return Ok(Vec::new());
+            }
+            let sets = match kind {
+                SetKind::Node => &self.model.node_sets,
+                SetKind::Element => &self.model.element_sets,
+            };
+            return sets.get(field).cloned().ok_or_else(|| {
+                data.error(format!(
+                    "{} set {field} has not been defined yet",
+                    kind.noun()
+                ))
+            });
+        }
+        let id = positive_id(data, index)?;
+        // Node ids up to the highest node id stay in the set even if undefined (ccx prints
+        // them with zero results); element sets only hold defined elements.
+        let defined = match kind {
+            SetKind::Node => id <= self.highest_id(kind),
+            SetKind::Element => self.model.element_index.contains_key(&id),
+        };
+        if !defined {
+            return Err(data.error(format!("{} {id} in set {set} is not defined", kind.noun())));
+        }
+        Ok(vec![id])
+    }
+
+    fn highest_id(&self, kind: SetKind) -> usize {
+        match kind {
+            SetKind::Node => self.model.nodes.len().saturating_sub(1),
+            SetKind::Element => self.model.element_index.keys().copied().max().unwrap_or(0),
+        }
+    }
+
+    pub(super) fn read_surface(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["NAME", "TYPE"])?;
+        let name = card.required_param("NAME")?.to_string();
+        if let Some(kind) = card.param("TYPE")
+            && kind != "ELEMENT"
+        {
+            return Err(card.error(format!("unsupported *SURFACE TYPE={kind}")));
+        }
+        let mut faces = Vec::new();
+        for data in &card.data {
+            let label = data.field(1);
+            let face = label
+                .strip_prefix('S')
+                .and_then(|digit| digit.parse::<usize>().ok())
+                .ok_or_else(|| data.error(format!("unsupported surface face label {label}")))?;
+            for id in self.target_elements(data)? {
+                self.check_face(data, id, face)?;
+                faces.push((id, face));
+            }
+        }
+        // A repeated *SURFACE with the same name extends it (ccx surfaces.f).
+        self.model.surfaces.entry(name).or_default().extend(faces);
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SetKind {
+    Node,
+    Element,
+}
+
+impl SetKind {
+    fn parameter(self) -> &'static str {
+        match self {
+            SetKind::Node => "NSET",
+            SetKind::Element => "ELSET",
+        }
+    }
+
+    fn noun(self) -> &'static str {
+        match self {
+            SetKind::Node => "node",
+            SetKind::Element => "element",
+        }
+    }
+}

@@ -1,0 +1,353 @@
+//! The material cards: `*MATERIAL`, `*ELASTIC`, `*DENSITY`, `*DISTRIBUTION`, `*ORIENTATION`
+//! and `*SOLID SECTION`, and `*TRANSFORM`, which reads the same rectangular axes.
+
+use super::cards::{Card, DataLine};
+use super::{DeckReader, Distribution};
+use crate::error::Result;
+use crate::material::{self, Axes};
+use crate::model::{
+    AnisotropicConstants, Elastic, IsotropicElastic, Material, Orientation, Transform,
+    TransformKind,
+};
+
+impl DeckReader {
+    /// `*TRANSFORM, NSET=, TYPE=R|C` with one line `a1,a2,a3,b1,b2,b3` (ccx transforms.f).
+    pub(super) fn read_transform(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["NSET", "TYPE"])?;
+        let set = card.required_param("NSET")?;
+        let kind = match card.param("TYPE") {
+            None => TransformKind::Rectangular,
+            Some(t) if t.starts_with('R') => TransformKind::Rectangular,
+            Some(t) if t.starts_with('C') => TransformKind::Cylindrical,
+            Some(other) => return Err(card.error(format!("unsupported *TRANSFORM TYPE={other}"))),
+        };
+        let [data] = card.data.as_slice() else {
+            return Err(card.error("*TRANSFORM needs exactly one data line a1,a2,a3,b1,b2,b3"));
+        };
+        let a = [data.real(0)?, data.real(1)?, data.real(2)?];
+        let b = [data.real(3)?, data.real(4)?, data.real(5)?];
+        match kind {
+            TransformKind::Rectangular if material::rectangular_axes(a, b).is_none() => {
+                return Err(
+                    data.error("transform vectors a and b must be non-zero and not parallel")
+                );
+            }
+            TransformKind::Cylindrical if a == b => {
+                return Err(
+                    data.error("the two axis points of a cylindrical transform must differ")
+                );
+            }
+            _ => {}
+        }
+        let nodes = self
+            .model
+            .node_sets
+            .get(set)
+            .ok_or_else(|| card.error(format!("node set {set} is not defined")))?;
+        let index = self.model.transforms.len();
+        for &node in nodes {
+            self.model.node_transforms.insert(node, index);
+        }
+        self.model.transforms.push(Transform { kind, a, b });
+        Ok(())
+    }
+
+    pub(super) fn read_material(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["NAME"])?;
+        card.expect_no_data()?;
+        let name = card.required_param("NAME")?.to_string();
+        if self.model.materials.iter().any(|m| m.name == name) {
+            return Err(card.error(format!("material {name} is defined twice")));
+        }
+        self.model.materials.push(Material {
+            name,
+            elastic: None,
+            density: None,
+        });
+        Ok(())
+    }
+
+    pub(super) fn read_elastic(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["TYPE"])?;
+        let elastic = match card.param("TYPE") {
+            None => read_isotropic(card)?,
+            Some(kind) if kind.starts_with("ISO") => read_isotropic(card)?,
+            // elastics.f compares fixed-length prefixes of the value.
+            Some(kind) if kind.starts_with("ORTHO") => {
+                Elastic::Orthotropic(read_nine_constants(card)?)
+            }
+            Some(kind) if kind.starts_with("ENGINEERINGCONSTANTS") => {
+                Elastic::Orthotropic(material::engineering_constants(read_nine_constants(card)?))
+            }
+            Some(kind) if kind.starts_with("ANISO") => {
+                Elastic::Anisotropic(read_anisotropic_constants(card)?)
+            }
+            Some(kind) => return Err(card.error(format!("unsupported *ELASTIC TYPE={kind}"))),
+        };
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*ELASTIC outside *MATERIAL"))?;
+        material.elastic = Some(elastic);
+        Ok(())
+    }
+
+    pub(super) fn read_density(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*DENSITY outside *MATERIAL"))?;
+        let [data] = card.data.as_slice() else {
+            return Err(card.error(
+                "*DENSITY needs exactly one data line (temperature tables are unsupported)",
+            ));
+        };
+        if !data.field(1).is_empty() {
+            return Err(data.error("temperature-dependent density is not supported"));
+        }
+        material.density = Some(data.real(0)?);
+        Ok(())
+    }
+
+    /// `*DISTRIBUTION, NAME=`: lines `element or element set, a, b` (ccx distributions.f);
+    /// the first line, with an empty element field, is the default. A later line overrides an
+    /// earlier one for the elements it lists.
+    pub(super) fn read_distribution(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["NAME"])?;
+        let name = card.required_param("NAME")?.to_string();
+        if self.distributions.iter().any(|d| d.name == name) {
+            return Err(card.error(format!("distribution {name} is defined twice")));
+        }
+        if card.data.is_empty() {
+            return Err(card.error("*DISTRIBUTION needs at least one data line"));
+        }
+        let index = self.distributions.len();
+        let mut entries = Vec::with_capacity(card.data.len());
+        for data in &card.data {
+            for element in self.distribution_elements(data)? {
+                self.distributed_elements
+                    .insert(element, (index, entries.len()));
+            }
+            entries.push(rectangular_axes_from(data, 1)?);
+        }
+        self.distributions.push(Distribution {
+            name,
+            entries,
+            first_orientation: None,
+        });
+        Ok(())
+    }
+
+    /// Element indices of a distribution line: none for an empty field or 0, else the
+    /// element with that number or the elements of that set.
+    fn distribution_elements(&self, data: &DataLine) -> Result<Vec<usize>> {
+        let field = data.field(0);
+        if field.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let Ok(id) = field.parse::<i64>() {
+            if id <= 0 {
+                return Ok(Vec::new());
+            }
+            let index = usize::try_from(id)
+                .ok()
+                .and_then(|id| self.model.element_index.get(&id))
+                .ok_or_else(|| data.error(format!("element {id} is not defined")))?;
+            return Ok(vec![*index]);
+        }
+        let ids = self
+            .model
+            .element_sets
+            .get(field)
+            .ok_or_else(|| data.error(format!("element set {field} is not defined")))?;
+        Ok(ids.iter().map(|id| self.model.element_index[id]).collect())
+    }
+
+    /// `*ORIENTATION, NAME=, SYSTEM=R`: points a and b on local axes 1 and 2, or the name of a
+    /// `*DISTRIBUTION` whose entries become orientations of this name; then an optional line
+    /// `axis, angle` for an extra rotation about that local axis.
+    pub(super) fn read_orientation(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["NAME", "SYSTEM", "DEFINITION"])?;
+        let name = card.required_param("NAME")?.to_string();
+        if let Some(system) = card.param("SYSTEM")
+            && !system.starts_with('R')
+        {
+            return Err(card.error(format!("unsupported *ORIENTATION SYSTEM={system}")));
+        }
+        if card.param("DEFINITION").is_some_and(|d| d != "COORDINATES") {
+            return Err(card.error("only DEFINITION=COORDINATES is supported"));
+        }
+        if self.model.orientations.iter().any(|o| o.name == name) {
+            return Err(card.error(format!("orientation {name} is defined twice")));
+        }
+        let (points, rotation) = match card.data.as_slice() {
+            [points] => (points, None),
+            [points, rotation] => (points, Some(rotation)),
+            _ => return Err(card.error("*ORIENTATION needs one or two data lines")),
+        };
+        // orientations.f: a first field that is not a number names a distribution.
+        let field = points.field(0);
+        if !field.is_empty() && points.real(0).is_err() {
+            if let Some(line) = rotation {
+                // ccx 2.24 converts the angle to radians again for every entry.
+                return Err(line.error(
+                    "an extra rotation of an *ORIENTATION using a distribution is not supported",
+                ));
+            }
+            let distribution = self
+                .distributions
+                .iter_mut()
+                .find(|d| d.name == field)
+                .ok_or_else(|| points.error(format!("distribution {field} is not defined")))?;
+            if distribution.first_orientation.is_some() {
+                return Err(points.error(format!(
+                    "distribution {field} is already used by another *ORIENTATION"
+                )));
+            }
+            distribution.first_orientation = Some(self.model.orientations.len());
+            for &axes in &distribution.entries {
+                let name = name.clone();
+                self.model.orientations.push(Orientation { name, axes });
+            }
+            return Ok(());
+        }
+        let mut axes = rectangular_axes_from(points, 0)?;
+        if let Some(line) = rotation {
+            let axis = line.int(0)?;
+            if !(1..=3).contains(&axis) {
+                return Err(line.error(format!("rotation axis must be 1, 2 or 3, got {axis}")));
+            }
+            axes = material::rotate_about_local_axis(&axes, axis as usize - 1, line.real(1)?);
+        }
+        self.model.orientations.push(Orientation { name, axes });
+        Ok(())
+    }
+
+    pub(super) fn read_solid_section(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["ELSET", "MATERIAL", "ORIENTATION"])?;
+        card.expect_no_data()?;
+        let orientation = match card.param("ORIENTATION") {
+            None => None,
+            Some(name) => Some(
+                self.model
+                    .orientations
+                    .iter()
+                    .position(|o| o.name == name)
+                    .ok_or_else(|| card.error(format!("orientation {name} is not defined")))?,
+            ),
+        };
+        let set = card.required_param("ELSET")?;
+        let material_name = card.required_param("MATERIAL")?;
+        let material = self
+            .model
+            .materials
+            .iter()
+            .position(|m| m.name == material_name)
+            .ok_or_else(|| card.error(format!("material {material_name} is not defined")))?;
+        let ids = self
+            .model
+            .element_sets
+            .get(set)
+            .ok_or_else(|| card.error(format!("element set {set} is not defined")))?;
+        for id in ids {
+            let index = self.model.element_index[id];
+            // solidsections.f: an element listed in the distribution of the section's
+            // orientation gets its own entry; every other element the first (default) one.
+            let own = orientation.and_then(|default| {
+                let &(distribution, entry) = self.distributed_elements.get(&index)?;
+                let own = self.distributions[distribution].first_orientation? + entry;
+                let orientations = &self.model.orientations;
+                (orientations[own].name == orientations[default].name).then_some(own)
+            });
+            let element = &mut self.model.elements[index];
+            element.material = Some(material);
+            element.orientation = own.or(orientation);
+        }
+        Ok(())
+    }
+}
+
+/// `*ELASTIC` (TYPE=ISO): one line `E, nu[, T]`.
+fn read_isotropic(card: &Card) -> Result<Elastic> {
+    let [data] = card.data.as_slice() else {
+        return Err(
+            card.error("*ELASTIC needs exactly one data line (temperature tables are unsupported)")
+        );
+    };
+    let elastic = IsotropicElastic {
+        youngs_modulus: data.real(0)?,
+        poissons_ratio: data.real(1)?,
+    };
+    if elastic.youngs_modulus <= 0.0
+        || elastic.poissons_ratio >= 0.5
+        || elastic.poissons_ratio <= -1.0
+    {
+        return Err(data.error("invalid isotropic constants (need E > 0, -1 < nu < 0.5)"));
+    }
+    Ok(Elastic::Isotropic(elastic))
+}
+
+/// Rectangular axes from points a and b in the six fields starting at `first`.
+fn rectangular_axes_from(data: &DataLine, first: usize) -> Result<Axes> {
+    let point = |offset: usize| -> Result<[f64; 3]> {
+        Ok([
+            data.real(first + offset)?,
+            data.real(first + offset + 1)?,
+            data.real(first + offset + 2)?,
+        ])
+    };
+    material::rectangular_axes(point(0)?, point(3)?)
+        .ok_or_else(|| data.error("orientation points a and b must be non-zero and not parallel"))
+}
+
+/// `*ELASTIC, TYPE=ORTHO | ENGINEERING CONSTANTS` (ccx elastics.f): eight constants on the
+/// first line, the ninth and an optional temperature on the second.
+fn read_nine_constants(card: &Card) -> Result<[f64; 9]> {
+    let [first, second] = card.data.as_slice() else {
+        return Err(card.error(
+            "*ELASTIC needs exactly two data lines for nine constants \
+             (temperature tables are unsupported)",
+        ));
+    };
+    if first.fields.len() > 8 || second.fields.len() > 2 {
+        return Err(first.error("expected 8 constants on the first line and the 9th on the next"));
+    }
+    let mut values = [0.0; 9];
+    for (index, value) in values[..8].iter_mut().enumerate() {
+        *value = first.real(index)?;
+    }
+    values[8] = second.real(0)?;
+    Ok(values)
+}
+
+/// `*ELASTIC, TYPE=ANISO` (ccx elastics.f): constants 1-8, 9-16 and 17-21 on three lines,
+/// an optional temperature after the 21st.
+fn read_anisotropic_constants(card: &Card) -> Result<AnisotropicConstants> {
+    let [first, second, third] = card.data.as_slice() else {
+        return Err(card.error(
+            "*ELASTIC, TYPE=ANISO needs exactly three data lines for 21 constants \
+             (temperature tables are unsupported)",
+        ));
+    };
+    let mut values = [0.0; 21];
+    for (line, range, fields) in [
+        (first, 0..8, 8..=8),
+        (second, 8..16, 2..=8),
+        (third, 16..21, 5..=6),
+    ] {
+        if !fields.contains(&line.fields.len()) {
+            return Err(line.error(format!(
+                "expected constants {}-{} of TYPE=ANISO on this line",
+                range.start + 1,
+                range.end
+            )));
+        }
+        for (index, value) in range.clone().enumerate() {
+            values[value] = line.real(index)?;
+        }
+    }
+    Ok(values)
+}
