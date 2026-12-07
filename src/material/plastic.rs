@@ -69,15 +69,6 @@ impl Plastic {
         let (um2, al) = self.lame();
         let um = um2 / 2.0;
         let emec = tensor_shear(&input.strain);
-        // ccx's linear first iteration (resultsmech.f) keeps only the elastic tangent of this
-        // call and takes the stress as that tangent times the strain of the displacement
-        // change, which is the strain the procedure hands in here.
-        if input.response == Response::Elastic {
-            return Ok(MaterialResponse {
-                stress: self.hooke(&emec),
-                tangent: tangent_of(|i, j, k, l| isotropic_term(um, al, i, j, k, l)),
-            });
-        }
         let epini = state[0];
         let mut epl: [f64; 6] = std::array::from_fn(|i| state[PLASTIC_STRAIN + i]);
         let mut stbl: [f64; 6] = std::array::from_fn(|i| state[BACK_STRESS + i]);
@@ -97,7 +88,7 @@ impl Plastic {
             stress: trial,
             tangent: tangent_of(|i, j, k, l| isotropic_term(um, al, i, j, k, l)),
         };
-        if ftrial <= 1e-10 || input.time.increment < 1e-30 {
+        if ftrial <= 1e-10 || input.response == Response::Elastic || input.time.increment < 1e-30 {
             return Ok(elastic);
         }
 
@@ -619,22 +610,31 @@ mod tests {
     }
 
     #[test]
-    fn the_elastic_response_is_hookes_law_of_the_strain_handed_in_whatever_the_state() {
+    fn the_elastic_response_past_yield_has_the_elastic_tangent_and_keeps_the_state() {
         let mut committed = [0.0; 13];
         committed[0] = 0.01;
         committed[PLASTIC_STRAIN + 3] = 0.008;
-        let input = LawInput {
-            committed: Committed {
-                state: &committed,
-                ..Committed::VIRGIN
-            },
-            response: Response::Elastic,
-            ..input_in_an_increment(shear(0.05), Kinematics::Small)
-        };
-        let (response, state) = evaluate(&input);
-        assert!((response.stress[3] - SHEAR_MODULUS * 0.05).abs() < 1e-9);
-        assert!((response.tangent[3][3] - SHEAR_MODULUS).abs() < 1e-9);
-        assert_eq!(state, committed);
+        for kinematics in [Kinematics::Small, Kinematics::Large] {
+            let input = LawInput {
+                committed: Committed {
+                    state: &committed,
+                    ..Committed::VIRGIN
+                },
+                response: Response::Elastic,
+                ..input_in_an_increment(shear(0.05), kinematics)
+            };
+            let (response, state) = evaluate(&input);
+            let elastic_shear = 0.05 - 2.0 * committed[PLASTIC_STRAIN + 3];
+            let tolerance = match kinematics {
+                Kinematics::Small => 1e-12,
+                // The finite-strain form differs by terms of the order of the strain.
+                Kinematics::Large => 0.1,
+            };
+            let close = |actual: f64, expected: f64| (actual / expected - 1.0).abs() < tolerance;
+            assert!(close(response.stress[3], SHEAR_MODULUS * elastic_shear));
+            assert!(close(response.tangent[3][3], SHEAR_MODULUS));
+            assert_eq!(state, committed);
+        }
     }
 
     #[test]

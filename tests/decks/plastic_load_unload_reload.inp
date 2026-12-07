@@ -1,8 +1,9 @@
-** *PLASTIC with isotropic hardening without NLGEOM (ccx incplas_lin.f): two C3D8 elements
-** are loaded past yield by tip forces (step 1, into the second segment of the hardening
-** curve), unloaded (step 2) and loaded again by a prescribed tip displacement (step 3: the
-** linear first iteration starts from points with plastic strain). The plastic strain of a
-** step is what the next one starts from. Output of every increment.
+** *PLASTIC with isotropic hardening without NLGEOM (ccx incplas_lin.f): a C3D8 and a C3D8R
+** element are loaded past yield by tip forces (step 1, into the second segment of the
+** hardening curve), unloaded (step 2) and loaded again by a prescribed tip displacement
+** (step 3: the linear first iteration starts from points with plastic strain, and the
+** hourglass forces of the C3D8R from the displacements left by step 2). The plastic strain
+** of a step is what the next one starts from. Output of every increment.
 *NODE,NSET=NALL
 101,0.0,0.0,0.0
 103,0.0,0.0,1.0
@@ -18,7 +19,7 @@
 123,2.1,1.05,0.95
 *ELEMENT,TYPE=C3D8,ELSET=E1
 20,109,117,121,113,111,119,123,115
-*ELEMENT,TYPE=C3D8,ELSET=E2
+*ELEMENT,TYPE=C3D8R,ELSET=E2
 5,101,109,113,105,103,111,115,107
 *ELSET,ELSET=EALL
 E1,E2
