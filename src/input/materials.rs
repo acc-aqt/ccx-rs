@@ -503,6 +503,27 @@ impl DeckReader {
 /// What the material laws in use need from the steps: a law in a step that no deck checks
 /// against ccx, or that ccx solves in a way ccx-rs cannot follow, is an error found from the
 /// input alone.
+/// Checks the law of a material an element uses once the whole deck is read: it has one,
+/// and the cards that complete it are there.
+pub(super) fn check_law(material: &Material) -> Result<()> {
+    let name = &material.name;
+    let Some(law) = &material.law else {
+        return Err(Error::Model(format!(
+            "material {name} has no law: none of *DEFORMATION PLASTICITY, *ELASTIC, \
+             *HYPERELASTIC, *HYPERFOAM or *USER MATERIAL with its constants"
+        )));
+    };
+    material::check_depvar_given(material).map_err(Error::Model)?;
+    if let LawDefinition::MohrCoulomb(mohr_coulomb) = law
+        && mohr_coulomb.cohesion.is_empty()
+    {
+        return Err(Error::Model(format!(
+            "material {name} has a *MOHR COULOMB without *MOHR COULOMB HARDENING"
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn check_laws_in_steps(model: &Model, steps: &[Step]) -> Result<()> {
     let sections: BTreeSet<(usize, bool)> = model
         .elements

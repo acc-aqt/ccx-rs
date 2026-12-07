@@ -128,6 +128,17 @@ pub fn stress_derivative(law: &dyn MaterialLaw, input: &LawInput<'_>) -> Elastic
     derivative
 }
 
+/// Asserts that every value of `actual` is within `tolerance` of the one of `expected`.
+pub fn assert_close(actual: &[f64], expected: &[f64], tolerance: f64) {
+    assert_eq!(actual.len(), expected.len());
+    for (i, (a, e)) in actual.iter().zip(expected).enumerate() {
+        assert!(
+            (a - e).abs() <= tolerance,
+            "[{i}]: {a}, expected {e}\n{actual:?}\n{expected:?}"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

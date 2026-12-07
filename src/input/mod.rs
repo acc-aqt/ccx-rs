@@ -329,35 +329,7 @@ impl DeckReader {
             let material = element.material.ok_or_else(|| {
                 Error::Model(format!("element {} has no *SOLID SECTION", element.id))
             })?;
-            if self.model.materials[material].law.is_none() {
-                let name = &self.model.materials[material].name;
-                return Err(Error::Model(format!(
-                    "material {name} has no law: none of *DEFORMATION PLASTICITY, *ELASTIC, \
-                     *HYPERELASTIC, *HYPERFOAM or *USER MATERIAL with its constants"
-                )));
-            }
-            if let Some(LawDefinition::User(_)) = &self.model.materials[material].law
-                && self.model.materials[material].depvar.is_none()
-            {
-                let material = &self.model.materials[material];
-                let needed = crate::material::law_of(material, None).state_variables();
-                if needed > 0 {
-                    return Err(Error::Model(format!(
-                        "the user material {} keeps {needed} state variables but its material \
-                         has no *DEPVAR",
-                        material.name
-                    )));
-                }
-            }
-            if let Some(LawDefinition::MohrCoulomb(mohr_coulomb)) =
-                &self.model.materials[material].law
-                && mohr_coulomb.cohesion.is_empty()
-            {
-                let name = &self.model.materials[material].name;
-                return Err(Error::Model(format!(
-                    "material {name} has a *MOHR COULOMB without *MOHR COULOMB HARDENING"
-                )));
-            }
+            materials::check_law(&self.model.materials[material])?;
         }
         materials::check_laws_in_steps(&self.model, &steps)?;
         let density_loads = steps.iter().flat_map(|step| {

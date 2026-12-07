@@ -95,6 +95,22 @@ pub fn state_variables(model: &Model) -> usize {
         .unwrap_or(0)
 }
 
+/// Checks that a user material whose law keeps state variables has a `*DEPVAR`.
+pub fn check_depvar_given(material: &Material) -> Result<(), String> {
+    let (Some(LawDefinition::User(_)), None) = (&material.law, material.depvar) else {
+        return Ok(());
+    };
+    let needed = law_of(material, None).state_variables();
+    if needed > 0 {
+        return Err(format!(
+            "the user material {} keeps {needed} state variables but its material has no \
+             *DEPVAR",
+            material.name
+        ));
+    }
+    Ok(())
+}
+
 /// Checks that the `*DEPVAR` of a user material reserves the state variables its law keeps.
 /// ccx does not check this and writes past the end of its state array.
 pub fn check_depvar(material: &Material) -> Result<(), String> {

@@ -628,6 +628,7 @@ impl MaterialLaw for SingleCrystalCreep {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::material::tangent_check::assert_close;
     use crate::material::tangent_check::{
         assert_is_the_derivative, assert_tangent_is_the_stress_derivative, input_at,
         stress_derivative,
@@ -680,13 +681,6 @@ mod tests {
     fn resolved_in_crystal_axes(stress: &Tensor) -> [f64; SYSTEMS] {
         SLIP_SYSTEMS
             .map(|(normal, direction)| double_dot(&schmid_tensor(normal, direction), stress))
-    }
-
-    fn assert_close(actual: &[f64], expected: &[f64], tolerance: f64) {
-        assert_eq!(actual.len(), expected.len());
-        for (i, (a, e)) in actual.iter().zip(expected).enumerate() {
-            assert!((a - e).abs() <= tolerance, "[{i}]: {a}, expected {e}");
-        }
     }
 
     const STRETCH: [f64; 6] = [-0.002, -0.001, 0.006, 0.001, 0.0005, -0.0015];

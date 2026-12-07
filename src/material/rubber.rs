@@ -344,6 +344,7 @@ fn stretches(invariants: &Invariants) -> [Scalar; 3] {
 mod tests {
     use super::*;
     use crate::material::Kinematics;
+    use crate::material::tangent_check::assert_close;
     use crate::material::tangent_check::{assert_tangent_is_the_stress_derivative, input_at};
     use crate::model::HyperfoamTerm;
 
@@ -383,12 +384,6 @@ mod tests {
     fn response(law: &dyn MaterialLaw, strain: [f64; 6]) -> MaterialResponse {
         law.evaluate(&input_at(strain, Kinematics::Large), &mut [])
             .unwrap()
-    }
-
-    fn assert_close(actual: &[f64], expected: &[f64], tolerance: f64) {
-        for (a, e) in actual.iter().zip(expected) {
-            assert!((a - e).abs() <= tolerance, "{actual:?} is not {expected:?}");
-        }
     }
 
     /// The squared principal stretches of the strain `[e1, e2, e3, 0, 0, 0]`.

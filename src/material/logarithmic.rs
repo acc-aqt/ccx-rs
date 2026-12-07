@@ -221,12 +221,7 @@ pub(super) fn eigen(mut a: Matrix) -> ([f64; 3], Matrix) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn assert_close(actual: &[f64], expected: &[f64], tolerance: f64) {
-        for (a, e) in actual.iter().zip(expected) {
-            assert!((a - e).abs() <= tolerance, "{actual:?} is not {expected:?}");
-        }
-    }
+    use crate::material::tangent_check::assert_close;
 
     /// Stretches 1.2, 0.9 and 1.5 along the global axes.
     fn along_the_axes() -> Stretch {

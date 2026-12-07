@@ -171,6 +171,7 @@ fn symmetric_eigenvalues(a: &[[f64; 3]; 3]) -> [f64; 3] {
 mod tests {
     use super::*;
     use crate::material::Kinematics;
+    use crate::material::tangent_check::assert_close;
     use crate::material::tangent_check::{assert_tangent_is_the_stress_derivative, input_at};
 
     /// Lame constants of E = 210000, nu = 0.3.
@@ -201,15 +202,6 @@ mod tests {
         LawInput {
             deformation_gradient,
             ..input_at([0.0; 6], Kinematics::Large)
-        }
-    }
-
-    fn assert_close(actual: &[f64; 6], expected: &[f64; 6], tolerance: f64) {
-        for (a, e) in actual.iter().zip(expected) {
-            assert!(
-                (a - e).abs() < tolerance,
-                "{actual:?}, expected {expected:?}"
-            );
         }
     }
 
