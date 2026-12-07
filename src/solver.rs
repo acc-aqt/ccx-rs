@@ -399,6 +399,201 @@ mod tests {
         FaerCholesky::new(1).solve_indefinite(matrix, rhs, &mut PhaseTimes::default())
     }
 
+    fn solve(matrix: SymmetricMatrix, rhs: &[f64]) -> Result<Vec<f64>, SolverError> {
+        FaerCholesky::new(1).solve(matrix, rhs, &mut PhaseTimes::default())
+    }
+
+    /// A chain of springs along x: `springs[i]` joins unknowns `i` and `i + 1`, and
+    /// `support` joins unknown 0 to the ground.
+    fn spring_chain(support: Option<f64>, springs: &[f64]) -> SymmetricMatrix {
+        let size = springs.len() + 1;
+        let mut groups = vec![vec![0]];
+        groups.extend((0..springs.len()).map(|i| vec![i, i + 1]));
+        let positions = (0..size).map(|i| [i as f64, 0.0, 0.0]).collect();
+        let mut matrix = SymmetricMatrix::from_groups(&groups, positions);
+        if let Some(k) = support {
+            matrix.add_block(&[0], &[k]);
+        }
+        for (i, &k) in springs.iter().enumerate() {
+            matrix.add_block(&[i, i + 1], &[k, -k, -k, k]);
+        }
+        matrix
+    }
+
+    /// Unit springs from every unknown to the ground and to its `reach` next neighbours:
+    /// wide enough a band for a supernodal factorization.
+    fn banded(size: usize, reach: usize) -> SymmetricMatrix {
+        let groups: Vec<Vec<usize>> = (0..size - reach)
+            .map(|i| (i..=i + reach).collect())
+            .collect();
+        let positions = (0..size).map(|i| [i as f64, 0.0, 0.0]).collect();
+        let mut matrix = SymmetricMatrix::from_groups(&groups, positions);
+        for i in 0..size {
+            matrix.add_block(&[i], &[1.0]);
+            for j in i + 1..size.min(i + reach + 1) {
+                matrix.add_block(&[i, j], &[1.0, -1.0, -1.0, 1.0]);
+            }
+        }
+        matrix
+    }
+
+    /// The entry at (`row`, `col`) of the upper triangle, if the pattern holds it.
+    fn entry(matrix: &SymmetricMatrix, row: usize, col: usize) -> Option<f64> {
+        let column = matrix.col_ptr[col]..matrix.col_ptr[col + 1];
+        let k = matrix.row_idx[column.clone()]
+            .iter()
+            .position(|&r| r == row)?;
+        Some(matrix.values[column.start + k])
+    }
+
+    fn multiply(matrix: &SymmetricMatrix, x: &[f64]) -> Vec<f64> {
+        let mut product = vec![0.0; matrix.size];
+        for col in 0..matrix.size {
+            for k in matrix.col_ptr[col]..matrix.col_ptr[col + 1] {
+                let row = matrix.row_idx[k];
+                product[row] += matrix.values[k] * x[col];
+                if row != col {
+                    product[col] += matrix.values[k] * x[row];
+                }
+            }
+        }
+        product
+    }
+
+    #[test]
+    fn overlapping_blocks_are_summed() {
+        let mut matrix = SymmetricMatrix::from_groups(&[vec![0, 1], vec![1, 2]], vec![[0.0; 3]; 3]);
+        matrix.add_block(&[0, 1], &[1.0, 2.0, 2.0, 3.0]);
+        matrix.add_block(&[1, 2], &[10.0, 20.0, 20.0, 30.0]);
+        assert_eq!(entry(&matrix, 0, 0), Some(1.0));
+        assert_eq!(entry(&matrix, 0, 1), Some(2.0));
+        assert_eq!(entry(&matrix, 1, 1), Some(13.0));
+        assert_eq!(entry(&matrix, 1, 2), Some(20.0));
+        assert_eq!(entry(&matrix, 2, 2), Some(30.0));
+        assert_eq!(entry(&matrix, 0, 2), None);
+    }
+
+    #[test]
+    fn repeated_blocks_on_one_entry_add_up() {
+        let mut matrix = two_by_two(1.0, 2.0, 3.0);
+        matrix.add_block(&[0, 1], &[0.5, 0.25, 0.25, 0.125]);
+        assert_eq!(entry(&matrix, 0, 0), Some(1.5));
+        assert_eq!(entry(&matrix, 0, 1), Some(2.25));
+        assert_eq!(entry(&matrix, 1, 1), Some(3.125));
+    }
+
+    #[test]
+    fn scaling_gives_a_unit_diagonal() {
+        let (scaled, scale) =
+            scaled_matrix(two_by_two(4.0, 2.0, 16.0), false).expect("positive diagonal");
+        assert_eq!(scale, [0.5, 0.25]);
+        assert_eq!(scaled.val(), [1.0, 0.25, 1.0]);
+    }
+
+    #[test]
+    fn a_spring_chain_under_a_tip_load_is_solved() {
+        // Unit springs under a unit tip load: unknown i moves by i + 1.
+        let size = 200;
+        let mut rhs = vec![0.0; size];
+        rhs[size - 1] = 1.0;
+        let x = solve(spring_chain(Some(1.0), &vec![1.0; size - 1]), &rhs).expect("supported");
+        for (i, actual) in x.iter().enumerate() {
+            let expected = (i + 1) as f64;
+            assert!(
+                (actual - expected).abs() < 1e-9 * expected,
+                "unknown {i}: {actual} vs {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_supernodal_system_is_solved_on_one_and_on_several_threads() {
+        let matrix = banded(400, 60);
+        let symbolic = symbolic_factorization(
+            &matrix,
+            &mut PhaseTimes::default(),
+            SupernodalThreshold::AUTO,
+        )
+        .expect("symbolic factorization");
+        assert!(matches!(symbolic.raw(), SymbolicCholeskyRaw::Supernodal(_)));
+
+        let expected: Vec<f64> = (0..matrix.size).map(|i| (i % 5) as f64 - 2.0).collect();
+        let rhs = multiply(&matrix, &expected);
+        for threads in [1, 4] {
+            let x = FaerCholesky::new(threads)
+                .solve(matrix.clone(), &rhs, &mut PhaseTimes::default())
+                .expect("positive definite");
+            for (i, (actual, expected)) in x.iter().zip(&expected).enumerate() {
+                assert!(
+                    (actual - expected).abs() < 1e-12,
+                    "{threads} threads, unknown {i}: {actual} vs {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_badly_scaled_system_is_solved_to_a_small_residual() {
+        // Stiffnesses falling from 1e7 at the support to 1e-7 at the tip.
+        let size = 100;
+        let stiffness = |i: usize| 10f64.powf(7.0 - 14.0 * i as f64 / (size - 1) as f64);
+        let springs: Vec<f64> = (1..size).map(stiffness).collect();
+        let matrix = spring_chain(Some(stiffness(0)), &springs);
+        let diagonals: Vec<f64> = (0..size).map(|i| entry(&matrix, i, i).unwrap()).collect();
+        assert!(diagonals[0] > 1e6 && diagonals[size - 1] < 1e-6);
+
+        let rhs: Vec<f64> = (0..size).map(|i| 1.0 + (i % 3) as f64).collect();
+        let x = solve(matrix.clone(), &rhs).expect("supported chain");
+
+        // Each residual is measured against the magnitude of its own row, |K| |x| + |b|,
+        // so the soft rows count as much as the stiff ones.
+        let product = multiply(&matrix, &x);
+        let mut magnitudes = matrix;
+        magnitudes.values.iter_mut().for_each(|v| *v = v.abs());
+        let x_magnitudes: Vec<f64> = x.iter().map(|v| v.abs()).collect();
+        let row_scale = multiply(&magnitudes, &x_magnitudes);
+        for i in 0..size {
+            let residual = (rhs[i] - product[i]).abs();
+            assert!(
+                residual < 1e-12 * (row_scale[i] + rhs[i].abs()),
+                "row {i}: residual {residual}, scale {}",
+                row_scale[i]
+            );
+        }
+    }
+
+    #[test]
+    fn a_zero_or_negative_diagonal_is_singular() {
+        for diagonal in [0.0, -1.0] {
+            let scaled = scaled_matrix(two_by_two(diagonal, 0.5, 1.0), false);
+            assert!(
+                matches!(scaled, Err(SolverError::Singular)),
+                "diagonal {diagonal}"
+            );
+            let outcome = solve(two_by_two(diagonal, 0.5, 1.0), &[1.0, 1.0]);
+            assert!(
+                matches!(outcome, Err(SolverError::Singular)),
+                "diagonal {diagonal}: {outcome:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unsupported_spring_chain_is_singular() {
+        // Uneven stiffnesses leave a round-off pivot, not an exact zero, for the rigid-body
+        // mode, so only `PIVOT_TOLERANCE` can tell that the chain is free.
+        for size in [3, 200] {
+            let springs: Vec<f64> = (1..size).map(|i| 1.0 + 0.3 * (i % 7) as f64).collect();
+            let mut rhs = vec![0.0; size];
+            rhs[size - 1] = 1.0;
+            let outcome = solve(spring_chain(None, &springs), &rhs);
+            assert!(
+                matches!(outcome, Err(SolverError::Singular)),
+                "{size} unknowns: {outcome:?}"
+            );
+        }
+    }
+
     #[test]
     fn an_indefinite_system_with_a_zero_diagonal_is_solved() {
         // [[0, 2], [2, 1]] x = [4, 5]: x1 = 2, x0 = (5 - 2) / 2.
