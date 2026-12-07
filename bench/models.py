@@ -56,6 +56,7 @@ MEDIA = {
     "nafems_le1": Media(4, "xy", TOP),
     "nafems_le10": Media(4, "isometric", ISOMETRIC),
     "torsion": Media(8, "isometric", ISOMETRIC),
+    "nafems_r0031_1": Media(4, "isometric", ISOMETRIC),
 }
 
 SKIPPED = {

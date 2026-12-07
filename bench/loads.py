@@ -79,3 +79,17 @@ def traction_forces(mesh, faces, traction):
             for n, value in zip(face.nodes, N, strict=True):
                 forces[n] += value * t * area * w
     return dict(forces)
+
+
+def line_weights(positions, quadratic):
+    """Length each node of a straight element-edge line carries under a uniform line load:
+    positions are the nodes' coordinates along the line, in order. Linear edges give each end
+    half their length; a quadratic edge (corner, midside, corner) 1/6, 4/6, 1/6 of it."""
+    step = 2 if quadratic else 1
+    shares = (1 / 6, 4 / 6, 1 / 6) if quadratic else (1 / 2, 1 / 2)
+    weights = [0.0] * len(positions)
+    for first in range(0, len(positions) - 1, step):
+        length = positions[first + step] - positions[first]
+        for offset, share in enumerate(shares):
+            weights[first + offset] += share * length
+    return weights

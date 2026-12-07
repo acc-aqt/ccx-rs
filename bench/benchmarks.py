@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 import mesh as meshing
 import outputs
-from loads import traction_forces
+from loads import line_weights, traction_forces
 
 LINEAR_LEVELS = [2, 4, 8, 16]
 QUADRATIC_LEVELS = [1, 2, 4, 8]
@@ -1579,6 +1579,121 @@ class NafemsLE10(_EllipticQuarter):
         return self._deck(kind, level, m, "NAFEMS LE10 thick plate", sorted(constraints), dload, d)
 
 
+class NafemsR0031_1(Benchmark):
+    """NAFEMS R0031/1, laminated strip under three-point bending, meshed with solids.
+
+    Strip 50 x 10 x 1 mm (x, y, z; z = 0 at the bottom), simply supported on the lines x = 10
+    and x = 40 of the bottom face, line load 10 N/mm in -z on the line x = 25 of the top face
+    across the full width (100 N). Seven plies from the bottom, 0 / 90 / 0 / 90 / 0 / 90 / 0,
+    each 0.1 mm thick except the middle 90 degree ply of 0.4 mm. One material (MPa):
+    E1 = 100000, E2 = E3 = 5000, nu12 = 0.4, nu13 = nu23 = 0.3, G12 = 3000, G13 = G23 = 2000,
+    with the fibre (axis 1) along x in a 0 degree ply and along y in a 90 degree ply.
+    Targets: sxx = 683.9 MPa at E = (25, 5, 0), szx = -4.1 MPa at D = (25, 5, 0.1) on the
+    interface of plies 1 and 2, uz = -1.06 mm at E.
+
+    Source of the problem data and the targets: the Abaqus 2016 Benchmarks Guide, section
+    4.9.1 "R0031(1): Laminated strip under three-point bending", and the SOLVIA Verification
+    Manual v99.0, example A89. E3 and nu13 are stated in the Abaqus guide only. The origin of
+    the test, NAFEMS report R0031 (Composite Benchmarks, Hardy), was not available to check
+    against.
+
+    The targets reproduce from compound-beam theory (683.89 MPa, -4.103 MPa and 1.063 mm
+    with a shear term), so they are values of a 1D laminate and not of the 3D problem solved
+    here. That origin is inferred from this check and is not quoted from a source. The
+    criterion is therefore the finest mesh within 5%; the rate is only reported.
+
+    The shear stress is read at mid shear span, (17.5, 5, 0.1), instead of at D: D lies under
+    the load line, where szx is zero by symmetry in 3D and the nodal value is an artefact of
+    the mesh. Beam theory gives the same -4.1 anywhere between support and load. The .frd
+    value of a node on the interface is the mean over both plies, which is right for szx
+    because it is continuous there. All stresses are .frd nodal values in the global axes.
+
+    Model: the quarter 0 <= x <= 25, 0 <= y <= 5 with ux = 0 on x = 25 and uy = 0 on y = 5;
+    the edge y = 0 is free and the unloaded overhang 0 <= x <= 10 is meshed. uz = 0 on the
+    node line x = 10 of the bottom face; the load is a *CLOAD on the node line x = 25 of the
+    top face with the consistent weights of the element edges (5 N/mm on the quarter, 25 N).
+    Level n = 10n x n x 10n cells, so every layer is 0.1/n thick: n elements through a thin
+    ply, 4n through the middle one.
+    """
+
+    name = "nafems_r0031_1"
+    quantities = {"sxx_e": "stress", "szx_shear_span": "stress", "uz_e": "displacement"}
+    finest_limit = 0.05
+    rate_criterion = False
+    LENGTH, WIDTH, THICKNESS = 25.0, 5.0, 1.0  # of the quarter model
+    X_SUPPORT, X_SHEAR = 10.0, 17.5
+    PLY = 0.1  # thickness of a thin ply; the middle ply spans slabs 3 to 6
+    SLABS_0 = {0, 2, 7, 9}  # the 0.1 mm slabs, counted from the bottom, with the fibre along x
+    LINE_LOAD = 5.0  # N/mm on the quarter model: half of 10 N/mm, on the symmetry plane
+
+    def levels(self, kind):
+        return [1, 2, 4] if kind in meshing.QUADRATIC else [2, 4, 8]
+
+    def exact(self):
+        return {"sxx_e": 683.9, "szx_shear_span": -4.1, "uz_e": -1.06}
+
+    def case(self, kind, level):
+        L, W, T = self.LENGTH, self.WIDTH, self.THICKNESS
+        m = meshing.block(kind, (10 * level, level, 10 * level), (L, W, T))
+        plies = {"PLY0": [], "PLY90": []}
+        for number, element in enumerate(m.elements, 1):
+            z = sum(m.nodes[n][2] for n in element) / len(element)
+            plies["PLY0" if int(z / self.PLY) in self.SLABS_0 else "PLY90"].append(number)
+        support = m.nodes_where(lambda x, y, z: _close(x, self.X_SUPPORT) and _close(z, 0))
+        loaded = sorted(
+            m.nodes_where(lambda x, y, z: _close(x, L) and _close(z, T)),
+            key=lambda n: m.nodes[n][1],
+        )
+        weights = line_weights([m.nodes[n][1] for n in loaded], kind in meshing.QUADRATIC)
+        e = m.node_at((L, W, 0.0))
+        shear = m.node_at((self.X_SHEAR, W, self.PLY))
+
+        lines = [f"** NAFEMS R0031/1 laminated strip, {kind}, level {level}"]
+        lines += m.inp_lines()
+        for name, elements in plies.items():
+            lines += [f"*ELSET,ELSET={name}"] + meshing.id_lines(elements)
+        lines += _nset("E", [e])
+        lines += [
+            "*MATERIAL,NAME=PLY",
+            "*ELASTIC,TYPE=ENGINEERING CONSTANTS",
+            "100000,5000,5000,0.4,0.3,0.3,3000,2000,",
+            "2000",
+            "*ORIENTATION,NAME=FIBRE_X",
+            "1,0,0,0,1,0",
+            "*ORIENTATION,NAME=FIBRE_Y",
+            "0,1,0,-1,0,0",
+            "*SOLID SECTION,ELSET=PLY0,MATERIAL=PLY,ORIENTATION=FIBRE_X",
+            "*SOLID SECTION,ELSET=PLY90,MATERIAL=PLY,ORIENTATION=FIBRE_Y",
+            "*STEP",
+            "*STATIC",
+            "*BOUNDARY",
+        ]
+        lines += [f"{n},1,1,0." for n in m.nodes_where(lambda x, y, z: _close(x, L))]
+        lines += [f"{n},2,2,0." for n in m.nodes_where(lambda x, y, z: _close(y, W))]
+        lines += [f"{n},3,3,0." for n in support]
+        lines.append("*CLOAD")
+        lines += [f"{n},3,{-self.LINE_LOAD * w:.12g}" for n, w in zip(loaded, weights, strict=True)]
+        lines += ["*NODE PRINT,NSET=E", "U", "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+        return Case(
+            self.name,
+            kind,
+            level,
+            self.PLY / level,
+            m.dof,
+            "\n".join(lines),
+            {"E": e, "shear": shear},
+        )
+
+    def extract(self, case, dat, frd):
+        stress = outputs.frd_field(frd, "STRESS")
+        displacement = outputs.dat_block(dat, "displacements (vx,vy,vz) for set E")
+        return {
+            "sxx_e": stress[case.probes["E"]][0],
+            "szx_shear_span": stress[case.probes["shear"]][5],
+            "uz_e": displacement.rows[0][2],
+        }
+
+
 BENCHMARKS = {
     b.name: b
     for b in (
@@ -1595,6 +1710,7 @@ BENCHMARKS = {
         LameSphere(),
         NafemsLE1(),
         NafemsLE10(),
+        NafemsR0031_1(),
         RotatingBar(),
         RotatingDisk(),
         Torsion(),
