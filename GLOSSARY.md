@@ -34,6 +34,11 @@ _Avoid_: load step, substep
 **Iteration**:
 One correction of the solution within an increment.
 
+**Attempt**:
+One run of iterations for an increment at one size: it converges, and is then the increment, or
+is abandoned. A reattempt is an attempt after an abandoned one of the same increment.
+_Avoid_: try, retry, cutback (which is the abandoning)
+
 **Step history**:
 What carries over from one step to the next: loads and boundaries (kept, modified or replaced),
 fixed displacements and output requests.
@@ -81,6 +86,51 @@ A material defined by `*USER MATERIAL`. Its material law is one of ccx's built-i
 selected by the start of the material's name (LIN_ISO_EL, ABAQUS, ...); ccx-rs loads no
 user-written code.
 _Avoid_: umat, user subroutine
+
+## Contact
+
+**Contact pair**:
+A slave surface and a master surface that may not penetrate each other, joined by a
+`*CONTACT PAIR` card under one surface interaction.
+_Avoid_: contact definition, contact
+
+**Slave surface**:
+The surface of a contact pair whose contact points are checked against the other surface.
+_Avoid_: dependent surface, secondary surface
+
+**Master surface**:
+The surface of a contact pair whose faces the contact points of the slave surface are checked
+against.
+_Avoid_: independent surface, main surface
+
+**Formulation**:
+How a contact pair is enforced: surface to surface or node to surface, both by a penalty. All
+contact pairs of a deck have the same one.
+_Avoid_: contact type, contact algorithm
+
+**Contact point**:
+A point of the slave surface that can come into contact: a slave integration point with
+surface to surface, a slave node with node to surface.
+
+**Contact element**:
+A contact point together with the master face opposite to it, while the two are in contact;
+it carries the contact force. Contact elements come and go from iteration to iteration.
+_Avoid_: contact spring, gap element
+
+**Surface interaction**:
+The contact law of the contact pairs that name it: a pressure-overclosure
+(`*SURFACE BEHAVIOR`) and, optionally, friction (`*FRICTION`).
+_Avoid_: contact property, contact material
+
+**Tied**:
+A surface interaction that holds its contact points on the master surface in tension and
+against sliding as well.
+_Avoid_: glued, bonded, `*TIE` (another card)
+
+**Softening**:
+Dividing the contact stiffness by 100 in a reattempt until its iterations converge, after
+which they go on at the full stiffness.
+_Avoid_: scaling, relaxation
 
 ## Coverage
 
