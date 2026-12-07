@@ -2,6 +2,8 @@
 //! umat_main.f). No user code is loaded.
 
 use super::MaterialLaw;
+use super::abaqus::Abaqus;
+use super::abaqus_nl::AbaqusNl;
 use super::lin_iso_el::LinIsoEl;
 
 /// Builds a law from the constants of the card, or says why they do not fit it.
@@ -11,8 +13,11 @@ type Build = fn(&[f64]) -> Result<Box<dyn MaterialLaw>, String>;
 /// SINGLE_CRYSTAL_CREEP before SINGLE_CRYSTAL), each with the law ccx-rs has for it. A ticket
 /// that adds a law fills in its own line.
 const BUILT_IN_LAWS: [(&str, Option<Build>); 16] = [
-    ("ABAQUSNL", None),
-    ("ABAQUS", None),
+    (
+        "ABAQUSNL",
+        Some(|constants| boxed(AbaqusNl::new(constants))),
+    ),
+    ("ABAQUS", Some(|constants| boxed(Abaqus::new(constants)))),
     ("ANISO_CREEP", None),
     ("CIARLET_EL", None),
     ("COMPRESSION_ONLY", None),
