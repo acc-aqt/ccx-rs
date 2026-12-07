@@ -127,6 +127,18 @@ class Mesh:
         return lines
 
 
+def join(first, second):
+    """Both meshes as one, the second numbered after the first: (mesh, node offset, element
+    offset) of the second (two bodies in contact). No nodes are merged."""
+    if first.kind != second.kind:
+        raise ValueError(f"cannot join {first.kind} and {second.kind} meshes")
+    node_offset, element_offset = len(first.nodes), len(first.elements)
+    mesh = Mesh(first.kind, dict(first.nodes), list(first.elements))
+    mesh.nodes.update({n + node_offset: xyz for n, xyz in second.nodes.items()})
+    mesh.elements += [[n + node_offset for n in element] for element in second.elements]
+    return mesh, node_offset, element_offset
+
+
 def id_lines(ids, per_line=16):
     ids = list(ids)
     return [",".join(map(str, ids[s : s + per_line])) for s in range(0, len(ids), per_line)]

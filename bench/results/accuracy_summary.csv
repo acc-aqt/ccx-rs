@@ -55,6 +55,22 @@ gravity_bar,C3D6,support_stress,2 4 8 16,56355,1.0,0.98,True,-0.0083974013294221
 gravity_bar,C3D6,tip_displacement,2 4 8 16,56355,2.0,1.83,True,-0.0022582742054224215,0.01,True,0.0,0.0329,True,
 gravity_bar,C3D15,support_stress,1 2 4 8,36963,2.0,exact,True,-9.739184635416554e-06,0.01,True,0.0,3.25e-06,True,
 gravity_bar,C3D15,tip_displacement,1 2 4 8,36963,3.0,exact,True,3.686757573847897e-08,0.01,True,0.0,3.25e-06,True,
+hertz,C3D8,contact_radius,8 12 16,29478,,4.04,True,0.0572343194711514,0.05,False,0.0,0.0,True,"linear C3D8: both quantities are read from the nodal stress on the contact surface, a first-order value that scatters from node to node where the two meshes do not match; the radius is +1.2, +18.9, +5.7% off at n=8, 12, 16 without settling (30k DOF, the finest level). ccx 2.24 gives the same values, and the quadratic elements meet the limit"
+hertz,C3D8,peak_pressure,8 12 16,29478,,-0.64,True,0.05322060434247361,0.05,False,0.0,0.0,True,"linear C3D8: both quantities are read from the nodal stress on the contact surface, a first-order value that scatters from node to node where the two meshes do not match; the peak pressure stays +5.8, +4.4, +5.3% high at n=8, 12, 16 (30k DOF, the finest level). ccx 2.24 gives the same values, and the quadratic elements meet the limit"
+hertz,C3D8R,contact_radius,8 12 16,29478,,0.15,True,-0.03865528500944073,0.05,True,0.0,0.119,True,
+hertz,C3D8R,peak_pressure,8 12 16,29478,,8.41,True,-0.0016541516546802395,0.05,True,0.0,0.119,True,
+hertz,C3D20,contact_radius,4 6 8,16038,,2.06,True,-0.0027623571867222067,0.05,True,0.0,1.35e-05,True,
+hertz,C3D20,peak_pressure,4 6 8,16038,,1.71,True,0.00876120444715479,0.05,True,0.0,1.35e-05,True,
+hertz,C3D20R,contact_radius,4 6 8,16038,,-6.32,True,-0.010249823373232684,0.05,True,0.0,0.0,True,
+hertz,C3D20R,peak_pressure,4 6 8,16038,,0.95,True,0.007844805508624774,0.05,True,0.0,0.0,True,
+hertz,C3D4,contact_radius,8 12 16,29478,,1.06,True,-0.13929678003810714,0.05,False,0.0,0.0,True,"linear C3D4: both quantities are read from the nodal stress on the contact surface, a first-order value that scatters from node to node where the two meshes do not match; the radius is -28.5, -19.0, -13.9% off at n=8, 12, 16 (rate about 1) (30k DOF, the finest level). ccx 2.24 gives the same values, and the quadratic elements meet the limit"
+hertz,C3D4,peak_pressure,8 12 16,29478,,-1.92,True,0.029418844651918352,0.05,True,0.0,0.0,True,
+hertz,C3D10,contact_radius,4 6 8,29478,,-2.63,True,0.010703763006751526,0.05,True,0.0,0.0,True,
+hertz,C3D10,peak_pressure,4 6 8,29478,,0.09,True,0.02664136149889311,0.05,True,0.0,0.0,True,
+hertz,C3D6,contact_radius,8 12,13182,,-0.36,True,-0.027054540440228755,0.05,True,0.0,0.0,True,
+hertz,C3D6,peak_pressure,8 12,13182,,5.58,True,-0.005049638358699653,0.05,True,0.0,0.0,True,
+hertz,C3D15,contact_radius,4 6 8,19494,,3.85,True,-0.010733223627680047,0.05,True,0.0,0.0,True,
+hertz,C3D15,peak_pressure,4 6 8,19494,,1.83,True,0.008734276010954964,0.05,True,0.0,0.0,True,
 inflated_cylinder,C3D8,bore_radial_displacement,4 8 16 32,12870,,0.58,True,-0.002245516909222208,0.005,True,0.0,6.3e-09,True,
 inflated_cylinder,C3D8R,bore_radial_displacement,4 8 16 32,12870,,0.17,True,-0.0019511614092960338,0.005,True,0.0,8.73e-09,True,
 inflated_cylinder,C3D20,bore_radial_displacement,2 4 8,3057,,0.22,True,-0.0018958030119115843,0.005,True,0.0,8.19e-09,True,

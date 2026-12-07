@@ -185,6 +185,8 @@ def make_results(tmp_path, ccx_rs_100k_1t=4.0):
                 "outputs_agree": True,
                 "gate_ratio": g,
                 "mismatch": "",
+                "seconds_ccx_rs": 0.25 * lv,
+                "seconds_ccx": 0.5 * lv,
             }
             for b, e, lv, h, d, q, ex, v, err, g in ACCURACY
         ],
@@ -247,6 +249,13 @@ def test_ccx_agreement_reports_the_largest_gate_ratio(tmp_path):
     text, _ = generate(tmp_path)
     assert "0.31" in text  # worst benchmark gate ratio
     assert "0.25" in text  # worst test-suite gate ratio
+
+
+def test_ccx_agreement_states_the_run_time_of_each_benchmark_in_both_solvers(tmp_path):
+    text, _ = generate(tmp_path)
+    row = table_rows(section(text, "Agreement between ccx-rs and ccx 2.24"), "cantilever")[0]
+    # four decks (two element types, levels 2 and 4): 2 x (0.5 + 1.0) s and 2 x (1.0 + 2.0) s
+    assert row.endswith("| 3 | 6 |")
 
 
 def test_coverage_counts_exclusions_and_top_unsupported_reasons(tmp_path):
