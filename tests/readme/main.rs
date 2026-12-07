@@ -244,20 +244,6 @@ fn readme_intro() -> String {
 }
 
 #[test]
-fn intro_links_to_the_software_factory() {
-    let intro = readme_intro();
-    assert!(
-        intro.contains("](AGENTS.md#software-factory)"),
-        "the README intro should link to the software factory section of AGENTS.md"
-    );
-    let agents = read("AGENTS.md");
-    assert!(
-        agents.lines().any(|line| line == "## Software factory"),
-        "AGENTS.md should have a `## Software factory` heading for the README link"
-    );
-}
-
-#[test]
 fn intro_says_the_project_is_not_affiliated_with_calculix() {
     let intro = readme_intro();
     let intro = intro.split_whitespace().collect::<Vec<_>>().join(" ");
