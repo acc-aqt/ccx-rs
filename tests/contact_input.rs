@@ -174,17 +174,15 @@ fn adjust_takes_a_distance_that_is_not_negative_or_a_defined_node_set() {
 }
 
 #[test]
-fn pressure_overclosure_other_than_linear_and_hard_is_unsupported() {
-    for kind in ["TABULAR", "TIED"] {
-        let interaction = INTERACTION.replace("LINEAR", kind);
-        assert_fails_with(
-            solve_text("behavior.inp", &deck(&format!("{interaction}{PAIR}"), "")),
-            &[
-                &format!("unsupported PRESSURE-OVERCLOSURE={kind}"),
-                &format!("line {} of behavior.inp", CONTACT_LINE + 1),
-            ],
-        );
-    }
+fn a_tabular_pressure_overclosure_is_unsupported() {
+    let interaction = INTERACTION.replace("LINEAR", "TABULAR");
+    assert_fails_with(
+        solve_text("behavior.inp", &deck(&format!("{interaction}{PAIR}"), "")),
+        &[
+            "unsupported PRESSURE-OVERCLOSURE=TABULAR",
+            &format!("line {} of behavior.inp", CONTACT_LINE + 1),
+        ],
+    );
 }
 
 /// The warnings of an analysis about `*SURFACE BEHAVIOR` and `*CONTACT PAIR`.
@@ -225,6 +223,101 @@ fn hard_pressure_overclosure_is_reduced_to_linear_with_a_warning_as_in_ccx() {
     ] {
         assert!(warning.contains(needle), "{warning}");
     }
+}
+
+const TIED: &str = "\
+*SURFACE INTERACTION,NAME=SI
+*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED
+1.e7
+*FRICTION
+1.e30,1.e6
+";
+
+#[test]
+fn a_tied_surface_to_surface_pair_with_the_stick_slope_of_friction_is_in_scope() {
+    assert_check_passes("tied", &deck(&format!("{TIED}{PAIR}"), ""));
+    // The cards of an interaction may stand in either order.
+    let friction_first = "\
+*SURFACE INTERACTION,NAME=SI
+*FRICTION
+1.e30,1.e6
+*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED
+1.e7
+";
+    assert_check_passes("order", &deck(&format!("{PAIR}{friction_first}"), ""));
+}
+
+#[test]
+fn a_tied_pair_without_friction_is_an_error_as_in_ccx() {
+    // ccx stops in springforc_f2f.f: "a stick slope using the *FRICTION card is mandatory".
+    let tied = TIED.replace("*FRICTION\n1.e30,1.e6\n", "");
+    assert_fails_with(
+        solve_text("stick.inp", &deck(&format!("{tied}{PAIR}"), "")),
+        &[
+            "PRESSURE-OVERCLOSURE=TIED",
+            "a stick slope using the *FRICTION card is mandatory",
+            &format!("line {} of stick.inp", CONTACT_LINE + 3),
+        ],
+    );
+}
+
+#[test]
+fn a_tied_node_to_surface_pair_is_an_error() {
+    let pair = PAIR.replace("SURFACE TO SURFACE", "NODE TO SURFACE");
+    assert_fails_with(
+        solve_text("tied.inp", &deck(&format!("{TIED}{pair}"), "")),
+        &[
+            "PRESSURE-OVERCLOSURE=TIED needs TYPE=SURFACE TO SURFACE",
+            &format!("line {} of tied.inp", CONTACT_LINE + 5),
+        ],
+    );
+}
+
+#[test]
+fn friction_with_a_behaviour_other_than_tied_is_unsupported() {
+    let sliding = format!("{INTERACTION}*FRICTION\n0.2,1.e5\n");
+    assert_fails_with(
+        solve_text("sliding.inp", &deck(&format!("{sliding}{PAIR}"), "")),
+        &[
+            "*FRICTION with a PRESSURE-OVERCLOSURE other than TIED is not supported",
+            &format!("line {} of sliding.inp", CONTACT_LINE + 5),
+        ],
+    );
+}
+
+#[test]
+fn a_friction_card_needs_an_interaction_a_positive_coefficient_and_a_positive_stick_slope() {
+    assert_fails_with(
+        solve_text("orphan.inp", &deck("*FRICTION\n1.e30,1.e6\n", "")),
+        &["*FRICTION outside *SURFACE INTERACTION"],
+    );
+    // ccx: "friction coefficient must be strictly positive".
+    let cases = [
+        (
+            "0.,1.e6\n",
+            "friction coefficient must be strictly positive",
+        ),
+        // ccx replaces a stick slope that is not positive by a default from the first material.
+        ("1.e30,0.\n", "stick slope"),
+        ("1.e30\n", "stick slope"),
+        ("", "needs a data line"),
+    ];
+    for (data, needle) in cases {
+        let tied = TIED.replace("1.e30,1.e6\n", data);
+        assert_fails_with(
+            solve_text("friction.inp", &deck(&format!("{tied}{PAIR}"), "")),
+            &["*FRICTION", needle],
+        );
+    }
+}
+
+#[test]
+fn every_line_of_a_friction_card_is_checked_as_in_ccx() {
+    let tied = TIED.replace("1.e30,1.e6\n", "0.,0.\n1.e30,1.e6\n");
+    assert_fails_with(
+        solve_text("lines.inp", &deck(&format!("{tied}{PAIR}"), "")),
+        &["friction coefficient must be strictly positive"],
+    );
 }
 
 #[test]
@@ -329,6 +422,7 @@ fn a_contact_pair_must_name_a_defined_interaction_with_a_behaviour_and_two_surfa
 fn contact_cards_inside_a_step_are_errors() {
     for (card, keyword) in [
         (PAIR, "*CONTACT PAIR"),
+        ("*FRICTION\n1.e30,1.e6\n", "*FRICTION"),
         ("*SURFACE INTERACTION,NAME=LATE\n", "*SURFACE INTERACTION"),
         (
             "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR\n1.e7\n",
@@ -353,7 +447,6 @@ fn contact_keywords_outside_the_scope_stay_unsupported_keywords() {
             "*CLEARANCE",
         ),
         ("*CONTACT DAMPING\n0.1\n", "*CONTACTDAMPING"),
-        ("*FRICTION\n0.2,1.e5\n", "*FRICTION"),
     ] {
         assert_fails_with(
             solve_text(

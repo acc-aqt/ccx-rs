@@ -11,6 +11,51 @@ use crate::elements::{ElementStiffness, FaceShape};
 use crate::material::{cross, dot};
 use crate::model::PressureOverclosure;
 
+/// The pressure-overclosure of a node-to-surface pair.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Spring {
+    /// The pressure is `slope` times the penetration, with the kink at zero clearance
+    /// rounded off: at a large clearance the pressure goes to the tension `tension`. A slave
+    /// node gets a contact element up to the clearance `clearance` times the root of its
+    /// area.
+    Linear {
+        slope: f64,
+        tension: f64,
+        clearance: f64,
+    },
+    /// The pressure is `pressure` at zero clearance and a hundredth of it at the clearance
+    /// `clearance`, up to which a slave node gets a contact element.
+    Exponential { clearance: f64, pressure: f64 },
+}
+
+impl Spring {
+    /// The behaviour of an interaction as node-to-surface contact takes it.
+    pub fn of(behavior: PressureOverclosure) -> Self {
+        match behavior {
+            PressureOverclosure::Linear {
+                slope,
+                tension: Some(tension),
+                clearance,
+            } => Spring::Linear {
+                slope,
+                tension,
+                clearance,
+            },
+            PressureOverclosure::Exponential {
+                clearance,
+                pressure,
+            } => Spring::Exponential {
+                clearance,
+                pressure,
+            },
+            PressureOverclosure::Linear { tension: None, .. }
+            | PressureOverclosure::Tied { .. } => {
+                unreachable!("the reader checks the behaviour of a node-to-surface pair")
+            }
+        }
+    }
+}
+
 /// What a contact element is evaluated from, besides the positions of its nodes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct NodeContact {
@@ -20,7 +65,7 @@ pub(super) struct NodeContact {
     /// What is left of the initial penetration (negative), which ccx takes off over the
     /// first increment: it is subtracted from the clearance (`springarea(2) * (1 - reltime)`).
     pub penetration: f64,
-    pub behavior: PressureOverclosure,
+    pub behavior: Spring,
 }
 
 /// A contact element at given nodal positions.
@@ -133,12 +178,10 @@ fn shape(shape: FaceShape, [xi, eta]: [f64; 2]) -> Shape {
 
 /// The force of the spring on the area of the node at a clearance (ccx `stiff(1)`), its
 /// derivative by the clearance (`stiff(2)`) and its energy.
-fn spring(behavior: PressureOverclosure, area: f64, clearance: f64) -> (f64, f64, f64) {
+fn spring(behavior: Spring, area: f64, clearance: f64) -> (f64, f64, f64) {
     match behavior {
-        PressureOverclosure::Exponential { pressure, .. } if pressure.abs() < 1e-30 => {
-            (0.0, 0.0, 0.0)
-        }
-        PressureOverclosure::Exponential {
+        Spring::Exponential { pressure, .. } if pressure.abs() < 1e-30 => (0.0, 0.0, 0.0),
+        Spring::Exponential {
             clearance: c0,
             pressure,
         } => {
@@ -151,8 +194,7 @@ fn spring(behavior: PressureOverclosure, area: f64, clearance: f64) -> (f64, f64
             let force = (-beta * clearance + alpha.ln()).exp();
             (force, -beta * force, force / beta)
         }
-        PressureOverclosure::Linear { slope, tension, .. } => {
-            let tension = tension.expect("the reader checks the tension value");
+        Spring::Linear { slope, tension, .. } => {
             let eps = tension * PI / slope;
             let share = 0.5 + (-clearance / eps).atan() / PI;
             let force = -area * slope * clearance * share;
@@ -376,18 +418,18 @@ mod tests {
     use super::*;
     use crate::contact::test_faces::{self, ALL_SHAPES};
 
-    const LINEAR: PressureOverclosure = PressureOverclosure::Linear {
+    const LINEAR: Spring = Spring::Linear {
         slope: 2.0e4,
-        tension: Some(3.0),
+        tension: 3.0,
         clearance: 1e-3,
     };
-    const EXPONENTIAL: PressureOverclosure = PressureOverclosure::Exponential {
+    const EXPONENTIAL: Spring = Spring::Exponential {
         clearance: 0.01,
         pressure: 50.0,
     };
 
     /// A slave node 0.01 inside a warped master face of `master` shape.
-    fn element(master: FaceShape, behavior: PressureOverclosure) -> (NodeContact, Vec<f64>) {
+    fn element(master: FaceShape, behavior: Spring) -> (NodeContact, Vec<f64>) {
         let nodes = test_faces::warped(master);
         let natural = test_faces::interior_points(master)[0];
         let foot = crate::elements::face_sample(master, &nodes, natural, 1.0);
@@ -418,9 +460,9 @@ mod tests {
             master_shape: FaceShape::Quad4,
             area: 0.5,
             penetration: 0.0,
-            behavior: PressureOverclosure::Linear {
+            behavior: Spring::Linear {
                 slope: 1000.0,
-                tension: Some(1e-6),
+                tension: 1e-6,
                 clearance: 1e-3,
             },
         };
@@ -448,9 +490,9 @@ mod tests {
             master_shape: FaceShape::Quad4,
             area: 1.0,
             penetration: 0.0,
-            behavior: PressureOverclosure::Linear {
+            behavior: Spring::Linear {
                 slope: 1e7,
-                tension: Some(3.0),
+                tension: 3.0,
                 clearance: 1e-3,
             },
         };

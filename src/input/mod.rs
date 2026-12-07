@@ -161,6 +161,7 @@ fn before_first_step(keyword: &str) -> Option<&'static str> {
         "*TRANSFORM" => Some("*TRANSFORM"),
         "*SURFACEINTERACTION" => Some("*SURFACE INTERACTION"),
         "*SURFACEBEHAVIOR" => Some("*SURFACE BEHAVIOR"),
+        "*FRICTION" => Some("*FRICTION"),
         "*CONTACTPAIR" => Some("*CONTACT PAIR"),
         _ => None,
     }
@@ -284,6 +285,7 @@ pub const KEYWORDS: &[Keyword] = &[
         DeckReader::read_surface_interaction,
     ),
     Keyword::ordered("*SURFACEBEHAVIOR", 75, DeckReader::read_surface_behavior),
+    Keyword::ordered("*FRICTION", 75, DeckReader::read_friction),
     Keyword::ordered("*AMPLITUDE", 80, DeckReader::read_amplitude),
     Keyword::ordered("*CONTACTPAIR", 90, DeckReader::read_contact_pair),
     Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),

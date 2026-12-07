@@ -8,13 +8,14 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
+use super::element::PointState;
 use super::master::Master;
-use super::node_element::NodeContact;
+use super::node_element::{NodeContact, Spring};
 use super::{ContactElement, IncrementTime, face_nodes, position, projection, surface_faces};
 use crate::analysis::ContactElementResult;
 use crate::elements::{FaceShape, face_sample};
 use crate::material::dot;
-use crate::model::{Model, NodeId, PressureOverclosure};
+use crate::model::{Model, NodeId};
 
 /// A face that gives slave nodes their area.
 struct SlaveFace {
@@ -51,7 +52,7 @@ struct Element {
 
 /// A contact pair: its master surface, its slave nodes and the faces they take area from.
 struct Pair {
-    behavior: PressureOverclosure,
+    behavior: Spring,
     master: Master,
     faces: Vec<SlaveFace>,
     /// The slave nodes in ascending order.
@@ -206,7 +207,7 @@ impl NodeToSurface {
             };
             let count = nodes.len();
             pairs.push(Pair {
-                behavior,
+                behavior: Spring::of(behavior),
                 master: Master::new(surface_faces(model, &pair.master)),
                 faces,
                 nodes,
@@ -292,11 +293,9 @@ impl NodeToSurface {
                 clearance -= slave.initial_penetration * (1.0 - time.end);
                 // Beyond this clearance a slave node gets no contact element.
                 let reach = match pair.behavior {
-                    PressureOverclosure::Exponential { clearance, .. } => clearance,
-                    PressureOverclosure::Linear { clearance, .. } if area.abs() > 0.0 => {
-                        clearance * area.sqrt()
-                    }
-                    PressureOverclosure::Linear { .. } => 1e-10,
+                    Spring::Exponential { clearance, .. } => clearance,
+                    Spring::Linear { clearance, .. } if area.abs() > 0.0 => clearance * area.sqrt(),
+                    Spring::Linear { .. } => 1e-10,
                 };
                 if clearance > reach {
                     continue;
@@ -365,6 +364,7 @@ impl NodeToSurface {
                         shear: [0.0; 2],
                         energy: state.energy,
                     },
+                    state: PointState::default(),
                 }
             })
             .collect();

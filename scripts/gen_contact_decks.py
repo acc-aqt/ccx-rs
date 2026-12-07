@@ -1,6 +1,7 @@
 """Generate the hand-written contact decks tests/decks/contact_*.inp (#143): two blocks, the
 upper one resting on the lower one, joined by a surface-to-surface contact pair. Every deck
 asks for contact output (#145), with the variable names and parameters spread over the decks.
+The contact_tied decks (#146) tie the blocks and shear them.
 
 Usage: python3 scripts/gen_contact_decks.py tests/decks   (then scripts/regenerate_references.py)
 """
@@ -253,11 +254,18 @@ def deck(
     youngs=("210000.", "210000."),
     contact_print=("*CONTACT PRINT,TOTALS=YES", "CDIS,CSTR,CELS"),
     contact_file=("*CONTACT FILE", "CDIS,CSTR"),
+    behavior=None,
+    held=("LOWBOT,3,3", "X0,1,1", "Y0,2,2"),
+    moved=(),
+    later_steps=(),
 ):
     """Two blocks in contact. The lower one stands on z = 0; both are held on their planes
-    x = 0 and y = 0. `press` moves the top of the upper block down by that much; `pressure`
-    loads the top faces whose corners satisfy `loaded`. `contact_print` and `contact_file` are
-    the lines of the contact output cards."""
+    x = 0 and y = 0 unless `held` says otherwise. `press` moves the top of the upper block
+    down by that much, `moved` are further lines of the *BOUNDARY card of the step;
+    `pressure` loads the top faces whose corners satisfy `loaded`. `behavior` are the cards
+    of the surface interaction, a linear pressure-overclosure with `slope` by default.
+    `contact_print` and `contact_file` are the lines of the contact output cards,
+    `later_steps` the lines of the steps after the first."""
     upper_bottom = upper.faces_where(bottom)
     lower_top = lower.faces_where(lower.top)
     slave_faces, master_faces = (
@@ -269,23 +277,26 @@ def deck(
     out += node_set("UPTOP", upper.nodes_where(upper.top))
     out += node_set("X0", [n for b in (lower, upper) for n in b.nodes_where(lambda k: k[0] == 0)])
     out += node_set("Y0", [n for b in (lower, upper) for n in b.nodes_where(lambda k: k[1] == 0)])
-    out += ["*BOUNDARY", "LOWBOT,3,3", "X0,1,1", "Y0,2,2"]
+    out += ["*BOUNDARY", *held]
     for name, block, modulus in (("LOW", lower, youngs[0]), ("UP", upper, youngs[1])):
         out += [f"*MATERIAL,NAME={name}", "*ELASTIC", f"{modulus},0.3"]
         out += [f"*SOLID SECTION,ELSET=E{block.first_element},MATERIAL={name}"]
     out += surface("SLAVE", slave_faces)
     out += surface("MASTER", master_faces)
     out += ["*SURFACE INTERACTION,NAME=SI"]
-    out += ["*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", slope]
+    out += behavior or ["*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR", slope]
     out += ["*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE", "SLAVE,MASTER"]
     out += [step, *static]
     if press is not None:
         out += ["*BOUNDARY", f"UPTOP,3,3,{-press}"]
+    if moved:
+        out += ["*BOUNDARY", *moved]
     if pressure is not None:
         top_faces = upper.faces_where(lambda key: upper.top(key) and loaded(key))
         out += ["*DLOAD", *(f"{element},P{face},{pressure}" for element, face in top_faces)]
     out += ["*NODE PRINT,NSET=NALL", "U,RF", "*EL PRINT,ELSET=EALL", "S", *contact_print]
     out += ["*NODE FILE", "U,RF", "*EL FILE", "S,E", *contact_file, "*END STEP"]
+    out += later_steps
     return "\n".join(out) + "\n"
 
 
@@ -401,6 +412,58 @@ def decks():
             youngs=("2000.", "210000."),
             contact_print=("*CONTACT PRINT,TOTALS=YES,FREQUENCY=2", "CDIS,CSTR,CELS"),
             contact_file=("*CONTACT FILE,FREQUENCY=3", "CDIS,CSTR"),
+        ),
+    )
+    tied = [
+        "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=TIED",
+        "1.e7",
+        "*FRICTION",
+        "1.e30,2.e6",
+    ]
+    yield (
+        "contact_tied",
+        deck(
+            [
+                "Two C3D8 blocks with non-matching meshes, tied (PRESSURE-OVERCLOSURE=TIED",
+                "with the stick slope of *FRICTION): the top of the upper block is sheared",
+                "and lifted in four increments, then sheared back and across in a second",
+                "step of two. The slave integration points lie elsewhere in every increment.",
+            ],
+            Block("C3D8", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
+            Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (3, 3, 1), 101, 101),
+            behavior=tied,
+            held=("LOWBOT,1,3",),
+            static=("*STATIC", "0.25,1."),
+            moved=("UPTOP,1,1,0.01", "UPTOP,2,2,0.", "UPTOP,3,3,0.002"),
+            later_steps=(
+                "*STEP",
+                "*STATIC",
+                "0.5,1.",
+                "*BOUNDARY",
+                "UPTOP,1,1,-0.004",
+                "UPTOP,2,2,0.006",
+                "*END STEP",
+            ),
+        ),
+    )
+    yield (
+        "contact_tied_nlgeom",
+        deck(
+            [
+                "A C3D10 block tied to a softer C3D20 block (the slave) and sheared far",
+                "enough under NLGEOM for the interface to turn: the tangential displacement",
+                "of a contact point adds up from increments with different normals.",
+            ],
+            Block("C3D20", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
+            Block("C3D10", (0, 0, 0.5), (1, 1, 0.5), (2, 2, 1), 201, 101),
+            slave="lower",
+            behavior=tied,
+            held=("LOWBOT,1,3",),
+            step="*STEP,NLGEOM",
+            static=("*STATIC", "0.25,1."),
+            moved=("UPTOP,1,1,0.15", "UPTOP,2,2,0.05", "UPTOP,3,3,-0.02"),
+            youngs=("20000.", "210000."),
+            contact_print=("*CONTACT PRINT", "CDIS,CSTR"),
         ),
     )
 
