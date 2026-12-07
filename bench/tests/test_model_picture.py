@@ -72,6 +72,22 @@ def test_bc_classes_follow_the_constrained_dofs():
     assert all(plan.points[n][1] == 0 for n in plan.bc_classes["y"])
 
 
+def test_nodes_of_an_equation_are_marked_as_coupled():
+    # lame_sphere level 2: 3 x 3 x 3 nodes; the faces x = z and y = z carry 9 nodes each and
+    # share the 3 of the edge x = y = z
+    plan = plan_of("lame_sphere")
+    assert len(plan.equation_nodes) == 9 + 9 - 3
+    for n in plan.equation_nodes:
+        x, y, z = plan.points[n]
+        assert x == pytest.approx(z) or y == pytest.approx(z)
+    assert plan_of("lame").equation_nodes == []
+
+
+def test_equation_terms_continue_over_data_lines():
+    deck = parse_deck("*EQUATION\n4\n12,3,0.5,100,3,-1.,11,1,0.25\n9,3,0.5\n2\n7,1,1.,8,1,-1.\n")
+    assert deck.equation_nodes == [7, 8, 9, 11, 12, 100]
+
+
 def test_cantilever_root_is_fully_clamped():
     plan = plan_of("cantilever")
     assert set(plan.bc_classes) == {"xyz"}

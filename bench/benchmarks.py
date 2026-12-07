@@ -460,6 +460,119 @@ class Lame(Benchmark):
         }
 
 
+def sphere_sector(kind, level, a, b):
+    """1/24 of the hollow sphere a <= r <= b with level^3 cells: block(r, xi, eta) with xi and
+    eta in [0, 45 deg], mapped to r d/|d|, d = (tan xi, tan eta, 1). Its side faces lie on the
+    planes x = 0, y = 0, x = z and y = z, all symmetry planes of the sphere."""
+
+    def on_sphere(rxe):
+        r, xi, eta = rxe
+        d = (math.tan(xi), math.tan(eta), 1.0)
+        return tuple(r * c / math.hypot(*d) for c in d)
+
+    return meshing.block(
+        kind,
+        (level, level, level),
+        (b - a, math.pi / 4, math.pi / 4),
+        origin=(a, 0.0, 0.0),
+        mapping=on_sphere,
+    )
+
+
+class LameSphere(Benchmark):
+    """Thick-walled sphere under internal pressure p (Lamé).
+
+    The sector of `sphere_sector`, n cells along the radius and along both angles. Symmetry:
+    u_x = 0 on x = 0 and u_y = 0 on y = 0 (*BOUNDARY); u_x - u_z = 0 on x = z and
+    u_y - u_z = 0 on y = z (*EQUATION), the normal displacement of an oblique plane. Internal
+    pressure via *DLOAD Pn on the bore faces; outer surface free. With C = p a^3/(b^3 - a^3):
+      sr = C (1 - b^3/r^3),  st = C (1 + b^3/(2 r^3)),
+      u_r = C r ((1 - 2 nu) + (1 + nu) b^3/(2 r^3)) / E.
+    Quantities at the bore (r = a), as in `Lame`: u_r (mean of the .dat nodal displacement
+    along the radius over the bore nodes) and sr, st from the .frd nodal stress at each bore
+    node, averaged: sr = n.S n along the radius n, st = (tr S - sr)/2, the mean of the two
+    equal stresses across it.
+    """
+
+    name = "lame_sphere"
+    quantities = {
+        "bore_radial_displacement": "displacement",
+        "bore_radial_stress": "stress",
+        "bore_hoop_stress": "stress",
+    }
+    A_IN, B_OUT = 1.0, 2.0
+    E, NU, P = 210000.0, 0.3, 100.0
+
+    def levels(self, kind):
+        # n^3 cells: n=32 linear is 110k DOF (hexahedra), n=16 quadratic up to 110k (C3D10).
+        return [4, 8, 16, 32] if kind not in meshing.QUADRATIC else [2, 4, 8, 16]
+
+    @property
+    def _scale(self):
+        return self.P * self.A_IN**3 / (self.B_OUT**3 - self.A_IN**3)
+
+    def radial_displacement(self, r):
+        ratio = self.B_OUT**3 / (2 * r**3)
+        return self._scale * r * ((1 - 2 * self.NU) + (1 + self.NU) * ratio) / self.E
+
+    def exact(self):
+        ratio = (self.B_OUT / self.A_IN) ** 3
+        return {
+            "bore_radial_displacement": self.radial_displacement(self.A_IN),
+            "bore_radial_stress": self._scale * (1 - ratio),
+            "bore_hoop_stress": self._scale * (1 + ratio / 2),
+        }
+
+    def case(self, kind, level):
+        a, b = self.A_IN, self.B_OUT
+        m = sphere_sector(kind, level, a, b)
+        bore = m.nodes_where(lambda x, y, z: _close(math.hypot(x, y, z), a))
+        faces = m.faces_where(lambda x, y, z: _close(math.hypot(x, y, z), a))
+        lines = [
+            f"** Lame sphere (1/24 sector), {kind}, level {level}: internal pressure {self.P:g}"
+        ]
+        lines += m.inp_lines()
+        lines += _nset("XSYM", m.nodes_where(lambda x, y, z: _close(x, 0)))
+        lines += _nset("YSYM", m.nodes_where(lambda x, y, z: _close(y, 0)))
+        lines += _nset("BORE", bore)
+        lines += _material(self.E, self.NU)
+        lines += ["*BOUNDARY", "XSYM,1,1", "YSYM,2,2", "*EQUATION"]
+        for dof in (1, 2):
+            for n in m.nodes_where(lambda *xyz, i=dof - 1: _close(xyz[i], xyz[2])):
+                lines += ["2", f"{n},{dof},1.,{n},3,-1."]
+        lines += ["*STEP", "*STATIC", "*DLOAD"]
+        lines += [f"{f.element},P{f.number},{self.P:.12g}" for f in faces]
+        lines += ["*NODE PRINT,NSET=BORE", "U", "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+        normals = {n: tuple(c / a for c in m.nodes[n]) for n in bore}
+        return Case(
+            self.name, kind, level, (b - a) / level, m.dof, "\n".join(lines), {"normals": normals}
+        )
+
+    def extract(self, case, dat, frd):
+        disp = outputs.dat_block(dat, "displacements (vx,vy,vz) for set BORE")
+        stress = outputs.frd_field(frd, "STRESS")
+        normals = case.probes["normals"]
+        ur = sr = st = 0.0
+        for (n,), row in zip(disp.ids, disp.rows, strict=True):
+            ur += sum(u * c for u, c in zip(row, normals[n], strict=True))
+        for n, (nx, ny, nz) in normals.items():
+            sxx, syy, szz, sxy, syz, szx = stress[n]
+            radial = (
+                sxx * nx * nx
+                + syy * ny * ny
+                + szz * nz * nz
+                + 2 * (sxy * nx * ny + syz * ny * nz + szx * nz * nx)
+            )
+            sr += radial
+            st += (sxx + syy + szz - radial) / 2
+        count = len(normals)
+        return {
+            "bore_radial_displacement": ur / len(disp.rows),
+            "bore_radial_stress": sr / count,
+            "bore_hoop_stress": st / count,
+        }
+
+
 class Hertz(Benchmark):
     """Frictionless Hertz contact of an elastic sphere on an elastic flat, pressed by a force F.
 
@@ -1254,6 +1367,7 @@ BENCHMARKS = {
         Hertz(),
         InflatedCylinder(),
         Lame(),
+        LameSphere(),
         NafemsLE1(),
         NafemsLE10(),
         RotatingBar(),

@@ -27,6 +27,7 @@ DECKS = [
     ("lame", "C3D20", 4),
     ("lame", "C3D8", 4),
     ("lame", "C3D8", 8),
+    ("lame_sphere", "C3D20", 2),
     ("nafems_le1", "C3D20", 4),
     ("nafems_le1", "C3D8", 4),
     ("nafems_le10", "C3D20", 2),

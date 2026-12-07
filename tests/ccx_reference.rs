@@ -493,6 +493,11 @@ fn benchmark_lame_c3d20_n4_curved_mesh_with_bore_pressure_matches_ccx() {
 }
 
 #[test]
+fn benchmark_lame_sphere_c3d20_n2_sector_held_by_equations_matches_ccx() {
+    common::assert_deck_matches_ccx("lame_sphere_c3d20_n2");
+}
+
+#[test]
 fn benchmark_inflated_cylinder_c3d20_n4_follower_pressure_matches_ccx() {
     common::assert_deck_matches_ccx("inflated_cylinder_c3d20_n4");
 }
