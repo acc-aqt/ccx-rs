@@ -107,10 +107,14 @@ pub fn element_state(
     let modulus = evaluation.law.hourglass_modulus(&tangent);
     let hourglass = hourglass_stiffness(coords, &gradient, volume, modulus);
     add_hourglass(&mut state.tangent.values, &hourglass);
+    // resultsmech.f hands hgforce.f all displacements, also in a linear first iteration, where
+    // `u` is their change only.
+    let start = |dof: usize| evaluation.linear_from.map_or(0.0, |start| start[dof]);
     for (a, row) in hourglass.iter().enumerate() {
         for (bn, value) in row.iter().enumerate() {
             for j in 0..3 {
-                state.forces[3 * a + j] += value * u[3 * bn + j];
+                let dof = 3 * bn + j;
+                state.forces[3 * a + j] += value * (u[dof] + start(dof));
             }
         }
     }

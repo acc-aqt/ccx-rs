@@ -302,6 +302,15 @@ fn a_nonlinear_material_without_nlgeom_is_solved_in_increments_with_small_strain
 }
 
 #[test]
+fn rubber_and_foam_with_prescribed_displacements_take_the_iterations_of_ccx() {
+    let name = "hyperelastic_prescribed_displacement";
+    let run = common::run_stored_deck(name);
+    common::assert_run_matches_ccx(name, &run);
+    let reference = common::repo_path(&format!("tests/reference/{name}.sta"));
+    assert_eq!(run.sta_text(), std::fs::read_to_string(reference).unwrap());
+}
+
+#[test]
 fn nlgeom_direct_increments_inherited_by_a_later_step_match_ccx_per_increment() {
     common::assert_deck_matches_ccx("nlgeom_direct_increments");
 }

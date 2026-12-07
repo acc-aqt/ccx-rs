@@ -178,7 +178,9 @@ pub fn solve_step(
         // displacements change, the first iteration is linear, with the internal forces of the
         // prescribed change only: ccx adds them to `f`, which a static step starts at zero, so
         // also in a later step the forces of the previous displacements are left out.
-        // ccx evaluates that iteration with `ielas=1`: the elastic response of every law.
+        // ccx evaluates that iteration with `ielas=1`: the elastic response of every law, at
+        // the strain of the start of the increment, and takes its tangent times the linear
+        // strain of the change as the stress (resultsmech.f, `iperturb(1)=-1`).
         let linear_start = increment == 1 && ramp.prescribed_change(fraction) > 1e-5;
         let iterate = Iterate {
             kinematics,
@@ -188,6 +190,7 @@ pub fn solve_step(
                 total: total_time,
                 increment: increment_time,
             },
+            linear_from: None,
         };
         let committed_points = committed.as_deref();
         let mut states = if linear_start {
@@ -199,6 +202,7 @@ pub fn solve_step(
             let linear = Iterate {
                 kinematics: Kinematics::Small,
                 response: Response::Elastic,
+                linear_from: Some(&u),
                 ..iterate
             };
             element_states(deck, &change, &linear, committed_points)?
@@ -516,7 +520,7 @@ fn ramp_start(previous: Option<&Step>, step: &Step) -> Step {
 fn element_states(
     deck: &Deck,
     displacements: &[[f64; 3]],
-    iterate: &Iterate,
+    iterate: &Iterate<'_>,
     committed: Option<&[Vec<PointState>]>,
 ) -> Result<Vec<ElementState>> {
     let model = &deck.model;
