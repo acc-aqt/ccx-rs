@@ -47,11 +47,6 @@ pub struct Time {
 /// increment (ccx `emeini`, `stiini`, `xikl`, `xstateini`). Zero strain and stress, the unit
 /// deformation gradient and zero state before the first increment.
 #[derive(Debug, Clone, Copy)]
-#[allow(
-    dead_code,
-    reason = "the laws of epic D (spec #123) read these; `allow` and not `expect`, so that \
-              tickets built in parallel merge whichever uses the last one"
-)]
 pub struct Committed<'a> {
     /// Mechanical strain, engineering shear.
     pub strain: [f64; 6],
@@ -75,11 +70,6 @@ pub const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0
 
 /// What a law receives at an integration point.
 #[derive(Debug, Clone, Copy)]
-#[allow(
-    dead_code,
-    reason = "the laws of epic D (spec #123) read these; `allow` and not `expect`, so that \
-              tickets built in parallel merge whichever uses the last one"
-)]
 pub struct LawInput<'a> {
     /// Mechanical strain at the end of the increment (ccx `emec`), engineering shear: the
     /// Green-Lagrange strain under [`Kinematics::Large`], the linear strain otherwise.
@@ -111,11 +101,6 @@ pub struct MaterialResponse {
 
 /// A law that cannot give a response.
 #[derive(Debug, Clone, PartialEq)]
-#[allow(
-    dead_code,
-    reason = "the laws of epic D (spec #123) read these; `allow` and not `expect`, so that \
-              tickets built in parallel merge whichever uses the last one"
-)]
 pub enum LawFailure {
     /// The increment is to be retried with `factor` times its size (ccx `pnewdt`; every ccx
     /// law that asks uses 0.25). With `*STATIC, DIRECT` the run stops instead. Until the

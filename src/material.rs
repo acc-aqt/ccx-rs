@@ -292,6 +292,17 @@ pub fn rotate_about_local_axis(axes: &Axes, axis: usize, degrees: f64) -> Axes {
     rectangular_axes(rotated(0), rotated(1)).expect("rotation keeps the axes orthonormal")
 }
 
+/// The symmetric part of a tangent, which is what ccx keeps of one (its `stiff` has 21 terms).
+pub fn symmetrized(tangent: &ElasticityMatrix) -> ElasticityMatrix {
+    std::array::from_fn(|r| std::array::from_fn(|c| (tangent[r][c] + tangent[c][r]) / 2.0))
+}
+
+/// A symmetric tensor with engineering shear (a strain as the elements give it) as one with
+/// tensor shear (ccx `emec`), in the component order xx, yy, zz, xy, xz, yz.
+pub fn tensor_shear(strain: &[f64; 6]) -> [f64; 6] {
+    std::array::from_fn(|i| if i < 3 { strain[i] } else { strain[i] / 2.0 })
+}
+
 pub fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],

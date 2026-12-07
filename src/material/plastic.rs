@@ -19,6 +19,7 @@
 
 use super::{
     ElasticityMatrix, Kinematics, LawFailure, LawInput, MaterialLaw, MaterialResponse, Response,
+    tensor_shear,
 };
 use crate::model::{self, HardeningPoint};
 
@@ -568,7 +569,7 @@ impl Hardening {
 /// the first stress below the curve and the last stress at and beyond its last point. The
 /// slope is `None` outside the curve: ccx takes zero there in its Newton iterations and keeps
 /// the last slope in the bracketing search of incplas.f.
-fn lookup(curve: &[HardeningPoint], ep: f64, scale: f64) -> (f64, Option<f64>) {
+pub(super) fn lookup(curve: &[HardeningPoint], ep: f64, scale: f64) -> (f64, Option<f64>) {
     let id = curve.partition_point(|point| point.strain <= ep);
     if id == 0 {
         return (scale * curve[0].stress, None);
@@ -579,11 +580,6 @@ fn lookup(curve: &[HardeningPoint], ep: f64, scale: f64) -> (f64, Option<f64>) {
     let (low, high) = (curve[id - 1], curve[id]);
     let slope = scale * (high.stress - low.stress) / (high.strain - low.strain);
     (scale * low.stress + slope * (ep - low.strain), Some(slope))
-}
-
-/// A strain with engineering shear as one with tensor shear (ccx `emec`).
-fn tensor_shear(strain: &[f64; 6]) -> [f64; 6] {
-    std::array::from_fn(|i| if i < 3 { strain[i] } else { strain[i] / 2.0 })
 }
 
 fn full(tensor: &[f64; 6]) -> Tensor {

@@ -18,7 +18,7 @@
 
 use super::{
     Axes, ElasticityMatrix, LawFailure, LawInput, MaterialLaw, MaterialResponse, Response,
-    orthotropic, rotate_to_global, tensor_to_local,
+    orthotropic, rotate_to_global, symmetrized, tensor_shear, tensor_to_local,
 };
 
 type Tensor = [f64; 6];
@@ -82,10 +82,6 @@ fn interaction(i: usize, j: usize) -> f64 {
 
 fn double_dot(a: &Tensor, b: &Tensor) -> f64 {
     (0..6).map(|i| WEIGHT[i] * a[i] * b[i]).sum()
-}
-
-fn tensor_shear(strain: &[f64; 6]) -> Tensor {
-    std::array::from_fn(|i| strain[i] / WEIGHT[i])
 }
 
 /// The cubic crystal at an integration point, in global axes.
@@ -435,7 +431,7 @@ impl MaterialLaw for SingleCrystal {
                         };
                         return Ok(MaterialResponse {
                             stress,
-                            tangent: symmetric(&tangent),
+                            tangent: symmetrized(&tangent),
                         });
                     }
                 }
@@ -530,10 +526,6 @@ impl MaterialLaw for SingleCrystal {
                 .to_string(),
         ))
     }
-}
-
-fn symmetric(matrix: &ElasticityMatrix) -> ElasticityMatrix {
-    std::array::from_fn(|i| std::array::from_fn(|j| (matrix[i][j] + matrix[j][i]) / 2.0))
 }
 
 /// The user material SINGLE_CRYSTAL_CREEP (ccx umat_single_crystal_creep.f): every slip system

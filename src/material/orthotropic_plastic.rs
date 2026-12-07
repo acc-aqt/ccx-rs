@@ -20,7 +20,7 @@
 use super::plastic::Hardening;
 use super::{
     Axes, ElasticityMatrix, Kinematics, LawFailure, LawInput, MaterialLaw, MaterialResponse,
-    Response, logarithmic_total, orthotropic, rotate_to_global,
+    Response, logarithmic_total, orthotropic, rotate_to_global, tensor_shear,
 };
 use crate::model::{self, Norton};
 
@@ -310,11 +310,6 @@ const DEVIATORIC: Fourth = [
     [0.0, 0.0, 0.0, 0.0, 0.5, 0.0],
     [0.0, 0.0, 0.0, 0.0, 0.0, 0.5],
 ];
-
-/// A strain with engineering shear as one with tensor shear (ccx `emec`).
-fn tensor_shear(strain: &[f64; 6]) -> Tensor {
-    std::array::from_fn(|i| if i < 3 { strain[i] } else { strain[i] / 2.0 })
-}
 
 /// `a : b`.
 fn dot(a: &Tensor, b: &Tensor) -> f64 {

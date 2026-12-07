@@ -1,5 +1,6 @@
 use super::law::IDENTITY;
-use super::umat::{SampleUmat, UmatInput, symmetrized};
+use super::symmetrized;
+use super::umat::{SampleUmat, UmatInput};
 use super::{LawFailure, LawInput, MaterialLaw, MaterialResponse};
 
 /// The user material ABAQUS (ccx umat_abaqus.f): ccx's interface for an Abaqus-style routine
@@ -27,12 +28,12 @@ impl MaterialLaw for Abaqus {
         input: &LawInput<'_>,
         _state: &mut [f64],
     ) -> Result<MaterialResponse, LawFailure> {
-        let stran = input.committed.strain;
+        let strain = input.committed.strain;
         let output = self.umat.call(&UmatInput {
             stress: input.committed.stress,
-            stran,
-            dstran: std::array::from_fn(|i| input.strain[i] - stran[i]),
-            drot: IDENTITY,
+            strain,
+            strain_increment: std::array::from_fn(|i| input.strain[i] - strain[i]),
+            rotation_increment: IDENTITY,
         });
         Ok(MaterialResponse {
             stress: output.stress,

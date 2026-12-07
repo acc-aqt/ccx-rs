@@ -1,5 +1,6 @@
 use super::logarithmic::{Stretch, product};
-use super::umat::{SampleUmat, UmatInput, symmetrized};
+use super::symmetrized;
+use super::umat::{SampleUmat, UmatInput};
 use super::{LawFailure, LawInput, MaterialLaw, MaterialResponse};
 
 type Matrix = [[f64; 3]; 3];
@@ -41,16 +42,16 @@ impl MaterialLaw for AbaqusNl {
         let start_expansion = expansion(&committed.deformation_gradient, &committed.strain);
         let end_expansion = expansion(&input.deformation_gradient, &input.strain);
 
-        let stran = start.logarithmic_strain();
+        let strain = start.logarithmic_strain();
         let eln = end.logarithmic_strain();
         let start_factor = start_expansion.powi(2) / determinant(&committed.deformation_gradient);
         let output = self.umat.call(&UmatInput {
             stress: start
                 .push_forward(&committed.stress)
                 .map(|stress| stress * start_factor),
-            stran,
-            dstran: std::array::from_fn(|i| eln[i] - stran[i]),
-            drot: rotation_increment(
+            strain,
+            strain_increment: std::array::from_fn(|i| eln[i] - strain[i]),
+            rotation_increment: rotation_increment(
                 &product(&committed.deformation_gradient, &start.inverse()),
                 &product(&input.deformation_gradient, &end.inverse()),
                 start_expansion / end_expansion,

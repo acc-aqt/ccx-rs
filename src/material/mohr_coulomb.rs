@@ -14,9 +14,10 @@
 //! and only the cohesion carries the history. That is kept, because it is what ccx computes.
 
 use super::logarithmic::eigen;
+use super::plastic::lookup;
 use super::{
     ElasticityMatrix, Kinematics, LawFailure, LawInput, MaterialLaw, MaterialResponse, Response,
-    cross, dot, logarithmic_total,
+    cross, dot, logarithmic_total, tensor_shear,
 };
 use crate::model::{self, HardeningPoint};
 
@@ -67,17 +68,8 @@ impl MohrCoulomb {
     /// The cohesion at the equivalent plastic strain `ep` and its slope: linear between the
     /// points of the table, constant before its first and from its last point on.
     fn cohesion(&self, ep: f64) -> (f64, f64) {
-        let curve = &self.cohesion;
-        let id = curve.partition_point(|point| point.strain <= ep);
-        if id == 0 {
-            return (curve[0].stress, 0.0);
-        }
-        if id == curve.len() {
-            return (curve[id - 1].stress, 0.0);
-        }
-        let (low, high) = (curve[id - 1], curve[id]);
-        let slope = (high.stress - low.stress) / (high.strain - low.strain);
-        (low.stress + slope * (ep - low.strain), slope)
+        let (cohesion, slope) = lookup(&self.cohesion, ep, 1.0);
+        (cohesion, slope.unwrap_or(0.0))
     }
 
     /// ccx mohrcoulomb.f.
@@ -86,43 +78,23 @@ impl MohrCoulomb {
         input: &LawInput<'_>,
         state: &mut [f64],
     ) -> Result<MaterialResponse, LawFailure> {
-        let um2 = self.youngs_modulus / (1.0 + self.poissons_ratio);
-        let al = um2 * self.poissons_ratio / (1.0 - 2.0 * self.poissons_ratio);
-        let um = um2 / 2.0;
-        let (xk, xm) = (self.friction, self.dilation);
-        let epini = state[0];
+        let hooke = Hooke::new(self.youngs_modulus, self.poissons_ratio);
+        let friction = self.friction;
+        let ep_start = state[0];
+        let elastic = hooke.trial(input, state);
 
-        let el: [f64; 6] = std::array::from_fn(|i| {
-            let strain = if i < 3 {
-                input.strain[i]
-            } else {
-                input.strain[i] / 2.0
-            };
-            strain - state[PLASTIC_STRAIN + i]
-        });
-        let trace = el[0] + el[1] + el[2];
-        let trial: [f64; 6] =
-            std::array::from_fn(|i| um2 * el[i] + if i < 3 { al * trace } else { 0.0 });
-        let mut elastic_tangent = [[0.0; 6]; 6];
-        for i in 0..3 {
-            elastic_tangent[i][..3].fill(al);
-            elastic_tangent[i][i] = al + um2;
-            elastic_tangent[i + 3][i + 3] = um;
-        }
-        let elastic = MaterialResponse {
-            stress: trial,
-            tangent: elastic_tangent,
-        };
-
-        // The trial principal stresses, largest first, and their axes in the columns of `z`.
-        let [xx, yy, zz, xy, xz, yz] = trial;
+        // The trial principal stresses, largest first, and their axes in the columns of `axes`.
+        let [xx, yy, zz, xy, xz, yz] = elastic.stress;
         let (ascending, vectors) = eigen([[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]]);
-        let sb = [ascending[2], ascending[1], ascending[0]];
-        let z = vectors.map(|row| [row[2], row[1], row[0]]);
+        let trial = [ascending[2], ascending[1], ascending[0]];
+        let axes = vectors.map(|row| [row[2], row[1], row[0]]);
 
-        let (cohesion, _) = self.cohesion(epini);
-        let ftrial = xk * sb[0] - sb[2] - 2.0 * cohesion * xk.sqrt();
-        if ftrial <= 1e-10 || input.response == Response::Elastic || input.time.increment < 1e-30 {
+        let (cohesion, _) = self.cohesion(ep_start);
+        let yield_function = friction * trial[0] - trial[2] - 2.0 * cohesion * friction.sqrt();
+        if yield_function <= 1e-10
+            || input.response == Response::Elastic
+            || input.time.increment < 1e-30
+        {
             return Ok(elastic);
         }
         let cut_back = || LawFailure::CutBack {
@@ -130,15 +102,35 @@ impl MohrCoulomb {
             response: Box::new(elastic),
         };
 
-        // The plane the stress lies beyond (sector I) and its neighbours II and VI.
-        let hooke = |b: [f64; 3]| b.map(|value| um2 * value + al * (b[0] + b[1] + b[2]));
+        let apex = 2.0 * cohesion * friction.sqrt() / (friction - 1.0);
+        let (mechanisms, count) = self.active_mechanisms(&hooke, trial.map(|s| s - apex));
+        let active = &mechanisms[..count];
+        let Some(flow) = self.multipliers(active, trial, ep_start) else {
+            return Err(cut_back());
+        };
+        let principal = returned(active, trial, &flow.multipliers);
+        let Some(principal_tangent) =
+            self.principal_tangent(&hooke, active, flow.cohesion_slope, trial, principal)
+        else {
+            return Err(cut_back());
+        };
+
+        state[0] = flow.ep;
+        Ok(in_global_axes(&axes, principal, &principal_tangent))
+    }
+
+    /// The planes the trial stress returns to: the plane it lies beyond (sector I) alone, with
+    /// one of its neighbours II and VI (an edge) or with both (the apex). `from_apex` is the
+    /// trial principal stress relative to the apex.
+    fn active_mechanisms(&self, hooke: &Hooke, from_apex: [f64; 3]) -> ([Mechanism; 3], usize) {
+        let (friction, dilation) = (self.friction, self.dilation);
         let mechanism = |normal: [f64; 3], flow: [f64; 3]| Mechanism {
             normal,
-            return_direction: hooke(flow),
+            return_direction: hooke.stress(flow),
         };
-        let plane = mechanism([xk, 0.0, -1.0], [xm, 0.0, -1.0]);
-        let second = mechanism([0.0, xk, -1.0], [0.0, xm, -1.0]);
-        let sixth = mechanism([xk, -1.0, 0.0], [xm, -1.0, 0.0]);
+        let plane = mechanism([friction, 0.0, -1.0], [dilation, 0.0, -1.0]);
+        let second = mechanism([0.0, friction, -1.0], [0.0, dilation, -1.0]);
+        let sixth = mechanism([friction, -1.0, 0.0], [dilation, -1.0, 0.0]);
         let (s1, s2, s6) = (
             plane.return_direction,
             second.return_direction,
@@ -147,80 +139,96 @@ impl MohrCoulomb {
 
         // Where the trial stress lies relative to the planes that separate the returns to the
         // plane, to its edges (along `r1` with sector II, along `r6` with sector VI) and to
-        // the apex `sa`.
-        let r1 = [1.0, 1.0, xk];
-        let r6 = [1.0, xk, xk];
-        let sa = 2.0 * cohesion * xk.sqrt() / (xk - 1.0);
-        let from_apex = sb.map(|s| s - sa);
-        let ps1r1 = dot(cross(s1, r1), from_apex);
-        let ps1r6 = dot(cross(s1, r6), from_apex);
-        let with_second = [plane, second, sixth];
-        let with_sixth = [plane, sixth];
-        let active: &[Mechanism] = if ps1r1 >= 0.0 && ps1r6 <= 0.0 {
-            &with_second[..1]
-        } else if ps1r1 <= 0.0 && dot(cross(s1, s2), from_apex) <= 0.0 {
-            &with_second[..2]
-        } else if ps1r6 >= 0.0 && dot(cross(s6, s1), from_apex) <= 0.0 {
-            &with_sixth
+        // the apex.
+        let r1 = [1.0, 1.0, friction];
+        let r6 = [1.0, friction, friction];
+        let beyond_second = dot(cross(s1, r1), from_apex);
+        let beyond_sixth = dot(cross(s1, r6), from_apex);
+        if beyond_second >= 0.0 && beyond_sixth <= 0.0 {
+            ([plane, second, sixth], 1)
+        } else if beyond_second <= 0.0 && dot(cross(s1, s2), from_apex) <= 0.0 {
+            ([plane, second, sixth], 2)
+        } else if beyond_sixth >= 0.0 && dot(cross(s6, s1), from_apex) <= 0.0 {
+            ([plane, sixth, second], 2)
         } else {
-            &with_second
-        };
-        let n = active.len();
-        let returned = |dlambda: &[f64; 3]| -> [f64; 3] {
-            std::array::from_fn(|p| {
-                active
-                    .iter()
-                    .zip(dlambda)
-                    .fold(sb[p], |s, (m, dl)| s - dl * m.return_direction[p])
-            })
-        };
+            ([plane, second, sixth], 3)
+        }
+    }
 
-        // The plastic multipliers, by Newton iterations from zero with ccx's stop test: the
-        // correction that passes it is not applied.
-        let dk = 2.0 * xk.sqrt();
-        let dm = (2.0 * (xm * xm + 1.0) / 3.0).sqrt();
+    /// `2 sqrt(k)`, the factor of the cohesion in the yield function.
+    fn cohesion_factor(&self) -> f64 {
+        2.0 * self.friction.sqrt()
+    }
+
+    /// The equivalent plastic strain per unit of a multiplier.
+    fn strain_factor(&self) -> f64 {
+        (2.0 * (self.dilation * self.dilation + 1.0) / 3.0).sqrt()
+    }
+
+    /// The plastic multipliers of the `active` planes, by Newton iterations from zero with
+    /// ccx's stop test: the correction that passes it is not applied. `None` where ccx asks
+    /// for a smaller increment.
+    fn multipliers(&self, active: &[Mechanism], trial: [f64; 3], ep_start: f64) -> Option<Flow> {
+        let n = active.len();
+        let (dk, dm) = (self.cohesion_factor(), self.strain_factor());
         let mut dlambda = [0.0; 3];
         let mut iterations = 0;
-        let (ep, dfiso) = loop {
+        let (ep, cohesion_slope) = loop {
             iterations += 1;
-            let ep = epini + dm * (dlambda[0] + dlambda[1] + dlambda[2]);
-            let (fiso, dfiso) = self.cohesion(ep);
-            let sc = returned(&dlambda);
-            let h: [f64; 3] = std::array::from_fn(|i| match active.get(i) {
-                Some(mechanism) => dot(mechanism.normal, sc) - dk * fiso,
+            let ep = ep_start + dm * (dlambda[0] + dlambda[1] + dlambda[2]);
+            let (cohesion, cohesion_slope) = self.cohesion(ep);
+            let principal = returned(active, trial, &dlambda);
+            let residual: [f64; 3] = std::array::from_fn(|i| match active.get(i) {
+                Some(mechanism) => dot(mechanism.normal, principal) - dk * cohesion,
                 None => 0.0,
             });
-            let dh = padded(n, |i, j| {
-                -dot(active[i].normal, active[j].return_direction) - dk * dm * dfiso
+            let jacobian = padded(n, |i, j| {
+                -dot(active[i].normal, active[j].return_direction) - dk * dm * cohesion_slope
             });
-            let (adjugate, det) = adjugate(&dh);
+            let (adjugate, det) = adjugate(&jacobian);
             if n == 3 && det.abs() < 1e-30 {
-                return Err(cut_back());
+                return None;
             }
-            let ddlambda: [f64; 3] = std::array::from_fn(|i| -dot(adjugate[i], h) / det);
+            let ddlambda: [f64; 3] = std::array::from_fn(|i| -dot(adjugate[i], residual) / det);
             if (0..n).all(|i| ddlambda[i].abs() < 1e-10 || ddlambda[i].abs() < 1e-4 * dlambda[i]) {
-                break (ep, dfiso);
+                break (ep, cohesion_slope);
             }
             for i in 0..n {
                 dlambda[i] += ddlambda[i];
             }
             if iterations > 15 || dlambda[..n].iter().any(|&dl| dl <= -1e-10) {
-                return Err(cut_back());
+                return None;
             }
         };
         for dl in &mut dlambda[..n] {
             *dl = dl.max(0.0);
         }
-        let sc = returned(&dlambda);
+        Some(Flow {
+            multipliers: dlambda,
+            ep,
+            cohesion_slope,
+        })
+    }
 
-        // The tangent in the principal axes: the normal block from the consistency of the
-        // active planes, the shear terms from the rotation of the axes.
-        let a = padded(n, |i, j| {
-            dot(active[i].normal, active[j].return_direction) + dk * dm * dfiso
+    /// The tangent in the principal axes: the normal block from the consistency of the
+    /// `active` planes, the shear terms from the rotation of the axes between the `trial` and
+    /// the returned `principal` stress. `None` where ccx asks for a smaller increment.
+    fn principal_tangent(
+        &self,
+        hooke: &Hooke,
+        active: &[Mechanism],
+        cohesion_slope: f64,
+        trial: [f64; 3],
+        principal: [f64; 3],
+    ) -> Option<ElasticityMatrix> {
+        let n = active.len();
+        let (dk, dm) = (self.cohesion_factor(), self.strain_factor());
+        let consistency = padded(n, |i, j| {
+            dot(active[i].normal, active[j].return_direction) + dk * dm * cohesion_slope
         });
-        let (mut adjugate, det) = adjugate(&a);
+        let (mut adjugate, det) = adjugate(&consistency);
         if n == 3 && det.abs() < 1e-30 {
-            return Err(cut_back());
+            return None;
         }
         if n == 3 {
             // mohrcoulomb.f inverts the matrix of the apex with the wrong sign in b(1,3) and
@@ -229,61 +237,128 @@ impl MohrCoulomb {
             adjugate[0][2] = -adjugate[0][2];
             adjugate[2][0] = -adjugate[2][0];
         }
-        let mut dsde = [[0.0; 6]; 6];
-        for (p, row) in dsde.iter_mut().enumerate().take(3) {
+        let mut tangent = [[0.0; 6]; 6];
+        for (p, row) in tangent.iter_mut().enumerate().take(3) {
             for (q, entry) in row.iter_mut().enumerate().take(3) {
-                *entry = al;
+                *entry = hooke.lame;
                 for (i, flowing) in active.iter().enumerate() {
                     for (j, yielding) in active.iter().enumerate() {
                         *entry -= adjugate[i][j] / det
                             * flowing.return_direction[p]
-                            * hooke(yielding.normal)[q];
+                            * hooke.stress(yielding.normal)[q];
                     }
                 }
             }
-            row[p] += um2;
+            row[p] += hooke.twice_shear;
         }
         for (shear, &(p, q)) in PAIRS.iter().enumerate().skip(3) {
-            dsde[shear][shear] = (sc[p] - sc[q]) / (sb[p] - sb[q]) * um;
+            tangent[shear][shear] =
+                (principal[p] - principal[q]) / (trial[p] - trial[q]) * hooke.shear;
         }
-
-        // Back to the global axes: `t` takes a global strain (engineering shear) to the
-        // principal axes, its transpose a principal stress to the global axes.
-        let t: [[f64; 6]; 6] = std::array::from_fn(|row| {
-            let (p, q) = PAIRS[row];
-            std::array::from_fn(|column| {
-                let (i, j) = PAIRS[column];
-                match (p == q, i == j) {
-                    (true, _) => z[i][p] * z[j][p],
-                    (false, true) => 2.0 * z[i][p] * z[i][q],
-                    (false, false) => z[i][p] * z[j][q] + z[i][q] * z[j][p],
-                }
-            })
-        });
-        let stress = std::array::from_fn(|i| (0..3).map(|p| t[p][i] * sc[p]).sum());
-        let half_rotated: [[f64; 6]; 6] = std::array::from_fn(|i| {
-            std::array::from_fn(|j| (0..6).map(|k| dsde[i][k] * t[k][j]).sum())
-        });
-        let rotated: [[f64; 6]; 6] = std::array::from_fn(|i| {
-            std::array::from_fn(|j| (0..6).map(|k| t[k][i] * half_rotated[k][j]).sum())
-        });
-        // ccx keeps the symmetric part: with a dilation angle other than the friction angle
-        // the derivative of the stress is not symmetric.
-        let tangent: ElasticityMatrix = std::array::from_fn(|i| {
-            std::array::from_fn(|j| {
-                if i == j {
-                    rotated[i][i]
-                } else {
-                    (rotated[i][j] + rotated[j][i]) / 2.0
-                }
-            })
-        });
-
-        state[0] = ep;
-        Ok(MaterialResponse { stress, tangent })
+        Some(tangent)
     }
 }
 
+/// Isotropic elasticity by its Lamé constants (ccx `al`, `um`, `um2`).
+struct Hooke {
+    lame: f64,
+    shear: f64,
+    twice_shear: f64,
+}
+
+impl Hooke {
+    fn new(youngs_modulus: f64, poissons_ratio: f64) -> Self {
+        let twice_shear = youngs_modulus / (1.0 + poissons_ratio);
+        Hooke {
+            lame: twice_shear * poissons_ratio / (1.0 - 2.0 * poissons_ratio),
+            shear: twice_shear / 2.0,
+            twice_shear,
+        }
+    }
+
+    /// The principal stress of a principal strain.
+    fn stress(&self, strain: [f64; 3]) -> [f64; 3] {
+        strain
+            .map(|value| self.twice_shear * value + self.lame * (strain[0] + strain[1] + strain[2]))
+    }
+
+    /// The elastic response to the strain of `input` less the plastic strain in `state`.
+    fn trial(&self, input: &LawInput<'_>, state: &[f64]) -> MaterialResponse {
+        let strain = tensor_shear(&input.strain);
+        let elastic: [f64; 6] = std::array::from_fn(|i| strain[i] - state[PLASTIC_STRAIN + i]);
+        let trace = elastic[0] + elastic[1] + elastic[2];
+        let stress: [f64; 6] = std::array::from_fn(|i| {
+            self.twice_shear * elastic[i] + if i < 3 { self.lame * trace } else { 0.0 }
+        });
+        let mut tangent = [[0.0; 6]; 6];
+        for i in 0..3 {
+            tangent[i][..3].fill(self.lame);
+            tangent[i][i] = self.lame + self.twice_shear;
+            tangent[i + 3][i + 3] = self.shear;
+        }
+        MaterialResponse { stress, tangent }
+    }
+}
+
+/// What the return to the surface found: the multipliers of the active planes, the equivalent
+/// plastic strain at the end of the increment and the slope of the cohesion there.
+struct Flow {
+    multipliers: [f64; 3],
+    ep: f64,
+    cohesion_slope: f64,
+}
+
+/// The `trial` principal stress less what the `multipliers` of the `active` planes take away.
+fn returned(active: &[Mechanism], trial: [f64; 3], multipliers: &[f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|p| {
+        active
+            .iter()
+            .zip(multipliers)
+            .fold(trial[p], |s, (m, dl)| s - dl * m.return_direction[p])
+    })
+}
+
+/// A principal stress and its tangent in the principal `axes` (in the columns) as the
+/// response in global axes.
+fn in_global_axes(
+    axes: &[[f64; 3]; 3],
+    principal: [f64; 3],
+    principal_tangent: &ElasticityMatrix,
+) -> MaterialResponse {
+    // `t` takes a global strain (engineering shear) to the principal axes, its transpose a
+    // principal stress to the global axes.
+    let z = axes;
+    let t: [[f64; 6]; 6] = std::array::from_fn(|row| {
+        let (p, q) = PAIRS[row];
+        std::array::from_fn(|column| {
+            let (i, j) = PAIRS[column];
+            match (p == q, i == j) {
+                (true, _) => z[i][p] * z[j][p],
+                (false, true) => 2.0 * z[i][p] * z[i][q],
+                (false, false) => z[i][p] * z[j][q] + z[i][q] * z[j][p],
+            }
+        })
+    });
+    let stress = std::array::from_fn(|i| (0..3).map(|p| t[p][i] * principal[p]).sum());
+    let half_rotated: [[f64; 6]; 6] = std::array::from_fn(|i| {
+        std::array::from_fn(|j| (0..6).map(|k| principal_tangent[i][k] * t[k][j]).sum())
+    });
+    let rotated: [[f64; 6]; 6] = std::array::from_fn(|i| {
+        std::array::from_fn(|j| (0..6).map(|k| t[k][i] * half_rotated[k][j]).sum())
+    });
+    // ccx keeps the symmetric part: with a dilation angle other than the friction angle
+    // the derivative of the stress is not symmetric.
+    let tangent: ElasticityMatrix = std::array::from_fn(|i| {
+        std::array::from_fn(|j| {
+            if i == j {
+                rotated[i][i]
+            } else {
+                (rotated[i][j] + rotated[j][i]) / 2.0
+            }
+        })
+    });
+    MaterialResponse { stress, tangent }
+}
 impl MaterialLaw for MohrCoulomb {
     fn state_variables(&self) -> usize {
         STATE_VARIABLES
