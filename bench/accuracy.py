@@ -222,6 +222,10 @@ EXCEPTIONS = {
     "at n=32 is 0.017%",
 }
 
+# benchmark -> relative part of the gate in the .frd ERROR block, where it is not the plain 1e-6.
+# Each entry is a [[tolerance_decisions]] entry of docs/ccx-notes.toml.
+ERROR_BLOCK_REL = {"nafems_r0031_1": 1e-5}
+
 
 def run_solver(exe, case, workdir):
     workdir.mkdir(parents=True, exist_ok=True)
@@ -242,8 +246,12 @@ def run_solver(exe, case, workdir):
 def evaluate(benchmark, case, ccx_rs, ccx, work):
     dat_rs, frd_rs, seconds_rs = run_solver(ccx_rs, case, work / case.name / "ccx-rs")
     dat_cx, frd_cx, seconds_cx = run_solver(ccx, case, work / case.name / "ccx")
-    mismatch = outputs.compare(dat_rs, dat_cx) or outputs.compare(frd_rs, frd_cx)
-    ratio = max(outputs.gate_ratio(dat_rs, dat_cx), outputs.gate_ratio(frd_rs, frd_cx))
+    error_rel = ERROR_BLOCK_REL.get(benchmark.name)
+    mismatch = outputs.compare(dat_rs, dat_cx) or outputs.compare(frd_rs, frd_cx, error_rel)
+    ratio = max(
+        outputs.gate_ratio(dat_rs, dat_cx),
+        outputs.gate_ratio(frd_rs, frd_cx, error_rel=error_rel),
+    )
     shutil.rmtree(work / case.name)
     values_rs = benchmark.extract(case, dat_rs, frd_rs)
     values_cx = benchmark.extract(case, dat_cx, frd_cx)
