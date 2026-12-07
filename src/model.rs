@@ -261,6 +261,9 @@ pub struct Material {
     /// has none.
     pub law: Option<LawDefinition>,
     pub density: Option<f64>,
+    /// `*DEPVAR`: the number of state variables the deck reserves per integration point. A
+    /// user material that keeps state needs at least its own count here.
+    pub depvar: Option<usize>,
 }
 
 impl Material {
@@ -270,6 +273,7 @@ impl Material {
             name,
             law: None,
             density: None,
+            depvar: None,
         }
     }
 }

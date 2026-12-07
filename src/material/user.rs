@@ -6,6 +6,7 @@ use super::abaqus::Abaqus;
 use super::abaqus_nl::AbaqusNl;
 use super::ciarlet_el::CiarletEl;
 use super::lin_iso_el::LinIsoEl;
+use super::single_crystal::{SingleCrystal, SingleCrystalCreep};
 use super::undo_nlgeom::{UndoNlgeomLinEl, UndoNlgeomLinIsoEl};
 
 /// Builds a law from the constants of the card, or says why they do not fit it.
@@ -34,8 +35,14 @@ const BUILT_IN_LAWS: [(&str, Option<Build>); 16] = [
         Some(|constants| boxed(LinIsoEl::new(constants))),
     ),
     ("IDEAL_GAS", None),
-    ("SINGLE_CRYSTAL_CREEP", None),
-    ("SINGLE_CRYSTAL", None),
+    (
+        "SINGLE_CRYSTAL_CREEP",
+        Some(|constants| boxed(SingleCrystalCreep::new(constants))),
+    ),
+    (
+        "SINGLE_CRYSTAL",
+        Some(|constants| boxed(SingleCrystal::new(constants))),
+    ),
     ("TENSION_ONLY", None),
     ("USER", None),
     (

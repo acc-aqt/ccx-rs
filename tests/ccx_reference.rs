@@ -636,6 +636,16 @@ fn combined_hardening_on_oriented_orthotropic_elasticity_yields_back_like_ccx() 
     assert_status_file_matches_ccx(name);
 }
 
+/// SINGLE_CRYSTAL in its crystal axes next to SINGLE_CRYSTAL_CREEP with an `*ORIENTATION`,
+/// without NLGEOM, slipping forwards and back: SDV in the `.dat` and the `.frd`, the 24
+/// state variables of the creep law padded to the 60 of the other.
+#[test]
+fn the_single_crystal_laws_slip_back_and_forth_like_ccx() {
+    let name = "single_crystal_two_laws";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
 #[test]
 fn creep_after_plastic_on_orthotropic_elasticity_under_nlgeom_takes_the_increments_of_ccx() {
     let name = "ortho_plastic_creep_nlgeom";

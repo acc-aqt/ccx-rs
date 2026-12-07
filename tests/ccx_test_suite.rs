@@ -303,6 +303,23 @@ fn orthotropic_plasticity_decks_take_the_attempts_and_iterations_of_ccx() {
     }
 }
 
+/// The user materials SINGLE_CRYSTAL (sc123, with an `*ORIENTATION` and one attempt abandoned
+/// for slow convergence) and SINGLE_CRYSTAL_CREEP (sc123creep), both under NLGEOM.
+#[test]
+fn single_crystal_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["sc123", "sc123creep"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
 /// beamcr's first attempt exceeds `CETOL` and is cut back by the creep criterion.
 #[test]
 fn beamcr_takes_the_attempts_and_iterations_of_ccx() {

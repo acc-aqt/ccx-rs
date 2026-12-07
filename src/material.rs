@@ -14,6 +14,7 @@ mod mohr_coulomb;
 mod orthotropic_plastic;
 mod plastic;
 mod rubber;
+mod single_crystal;
 #[cfg(test)]
 pub mod tangent_check;
 mod umat;
@@ -68,15 +69,37 @@ pub fn law_of(material: &Material, orientation: Option<&Axes>) -> Box<dyn Materi
 }
 
 /// The number of state variables ccx keeps and writes for every integration point of `model`
-/// (ccx `nstate_`): the largest count over the laws of all its materials, used or not.
+/// (ccx `nstate_`): the largest count over the laws and the `*DEPVAR` of all its materials,
+/// used or not.
 pub fn state_variables(model: &Model) -> usize {
     model
         .materials
         .iter()
-        .filter(|material| material.law.is_some())
-        .map(|material| law_of(material, None).state_variables())
+        .map(|material| {
+            let law = material
+                .law
+                .as_ref()
+                .map_or(0, |_| law_of(material, None).state_variables());
+            law.max(material.depvar.unwrap_or(0))
+        })
         .max()
         .unwrap_or(0)
+}
+
+/// Checks that the `*DEPVAR` of a user material reserves the state variables its law keeps.
+/// ccx does not check this and writes past the end of its state array.
+pub fn check_depvar(material: &Material) -> Result<(), String> {
+    let (Some(LawDefinition::User(_)), Some(depvar)) = (&material.law, material.depvar) else {
+        return Ok(());
+    };
+    let needed = law_of(material, None).state_variables();
+    if depvar < needed {
+        return Err(format!(
+            "*DEPVAR {depvar} is too small: the user material {} keeps {needed} state variables",
+            material.name
+        ));
+    }
+    Ok(())
 }
 
 /// Elasticity matrix in the material axes.

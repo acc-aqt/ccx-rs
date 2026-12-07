@@ -89,7 +89,28 @@ impl DeckReader {
         let constants = read_user_constants(card, count)?;
         material::user::law(&material.name, &constants).map_err(|message| card.error(message))?;
         material.law = Some(LawDefinition::User(UserMaterial { constants }));
-        Ok(())
+        material::check_depvar(material).map_err(|message| card.error(message))
+    }
+
+    /// `*DEPVAR` (ccx depvars.f): one line with the number of state variables per integration
+    /// point. ccx takes the largest value of the deck for every point; ccx-rs also checks it
+    /// against the law of the card's own user material.
+    pub(super) fn read_depvar(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*DEPVAR outside *MATERIAL"))?;
+        let [data] = card.data.as_slice() else {
+            return Err(card.error("*DEPVAR needs one data line: the number of state variables"));
+        };
+        let text = data.field(0);
+        let count: usize = text
+            .parse()
+            .map_err(|_| data.error(format!("*DEPVAR {text} is not a nonnegative integer")))?;
+        material.depvar = Some(count.max(material.depvar.unwrap_or(0)));
+        material::check_depvar(material).map_err(|message| card.error(message))
     }
 
     /// `*DEFORMATION PLASTICITY` (ccx deformationplasticitys.f): one line

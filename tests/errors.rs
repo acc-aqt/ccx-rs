@@ -911,3 +911,54 @@ fn a_visco_time_period_ccx_only_complains_about_is_an_error() {
         assert_fails_with(solve_text("visco.inp", &deck), &[message]);
     }
 }
+
+const SINGLE_CRYSTAL_CREEP: &str =
+    "*USER MATERIAL,CONSTANTS=7\n135468.,68655.,201207.,1550.,3.89,980.,3.89\n";
+
+#[test]
+fn a_depvar_smaller_than_the_state_of_its_user_material_names_the_card_and_the_value() {
+    // ccx does not check the value and writes past the end of its state array.
+    for cards in [
+        format!("{SINGLE_CRYSTAL_CREEP}*DEPVAR\n23\n"),
+        format!("*DEPVAR\n23\n{SINGLE_CRYSTAL_CREEP}"),
+    ] {
+        let mesh = mesh_with_material("SINGLE_CRYSTAL_CREEP", &cards);
+        let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+        assert_fails_with(
+            solve_text("depvar.inp", &deck),
+            &[
+                "*DEPVAR 23",
+                "user material SINGLE_CRYSTAL_CREEP keeps 24 state variables",
+                "of depvar.inp",
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_user_material_that_keeps_state_needs_a_depvar() {
+    let mesh = mesh_with_material("SINGLE_CRYSTAL_CREEP", SINGLE_CRYSTAL_CREEP);
+    let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+    assert_fails_with(
+        solve_text("depvar.inp", &deck),
+        &[
+            "user material SINGLE_CRYSTAL_CREEP keeps 24 state variables",
+            "has no *DEPVAR",
+        ],
+    );
+}
+
+#[test]
+fn a_depvar_ccx_rs_cannot_read_names_the_card_and_its_line() {
+    for (cards, message) in [
+        ("*DEPVAR\n", "needs one data line"),
+        ("*DEPVAR\n24\n30\n", "needs one data line"),
+        ("*DEPVAR\n-1\n", "not a nonnegative integer"),
+        ("*DEPVAR\n2.5\n", "not a nonnegative integer"),
+        ("*DEPVAR,DELETE\n24\n", "unsupported parameter DELETE"),
+    ] {
+        let mesh = mesh_with_material("STEEL", &format!("*ELASTIC\n210000.,0.3\n{cards}"));
+        let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+        assert_fails_with(solve_text("depvar.inp", &deck), &[message, "*DEPVAR"]);
+    }
+}

@@ -219,6 +219,7 @@ pub const KEYWORDS: &[Keyword] = &[
         DeckReader::read_deformation_plasticity,
     ),
     Keyword::ordered("*DENSITY", 60, DeckReader::read_density),
+    Keyword::ordered("*DEPVAR", 60, DeckReader::read_depvar),
     Keyword::ordered("*HYPERELASTIC", 60, DeckReader::read_hyperelastic),
     Keyword::ordered("*HYPERFOAM", 60, DeckReader::read_hyperfoam),
     Keyword::ordered("*MOHRCOULOMB", 60, DeckReader::read_mohr_coulomb),
@@ -334,6 +335,19 @@ impl DeckReader {
                     "material {name} has no law (no *DEFORMATION PLASTICITY, *ELASTIC or \
                      *USER MATERIAL)"
                 )));
+            }
+            if let Some(LawDefinition::User(_)) = &self.model.materials[material].law
+                && self.model.materials[material].depvar.is_none()
+            {
+                let material = &self.model.materials[material];
+                let needed = crate::material::law_of(material, None).state_variables();
+                if needed > 0 {
+                    return Err(Error::Model(format!(
+                        "the user material {} keeps {needed} state variables but its material \
+                         has no *DEPVAR",
+                        material.name
+                    )));
+                }
             }
             if let Some(LawDefinition::MohrCoulomb(mohr_coulomb)) =
                 &self.model.materials[material].law
