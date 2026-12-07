@@ -1,11 +1,13 @@
-//! The contact cards: `*SURFACE INTERACTION`, `*SURFACE BEHAVIOR` and `*CONTACT PAIR` (ccx
-//! surfaceinteractions.f, surfacebehaviors.f, contactpairs.f). All three stand before the
-//! first step.
+//! The contact cards: `*SURFACE INTERACTION`, `*SURFACE BEHAVIOR`, `*FRICTION` and
+//! `*CONTACT PAIR` (ccx surfaceinteractions.f, surfacebehaviors.f, frictions.f,
+//! contactpairs.f). All four stand before the first step.
 
 use super::DeckReader;
 use super::cards::Card;
 use crate::error::{Error, Result};
-use crate::model::{ContactPair, Model, PressureOverclosure, Procedure, Step, SurfaceInteraction};
+use crate::model::{
+    ContactPair, Friction, Model, PressureOverclosure, Procedure, Step, SurfaceInteraction,
+};
 
 impl DeckReader {
     pub(super) fn read_surface_interaction(&mut self, card: &Card) -> Result<()> {
@@ -19,12 +21,13 @@ impl DeckReader {
         interactions.push(SurfaceInteraction {
             name: name.to_string(),
             behavior: None,
+            friction: None,
         });
         Ok(())
     }
 
-    /// `*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR` with one line `slope[, tension value,
-    /// clearance]`; ccx uses the last two for node-to-surface contact only.
+    /// `*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR` or `TIED` with one line `slope[,
+    /// tension value, clearance]`; ccx uses the last two for node-to-surface contact only.
     pub(super) fn read_surface_behavior(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["PRESSURE-OVERCLOSURE"])?;
         let interaction = self
@@ -33,7 +36,7 @@ impl DeckReader {
             .last_mut()
             .ok_or_else(|| card.error("*SURFACE BEHAVIOR outside *SURFACE INTERACTION"))?;
         let kind = card.required_param("PRESSURE-OVERCLOSURE")?;
-        if kind != "LINEAR" {
+        if !matches!(kind, "LINEAR" | "TIED") {
             return Err(card.error(format!("unsupported PRESSURE-OVERCLOSURE={kind}")));
         }
         // ccx replaces a missing or non-positive slope by 50 times the first constant of the
@@ -53,7 +56,45 @@ impl DeckReader {
         if slope <= 0.0 {
             return Err(no_slope());
         }
-        interaction.behavior = Some(PressureOverclosure::Linear { slope });
+        interaction.behavior = Some(match kind {
+            "TIED" => PressureOverclosure::Tied { slope },
+            _ => PressureOverclosure::Linear { slope },
+        });
+        Ok(())
+    }
+
+    /// `*FRICTION` with lines `friction coefficient, stick slope`, of which the last one
+    /// decides (ccx frictions.f).
+    pub(super) fn read_friction(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        let interaction = self
+            .model
+            .surface_interactions
+            .last_mut()
+            .ok_or_else(|| card.error("*FRICTION outside *SURFACE INTERACTION"))?;
+        if card.data.is_empty() {
+            return Err(
+                card.error("*FRICTION needs a data line: friction coefficient, stick slope")
+            );
+        }
+        for data in &card.data {
+            let friction = Friction {
+                coefficient: data.real(0)?,
+                stick_slope: data.real(1)?,
+            };
+            if friction.coefficient <= 0.0 {
+                return Err(data.error("*FRICTION: friction coefficient must be strictly positive"));
+            }
+            // ccx replaces a stick slope that is not positive by half the first constant of
+            // the first material, with a warning.
+            if friction.stick_slope <= 0.0 {
+                return Err(data.error(
+                    "*FRICTION needs a positive stick slope; ccx's default stick slope is not \
+                     supported",
+                ));
+            }
+            interaction.friction = Some(friction);
+        }
         Ok(())
     }
 
@@ -62,19 +103,51 @@ impl DeckReader {
     pub(super) fn read_contact_pair(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["INTERACTION", "TYPE"])?;
         let kind = card.required_param("TYPE")?;
-        if kind != "SURFACETOSURFACE" {
+        let surface_to_surface = kind == "SURFACETOSURFACE";
+        let name = card.param("INTERACTION").unwrap_or_default();
+        let interactions = &self.model.surface_interactions;
+        let found = interactions.iter().position(|i| i.name == name);
+        let tied = found.is_some_and(|i| {
+            matches!(
+                interactions[i].behavior,
+                Some(PressureOverclosure::Tied { .. })
+            )
+        });
+        // ccx has no tied behaviour in its node-to-surface contact: such a pair would carry
+        // nothing.
+        if tied && !surface_to_surface {
+            return Err(card.error(
+                "PRESSURE-OVERCLOSURE=TIED needs TYPE=SURFACE TO SURFACE on *CONTACT PAIR",
+            ));
+        }
+        if !surface_to_surface {
             return Err(card.error(format!("unsupported *CONTACT PAIR TYPE={kind}")));
         }
         let name = card.required_param("INTERACTION")?;
-        let interactions = &self.model.surface_interactions;
-        let interaction = interactions
-            .iter()
-            .position(|i| i.name == name)
+        let interaction = found
             .ok_or_else(|| card.error(format!("surface interaction {name} is not defined")))?;
-        if interactions[interaction].behavior.is_none() {
-            return Err(card.error(format!(
-                "surface interaction {name} has no *SURFACE BEHAVIOR"
-            )));
+        let SurfaceInteraction {
+            behavior, friction, ..
+        } = &interactions[interaction];
+        match (behavior, friction) {
+            (None, _) => {
+                return Err(card.error(format!(
+                    "surface interaction {name} has no *SURFACE BEHAVIOR"
+                )));
+            }
+            (Some(PressureOverclosure::Tied { .. }), None) => {
+                return Err(card.error(format!(
+                    "surface interaction {name}: for contact with PRESSURE-OVERCLOSURE=TIED a \
+                     stick slope using the *FRICTION card is mandatory"
+                )));
+            }
+            (Some(PressureOverclosure::Linear { .. }), Some(_)) => {
+                return Err(card.error(format!(
+                    "surface interaction {name}: *FRICTION with a PRESSURE-OVERCLOSURE other \
+                     than TIED is not supported"
+                )));
+            }
+            _ => {}
         }
         let [data] = card.data.as_slice() else {
             return Err(card.error(match card.data.len() {

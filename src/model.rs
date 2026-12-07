@@ -302,6 +302,16 @@ pub struct SurfaceInteraction {
     pub name: String,
     /// Its `*SURFACE BEHAVIOR`; a contact pair needs one.
     pub behavior: Option<PressureOverclosure>,
+    /// Its `*FRICTION`.
+    pub friction: Option<Friction>,
+}
+
+/// `*FRICTION`: the shear stress a contact point takes while it sticks is `stick_slope` times
+/// its tangential displacement, up to `coefficient` times the contact pressure.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Friction {
+    pub coefficient: f64,
+    pub stick_slope: f64,
 }
 
 /// `*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=`: the contact pressure as a function of the
@@ -310,6 +320,9 @@ pub struct SurfaceInteraction {
 pub enum PressureOverclosure {
     /// The pressure is `slope` times the penetration.
     Linear { slope: f64 },
+    /// As `Linear`, but the surfaces also hold together in tension and never slide: the
+    /// stick slope of `*FRICTION` holds them in the tangential directions.
+    Tied { slope: f64 },
 }
 
 /// `*CONTACT PAIR, TYPE=SURFACE TO SURFACE`: the slave surface (the first one on the card)
