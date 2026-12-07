@@ -81,9 +81,16 @@ fn pressure_on_a_face_the_element_lacks_is_an_error() {
 }
 
 #[test]
-fn node_surfaces_are_rejected() {
+fn a_surface_of_nodes_carries_no_pressure() {
+    // ccx keeps the surfaces of nodes apart from the surfaces of element faces.
     let run = run_with("*SURFACE,NAME=S,TYPE=NODE\n5\n", "S,P,1.");
-    assert_fails_with(&run, &["TYPE=NODE", "line 21 of dload.inp"]);
+    assert_fails_with(
+        &run,
+        &[
+            "element set or surface S is not defined",
+            "line 26 of dload.inp",
+        ],
+    );
 }
 
 /// A node in no element, whose DOF 2 carries the pressure of a PxNP load (ccx tempload.f).

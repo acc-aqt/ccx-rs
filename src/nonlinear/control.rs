@@ -28,20 +28,17 @@ pub struct ContactChange {
     pub difference: i64,
 }
 
-/// The rules of ccx for surface-to-surface contact that are not ported: a run that reaches
-/// one stops with its message.
-pub const CONTACT_REATTEMPT: &str = "the increment has to be reattempted; ccx reattempts an \
-    increment with contact with the contact stiffness reduced by a factor (kscale), which is \
-    not ported";
-pub const CONTACT_LOCAL_MINIMUM: &str = "the iterations are stuck with a stable number of \
-    contact elements; ccx removes contact elements at random then (ialeatoric), which is not \
-    ported";
-pub const CONTACT_ITERATION_LIMIT: &str = "the limit of 60 iterations with surface-to-surface \
-    contact is reached; ccx forces a reattempt of the increment then, which is not ported";
+/// Where a step with fixed increments (DIRECT) and surface-to-surface contact stops: ccx
+/// has no limit of iterations there and iterates on.
+pub const CONTACT_ITERATION_LIMIT_DIRECT: &str = "the limit of 60 iterations with \
+    surface-to-surface contact is reached in a DIRECT step";
 
 /// ccx `itf2f`: the iteration in which an increment with surface-to-surface contact is
 /// reattempted.
 const CONTACT_ITERATION_LIMIT_AT: usize = 60;
+
+/// ccx `kscalemax`: what the contact stiffness is divided by in a reattempt.
+const CONTACT_SOFTENING: f64 = 100.0;
 
 /// The norms ccx carries through a step: residual history (`ram`), time-averaged force
 /// (`qam`) and largest correction of the attempt (`uam`). The residual history and the
@@ -66,6 +63,10 @@ pub struct Convergence {
     /// elements as ccx truncates it (`(ITG)ram[5]`).
     residual_pairs: [f64; 3],
     count_changes: [i64; 3],
+    /// Reattempts of the current increment (`icutb`).
+    reattempts: usize,
+    /// The contact stiffness is divided by ccx's factor (`kscale > 1`).
+    softened: bool,
     /// The contact of the model is node-to-surface: a change of the number of contact
     /// elements raises the limits `i0`, `ir` and `ic` for the rest of the attempt.
     node_to_surface: bool,
@@ -100,6 +101,8 @@ impl Convergence {
             contact,
             residual_pairs: [0.0; 3],
             count_changes: [0; 3],
+            reattempts: 0,
+            softened: false,
             node_to_surface: false,
             reference_limits: (controls.i0, controls.ir, controls.ic),
         }
@@ -114,9 +117,33 @@ impl Convergence {
     }
 
     /// After an attempt that is cut back: the time-averaged force goes back to its value at
-    /// the start of the attempt (ccx `qam = qamold`).
+    /// the start of the attempt (ccx `qam = qamold`). With contact the reattempt starts with
+    /// the contact stiffness divided by ccx's factor.
     pub fn cut_back(&mut self) {
         self.averaged_force = self.averaged_force_at_attempt;
+        self.reattempts += 1;
+        self.softened = self.contact;
+    }
+
+    /// What the contact stiffness is divided by (ccx `kscale`): 100 from a reattempt of an
+    /// increment until its iterations converge, 1 otherwise.
+    pub fn contact_softening(&self) -> f64 {
+        if self.softened {
+            CONTACT_SOFTENING
+        } else {
+            1.0
+        }
+    }
+
+    /// The factor on the increment size of a reattempt after divergence or too many
+    /// iterations: with surface-to-surface contact the first reattempt of an increment keeps
+    /// the size and only softens the contact.
+    fn reattempt_factor(&self, factor: f64) -> f64 {
+        if self.contact && self.reattempts == 0 {
+            1.0
+        } else {
+            factor
+        }
     }
 
     /// At the start of an attempt of an increment, with the largest predicted change of a
@@ -198,7 +225,12 @@ impl Convergence {
                 || average_force <= c.ea * qam
                 || cam < 1e-8);
         if converged {
-            return Verdict::Converged;
+            if !self.softened {
+                return Verdict::Converged;
+            }
+            // ccx: iterations that converged on the softened contact go on with the contact
+            // stiffness restored.
+            self.softened = false;
         }
         if iteration > c.ic && !self.contact {
             return Verdict::Stop("too many iterations needed");
@@ -214,15 +246,22 @@ impl Convergence {
                 let near = |other: f64| pair > 0.98 * other && pair < 1.02 * other;
                 let repetitive = count * count1 < 0 && count1 * count2 < 0;
                 let allowed = ram > 1e9 || (repetitive && near(pair1) && near(pair2));
-                if diverging && !allowed && !contact_changed && cam <= c2 * uam {
-                    return Verdict::Stop(CONTACT_LOCAL_MINIMUM);
-                }
-                if diverging && allowed {
-                    return Verdict::Stop(if self.direct {
-                        "the increment diverged"
-                    } else {
-                        CONTACT_REATTEMPT
-                    });
+                // Where the number of contact elements is stable and the corrections are
+                // small, ccx removes contact elements at random (`ialeatoric`) and iterates
+                // on; here the increment is reattempted.
+                let stuck = !contact_changed && cam <= c2 * uam;
+                if diverging && (allowed || stuck) {
+                    if self.direct {
+                        return Verdict::Stop("the increment diverged");
+                    }
+                    return Verdict::CutBack {
+                        reason: if allowed {
+                            "divergence"
+                        } else {
+                            "a local minimum with contact"
+                        },
+                        factor: self.reattempt_factor(c.df),
+                    };
                 }
             } else if diverging {
                 if self.direct {
@@ -246,7 +285,13 @@ impl Convergence {
         if self.contact {
             // No estimate of the iterations still needed with contact: only the limit.
             if iteration == CONTACT_ITERATION_LIMIT_AT {
-                return Verdict::Stop(CONTACT_ITERATION_LIMIT);
+                if self.direct {
+                    return Verdict::Stop(CONTACT_ITERATION_LIMIT_DIRECT);
+                }
+                return Verdict::CutBack {
+                    reason: "the limit of iterations with surface-to-surface contact",
+                    factor: self.reattempt_factor(c.dc),
+                };
             }
         } else if iteration >= c.ir {
             // ccx casts with C's (int)ceil, which saturates on arm64; `as` does the same.
@@ -264,6 +309,7 @@ impl Convergence {
 
     /// After a converged increment whose last iteration had this average force.
     pub fn finish_increment(&mut self, average_force: f64) {
+        self.reattempts = 0;
         if average_force > self.controls.ea * self.averaged_force {
             self.nonzero_increments += 1;
         }
@@ -294,10 +340,17 @@ pub struct StepSize {
     stable: bool,
     /// Cutbacks of the current increment (`icutb`).
     pub cutbacks: usize,
+    /// The increment to come is the zero-size increment appended to the step (`negpres`).
+    appended: bool,
     /// The contact of the model is node-to-surface: an increment that took more than `il`
     /// iterations makes the next one smaller.
     node_to_surface: bool,
 }
+
+/// ccx nonlingeo.c: the size of the increment appended to a step that ends with tension in
+/// the contact area, as a fraction of the step, and the pressure ratio below which it is.
+const APPENDED_SIZE: f64 = 1e-6;
+const TENSION_RATIO: f64 = -0.05;
 
 impl StepSize {
     /// `initial`, `minimum` and `maximum` are fractions of the step.
@@ -312,6 +365,7 @@ impl StepSize {
             reference: initial,
             stable: false,
             cutbacks: 0,
+            appended: false,
             node_to_surface: false,
         }
     }
@@ -322,9 +376,25 @@ impl StepSize {
         self
     }
 
-    /// ccx nonlingeo.c: the step is done once less than 1e-6 of it remains.
+    /// ccx nonlingeo.c: the step is done once less than 1e-6 of it remains and no increment
+    /// is appended to it.
     pub fn finished(&self) -> bool {
-        1.0 - self.done <= 1e-6
+        1.0 - self.done <= 1e-6 && !self.appended
+    }
+
+    /// After a converged increment of a step with surface-to-surface contact (ccx
+    /// nonlingeo.c, `negpres`): if it ended the step with tension in the contact area,
+    /// `pressure_ratio` (the smallest contact pressure over the largest) below -0.05, a
+    /// zero-size increment is appended, in which the contact elements are made anew at the
+    /// loads of the end of the step. The appended increment is not checked again.
+    pub fn end_contact_increment(&mut self, pressure_ratio: f64) {
+        if self.appended {
+            self.appended = false;
+        } else if self.finished() && pressure_ratio < TENSION_RATIO {
+            self.appended = true;
+            self.done = 1.0 - APPENDED_SIZE;
+            self.size = APPENDED_SIZE;
+        }
     }
 
     /// The attempt failed: the increment is reattempted with its size times `factor`.
@@ -470,21 +540,78 @@ mod tests {
         assert_eq!(with.check(4, 4.0, 1.0, 1.0, 0.0, QUIET), Verdict::Continue);
     }
 
-    #[test]
-    fn a_growing_residual_with_small_corrections_and_stable_contact_stops_at_the_random_removal() {
-        let mut convergence = with_contact();
+    /// The factor on the increment size of a verdict that reattempts the increment.
+    fn reattempt(verdict: Verdict) -> f64 {
+        match verdict {
+            Verdict::CutBack { factor, .. } => factor,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Four iterations whose residual grows while the corrections are small and the number of
+    /// contact elements is stable: where ccx removes contact elements at random.
+    fn stuck(convergence: &mut Convergence) -> Verdict {
         for iteration in 1..=3 {
             let verdict = convergence.check(iteration, iteration as f64, 1e-3, 1.0, 0.0, QUIET);
             assert_eq!(verdict, Verdict::Continue);
         }
+        convergence.check(4, 4.0, 1e-3, 1.0, 0.0, QUIET)
+    }
+
+    #[test]
+    fn a_growing_residual_with_small_corrections_and_stable_contact_is_reattempted() {
+        let mut convergence = with_contact();
+        assert_eq!(reattempt(stuck(&mut convergence)), 1.0);
+    }
+
+    #[test]
+    fn only_the_first_reattempt_of_an_increment_with_contact_keeps_its_size() {
+        let mut convergence = with_contact();
+        assert_eq!(reattempt(stuck(&mut convergence)), 1.0);
+        convergence.cut_back();
+        convergence.start_attempt(1.0);
+        assert_eq!(reattempt(stuck(&mut convergence)), 0.25);
+
+        convergence.finish_increment(1.0);
+        convergence.start_attempt(1.0);
+        assert_eq!(reattempt(stuck(&mut convergence)), 1.0);
+    }
+
+    #[test]
+    fn a_reattempt_softens_the_contact_until_its_iterations_converge_and_then_iterates_on() {
+        let mut convergence = with_contact();
+        assert_eq!(convergence.contact_softening(), 1.0);
+        convergence.cut_back();
+        convergence.start_attempt(1.0);
+        assert_eq!(convergence.contact_softening(), 100.0);
+
+        // Not in equilibrium: the contact stays softened.
         assert_eq!(
-            convergence.check(4, 4.0, 1e-3, 1.0, 0.0, QUIET),
-            Verdict::Stop(CONTACT_LOCAL_MINIMUM)
+            convergence.check(1, 1.0, 1.0, 1.0, 0.0, QUIET),
+            Verdict::Continue
+        );
+        assert_eq!(convergence.contact_softening(), 100.0);
+        // In equilibrium on the softened contact: no convergence, the stiffness is restored.
+        assert_eq!(
+            convergence.check(2, 0.0, 0.0, 1.0, 0.0, QUIET),
+            Verdict::Continue
+        );
+        assert_eq!(convergence.contact_softening(), 1.0);
+        assert_eq!(
+            convergence.check(3, 0.0, 0.0, 1.0, 0.0, QUIET),
+            Verdict::Converged
         );
     }
 
     #[test]
-    fn contact_elements_that_come_and_go_with_the_same_residuals_stop_at_the_reattempt() {
+    fn without_contact_a_reattempt_softens_nothing() {
+        let mut convergence = Convergence::new(Controls::default(), false, 0.0, None, false);
+        convergence.cut_back();
+        assert_eq!(convergence.contact_softening(), 1.0);
+    }
+
+    #[test]
+    fn contact_elements_that_come_and_go_with_the_same_residuals_are_reattempted() {
         let mut convergence = with_contact();
         let change = |difference| {
             Some(ContactChange {
@@ -498,10 +625,8 @@ mod tests {
                 convergence.check(iteration + 1, residual, 1.0, 1.0, 0.0, change(difference));
             assert_eq!(verdict, Verdict::Continue);
         }
-        assert_eq!(
-            convergence.check(4, 1.03, 1.0, 1.0, 0.0, change(2)),
-            Verdict::Stop(CONTACT_REATTEMPT)
-        );
+        let verdict = convergence.check(4, 1.03, 1.0, 1.0, 0.0, change(2));
+        assert_eq!(reattempt(verdict), 1.0);
     }
 
     #[test]
@@ -522,16 +647,31 @@ mod tests {
         }
     }
 
-    #[test]
-    fn contact_iterates_beyond_the_iteration_limit_up_to_sixty() {
-        let mut convergence = with_contact();
+    /// The verdict of iteration 60 after 59 iterations that neither converge nor diverge.
+    fn sixty_iterations(convergence: &mut Convergence) -> Verdict {
         for iteration in 1..CONTACT_ITERATION_LIMIT_AT {
             let verdict = convergence.check(iteration, 1.0, 1.0, 1.0, 0.0, QUIET);
             assert_eq!(verdict, Verdict::Continue, "iteration {iteration}");
         }
+        convergence.check(CONTACT_ITERATION_LIMIT_AT, 1.0, 1.0, 1.0, 0.0, QUIET)
+    }
+
+    #[test]
+    fn contact_iterates_beyond_the_iteration_limit_and_is_reattempted_at_sixty() {
+        let mut convergence = with_contact();
+        assert_eq!(reattempt(sixty_iterations(&mut convergence)), 1.0);
+        convergence.cut_back();
+        convergence.start_attempt(1.0);
+        assert_eq!(reattempt(sixty_iterations(&mut convergence)), 0.5);
+    }
+
+    #[test]
+    fn a_direct_step_with_contact_stops_at_sixty_iterations() {
+        let mut convergence = Convergence::new(Controls::default(), true, 0.0, None, true);
+        convergence.start_attempt(1.0);
         assert_eq!(
-            convergence.check(CONTACT_ITERATION_LIMIT_AT, 1.0, 1.0, 1.0, 0.0, QUIET),
-            Verdict::Stop(CONTACT_ITERATION_LIMIT)
+            sixty_iterations(&mut convergence),
+            Verdict::Stop(CONTACT_ITERATION_LIMIT_DIRECT)
         );
     }
 

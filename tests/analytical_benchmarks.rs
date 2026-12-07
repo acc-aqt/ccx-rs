@@ -369,3 +369,56 @@ fn c3d8_lame_cylinder_converges_toward_the_closed_form() {
         "bore stress errors must drop: hoop {st_coarse} -> {st_fine}, radial {sr_coarse} -> {sr_fine}"
     );
 }
+
+/// Hertz contact of a sphere (R = 10) on a flat of the same material (E = 210000, nu = 0.3)
+/// under F = 15: with E* = E / (2 (1 - nu^2)), a^3 = 3 F R / (4 E*) and
+/// p0 = 3 F / (2 pi a^2).
+const HERTZ_RADIUS: f64 = 0.099_159_62;
+const HERTZ_PEAK_PRESSURE: f64 = 728.388_2;
+
+/// Relative errors of the contact radius and the peak pressure of the Hertz deck `name`,
+/// read from the nodal normal stress on the surface of the sphere: p(r)^2 falls linearly in
+/// r^2 from p0^2 to zero at r = a, so both follow from the line through p^2 over r^2
+/// (least squares over the nodes with p above half the largest).
+fn hertz(name: &str) -> (f64, f64) {
+    let out = run(name);
+    let stress = out.frd.result(1, "STRESS");
+    // The sphere is the second body, numbered after the flat; it overlaps the flat by 2e-4.
+    let first_of_sphere = out.frd.nodes.len() / 2;
+    let surface: Vec<(f64, f64)> = out.frd.nodes[first_of_sphere..]
+        .iter()
+        .filter_map(|node| {
+            let r2 = node.values[0].powi(2) + node.values[1].powi(2);
+            let on_sphere = 10.0 - (100.0 - r2).sqrt() - 2.0e-4;
+            let row = stress.rows.iter().find(|row| row.node == node.node)?;
+            ((node.values[2] - on_sphere).abs() < 1e-9).then_some((r2, -row.values[2]))
+        })
+        .collect();
+    let largest = surface.iter().map(|&(_, p)| p).fold(0.0, f64::max);
+    let points: Vec<(f64, f64)> = surface
+        .iter()
+        .filter(|&&(_, p)| p >= 0.5 * largest)
+        .map(|&(r2, p)| (r2, p * p))
+        .collect();
+    assert!(points.len() >= 3, "too few nodes in contact");
+    let count = points.len() as f64;
+    let mean_x = points.iter().map(|p| p.0).sum::<f64>() / count;
+    let mean_y = points.iter().map(|p| p.1).sum::<f64>() / count;
+    let slope = points
+        .iter()
+        .map(|p| (p.0 - mean_x) * (p.1 - mean_y))
+        .sum::<f64>()
+        / points.iter().map(|p| (p.0 - mean_x).powi(2)).sum::<f64>();
+    let at_centre = mean_y - slope * mean_x;
+    (
+        relative_error((-at_centre / slope).sqrt(), HERTZ_RADIUS),
+        relative_error(at_centre.sqrt(), HERTZ_PEAK_PRESSURE),
+    )
+}
+
+#[test]
+fn c3d20_sphere_pressed_on_a_flat_has_the_contact_radius_and_peak_pressure_of_hertz() {
+    let (radius, pressure) = hertz("hertz_c3d20_n4");
+    assert!(radius.abs() < 0.03, "contact radius error {radius}");
+    assert!(pressure.abs() < 0.02, "peak pressure error {pressure}");
+}

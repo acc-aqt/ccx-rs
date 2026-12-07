@@ -10,11 +10,11 @@ use std::collections::{HashMap, HashSet};
 
 use super::master::Master;
 use super::node_element::NodeContact;
-use super::{ContactElement, IncrementTime, SurfaceFace, face_nodes, position, projection};
+use super::{ContactElement, IncrementTime, face_nodes, position, projection, surface_faces};
 use crate::analysis::ContactElementResult;
 use crate::elements::{FaceShape, face_sample};
 use crate::material::dot;
-use crate::model::{ContactPair, Model, NodeId, PressureOverclosure};
+use crate::model::{Model, NodeId, PressureOverclosure};
 
 /// A face that gives slave nodes their area.
 struct SlaveFace {
@@ -37,9 +37,11 @@ struct SlaveNode {
 
 /// A contact element: a slave node and the master face it was found in front of.
 struct Element {
-    /// Index of the slave node.
+    /// Index of its contact pair.
+    pair: usize,
+    /// Index of the slave node in the pair.
     slave: usize,
-    /// Index of the master face.
+    /// Index of the master face in the pair.
     face: usize,
     /// The area the node stands for (ccx `springarea(1)`). A node without slave area gets
     /// one from the master face when the element is first evaluated, and keeps it until the
@@ -47,19 +49,28 @@ struct Element {
     area: Cell<f64>,
 }
 
-/// The node-to-surface contact pair of a model during a step.
-pub(crate) struct NodeToSurface {
+/// A contact pair: its master surface, its slave nodes and the faces they take area from.
+struct Pair {
     behavior: PressureOverclosure,
     master: Master,
     faces: Vec<SlaveFace>,
     /// The slave nodes in ascending order.
     nodes: Vec<SlaveNode>,
+    /// The number of slave nodes of the pairs before this one (ccx `nslavnode`).
+    first_node: usize,
+}
+
+/// The node-to-surface contact pairs of a model during a step.
+pub(crate) struct NodeToSurface {
+    pairs: Vec<Pair>,
     /// The contact elements have been made before in this step.
     started: bool,
+    /// The contact elements, pair by pair in deck order, then by slave node.
     elements: Vec<Element>,
-    /// Per slave node, the spring energy of its contact element when the elements were last
-    /// evaluated with one at that node; zero if there was none in this increment. Kept
-    /// because ccx prints the energy of the n-th slave node for the n-th contact element.
+    /// Per slave node of all pairs, the spring energy of its contact element when the
+    /// elements were last evaluated with one at that node; zero if there was none in this
+    /// increment. Kept because ccx prints the energy of the n-th slave node for the n-th
+    /// contact element.
     energies: RefCell<Vec<f64>>,
 }
 
@@ -181,37 +192,56 @@ fn slave_nodes(shares: HashMap<NodeId, Vec<(usize, f64)>>) -> Vec<SlaveNode> {
 }
 
 impl NodeToSurface {
-    pub fn new(model: &Model, pair: &ContactPair, master: Vec<SurfaceFace>) -> Self {
-        let Some(behavior) = model.surface_interactions[pair.interaction].behavior else {
-            unreachable!("the reader checks the behaviour of the interaction of a pair");
-        };
-        // ccx looks for a surface of nodes first, then for one of element faces.
-        let (faces, nodes) = match model.node_surfaces.get(&pair.slave) {
-            Some(surface) => from_nodes(model, surface),
-            None => from_faces(model, &model.surfaces[&pair.slave]),
-        };
+    pub fn new(model: &Model) -> Self {
+        let mut pairs: Vec<Pair> = Vec::new();
+        let mut first_node = 0;
+        for pair in &model.contact_pairs {
+            let Some(behavior) = model.surface_interactions[pair.interaction].behavior else {
+                unreachable!("the reader checks the behaviour of the interaction of a pair");
+            };
+            // ccx looks for a surface of nodes first, then for one of element faces.
+            let (faces, nodes) = match model.node_surfaces.get(&pair.slave) {
+                Some(surface) => from_nodes(model, surface),
+                None => from_faces(model, &model.surfaces[&pair.slave]),
+            };
+            let count = nodes.len();
+            pairs.push(Pair {
+                behavior,
+                master: Master::new(surface_faces(model, &pair.master)),
+                faces,
+                nodes,
+                first_node,
+            });
+            first_node += count;
+        }
         NodeToSurface {
-            behavior,
-            master: Master::new(master),
-            energies: RefCell::new(vec![0.0; nodes.len()]),
-            faces,
-            nodes,
+            pairs,
             started: false,
             elements: Vec::new(),
+            energies: RefCell::new(vec![0.0; first_node]),
         }
     }
 
-    /// Starts an increment from the displacements `u` of the end of the last one. ccx keeps
-    /// a penetration it finds at the very start of the first step, takes it off in
-    /// proportion to what is left of the step during the first attempt of the first
-    /// increment, and drops it at the start of every other attempt.
-    pub fn start_increment(&mut self, model: &Model, u: &[[f64; 3]], time: IncrementTime) {
+    /// Starts an attempt of an increment from the displacements `u` of the end of the last
+    /// one. ccx keeps a penetration it finds at the very start of the first step, takes it
+    /// off in proportion to what is left of the step during the first attempt of the first
+    /// increment, and drops it at the start of every other attempt. A `reattempt` keeps the
+    /// spring energies of the attempt before, as with surface-to-surface contact.
+    pub fn start_increment(
+        &mut self,
+        model: &Model,
+        u: &[[f64; 3]],
+        time: IncrementTime,
+        reattempt: bool,
+    ) {
         let first = time.first_step && !self.started;
         self.started = true;
-        for slave in &mut self.nodes {
+        for slave in self.pairs.iter_mut().flat_map(|pair| &mut pair.nodes) {
             slave.initial_penetration = 0.0;
         }
-        self.energies.borrow_mut().fill(0.0);
+        if !reattempt {
+            self.energies.get_mut().fill(0.0);
+        }
         self.generate(model, u, time, first);
     }
 
@@ -223,57 +253,61 @@ impl NodeToSurface {
     /// ccx gencontelem_n2f.f; `first` at the very start of the first step.
     fn generate(&mut self, model: &Model, u: &[[f64; 3]], time: IncrementTime, first: bool) {
         let position = |node: NodeId| position(model, u, node);
-        let planes = self.master.planes(position);
-        let areas: Vec<f64> = self
-            .faces
-            .iter()
-            .map(|face| {
-                let nodes: Vec<[f64; 3]> = face.nodes.iter().map(|&n| position(n)).collect();
-                let area = |&(natural, weight): &([f64; 2], f64)| {
-                    let normal = face_sample(face.shape, &nodes, natural, 1.0).normal;
-                    weight * dot(normal, normal).sqrt()
-                };
-                face.points.iter().map(area).sum()
-            })
-            .collect();
         self.elements.clear();
-        for (index, slave) in self.nodes.iter_mut().enumerate() {
-            let area: f64 = slave
-                .shares
+        for (pair_index, pair) in self.pairs.iter_mut().enumerate() {
+            let planes = pair.master.planes(position);
+            let areas: Vec<f64> = pair
+                .faces
                 .iter()
-                .map(|&(face, share)| areas[face] * share)
-                .sum();
-            let point = position(slave.node);
-            // The tolerance lets structures that fit exactly at their borders be found.
-            let Some(triangle) = planes.facing(&self.master, point, 1e-3 * area.sqrt()) else {
-                continue;
-            };
-            let master_face = self.master.triangles[triangle].face;
-            let face = &self.master.faces[master_face];
-            let nodes: Vec<[f64; 3]> = face.nodes.iter().map(|&n| position(n)).collect();
-            let foot = projection::project(face.shape, &nodes, point);
-            let normal = face_sample(face.shape, &nodes, foot.natural, 1.0).normal;
-            let apart: [f64; 3] = std::array::from_fn(|i| point[i] - foot.position[i]);
-            let mut clearance = dot(apart, normal) / dot(normal, normal).sqrt();
-            if first && clearance < 0.0 {
-                slave.initial_penetration = clearance;
-            }
-            clearance -= slave.initial_penetration * (1.0 - time.end);
-            let reach = match self.behavior {
-                PressureOverclosure::Exponential { clearance, .. } => clearance,
-                PressureOverclosure::Linear { clearance, .. } if area.abs() > 0.0 => {
-                    clearance * area.sqrt()
+                .map(|face| {
+                    let nodes: Vec<[f64; 3]> = face.nodes.iter().map(|&n| position(n)).collect();
+                    let area = |&(natural, weight): &([f64; 2], f64)| {
+                        let normal = face_sample(face.shape, &nodes, natural, 1.0).normal;
+                        weight * dot(normal, normal).sqrt()
+                    };
+                    face.points.iter().map(area).sum()
+                })
+                .collect();
+            for (index, slave) in pair.nodes.iter_mut().enumerate() {
+                let area: f64 = slave
+                    .shares
+                    .iter()
+                    .map(|&(face, share)| areas[face] * share)
+                    .sum();
+                let point = position(slave.node);
+                // The tolerance lets structures that fit exactly at their borders be found.
+                let Some(triangle) = planes.facing(&pair.master, point, 1e-3 * area.sqrt()) else {
+                    continue;
+                };
+                let master_face = pair.master.triangles[triangle].face;
+                let face = &pair.master.faces[master_face];
+                let nodes: Vec<[f64; 3]> = face.nodes.iter().map(|&n| position(n)).collect();
+                let foot = projection::project(face.shape, &nodes, point);
+                let normal = face_sample(face.shape, &nodes, foot.natural, 1.0).normal;
+                let apart: [f64; 3] = std::array::from_fn(|i| point[i] - foot.position[i]);
+                let mut clearance = dot(apart, normal) / dot(normal, normal).sqrt();
+                if first && clearance < 0.0 {
+                    slave.initial_penetration = clearance;
                 }
-                PressureOverclosure::Linear { .. } => 1e-10,
-            };
-            if clearance > reach {
-                continue;
+                clearance -= slave.initial_penetration * (1.0 - time.end);
+                // Beyond this clearance a slave node gets no contact element.
+                let reach = match pair.behavior {
+                    PressureOverclosure::Exponential { clearance, .. } => clearance,
+                    PressureOverclosure::Linear { clearance, .. } if area.abs() > 0.0 => {
+                        clearance * area.sqrt()
+                    }
+                    PressureOverclosure::Linear { .. } => 1e-10,
+                };
+                if clearance > reach {
+                    continue;
+                }
+                self.elements.push(Element {
+                    pair: pair_index,
+                    slave: index,
+                    face: master_face,
+                    area: Cell::new(area),
+                });
             }
-            self.elements.push(Element {
-                slave: index,
-                face: master_face,
-                area: Cell::new(area),
-            });
         }
     }
 
@@ -298,8 +332,9 @@ impl NodeToSurface {
             .elements
             .iter()
             .map(|element| {
-                let slave = &self.nodes[element.slave];
-                let face = &self.master.faces[element.face];
+                let pair = &self.pairs[element.pair];
+                let slave = &pair.nodes[element.slave];
+                let face = &pair.master.faces[element.face];
                 let master: Vec<[f64; 3]> = face
                     .nodes
                     .iter()
@@ -310,7 +345,7 @@ impl NodeToSurface {
                     master_shape: face.shape,
                     area: element.area.get(),
                     penetration: slave.initial_penetration * (1.0 - time.end),
-                    behavior: self.behavior,
+                    behavior: pair.behavior,
                 };
                 contact.area = contact.area_at(&master, point);
                 element.area.set(contact.area);
@@ -335,7 +370,8 @@ impl NodeToSurface {
             .collect();
         let mut energies = self.energies.borrow_mut();
         for (element, evaluated) in self.elements.iter().zip(&elements) {
-            energies[element.slave] = evaluated.result.energy;
+            let position = self.pairs[element.pair].first_node + element.slave;
+            energies[position] = evaluated.result.energy;
         }
         for (element, &energy) in elements.iter_mut().zip(energies.iter()) {
             element.result.energy = energy;

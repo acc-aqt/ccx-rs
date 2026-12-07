@@ -2,15 +2,11 @@
 # stores their ccx 2.24 reference output while they are still unsupported, so the gate finds it
 # once they come into scope. Remove a deck when it is in scope; the list is empty between epics.
 # Format: <deck name> <reason>. Read by scripts/classify_test_suite.py and tests/ccx_test_suite.rs.
-beamcontact spec #134: surface-to-surface contact with NLGEOM
 changefric spec #134: *CHANGE FRICTION over several steps
 changesurfbeh spec #134: *CHANGE SURFACE BEHAVIOR over several steps
-contact4 spec #134: surface-to-surface contact with NLGEOM
 contact5 spec #134: surface-to-surface contact with friction, CF output
 cubef2f1 spec #134: tied surface-to-surface contact
 cubef2f2 spec #134: tied surface-to-surface contact
 cubes spec #134: surface-to-surface contact with friction
 fricloop spec #134: friction loop over several steps
 friction1 spec #134: node-to-surface contact with friction
-punch1 spec #134: surface-to-surface contact with NLGEOM
-punch2 spec #134: surface-to-surface contact with NLGEOM
