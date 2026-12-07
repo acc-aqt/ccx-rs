@@ -28,7 +28,6 @@ use std::time::{Duration, Instant};
 pub use analysis::{Attempt, ContactElementResult, IntegrationPointResult, SolvedStep, StepResult};
 use analysis::{StepEvent, StepOutcome};
 pub use error::{Error, Result};
-use input::Trigger;
 pub use input::{DeckSource, Diagnostic, Handling, KEYWORDS, Keyword};
 pub use model::ElementType;
 use solver::FaerCholesky;
@@ -147,20 +146,8 @@ pub struct Analysis {
 /// Reads the deck `main` (and its `*INCLUDE` files) from `source` and solves every step,
 /// without writing files or printing anything. Fails with the error the binary would report.
 pub fn analyze(source: &DeckSource, main: &str) -> Result<Analysis> {
-    analyze_as(source, main, Trigger::Deck)
-}
-
-/// [`analyze`] with every step solved as ccx solves the steps of a model with a contact pair:
-/// by the nonlinear procedure, with small-strain kinematics where the step has no NLGEOM. The
-/// deck itself has no contact, so the contact pair acts only as the trigger.
-#[doc(hidden)]
-pub fn analyze_with_contact_trigger(source: &DeckSource, main: &str) -> Result<Analysis> {
-    analyze_as(source, main, Trigger::ContactPair)
-}
-
-fn analyze_as(source: &DeckSource, main: &str, trigger: Trigger) -> Result<Analysis> {
     let mut diagnostics = Vec::new();
-    let deck = input::read_deck_as(source, main, trigger, &mut diagnostics)?;
+    let deck = input::read_deck(source, main, &mut diagnostics)?;
     let solver = FaerCholesky::new(solver_threads());
     let mut steps = Vec::new();
     let mut attempts = Vec::new();

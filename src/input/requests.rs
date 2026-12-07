@@ -4,10 +4,10 @@
 use super::DeckReader;
 use super::cards::Card;
 use super::history::{ElementFileLabel, Request};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::model::{
-    ContactOutput, ContactPrint, ElementOutput, ElementPrint, NodeOutput, NodePrint, SectionPrint,
-    Totals,
+    ContactOutput, ContactPrint, ElementOutput, ElementPrint, NodeOutput, NodePrint, PrintRequest,
+    SectionPrint, Step, Totals,
 };
 
 impl DeckReader {
@@ -323,6 +323,37 @@ fn global_param(card: &Card, default: bool) -> Result<bool> {
         Some("YES") => Ok(true),
         Some("NO") => Ok(false),
         Some(other) => Err(card.error(format!("unsupported GLOBAL={other}"))),
+    }
+}
+
+/// ccx CalculiX.c: the internal energy sums the work of every increment, so a nonlinear step
+/// cannot be the first to ask for an energy after an earlier step. ccx stops there with an
+/// error.
+pub(super) fn check_energy_requested_from_start(steps: &[Step]) -> Result<()> {
+    let request = |step: &Step| {
+        step.prints.iter().find_map(|print| match print {
+            PrintRequest::Element(print) if print.output == ElementOutput::InternalEnergy => {
+                Some("ELSE on *EL PRINT")
+            }
+            PrintRequest::Contact(print) if print.output == ContactOutput::SpringEnergy => {
+                Some("CELS on *CONTACT PRINT")
+            }
+            _ => None,
+        })
+    };
+    let first = steps
+        .iter()
+        .enumerate()
+        .find_map(|(index, step)| request(step).map(|label| (index, label)));
+    match first {
+        Some((first, label)) if first > 0 && steps[first].nonlinear() => {
+            Err(Error::Model(format!(
+                "in nonlinear calculations energy output requests must be specified in the \
+                 first step, and step {} is the first with {label}",
+                first + 1
+            )))
+        }
+        _ => Ok(()),
     }
 }
 

@@ -23,9 +23,7 @@ use std::rc::Rc;
 use crate::constraints::Equations;
 use crate::error::{Error, Result};
 use crate::material::Axes;
-use crate::model::{
-    ContactOutput, ElementOutput, LawDefinition, Material, Model, PrintRequest, Step,
-};
+use crate::model::{ElementOutput, LawDefinition, Material, Model, PrintRequest, Step};
 use cards::{Card, DataLine};
 use history::StepHistory;
 use sets::SetKind;
@@ -75,46 +73,22 @@ pub fn read_deck(
     path: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Deck> {
-    read_deck_as(source, path, Trigger::Deck, diagnostics)
-}
-
-/// What sends the steps of a deck to the nonlinear procedure.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Trigger {
-    /// What the deck says: NLGEOM, a nonlinear material.
-    Deck,
-    /// Also a contact pair the deck does not have: the deck is read as if `*CONTACT PAIR`
-    /// were among its model cards.
-    ContactPair,
-}
-
-/// [`read_deck`] with the steps sent to the nonlinear procedure by `trigger`.
-pub fn read_deck_as(
-    source: &DeckSource,
-    path: &str,
-    trigger: Trigger,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Result<Deck> {
     let log = DiagnosticLog::default();
-    let deck = read_logged_deck(source, path, trigger, &log);
+    let deck = read_logged_deck(source, path, &log);
     diagnostics.extend(log.take());
     deck
 }
 
-fn read_logged_deck(
-    source: &DeckSource,
-    path: &str,
-    trigger: Trigger,
-    log: &DiagnosticLog,
-) -> Result<Deck> {
+fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Result<Deck> {
     let mut heading = Vec::new();
     let mut seen_step = false;
-    // Whether the step being read has had a `*CHANGE FRICTION` and a `*CHANGE SURFACE
-    // BEHAVIOR` card: ccx then reads `*FRICTION` and `*SURFACE BEHAVIOR` as cards of the
-    // step (calinput.f).
-    let (mut friction_changes, mut behavior_changes) = (false, false);
+    let mut changes = contact::ChangeCards::default();
     let mut cards = Vec::new();
     for card in cards::read_cards(source, path, log)? {
+        if let Some(read) = changes.reader_of(&card.keyword) {
+            cards.push((100, read, card));
+            continue;
+        }
         match card.keyword.as_str() {
             "*HEADING" => {
                 card.check_params(&[])?;
@@ -124,21 +98,7 @@ fn read_logged_deck(
                 heading.extend(card.data.iter().map(|d| d.fields[0].clone()));
                 continue;
             }
-            "*STEP" => {
-                seen_step = true;
-                (friction_changes, behavior_changes) = (false, false);
-            }
-            "*CHANGEFRICTION" => friction_changes = true,
-            "*CHANGESURFACEBEHAVIOR" => behavior_changes = true,
-            "*FRICTION" if seen_step && friction_changes => {
-                cards.push((100, Reader(DeckReader::read_changed_friction), card));
-                continue;
-            }
-            "*SURFACEBEHAVIOR" if seen_step && behavior_changes => {
-                let read = Reader(DeckReader::read_changed_surface_behavior);
-                cards.push((100, read, card));
-                continue;
-            }
+            "*STEP" => seen_step = true,
             keyword if seen_step => {
                 if let Some(name) = before_first_step(keyword) {
                     let message = format!("{name} must be placed before the first *STEP");
@@ -162,9 +122,6 @@ fn read_logged_deck(
         nonlinear_only: None,
         changing: None,
     };
-    if trigger == Trigger::ContactPair {
-        reader.history.contact_pair();
-    }
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
     }
@@ -405,7 +362,7 @@ impl DeckReader {
     fn finish(self) -> Result<Deck> {
         let mut steps = self.history.finish().map_err(Error::Model)?;
         drop_equivalent_plastic_strain(&self.model, &mut steps, &self.diagnostics);
-        check_energy_requested_from_start(&steps)?;
+        requests::check_energy_requested_from_start(&steps)?;
         if let Some(error) = self.nonlinear_only
             && steps.iter().any(Step::nonlinear)
         {
@@ -441,37 +398,6 @@ impl DeckReader {
             steps,
             heading: Vec::new(),
         })
-    }
-}
-
-/// ccx CalculiX.c: the internal energy sums the work of every increment, so a nonlinear step
-/// cannot be the first to ask for an energy after an earlier step. ccx stops there with an
-/// error.
-fn check_energy_requested_from_start(steps: &[Step]) -> Result<()> {
-    let request = |step: &Step| {
-        step.prints.iter().find_map(|print| match print {
-            PrintRequest::Element(print) if print.output == ElementOutput::InternalEnergy => {
-                Some("ELSE on *EL PRINT")
-            }
-            PrintRequest::Contact(print) if print.output == ContactOutput::SpringEnergy => {
-                Some("CELS on *CONTACT PRINT")
-            }
-            _ => None,
-        })
-    };
-    let first = steps
-        .iter()
-        .enumerate()
-        .find_map(|(index, step)| request(step).map(|label| (index, label)));
-    match first {
-        Some((first, label)) if first > 0 && steps[first].nonlinear() => {
-            Err(Error::Model(format!(
-                "in nonlinear calculations energy output requests must be specified in the \
-                 first step, and step {} is the first with {label}",
-                first + 1
-            )))
-        }
-        _ => Ok(()),
     }
 }
 

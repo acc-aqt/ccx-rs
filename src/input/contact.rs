@@ -4,8 +4,8 @@
 //! interaction: `*CHANGE FRICTION` is followed by `*FRICTION`, `*CHANGE SURFACE BEHAVIOR` by
 //! `*SURFACE BEHAVIOR` (ccx changefrictions.f, changesurfacebehaviors.f).
 
-use super::DeckReader;
 use super::cards::{Card, parse_fortran_real};
+use super::{DeckReader, Reader};
 use crate::error::{Error, Result};
 use crate::model::{
     Adjust, ContactFormulation, ContactPair, Elastic, Friction, LawDefinition, Model,
@@ -395,6 +395,40 @@ pub(super) fn check_steps(model: &Model, steps: &[Step]) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Which `*CHANGE` cards the step being read has had: ccx reads a `*FRICTION` and a
+/// `*SURFACE BEHAVIOR` card after one as a card of the step (calinput.f).
+#[derive(Default)]
+pub(super) struct ChangeCards {
+    in_step: bool,
+    friction: bool,
+    behavior: bool,
+}
+
+impl ChangeCards {
+    /// Follows the cards of the deck in file order by their `keyword`. For a `*FRICTION` or
+    /// `*SURFACE BEHAVIOR` card that belongs to a `*CHANGE` card of its step: what reads it.
+    pub(super) fn reader_of(&mut self, keyword: &str) -> Option<Reader> {
+        match keyword {
+            "*STEP" => {
+                *self = ChangeCards {
+                    in_step: true,
+                    ..ChangeCards::default()
+                }
+            }
+            "*CHANGEFRICTION" => self.friction = true,
+            "*CHANGESURFACEBEHAVIOR" => self.behavior = true,
+            "*FRICTION" if self.in_step && self.friction => {
+                return Some(Reader(DeckReader::read_changed_friction));
+            }
+            "*SURFACEBEHAVIOR" if self.in_step && self.behavior => {
+                return Some(Reader(DeckReader::read_changed_surface_behavior));
+            }
+            _ => {}
+        }
+        None
+    }
 }
 
 #[cfg(test)]
