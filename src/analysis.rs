@@ -44,6 +44,8 @@ pub struct ContactElementResult {
     pub face: usize,
     /// Natural coordinates of the slave integration point in the face.
     pub natural: [f64; 2],
+    /// Index of its contact pair in the model.
+    pub pair: usize,
     /// Where the slave integration point is.
     pub position: [f64; 3],
     /// Unit normal of the master face opposite to it, pointing out of the master body.

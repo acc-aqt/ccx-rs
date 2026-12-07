@@ -2,20 +2,13 @@
 //! springstiff_f2f.f): one slave integration point and the master face opposite to it.
 //!
 //! The location in both faces, the master normal and the area the point stands for are fixed
-//! for the increment, so the clearance is linear in the nodal positions; without friction
-//! the tangent does not depend on them.
-//!
-//! With friction the point also carries a shear force along the master face. It grows with
-//! the relative tangential displacement since the point last slid, by the stick slope, up to
-//! the friction coefficient times the normal force; beyond that the point slides and what it
-//! slid is kept. The tangent of a sliding point is unsymmetric: the shear force follows the
-//! normal force, the normal force not the shear.
+//! for the increment, so the clearance is linear in the nodal positions and the tangent
+//! does not depend on them.
 
 use crate::elements::{ElementStiffness, FaceShape, face_sample};
-use crate::material::{cross, dot};
-use crate::model::Friction;
+use crate::material::dot;
 
-/// What a contact element is evaluated from, besides its nodes.
+/// What a contact element is evaluated from, besides the positions of its nodes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct ContactPoint {
     pub slave_shape: FaceShape,
@@ -34,48 +27,59 @@ pub(super) struct ContactPoint {
     pub penetration: f64,
     /// Slope of the linear pressure-overclosure.
     pub slope: f64,
-    pub friction: Option<Friction>,
+    /// What holds the point in the tangential directions, if anything does.
+    pub stick: Option<Stick>,
 }
 
-/// The nodes of a face: where they are and how far they moved from the undeformed mesh.
-pub(super) struct FaceNodes {
-    pub positions: Vec<[f64; 3]>,
-    pub displacements: Vec<[f64; 3]>,
+/// The tangential spring of a contact point (ccx springforc_f2f.f with `*FRICTION`): while
+/// the point sticks its force is the stick slope times the area times the tangential
+/// displacement of the slave point against the master face since contact began, less what
+/// the point slid. It slides once that force reaches the friction coefficient times the
+/// normal force.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Stick {
+    /// Stick slope of `*FRICTION`.
+    pub slope: f64,
+    /// Friction coefficient of `*FRICTION`; none where the surfaces are tied, which never
+    /// slide.
+    pub coefficient: Option<f64>,
+    /// The slave point less its projection onto the master face in the undeformed model:
+    /// the relative displacement is what the two are apart now, less this.
+    pub undeformed_apart: [f64; 3],
+    /// The state at the start of the increment.
+    pub start: PointState,
 }
 
-/// The friction state of a slave integration point (ccx `xstate(1..9)` of a contact spring).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(super) struct SlipState {
-    /// What the point slid so far (ccx `tp`, the plastic slip).
+/// The state variables of a contact point (ccx `xstate(1..9)` of a contact spring element).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(super) struct PointState {
+    /// The part of the tangential displacement that was slid (ccx `tp`); zero while the
+    /// point has only ever stuck.
     pub slid: [f64; 3],
-    /// The displacement of the slave point minus that of its projection on the master face.
-    /// Zero for a point that had no contact element, which is how ccx tells.
+    /// Displacement of the slave point less that of its projection onto the master face.
     pub relative: [f64; 3],
-    /// The relative tangential displacement: `relative` without its parts along the master
-    /// normals, summed over the increments.
+    /// The tangential displacement: the changes of `relative` of all increments, each less
+    /// its part along the master normal of its increment.
     pub tangential: [f64; 3],
 }
 
-impl SlipState {
+impl PointState {
     pub const SIZE: usize = 9;
 
     pub fn values(&self) -> [f64; Self::SIZE] {
-        let [a, b, c] = [self.slid, self.relative, self.tangential];
-        [a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]]
+        let mut values = [0.0; Self::SIZE];
+        let parts = [self.slid, self.relative, self.tangential];
+        values.copy_from_slice(parts.as_flattened());
+        values
     }
 
-    pub fn from_values(v: [f64; Self::SIZE]) -> Self {
-        SlipState {
-            slid: [v[0], v[1], v[2]],
-            relative: [v[3], v[4], v[5]],
-            tangential: [v[6], v[7], v[8]],
+    pub fn from_values(values: [f64; Self::SIZE]) -> Self {
+        let part = |i: usize| [values[3 * i], values[3 * i + 1], values[3 * i + 2]];
+        PointState {
+            slid: part(0),
+            relative: part(1),
+            tangential: part(2),
         }
-    }
-
-    /// Whether the point had a contact element when the state was stored (ccx
-    /// gencontelem_f2f.f).
-    pub fn in_contact(&self) -> bool {
-        dot(self.relative, self.relative).sqrt() >= 1e-30
     }
 }
 
@@ -85,30 +89,20 @@ pub(super) struct ContactElementState {
     /// Contact pressure; negative (tension) while the element exists with a positive
     /// clearance.
     pub pressure: f64,
-    /// The relative tangential displacement along the two tangents of the master face.
+    /// The tangential displacement along the two tangential directions of the master
+    /// normal (ccx `cstr(2..3)`).
     pub slip: [f64; 2],
-    /// The shear stress along the two tangents.
+    /// The shear stress along them (ccx `cstr(5..6)`).
     pub shear: [f64; 2],
-    /// Energy of the spring: half the force times the clearance, plus with friction the
-    /// elastic energy of the shear force.
+    /// Energy of the spring: half the force times the clearance, and half the shear force
+    /// times the tangential displacement it stands for.
     pub energy: f64,
-    /// The friction state at these positions; all zero without friction.
-    pub slip_state: SlipState,
+    /// The state variables at these positions; zero without a tangential spring.
+    pub point: PointState,
     /// Internal forces, node-major: master nodes, then slave nodes.
     pub forces: Vec<f64>,
-    /// Their derivative by the nodal positions, in the same order; not symmetric where the
-    /// point slides.
+    /// Their derivative by the nodal positions, in the same order.
     pub tangent: ElementStiffness,
-}
-
-/// The shear force on the slave point and what it adds to the tangent.
-struct Shear {
-    force: [f64; 3],
-    /// Derivative of the force by the position of the slave point relative to its
-    /// projection, row-major.
-    tangent: [[f64; 3]; 3],
-    energy: f64,
-    state: SlipState,
 }
 
 impl ContactPoint {
@@ -125,58 +119,84 @@ impl ContactPoint {
         dot(apart, self.normal) - self.penetration
     }
 
-    /// The element at the nodes of its master and slave face. `start` is the friction state
-    /// of the point at the start of the increment; it is not used without friction.
-    pub fn state(
-        &self,
-        master: &FaceNodes,
-        slave: &FaceNodes,
-        start: &SlipState,
-    ) -> ContactElementState {
-        let on_slave = face_sample(self.slave_shape, &slave.positions, self.slave_natural, 1.0);
-        let on_master = face_sample(
-            self.master_shape,
-            &master.positions,
-            self.master_natural,
-            1.0,
-        );
+    pub fn state(&self, master: &[[f64; 3]], slave: &[[f64; 3]]) -> ContactElementState {
+        let on_slave = face_sample(self.slave_shape, slave, self.slave_natural, 1.0);
+        let on_master = face_sample(self.master_shape, master, self.master_natural, 1.0);
         let clearance = self.clearance_between(on_slave.position, on_master.position);
         let stiffness = self.area * self.slope;
-        let n = self.normal;
-        // The force on the slave point: along the normal into the master while it penetrates.
-        let normal_force = stiffness * clearance;
-        let mut force = n.map(|n| normal_force * n);
-        let mut point_tangent: [[f64; 3]; 3] =
-            std::array::from_fn(|i| std::array::from_fn(|j| stiffness * n[i] * n[j]));
-        let mut energy = normal_force * clearance / 2.0;
-        let (mut slip, mut shear_stress) = ([0.0; 2], [0.0; 2]);
-        let mut slip_state = SlipState::default();
-        if let Some(friction) = self.friction {
-            // The displacement of the slave point relative to its projection.
-            let moved = |nodes: &FaceNodes, shape: &[f64]| -> [f64; 3] {
-                let mut moved = [0.0; 3];
-                for (u, weight) in nodes.displacements.iter().zip(shape) {
-                    for i in 0..3 {
-                        moved[i] += weight * u[i];
-                    }
-                }
-                moved
-            };
-            let of_slave = moved(slave, &on_slave.shape);
-            let of_master = moved(master, &on_master.shape);
-            let relative = std::array::from_fn(|i| of_slave[i] - of_master[i]);
-            let shear = self.shear(&friction, normal_force.abs(), relative, start);
+        let normal = self.normal;
+        // The internal force of the slave point: along the normal out of the master while
+        // it penetrates.
+        let mut force = normal.map(|n| stiffness * clearance * n);
+        let mut energy = stiffness * clearance * clearance / 2.0;
+        // Its derivative by the position of the slave point.
+        let mut stiffnesses: [[f64; 3]; 3] =
+            std::array::from_fn(|i| std::array::from_fn(|j| stiffness * normal[i] * normal[j]));
+        let (mut slip, mut shear, mut point) = ([0.0; 2], [0.0; 2], PointState::default());
+        if let Some(stick) = &self.stick {
+            let tangential_stiffness = stick.slope * self.area;
+            let relative: [f64; 3] = std::array::from_fn(|i| {
+                on_slave.position[i] - on_master.position[i] - stick.undeformed_apart[i]
+            });
+            let change: [f64; 3] = std::array::from_fn(|i| relative[i] - stick.start.relative[i]);
+            let along = dot(change, normal);
+            let tangential: [f64; 3] =
+                std::array::from_fn(|i| stick.start.tangential[i] + change[i] - along * normal[i]);
+            let mut slid = stick.start.slid;
+            let elastic: [f64; 3] = std::array::from_fn(|i| tangential[i] - slid[i]);
+            let stretch = dot(elastic, elastic).sqrt();
+            let trial = tangential_stiffness * stretch;
+            let limit = (stick.coefficient)
+                .map(|coefficient| coefficient * (stiffness * clearance).abs())
+                .filter(|&limit| trial >= limit && trial > 0.0);
+            let identity = |i: usize, j: usize| if i == j { 1.0 } else { 0.0 };
+            // The derivative of the tangential displacement by the position of the slave
+            // point.
+            let projector = |i: usize, j: usize| identity(i, j) - normal[i] * normal[j];
+            // The shear force of the slave point and its derivative by the position of the
+            // point.
+            let (shear_force, shear_stiffness): ([f64; 3], [[f64; 3]; 3]);
+            if let (Some(limit), Some(coefficient)) = (limit, stick.coefficient) {
+                // The point slides: the force is the limit along the trial force, and what
+                // the spring cannot hold is slid.
+                let direction = elastic.map(|e| e / stretch);
+                shear_force = direction.map(|d| limit * d);
+                let more = (trial - limit) / tangential_stiffness;
+                slid = std::array::from_fn(|i| slid[i] + more * direction[i]);
+                // The limit follows the normal force; ccx takes its derivative as that of a
+                // point that penetrates, also where the point is in tension.
+                let turning = tangential_stiffness * limit / trial;
+                let turn = |i: usize, j: usize| -> f64 {
+                    let across = |l: usize| identity(i, l) - direction[i] * direction[l];
+                    (0..3).map(|l| across(l) * projector(l, j)).sum()
+                };
+                shear_stiffness = std::array::from_fn(|i| {
+                    std::array::from_fn(|j| {
+                        turning * turn(i, j) - coefficient * direction[i] * stiffness * normal[j]
+                    })
+                });
+                energy += limit * limit / (2.0 * tangential_stiffness);
+            } else {
+                shear_force = elastic.map(|t| tangential_stiffness * t);
+                shear_stiffness = std::array::from_fn(|i| {
+                    std::array::from_fn(|j| tangential_stiffness * projector(i, j))
+                });
+                energy += trial * stretch / 2.0;
+            }
             for i in 0..3 {
-                force[i] += shear.force[i];
+                force[i] += shear_force[i];
                 for j in 0..3 {
-                    point_tangent[i][j] += shear.tangent[i][j];
+                    stiffnesses[i][j] += shear_stiffness[i][j];
                 }
             }
-            energy += shear.energy;
-            let along = tangents(n);
-            slip = along.map(|t| dot(shear.state.tangential, t));
-            shear_stress = along.map(|t| dot(shear.force, t) / self.area);
-            slip_state = shear.state;
+            let directions = tangential_directions(normal);
+            slip = directions.map(|t| dot(tangential, t));
+            shear = directions.map(|t| dot(shear_force, t) / self.area);
+            point = PointState {
+                slid,
+                relative,
+                tangential,
+            };
         }
         // The slave point moves with the slave nodes, its projection with the master nodes.
         let weights: Vec<f64> = on_master
@@ -196,7 +216,7 @@ impl ContactPoint {
                 for i in 0..3 {
                     for j in 0..3 {
                         values[(3 * a + i) * size + 3 * b + j] =
-                            weight_a * weight_b * point_tangent[i][j];
+                            weight_a * weight_b * stiffnesses[i][j];
                     }
                 }
             }
@@ -205,89 +225,34 @@ impl ContactPoint {
             clearance,
             pressure: -self.slope * clearance,
             slip,
-            shear: shear_stress,
+            shear,
             energy,
-            slip_state,
+            point,
             forces,
             tangent: ElementStiffness { size, values },
         }
     }
-
-    /// ccx springforc_f2f.f, springstiff_f2f.f: Coulomb friction at a point pressed on with
-    /// `normal_force`, whose slave point moved by `relative` against its projection on the
-    /// master face.
-    fn shear(
-        &self,
-        friction: &Friction,
-        normal_force: f64,
-        relative: [f64; 3],
-        start: &SlipState,
-    ) -> Shear {
-        let n = self.normal;
-        let stiffness = friction.stick_slope * self.area;
-        // What the point moved in this increment, without the part along the normal.
-        let step: [f64; 3] = std::array::from_fn(|i| relative[i] - start.relative[i]);
-        let along = dot(step, n);
-        let tangential: [f64; 3] =
-            std::array::from_fn(|i| start.tangential[i] + step[i] - along * n[i]);
-        let elastic: [f64; 3] = std::array::from_fn(|i| tangential[i] - start.slid[i]);
-        let stretch = dot(elastic, elastic).sqrt();
-        let trial = stiffness * stretch;
-        let limit = friction.coefficient * normal_force;
-        let unit = |i: usize, j: usize| if i == j { 1.0 } else { 0.0 };
-        // d(tangential)/d(relative).
-        let projector: [[f64; 3]; 3] =
-            std::array::from_fn(|i| std::array::from_fn(|j| unit(i, j) - n[i] * n[j]));
-        let mut state = SlipState {
-            slid: start.slid,
-            relative,
-            tangential,
-        };
-        let (force, tangent, energy);
-        if trial < limit || trial <= 0.0 {
-            force = elastic.map(|e| stiffness * e);
-            tangent = projector.map(|row| row.map(|p| stiffness * p));
-            energy = trial * stretch / 2.0;
-        } else {
-            let direction = elastic.map(|e| e / stretch);
-            let slides = (trial - limit) / stiffness;
-            force = direction.map(|d| limit * d);
-            state.slid = std::array::from_fn(|i| start.slid[i] + slides * direction[i]);
-            // The limit follows the normal force, which grows with the penetration by the
-            // normal stiffness. ccx takes this derivative also for a point in tension.
-            let limit_slope = n.map(|n| -self.area * self.slope * n);
-            let turning = stiffness * limit / trial;
-            tangent = std::array::from_fn(|i| {
-                std::array::from_fn(|j| {
-                    let turn: f64 = (0..3)
-                        .map(|l| {
-                            turning * (unit(i, l) - direction[i] * direction[l]) * projector[l][j]
-                        })
-                        .sum();
-                    turn + friction.coefficient * direction[i] * limit_slope[j]
-                })
-            });
-            energy = limit * limit / (2.0 * stiffness);
-        }
-        Shear {
-            force,
-            tangent,
-            energy,
-            state,
-        }
-    }
 }
 
-/// The two tangents ccx gives a master face with unit normal `n`: the first is the global
-/// x axis without its part along the normal, or the z axis where the normal is the x axis;
-/// the second is the normal cross the first.
-pub(crate) fn tangents(n: [f64; 3]) -> [[f64; 3]; 2] {
-    let axis = if 1.0 - n[0].abs() < 1.5231e-6 { 2 } else { 0 };
-    let first: [f64; 3] =
-        std::array::from_fn(|i| if i == axis { 1.0 } else { 0.0 } - n[axis] * n[i]);
+/// The two tangential directions ccx reports slips and shear stresses along
+/// (springforc_f2f.f): the first is the global x axis less its part along the normal, or the
+/// z axis where the normal is the x axis; the second completes the right-handed triad.
+pub(crate) fn tangential_directions(normal: [f64; 3]) -> [[f64; 3]; 2] {
+    let axis = if 1.0 - normal[0].abs() < 1.5231e-6 {
+        2
+    } else {
+        0
+    };
+    let mut first: [f64; 3] = std::array::from_fn(|i| -normal[axis] * normal[i]);
+    first[axis] += 1.0;
     let length = dot(first, first).sqrt();
     let first = first.map(|t| t / length);
-    [first, cross(n, first)]
+    let second = [
+        normal[1] * first[2] - normal[2] * first[1],
+        normal[2] * first[0] - normal[0] * first[2],
+        normal[0] * first[1] - normal[1] * first[0],
+    ];
+    [first, second]
 }
 
 #[cfg(test)]
@@ -295,34 +260,12 @@ mod tests {
     use super::*;
     use crate::contact::test_faces::{self, ALL_SHAPES};
 
-    /// Nodes at `positions` that have not moved.
-    fn at_rest(positions: &[[f64; 3]]) -> FaceNodes {
-        moved(positions, [0.0; 3])
-    }
-
-    /// Nodes at `reference` moved by `by`.
-    fn moved(reference: &[[f64; 3]], by: [f64; 3]) -> FaceNodes {
-        FaceNodes {
-            positions: reference
-                .iter()
-                .map(|x| std::array::from_fn(|i| x[i] + by[i]))
-                .collect(),
-            displacements: vec![by; reference.len()],
-        }
-    }
-
-    const NO_SLIP: SlipState = SlipState {
-        slid: [0.0; 3],
-        relative: [0.0; 3],
-        tangential: [0.0; 3],
-    };
+    /// A contact point with the positions of its master and its slave face nodes.
+    type Element = (ContactPoint, Vec<[f64; 3]>, Vec<[f64; 3]>);
 
     /// A slave face of `slave` shape above a master face of `master` shape, both warped, with
     /// the slave point 0.01 inside the master.
-    fn element(
-        slave: FaceShape,
-        master: FaceShape,
-    ) -> (ContactPoint, Vec<[f64; 3]>, Vec<[f64; 3]>) {
+    fn element(slave: FaceShape, master: FaceShape) -> Element {
         let master_nodes = test_faces::warped(master);
         let slave_nodes: Vec<[f64; 3]> = test_faces::warped(slave)
             .into_iter()
@@ -339,86 +282,60 @@ mod tests {
             area: 0.3,
             penetration: -0.004,
             slope: 2.0e4,
-            friction: None,
+            stick: None,
         };
         (point, master_nodes, slave_nodes)
     }
 
-    /// The element whose nodes, at `reference` in the undeformed mesh (master nodes first),
-    /// are at `positions`.
+    /// `element` without a tangential spring, with one that starts the increment displaced,
+    /// and with one that slides.
+    fn elements(slave: FaceShape, master: FaceShape) -> [Element; 3] {
+        let frictionless = element(slave, master);
+        let mut sticking = frictionless.clone();
+        sticking.0.stick = Some(Stick {
+            slope: 3.0e4,
+            coefficient: None,
+            undeformed_apart: [0.01, -0.02, 0.03],
+            start: PointState {
+                slid: [0.0; 3],
+                relative: [0.002, 0.001, -0.003],
+                tangential: [0.004, -0.001, 0.0005],
+            },
+        });
+        [frictionless, sticking, sliding(slave, master)]
+    }
+
+    /// `element` with friction, 0.01 inside the master whatever the shapes, displaced so far
+    /// that it slides.
+    fn sliding(slave: FaceShape, master: FaceShape) -> Element {
+        let mut sliding = element(slave, master);
+        let (point, master_nodes, slave_nodes) = &mut sliding;
+        point.penetration += point.clearance(master_nodes, slave_nodes) + 0.01;
+        point.stick = Some(Stick {
+            slope: 3.0e3,
+            coefficient: Some(0.1),
+            undeformed_apart: [0.01, -0.02, 0.03],
+            start: PointState {
+                slid: [0.001, -0.002, 0.0003],
+                relative: [0.002, 0.001, -0.001],
+                tangential: [0.0015, -0.001, 0.0004],
+            },
+        });
+        sliding
+    }
+
     fn state_at(
         point: &ContactPoint,
-        master_count: usize,
-        reference: &[f64],
+        master: &[[f64; 3]],
         positions: &[f64],
-        start: &SlipState,
     ) -> ContactElementState {
-        let nodes = |values: &[f64]| -> Vec<[f64; 3]> {
-            values.chunks(3).map(|p| [p[0], p[1], p[2]]).collect()
-        };
-        let displacements: Vec<f64> = positions
-            .iter()
-            .zip(reference)
-            .map(|(x, r)| x - r)
-            .collect();
-        let (positions, displacements) = (nodes(positions), nodes(&displacements));
-        let face = |range: std::ops::Range<usize>| FaceNodes {
-            positions: positions[range.clone()].to_vec(),
-            displacements: displacements[range].to_vec(),
-        };
-        point.state(
-            &face(0..master_count),
-            &face(master_count..positions.len()),
-            start,
-        )
+        let nodes: Vec<[f64; 3]> = positions.chunks(3).map(|p| [p[0], p[1], p[2]]).collect();
+        point.state(&nodes[..master.len()], &nodes[master.len()..])
     }
 
-    /// Compares the tangent of the element at `positions` with central differences of its
-    /// forces; returns the tangent.
-    fn assert_tangent_is_the_derivative(
-        point: &ContactPoint,
-        master_count: usize,
-        reference: &[f64],
-        positions: &[f64],
-        start: &SlipState,
-        label: &str,
-    ) -> ElementStiffness {
-        let state = state_at(point, master_count, reference, positions, start);
-        let size = positions.len();
-        assert_eq!(state.tangent.size, size);
-        let scale = state
-            .tangent
-            .values
-            .iter()
-            .fold(0.0_f64, |m, k| m.max(k.abs()));
-        let h = 1e-6;
-        for column in 0..size {
-            let shifted = |sign: f64| {
-                let mut moved = positions.to_vec();
-                moved[column] += sign * h;
-                state_at(point, master_count, reference, &moved, start).forces
-            };
-            let (plus, minus) = (shifted(1.0), shifted(-1.0));
-            for row in 0..size {
-                let difference = (plus[row] - minus[row]) / (2.0 * h);
-                let tangent = state.tangent.get(row, column);
-                assert!(
-                    (difference - tangent).abs() <= 1e-7 * scale,
-                    "{label}, ({row}, {column}): {difference} vs {tangent}"
-                );
-            }
-        }
-        state.tangent
-    }
-
-    fn flattened(master: &[[f64; 3]], slave: &[[f64; 3]]) -> Vec<f64> {
-        master.iter().chain(slave).flatten().copied().collect()
-    }
-
-    /// A unit square slave face 0.01 below a unit square master face in the plane z = 0:
-    /// pressure 10 on the area 0.5, so the normal force is 5. With `friction` the stick
-    /// slope 200 gives the shear stiffness 100 and the coefficient 0.3 the limit 1.5.
-    fn pressed_square(friction: bool) -> (ContactPoint, Vec<[f64; 3]>, Vec<[f64; 3]>) {
+    #[test]
+    fn the_force_is_the_pressure_on_the_area_along_the_master_normal() {
+        // A unit square slave face 0.01 below a unit square master face in the plane z = 0.
         let master = test_faces::flat(FaceShape::Quad4);
         let slave: Vec<[f64; 3]> = master.iter().map(|&[x, y, _]| [x, y, -0.01]).collect();
         let point = ContactPoint {
@@ -430,38 +347,9 @@ mod tests {
             area: 0.5,
             penetration: 0.0,
             slope: 1000.0,
-            friction: friction.then_some(Friction {
-                coefficient: 0.3,
-                stick_slope: 200.0,
-            }),
+            stick: None,
         };
-        (point, master, slave)
-    }
-
-    /// The total force on the slave nodes.
-    fn force_on_slave(state: &ContactElementState, master_count: usize) -> [f64; 3] {
-        let mut total = [0.0; 3];
-        for node in state.forces[3 * master_count..].chunks(3) {
-            for i in 0..3 {
-                total[i] += node[i];
-            }
-        }
-        total
-    }
-
-    fn assert_close(actual: [f64; 3], expected: [f64; 3]) {
-        for i in 0..3 {
-            assert!(
-                (actual[i] - expected[i]).abs() < 1e-12,
-                "{actual:?} vs {expected:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_force_is_the_pressure_on_the_area_along_the_master_normal() {
-        let (point, master, slave) = pressed_square(false);
-        let state = point.state(&at_rest(&master), &at_rest(&slave), &NO_SLIP);
+        let state = point.state(&master, &slave);
         assert!((point.clearance(&master, &slave) + 0.01).abs() < 1e-15);
         assert!((state.pressure - 10.0).abs() < 1e-12);
         // Pressure 10 on area 0.5: 5 in total, a quarter per node; the internal force on a
@@ -476,99 +364,6 @@ mod tests {
                 "node {node}: {force:?}"
             );
         }
-        assert_eq!((state.slip, state.shear), ([0.0; 2], [0.0; 2]));
-        assert_eq!(state.slip_state, NO_SLIP);
-    }
-
-    #[test]
-    fn a_point_below_the_friction_limit_sticks_with_the_stick_slope() {
-        let (point, master, slave) = pressed_square(true);
-        // Shear stiffness 100 times 0.01: 1, below the limit 1.5.
-        let state = point.state(
-            &at_rest(&master),
-            &moved(&slave, [0.01, 0.0, 0.0]),
-            &NO_SLIP,
-        );
-
-        assert_close(force_on_slave(&state, 4), [1.0, 0.0, -5.0]);
-        assert_close(force_on_slave(&state, 0), [0.0; 3]);
-        assert!((state.slip[0] - 0.01).abs() < 1e-15 && state.slip[1] == 0.0);
-        assert!((state.shear[0] - 2.0).abs() < 1e-12 && state.shear[1] == 0.0);
-        assert_eq!(state.slip_state.slid, [0.0; 3]);
-        assert_close(state.slip_state.tangential, [0.01, 0.0, 0.0]);
-        assert_close(state.slip_state.relative, [0.01, 0.0, 0.0]);
-        // Normal spring 5 * 0.01 / 2 and shear spring 1 * 0.01 / 2.
-        assert!((state.energy - 0.03).abs() < 1e-14, "{}", state.energy);
-    }
-
-    #[test]
-    fn a_point_beyond_the_friction_limit_slides_at_the_limit_along_its_displacement() {
-        let (point, master, slave) = pressed_square(true);
-        // 0.05 along (0.6, 0.8): the trial force 5 is above the limit 1.5.
-        let state = point.state(
-            &at_rest(&master),
-            &moved(&slave, [0.03, 0.04, 0.0]),
-            &NO_SLIP,
-        );
-
-        assert_close(force_on_slave(&state, 4), [0.9, 1.2, -5.0]);
-        // The second tangent is the normal cross the first: z cross x = y.
-        assert!((state.shear[0] - 1.8).abs() < 1e-12 && (state.shear[1] - 2.4).abs() < 1e-12);
-        assert!((state.slip[0] - 0.03).abs() < 1e-15 && (state.slip[1] - 0.04).abs() < 1e-15);
-        // What the spring cannot hold is slid: (5 - 1.5) / 100 along the displacement.
-        assert_close(state.slip_state.slid, [0.021, 0.028, 0.0]);
-        assert_close(state.slip_state.tangential, [0.03, 0.04, 0.0]);
-    }
-
-    #[test]
-    fn a_point_that_slid_sticks_again_when_it_is_moved_back() {
-        let (point, master, slave) = pressed_square(true);
-        let slid = point
-            .state(
-                &at_rest(&master),
-                &moved(&slave, [0.05, 0.0, 0.0]),
-                &NO_SLIP,
-            )
-            .slip_state;
-        assert_close(slid.slid, [0.035, 0.0, 0.0]);
-
-        // Back by 0.01: the spring holds 100 * (0.04 - 0.035) = 0.5, still forwards.
-        let state = point.state(&at_rest(&master), &moved(&slave, [0.04, 0.0, 0.0]), &slid);
-
-        assert_close(force_on_slave(&state, 4), [0.5, 0.0, -5.0]);
-        assert_eq!(state.slip_state.slid, slid.slid);
-        assert_close(state.slip_state.tangential, [0.04, 0.0, 0.0]);
-    }
-
-    #[test]
-    fn the_part_of_a_displacement_along_the_master_normal_is_no_slip() {
-        let (point, master, slave) = pressed_square(true);
-        let state = point.state(
-            &at_rest(&master),
-            &moved(&slave, [0.01, 0.0, 0.004]),
-            &NO_SLIP,
-        );
-
-        assert_close(state.slip_state.tangential, [0.01, 0.0, 0.0]);
-        assert_close(state.slip_state.relative, [0.01, 0.0, 0.004]);
-        assert!(state.slip_state.in_contact());
-        assert!(!NO_SLIP.in_contact());
-    }
-
-    #[test]
-    fn the_tangents_of_a_master_face_start_from_the_x_axis_or_from_z_where_that_is_the_normal() {
-        assert_eq!(
-            tangents([0.0, 0.0, 1.0]),
-            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
-        );
-        assert_eq!(
-            tangents([1.0, 0.0, 0.0]),
-            [[0.0, 0.0, 1.0], [0.0, -1.0, 0.0]]
-        );
-        let n = [0.6, 0.0, 0.8];
-        let [first, second] = tangents(n);
-        assert_close(first, [0.8, 0.0, -0.6]);
-        assert_close(second, [0.0, 1.0, 0.0]);
     }
 
     #[test]
@@ -584,13 +379,14 @@ mod tests {
     fn the_forces_are_in_equilibrium() {
         for slave in ALL_SHAPES {
             for master in ALL_SHAPES {
-                let (point, master_nodes, slave_nodes) = element(slave, master);
-                let state = point.state(&at_rest(&master_nodes), &at_rest(&slave_nodes), &NO_SLIP);
-                for direction in 0..3 {
-                    let total: f64 = state.forces.iter().skip(direction).step_by(3).sum();
-                    let largest = state.forces.iter().fold(0.0_f64, |m, f| m.max(f.abs()));
-                    assert!(largest > 1.0, "{slave:?} on {master:?}: no force");
-                    assert!(total.abs() < 1e-12 * largest, "{slave:?} on {master:?}");
+                for (point, master_nodes, slave_nodes) in elements(slave, master) {
+                    let state = point.state(&master_nodes, &slave_nodes);
+                    for direction in 0..3 {
+                        let total: f64 = state.forces.iter().skip(direction).step_by(3).sum();
+                        let largest = state.forces.iter().fold(0.0_f64, |m, f| m.max(f.abs()));
+                        assert!(largest > 1.0, "{slave:?} on {master:?}: no force");
+                        assert!(total.abs() < 1e-12 * largest, "{slave:?} on {master:?}");
+                    }
                 }
             }
         }
@@ -600,119 +396,238 @@ mod tests {
     fn the_tangent_is_the_derivative_of_the_forces_for_each_face_shape() {
         for slave in ALL_SHAPES {
             for master in ALL_SHAPES {
-                let (point, master_nodes, slave_nodes) = element(slave, master);
-                let positions = flattened(&master_nodes, &slave_nodes);
-                assert_tangent_is_the_derivative(
-                    &point,
-                    master_nodes.len(),
-                    &positions,
-                    &positions,
-                    &NO_SLIP,
-                    &format!("{slave:?} on {master:?}"),
-                );
+                for (point, master_nodes, slave_nodes) in elements(slave, master) {
+                    let positions: Vec<f64> = master_nodes
+                        .iter()
+                        .chain(&slave_nodes)
+                        .flatten()
+                        .copied()
+                        .collect();
+                    let state = state_at(&point, &master_nodes, &positions);
+                    let size = positions.len();
+                    assert_eq!(state.tangent.size, size);
+                    let scale = state
+                        .tangent
+                        .values
+                        .iter()
+                        .fold(0.0_f64, |m, k| m.max(k.abs()));
+                    let h = 1e-6;
+                    for column in 0..size {
+                        let shifted = |sign: f64| {
+                            let mut moved = positions.clone();
+                            moved[column] += sign * h;
+                            state_at(&point, &master_nodes, &moved).forces
+                        };
+                        let (plus, minus) = (shifted(1.0), shifted(-1.0));
+                        for row in 0..size {
+                            let difference = (plus[row] - minus[row]) / (2.0 * h);
+                            let tangent = state.tangent.get(row, column);
+                            assert!(
+                                (difference - tangent).abs() <= 1e-7 * scale,
+                                "{slave:?} on {master:?}, ({row}, {column}): {difference} vs {tangent}"
+                            );
+                        }
+                    }
+                }
             }
         }
     }
 
-    /// The warped element with the friction coefficient `coefficient`, its slave face moved
-    /// along the master face by `shift` from where the increment started with the state
-    /// `start`.
-    fn with_friction(
-        slave: FaceShape,
-        master: FaceShape,
-        shift: f64,
-        coefficient: f64,
-    ) -> (ContactPoint, usize, Vec<f64>, Vec<f64>, SlipState) {
-        let (mut point, master_nodes, slave_nodes) = element(slave, master);
-        point.friction = Some(Friction {
-            coefficient,
-            stick_slope: 3.0e3,
-        });
-        let moved: Vec<[f64; 3]> = slave_nodes
-            .iter()
-            .map(|&[x, y, z]| [x + shift, y + 0.6 * shift, z + 0.1 * shift])
-            .collect();
-        // The point penetrates by 0.01 whatever the shapes.
-        point.penetration += point.clearance(&master_nodes, &moved) + 0.01;
-        let start = SlipState {
-            slid: [0.001, -0.002, 0.0003],
-            relative: [0.002, 0.001, -0.001],
-            tangential: [0.0015, -0.001, 0.0004],
+    /// A unit square slave face on a unit square master face in the plane z = 0, tied with
+    /// the stick slope 2000 on the area 0.5.
+    fn tied_squares(start: PointState) -> (ContactPoint, Vec<[f64; 3]>) {
+        let master = test_faces::flat(FaceShape::Quad4);
+        let point = ContactPoint {
+            slave_shape: FaceShape::Quad4,
+            slave_natural: [0.0, 0.0],
+            master_shape: FaceShape::Quad4,
+            master_natural: [0.0, 0.0],
+            normal: [0.0, 0.0, 1.0],
+            area: 0.5,
+            penetration: 0.0,
+            slope: 1000.0,
+            stick: Some(Stick {
+                slope: 2000.0,
+                coefficient: None,
+                undeformed_apart: [0.0; 3],
+                start,
+            }),
         };
-        (
-            point,
-            master_nodes.len(),
-            flattened(&master_nodes, &slave_nodes),
-            flattened(&master_nodes, &moved),
-            start,
-        )
+        (point, master)
     }
 
-    fn asymmetry(tangent: &ElementStiffness) -> f64 {
-        let size = tangent.size;
-        let mut largest = 0.0_f64;
-        for row in 0..size {
-            for column in 0..row {
-                largest = largest.max((tangent.get(row, column) - tangent.get(column, row)).abs());
-            }
-        }
-        largest
+    fn moved(nodes: &[[f64; 3]], by: [f64; 3]) -> Vec<[f64; 3]> {
+        let moved = nodes.iter().map(|x| std::array::from_fn(|i| x[i] + by[i]));
+        moved.collect()
     }
 
-    #[test]
-    fn the_tangent_of_a_sticking_point_is_the_derivative_of_its_forces() {
-        for slave in ALL_SHAPES {
-            for master in ALL_SHAPES {
-                let (point, master_count, reference, positions, start) =
-                    with_friction(slave, master, 0.003, 0.9);
-                let state = state_at(&point, master_count, &reference, &positions, &start);
-                assert_eq!(state.slip_state.slid, start.slid, "the point sticks");
-                assert!(
-                    state.shear.iter().any(|s| s.abs() > 1.0),
-                    "it carries shear"
-                );
-
-                let tangent = assert_tangent_is_the_derivative(
-                    &point,
-                    master_count,
-                    &reference,
-                    &positions,
-                    &start,
-                    &format!("sticking, {slave:?} on {master:?}"),
-                );
-                let scale = tangent.values.iter().fold(0.0_f64, |m, k| m.max(k.abs()));
-                assert!(asymmetry(&tangent) < 1e-12 * scale);
-            }
+    fn assert_close(actual: &[f64], expected: &[f64]) {
+        for (a, e) in actual.iter().zip(expected) {
+            assert!((a - e).abs() < 1e-12, "{actual:?} vs {expected:?}");
         }
     }
 
     #[test]
-    fn the_tangent_of_a_sliding_point_is_the_unsymmetric_derivative_of_its_forces() {
+    fn a_sticking_point_is_held_against_sliding_and_against_opening() {
+        let (point, master) = tied_squares(PointState::default());
+        // The slave face slid by 0.003 along x and -0.001 along y, and lifted off by 0.002.
+        let slave = moved(&master, [0.003, -0.001, 0.002]);
+
+        let state = point.state(&master, &slave);
+
+        // Tension 1000 * 0.002; shear stress 2000 times the tangential displacement.
+        assert_close(&[state.clearance, state.pressure], &[0.002, -2.0]);
+        assert_close(&state.slip, &[0.003, -0.001]);
+        assert_close(&state.shear, &[6.0, -2.0]);
+        // The internal force of the slave point is the stress on the area 0.5, along the
+        // displacement: a quarter per slave node, the opposite on the master nodes.
+        for node in 0..8 {
+            let sign = if node < 4 { -1.0 } else { 1.0 };
+            let expected = [6.0, -2.0, 2.0].map(|stress| sign * stress * 0.5 / 4.0);
+            assert_close(&state.forces[3 * node..3 * node + 3], &expected);
+        }
+        // Half of force times displacement in the three directions.
+        let energy = 0.5 * 0.5 * (2.0 * 0.002 + 6.0 * 0.003 + 2.0 * 0.001);
+        assert_close(&[state.energy], &[energy]);
+        assert_close(&state.point.relative, &[0.003, -0.001, 0.002]);
+        assert_close(&state.point.tangential, &[0.003, -0.001, 0.0]);
+        assert_eq!(state.point.slid, [0.0; 3]);
+    }
+
+    #[test]
+    fn the_tangential_displacement_goes_on_from_the_start_of_the_increment() {
+        // At the start of the increment the points were (0.001, 0.002, 0.0005) apart, of
+        // which an earlier increment with another normal counted (0.0015, 0.002, 0.0001) as
+        // tangential.
+        let start = PointState {
+            slid: [0.0; 3],
+            relative: [0.001, 0.002, 0.0005],
+            tangential: [0.0015, 0.002, 0.0001],
+        };
+        let (point, master) = tied_squares(start);
+        let slave = moved(&master, [0.003, 0.002, 0.0015]);
+
+        let state = point.state(&master, &slave);
+
+        // Only the change in the increment is split by the normal of the increment.
+        assert_close(&state.point.tangential, &[0.0035, 0.002, 0.0001]);
+        assert_close(&state.slip, &[0.0035, 0.002]);
+        assert_close(&state.shear, &[7.0, 4.0]);
+    }
+
+    #[test]
+    fn the_displacement_is_measured_from_where_the_points_are_in_the_undeformed_model() {
+        let (mut point, master) = tied_squares(PointState::default());
+        let stick = point.stick.as_mut().unwrap();
+        stick.undeformed_apart = [0.25, 0.0, 0.0];
+        let slave = moved(&master, [0.25, 0.001, 0.0]);
+
+        let state = point.state(&master, &slave);
+
+        assert_close(&state.slip, &[0.0, 0.001]);
+    }
+
+    /// `tied_squares` with friction instead, the slave face 0.01 inside the master: the
+    /// pressure 10 on the area 0.5 gives the normal force 5, the stick slope 200 the shear
+    /// stiffness 100 and the friction coefficient 0.3 the limit 1.5.
+    fn pressed_squares(start: PointState) -> (ContactPoint, Vec<[f64; 3]>, Vec<[f64; 3]>) {
+        let (mut point, master) = tied_squares(start);
+        let stick = point.stick.as_mut().unwrap();
+        (stick.slope, stick.coefficient) = (200.0, Some(0.3));
+        let slave = moved(&master, [0.0, 0.0, -0.01]);
+        (point, master, slave)
+    }
+
+    /// The internal force of the slave point: the sum over the slave nodes.
+    fn force_on_slave(state: &ContactElementState) -> [f64; 3] {
+        let mut total = [0.0; 3];
+        for node in state.forces[state.forces.len() / 2..].chunks(3) {
+            for i in 0..3 {
+                total[i] += node[i];
+            }
+        }
+        total
+    }
+
+    #[test]
+    fn a_point_below_the_friction_limit_sticks() {
+        let (point, master, slave) = pressed_squares(PointState::default());
+        // Shear stiffness 100 times 0.01: 1, below the limit 1.5.
+        let state = point.state(&master, &moved(&slave, [0.01, 0.0, 0.0]));
+
+        assert_close(&force_on_slave(&state), &[1.0, 0.0, -5.0]);
+        assert_close(&state.shear, &[2.0, 0.0]);
+        assert_eq!(state.point.slid, [0.0; 3]);
+        // Normal spring 5 * 0.01 / 2 and shear spring 1 * 0.01 / 2.
+        assert_close(&[state.energy], &[0.03]);
+    }
+
+    #[test]
+    fn a_point_beyond_the_friction_limit_slides_at_the_limit_along_its_displacement() {
+        let (point, master, slave) = pressed_squares(PointState::default());
+        // 0.05 along (0.6, 0.8): the trial force 5 is above the limit 1.5.
+        let state = point.state(&master, &moved(&slave, [0.03, 0.04, 0.0]));
+
+        assert_close(&force_on_slave(&state), &[0.9, 1.2, -5.0]);
+        assert_close(&state.shear, &[1.8, 2.4]);
+        assert_close(&state.slip, &[0.03, 0.04]);
+        // What the spring cannot hold is slid: (5 - 1.5) / 100 along the displacement.
+        assert_close(&state.point.slid, &[0.021, 0.028, 0.0]);
+        assert_close(&state.point.tangential, &[0.03, 0.04, 0.0]);
+    }
+
+    #[test]
+    fn a_point_that_slid_sticks_again_when_it_is_moved_back() {
+        let (point, master, slave) = pressed_squares(PointState::default());
+        let slid = point.state(&master, &moved(&slave, [0.05, 0.0, 0.0])).point;
+        assert_close(&slid.slid, &[0.035, 0.0, 0.0]);
+
+        // Back by 0.01: the spring holds 100 * (0.04 - 0.035) = 0.5, still forwards.
+        let (point, master, slave) = pressed_squares(slid);
+        let state = point.state(&master, &moved(&slave, [0.04, 0.0, 0.0]));
+
+        assert_close(&force_on_slave(&state), &[0.5, 0.0, -5.0]);
+        assert_eq!(state.point.slid, slid.slid);
+    }
+
+    #[test]
+    fn the_tangent_is_symmetric_unless_the_point_slides() {
+        let asymmetry = |(point, master, slave): Element| {
+            let tangent = point.state(&master, &slave).tangent;
+            let scale = tangent.values.iter().fold(0.0_f64, |m, k| m.max(k.abs()));
+            let pairs = (0..tangent.size).flat_map(|row| (0..row).map(move |column| (row, column)));
+            let largest = pairs
+                .map(|(row, column)| (tangent.get(row, column) - tangent.get(column, row)).abs())
+                .fold(0.0_f64, f64::max);
+            largest / scale
+        };
         for slave in ALL_SHAPES {
             for master in ALL_SHAPES {
-                let (point, master_count, reference, positions, start) =
-                    with_friction(slave, master, 0.02, 0.1);
-                let state = state_at(&point, master_count, &reference, &positions, &start);
-                assert_ne!(state.slip_state.slid, start.slid, "the point slides");
+                let [frictionless, sticking, sliding] = elements(slave, master);
+                let start = sliding.0.stick.unwrap().start.slid;
+                let state = sliding.0.state(&sliding.1, &sliding.2);
+                assert_ne!(state.point.slid, start, "{slave:?} on {master:?} slides");
                 assert!(
                     state.clearance < -1e-3,
                     "{slave:?} on {master:?} penetrates"
                 );
 
-                let tangent = assert_tangent_is_the_derivative(
-                    &point,
-                    master_count,
-                    &reference,
-                    &positions,
-                    &start,
-                    &format!("sliding, {slave:?} on {master:?}"),
-                );
-                let scale = tangent.values.iter().fold(0.0_f64, |m, k| m.max(k.abs()));
-                assert!(
-                    asymmetry(&tangent) > 1e-3 * scale,
-                    "{slave:?} on {master:?}"
-                );
+                assert!(asymmetry(frictionless) < 1e-14);
+                assert!(asymmetry(sticking) < 1e-14);
+                assert!(asymmetry(sliding) > 1e-3, "{slave:?} on {master:?}");
             }
         }
+    }
+
+    #[test]
+    fn slips_and_shear_stresses_are_reported_along_the_directions_of_ccx() {
+        // x less its part along the normal, and normal x first.
+        let [first, second] = tangential_directions([0.0, 0.6, 0.8]);
+        assert_close(&first, &[1.0, 0.0, 0.0]);
+        assert_close(&second, &[0.0, 0.8, -0.6]);
+        // Where the normal is the x axis: z, and normal x first.
+        let [first, second] = tangential_directions([-1.0, 0.0, 0.0]);
+        assert_close(&first, &[0.0, 0.0, 1.0]);
+        assert_close(&second, &[0.0, 1.0, 0.0]);
     }
 }

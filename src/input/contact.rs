@@ -27,16 +27,17 @@ impl DeckReader {
         Ok(())
     }
 
-    /// `*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR` with one line `slope[, tension value,
-    /// clearance]`; ccx uses the last two for node-to-surface contact only. `HARD` is the
-    /// same, and without a positive slope the slope is ccx's default.
+    /// `*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR` or `TIED` with one line `slope[,
+    /// tension value, clearance]`; ccx uses the last two for node-to-surface contact only.
+    /// `HARD` is the same as `LINEAR`, and without a positive slope the slope is ccx's default.
     pub(super) fn read_surface_behavior(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["PRESSURE-OVERCLOSURE"])?;
         if self.model.surface_interactions.is_empty() {
             return Err(card.error("*SURFACE BEHAVIOR outside *SURFACE INTERACTION"));
         }
-        match card.required_param("PRESSURE-OVERCLOSURE")? {
-            "LINEAR" => {}
+        let kind = card.required_param("PRESSURE-OVERCLOSURE")?;
+        match kind {
+            "LINEAR" | "TIED" => {}
             "HARD" => self.diagnostics.push(card.warning(
                 "*SURFACE BEHAVIOR: PRESSURE-OVERCLOSURE=HARD is reduced to linear behaviour, \
                  as in ccx 2.24",
@@ -57,7 +58,45 @@ impl DeckReader {
             )));
         }
         let interaction = self.model.surface_interactions.last_mut();
-        interaction.expect("checked above").behavior = Some(PressureOverclosure::Linear { slope });
+        interaction.expect("checked above").behavior = Some(match kind {
+            "TIED" => PressureOverclosure::Tied { slope },
+            _ => PressureOverclosure::Linear { slope },
+        });
+        Ok(())
+    }
+
+    /// `*FRICTION` with lines `friction coefficient, stick slope`, of which the last one
+    /// decides (ccx frictions.f).
+    pub(super) fn read_friction(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        let interaction = self
+            .model
+            .surface_interactions
+            .last_mut()
+            .ok_or_else(|| card.error("*FRICTION outside *SURFACE INTERACTION"))?;
+        if card.data.is_empty() {
+            return Err(
+                card.error("*FRICTION needs a data line: friction coefficient, stick slope")
+            );
+        }
+        for data in &card.data {
+            let friction = Friction {
+                coefficient: data.real(0)?,
+                stick_slope: data.real(1)?,
+            };
+            if friction.coefficient <= 0.0 {
+                return Err(data.error("*FRICTION: friction coefficient must be strictly positive"));
+            }
+            // ccx replaces a stick slope that is not positive by half the first constant of
+            // the first material, with a warning.
+            if friction.stick_slope <= 0.0 {
+                return Err(data.error(
+                    "*FRICTION needs a positive stick slope; ccx's default stick slope is not \
+                     supported",
+                ));
+            }
+            interaction.friction = Some(friction);
+        }
         Ok(())
     }
 
@@ -86,43 +125,29 @@ impl DeckReader {
         Ok(50.0 * first_constant)
     }
 
-    /// `*FRICTION` with data lines `friction coefficient, stick slope`; as in ccx the last
-    /// line counts.
-    pub(super) fn read_friction(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&[])?;
-        let interaction = self
-            .model
-            .surface_interactions
-            .last_mut()
-            .ok_or_else(|| card.error("*FRICTION outside *SURFACE INTERACTION"))?;
-        let data = card.data.last().ok_or_else(|| {
-            card.error("*FRICTION needs a data line: friction coefficient, stick slope")
-        })?;
-        let coefficient = data.real(0)?;
-        if coefficient <= 0.0 {
-            return Err(data.error("friction coefficient must be strictly positive"));
-        }
-        let stick_slope = data.real(1)?;
-        if stick_slope <= 0.0 {
-            // ccx then takes half the first constant of the first material, with a warning.
-            return Err(data.error(
-                "*FRICTION needs a positive stick slope; ccx's default stick slope is not \
-                 supported",
-            ));
-        }
-        interaction.friction = Some(Friction {
-            coefficient,
-            stick_slope,
-        });
-        Ok(())
-    }
-
     /// `*CONTACT PAIR, INTERACTION=, TYPE=SURFACE TO SURFACE[, ADJUST=][, SMALL SLIDING]` with
     /// a line `slave surface, master surface` per contact pair.
     pub(super) fn read_contact_pair(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["INTERACTION", "TYPE", "ADJUST", "SMALLSLIDING"])?;
         let kind = card.required_param("TYPE")?;
-        if kind != "SURFACETOSURFACE" {
+        let surface_to_surface = kind == "SURFACETOSURFACE";
+        let name = card.param("INTERACTION").unwrap_or_default();
+        let interactions = &self.model.surface_interactions;
+        let found = interactions.iter().position(|i| i.name == name);
+        let tied = found.is_some_and(|i| {
+            matches!(
+                interactions[i].behavior,
+                Some(PressureOverclosure::Tied { .. })
+            )
+        });
+        // ccx has no tied behaviour in its node-to-surface contact: such a pair would carry
+        // nothing.
+        if tied && !surface_to_surface {
+            return Err(card.error(
+                "PRESSURE-OVERCLOSURE=TIED needs TYPE=SURFACE TO SURFACE on *CONTACT PAIR",
+            ));
+        }
+        if !surface_to_surface {
             return Err(card.error(format!("unsupported *CONTACT PAIR TYPE={kind}")));
         }
         if card.params.iter().any(|p| p.name == "SMALLSLIDING") {
@@ -132,15 +157,24 @@ impl DeckReader {
             ));
         }
         let name = card.required_param("INTERACTION")?;
-        let interactions = &self.model.surface_interactions;
-        let interaction = interactions
-            .iter()
-            .position(|i| i.name == name)
+        let interaction = found
             .ok_or_else(|| card.error(format!("surface interaction {name} is not defined")))?;
-        if interactions[interaction].behavior.is_none() {
-            return Err(card.error(format!(
-                "surface interaction {name} has no *SURFACE BEHAVIOR"
-            )));
+        let SurfaceInteraction {
+            behavior, friction, ..
+        } = &interactions[interaction];
+        match (behavior, friction) {
+            (None, _) => {
+                return Err(card.error(format!(
+                    "surface interaction {name} has no *SURFACE BEHAVIOR"
+                )));
+            }
+            (Some(PressureOverclosure::Tied { .. }), None) => {
+                return Err(card.error(format!(
+                    "surface interaction {name}: for contact with PRESSURE-OVERCLOSURE=TIED a \
+                     stick slope using the *FRICTION card is mandatory"
+                )));
+            }
+            _ => {}
         }
         let adjust = self.adjust_of(card)?;
         if card.data.is_empty() {

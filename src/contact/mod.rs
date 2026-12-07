@@ -7,24 +7,28 @@
 //! element is one such point with a clearance that is not positive. The elements are made
 //! anew in every iteration from the pairing of the increment.
 //!
-//! With friction every point keeps a friction state. As the points of an increment are new,
-//! the states of the last converged increment are carried to them face by face
-//! (interpolatestatemain.c), also from one step to the next.
+//! Tied surfaces (PRESSURE-OVERCLOSURE=TIED) have an element at every paired point, whatever
+//! its clearance, and the element also holds the point in the tangential directions. What it
+//! is displaced by tangentially adds up over the increments, so the state of the points at
+//! the end of an increment is carried to the points of the next one.
+//!
+//! With `*FRICTION` on surfaces that are not tied a point sticks the same way until its shear
+//! force reaches the friction coefficient times its normal force, and slides from there. A
+//! sliding point makes the tangent unsymmetric.
 
 mod adjust;
 mod element;
-mod interpolation;
 mod master;
 mod output;
 mod points;
 mod projection;
+mod state;
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
 
 pub(crate) use adjust::adjust_slave_nodes;
-pub(crate) use element::tangents;
-use element::{ContactPoint, FaceNodes, SlipState};
+pub(crate) use element::tangential_directions;
+use element::{ContactPoint, PointState, Stick};
 use master::Master;
 pub(crate) use output::nodal_values;
 
@@ -33,7 +37,7 @@ use crate::analysis::ContactElementResult;
 use crate::elements::{ElementStiffness, ElementType, FaceShape, face_sample};
 use crate::error::{Error, Result};
 use crate::material::dot;
-use crate::model::{Friction, Model, NodeId, PressureOverclosure};
+use crate::model::{Model, NodeId, PressureOverclosure};
 
 /// A face of a contact surface.
 pub(crate) struct SurfaceFace {
@@ -113,7 +117,20 @@ pub(crate) struct ContactElement {
     pub forces: Vec<f64>,
     pub tangent: ElementStiffness,
     pub result: ContactElementResult,
+    /// The state variables of its slave integration point.
+    state: PointState,
 }
+
+/// The slave integration points of the last converged increment and their state variables,
+/// per contact pair and slave face: what the points of the next increment, also of the next
+/// step, start from (ccx `pslavsurfold` and `xstate`). Empty before the first increment and
+/// where no contact pair has points with a state.
+#[derive(Debug, Default)]
+pub(crate) struct Committed(Vec<Vec<FacePoints>>);
+
+/// The slave integration points of a slave face, by their natural coordinates, and their
+/// state variables.
+type FacePoints = Vec<([f64; 2], PointState)>;
 
 /// A slave integration point of the current increment.
 struct Point {
@@ -123,6 +140,8 @@ struct Point {
     face: usize,
     natural: [f64; 2],
     pairing: Option<Pairing>,
+    /// The state variables at the start of the increment (ccx `xstateini`).
+    start: PointState,
 }
 
 /// The master face opposite a slave integration point, as found at the start of the
@@ -134,24 +153,22 @@ struct Pairing {
     normal: [f64; 3],
     /// The slave area the point stands for.
     area: f64,
+    /// The slave point less its projection in the undeformed model.
+    undeformed_apart: [f64; 3],
     /// The penetration at the start of the first step, scaled to the start of the step (ccx
     /// `springarea(2)`); it is taken off in proportion to what is left of the step.
     initial_penetration: f64,
 }
 
-/// The friction states a converged increment ended with, per slave integration point (ccx
-/// `islavsurfold`, `pslavsurfold` and `xstate`).
-#[derive(Debug, Default)]
-pub(crate) struct Carried {
-    /// Per point: the index of its pair and of its slave face in the pair, its natural
-    /// coordinates and its state.
-    points: Vec<(usize, usize, [f64; 2], SlipState)>,
-}
-
 /// A contact pair: the faces of its slave surface and its master surface.
 struct Pair {
     slope: f64,
-    friction: Option<Friction>,
+    /// PRESSURE-OVERCLOSURE=TIED: every paired point has a contact element.
+    tied: bool,
+    /// The stick slope of `*FRICTION`.
+    stick_slope: Option<f64>,
+    /// The friction coefficient of `*FRICTION` on surfaces that are not tied.
+    friction_coefficient: Option<f64>,
     slave: Vec<SurfaceFace>,
     master: Master,
 }
@@ -175,6 +192,7 @@ fn surface_faces(model: &Model, name: &str) -> Vec<SurfaceFace> {
 /// The contact pairs of a model during a step.
 pub(crate) struct Contact {
     pairs: Vec<Pair>,
+    committed: Committed,
     /// The slave integration points of the increment, pair by pair in deck order.
     points: Vec<Point>,
     /// The points that have a contact element, in point order.
@@ -184,36 +202,36 @@ pub(crate) struct Contact {
     /// increment (the part of ccx `ener` after the solid elements). Kept because ccx prints
     /// the energy of the n-th point for the n-th contact element.
     energies: RefCell<Vec<f64>>,
-    /// With friction, per point of the increment: its friction state at the start of the
-    /// increment, carried from the last one (ccx `xstateini`).
-    slip_start: Vec<SlipState>,
-    /// And as the elements were last evaluated; zero for a point that had no element when
-    /// they were last made anew (ccx `xstate`).
-    slip: RefCell<Vec<SlipState>>,
-    /// What the last converged increment ended with.
-    carried: Carried,
-    /// Whether the step made a contact element with friction: from then on ccx solves the
-    /// step with its unsymmetric solver (`nasym`).
+    /// Whether the step has had a contact element of a pair with friction that is not tied
+    /// (ccx `nasym`).
     unsymmetric: bool,
 }
 
 impl Contact {
-    /// The contact pairs of `model`, if it has any, with the friction states `carried` from
-    /// the step before.
-    pub fn new(model: &Model, carried: Carried) -> Option<Self> {
+    /// The contact pairs of `model`, if it has any, with the contact points the last step
+    /// ended with.
+    pub fn new(model: &Model, committed: Committed) -> Option<Self> {
         let pairs: Vec<Pair> = model
             .contact_pairs
             .iter()
             .map(|pair| {
                 let interaction = &model.surface_interactions[pair.interaction];
-                let Some(PressureOverclosure::Linear { slope }) = interaction.behavior else {
+                let Some(
+                    PressureOverclosure::Linear { slope } | PressureOverclosure::Tied { slope },
+                ) = interaction.behavior
+                else {
                     unreachable!(
                         "the reader checks that the interaction of a pair has a behaviour"
                     );
                 };
+                let tied = matches!(interaction.behavior, Some(PressureOverclosure::Tied { .. }));
                 Pair {
                     slope,
-                    friction: interaction.friction,
+                    tied,
+                    stick_slope: interaction.friction.map(|friction| friction.stick_slope),
+                    friction_coefficient: (interaction.friction)
+                        .filter(|_| !tied)
+                        .map(|friction| friction.coefficient),
                     slave: surface_faces(model, &pair.slave),
                     master: Master::new(surface_faces(model, &pair.master)),
                 }
@@ -221,43 +239,19 @@ impl Contact {
             .collect();
         (!pairs.is_empty()).then(|| Contact {
             pairs,
+            committed,
             points: Vec::new(),
             elements: Vec::new(),
             energies: RefCell::default(),
-            slip_start: Vec::new(),
-            slip: RefCell::default(),
-            carried,
             unsymmetric: false,
         })
     }
 
-    /// Whether the tangent of the step is unsymmetric: ccx's rule, from the moment a contact
-    /// element with friction is made until the end of the step (gencontelem_f2f.f `nasym`).
+    /// Whether the tangent of the step is to be solved as an unsymmetric matrix: as in ccx
+    /// from the moment the step has a contact element with friction whose surfaces are not
+    /// tied, until the end of the step.
     pub fn unsymmetric(&self) -> bool {
         self.unsymmetric
-    }
-
-    /// Keeps the friction states of the increment that just converged for the next one.
-    pub fn finish_increment(&mut self) {
-        if !self.friction() {
-            return;
-        }
-        let slip = self.slip.borrow();
-        let points = self.points.iter().zip(slip.iter());
-        self.carried.points = points
-            .map(|(point, &state)| (point.pair, point.face, point.natural, state))
-            .collect();
-    }
-
-    /// Whether a pair has friction: ccx then keeps friction states for the points of all
-    /// pairs (`nstate_`).
-    fn friction(&self) -> bool {
-        self.pairs.iter().any(|pair| pair.friction.is_some())
-    }
-
-    /// What the next step starts its friction from.
-    pub fn into_carried(self) -> Carried {
-        self.carried
     }
 
     /// Starts an attempt of an increment from the displacements `u` of the end of the last
@@ -265,10 +259,9 @@ impl Contact {
     /// makes the contact elements. A `reattempt` keeps the spring energies the points had in
     /// the attempt before: ccx zeroes them only where an increment is new (nonlingeo.c).
     ///
-    /// With friction the points take over the friction states of the last increment, and
-    /// ccx keeps the points that were in contact at its end where it would otherwise lose
-    /// them (gencontelem_f2f.f): in a reattempt next to the points that penetrate, and in
-    /// any attempt in which no point penetrates.
+    /// With friction a point that had an element at the end of the last increment gets one
+    /// whatever its clearance in a reattempt, and also where no point of its pair penetrates
+    /// (ccx gencontelem_f2f.f: contact lost at the start of an increment).
     pub fn start_increment(
         &mut self,
         model: &Model,
@@ -277,6 +270,13 @@ impl Contact {
         reattempt: bool,
     ) -> Result<()> {
         let position = |node: NodeId| position(model, u, node);
+        let undeformed = |nodes: &[NodeId]| -> Vec<[f64; 3]> {
+            let nodes = nodes
+                .iter()
+                .map(|&n| model.node(n).expect("validated node"));
+            nodes.collect()
+        };
+        let failed = |message: String| Error::Model(format!("contact: {message}"));
         self.points.clear();
         let mut penetrating = Vec::new();
         let planes: Vec<_> = (self.pairs.iter())
@@ -293,9 +293,24 @@ impl Contact {
         for (pair_index, pair, index, face) in slave_faces {
             let (master, planes) = (&pair.master, &planes[pair_index]);
             let nodes: Vec<[f64; 3]> = face.nodes.iter().map(|&n| position(n)).collect();
-            let points = points::slave_points(face, master, planes, &position)
-                .map_err(|message| Error::Model(format!("contact: {message}")))?;
-            for point in points {
+            let slave_undeformed = undeformed(&face.nodes);
+            let slave_shape = face.shape;
+            let points = points::slave_points(face, master, planes, &position).map_err(failed)?;
+            // ccx interpolatestate.f: the state of the points of the last increment, carried
+            // to where the points of this one are.
+            let naturals: Vec<[f64; 2]> = points.iter().map(|point| point.natural).collect();
+            let old = self
+                .committed
+                .0
+                .get(pair_index)
+                .and_then(|faces| faces.get(index));
+            let starts = match old {
+                Some(old) if pair.stick_slope.is_some() => {
+                    state::interpolate(old, &naturals).map_err(|m| failed(m.to_string()))?
+                }
+                _ => vec![PointState::default(); naturals.len()],
+            };
+            for (point, start) in points.into_iter().zip(starts) {
                 let on_slave = face_sample(face.shape, &nodes, point.natural, 1.0);
                 let area = dot(on_slave.normal, on_slave.normal).sqrt() * point.weight;
                 // The tolerance lets structures that fit exactly at their borders be found.
@@ -319,14 +334,25 @@ impl Contact {
                         }
                     }
                     clearance -= initial_penetration * (1.0 - time.end);
+                    let on_undeformed_slave =
+                        face_sample(slave_shape, &slave_undeformed, point.natural, 1.0);
+                    let on_undeformed_master = face_sample(
+                        face.shape,
+                        &undeformed(&face.nodes),
+                        projection.natural,
+                        1.0,
+                    );
                     let pairing = Pairing {
                         face: master_face,
                         natural: projection.natural,
                         normal,
                         area,
+                        undeformed_apart: std::array::from_fn(|i| {
+                            on_undeformed_slave.position[i] - on_undeformed_master.position[i]
+                        }),
                         initial_penetration,
                     };
-                    (pairing, clearance <= 0.0)
+                    (pairing, pair.tied || clearance <= 0.0)
                 });
                 if matches!(pairing, Some((_, true))) {
                     penetrating.push(self.points.len());
@@ -336,6 +362,7 @@ impl Contact {
                     face: index,
                     natural: point.natural,
                     pairing: pairing.map(|(pairing, _)| pairing),
+                    start,
                 });
             }
         }
@@ -344,74 +371,26 @@ impl Contact {
             energies.clear();
         }
         energies.resize(self.points.len(), 0.0);
-        self.slip_start = self.carried_states();
-        *self.slip.get_mut() = self.slip_start.clone();
-        // ccx decides pair by pair.
-        let mut elements = BTreeSet::new();
-        for pair in 0..self.pairs.len() {
-            let of_pair = |index: &usize| self.points[*index].pair == pair;
-            let penetrating: Vec<usize> = penetrating.iter().copied().filter(of_pair).collect();
-            let kept = (0..self.points.len()).filter(of_pair).filter(|&index| {
-                self.points[index].pairing.is_some() && self.was_in_contact(index)
-            });
-            if penetrating.is_empty() || reattempt {
-                elements.extend(kept);
-            }
-            elements.extend(penetrating);
-        }
-        self.elements = elements.into_iter().collect();
+        let kept: Vec<bool> = (0..self.pairs.len())
+            .map(|pair| {
+                let penetrated = (penetrating.iter()).any(|&index| self.points[index].pair == pair);
+                reattempt || !penetrated
+            })
+            .collect();
+        let mut penetrating = penetrating.into_iter().peekable();
+        self.elements = (0..self.points.len())
+            .filter(|&index| {
+                let penetrates = penetrating.next_if_eq(&index).is_some();
+                penetrates || (kept[self.points[index].pair] && self.was_in_contact(index))
+            })
+            .collect();
         self.note_elements();
         Ok(())
     }
 
-    /// The friction states of the last increment at the points of this one, face by face;
-    /// zero without friction.
-    fn carried_states(&self) -> Vec<SlipState> {
-        let mut states = vec![SlipState::default(); self.points.len()];
-        if !self.friction() {
-            return states;
-        }
-        let faces = self.pairs.iter().enumerate();
-        let faces = faces.flat_map(|(pair, p)| (0..p.slave.len()).map(move |face| (pair, face)));
-        for face in faces {
-            let old: Vec<([f64; 2], SlipState)> = self
-                .carried
-                .points
-                .iter()
-                .filter(|&&(pair, of, ..)| (pair, of) == face)
-                .map(|&(.., natural, state)| (natural, state))
-                .collect();
-            let new: Vec<usize> = (0..self.points.len())
-                .filter(|&index| (self.points[index].pair, self.points[index].face) == face)
-                .collect();
-            let naturals: Vec<[f64; 2]> = new.iter().map(|&i| self.points[i].natural).collect();
-            let carried = interpolation::interpolate(&old, &naturals);
-            for (index, state) in new.into_iter().zip(carried) {
-                states[index] = state;
-            }
-        }
-        states
-    }
-
-    /// Whether the point had a contact element at the end of the last increment, which ccx
-    /// reads off its friction state; never in a pair without friction.
-    fn was_in_contact(&self, index: usize) -> bool {
-        self.has_friction(index) && self.slip_start[index].in_contact()
-    }
-
-    fn has_friction(&self, index: usize) -> bool {
-        self.pairs[self.points[index].pair].friction.is_some()
-    }
-
-    fn note_elements(&mut self) {
-        if self.elements.iter().any(|&index| self.has_friction(index)) {
-            self.unsymmetric = true;
-        }
-    }
-
     /// Makes the contact elements anew at the displacements `u` of an iteration: one for every
-    /// paired point whose clearance is not positive, and with friction in a `reattempt` also
-    /// for those that were in contact at the end of the last increment.
+    /// paired point whose clearance is not positive, or that is tied; in a `reattempt` with
+    /// friction also for every point that had one at the end of the last increment.
     pub fn regenerate(
         &mut self,
         model: &Model,
@@ -419,25 +398,43 @@ impl Contact {
         time: IncrementTime,
         reattempt: bool,
     ) {
-        let elements: Vec<usize> = (0..self.points.len())
+        let elements = (0..self.points.len())
             .filter(|&index| {
                 self.contact_point(index, time).is_some_and(|point| {
                     let (master, slave) = self.faces_of(model, u, index);
-                    point.clearance(&master.positions, &slave.positions) <= 0.0
+                    let tied = self.pairs[self.points[index].pair].tied;
+                    tied || point.clearance(&master, &slave) <= 0.0
                         || (reattempt && self.was_in_contact(index))
                 })
             })
             .collect();
-        // ccx zeroes the state of a point it makes no element for.
-        let slip = self.slip.get_mut();
-        let mut with_element = elements.iter().copied().peekable();
-        for (index, state) in slip.iter_mut().enumerate() {
-            if with_element.next_if_eq(&index).is_none() {
-                *state = SlipState::default();
-            }
-        }
         self.elements = elements;
         self.note_elements();
+    }
+
+    fn slides(&self, index: usize) -> bool {
+        let pair = &self.pairs[self.points[index].pair];
+        pair.friction_coefficient.is_some()
+    }
+
+    /// Whether a paired point of a pair with friction had a contact element at the end of
+    /// the last increment, which ccx reads off its state.
+    fn was_in_contact(&self, index: usize) -> bool {
+        let point = &self.points[index];
+        let relative = point.start.relative;
+        point.pairing.is_some() && self.slides(index) && dot(relative, relative).sqrt() >= 1e-30
+    }
+
+    fn note_elements(&mut self) {
+        if self.elements.iter().any(|&index| self.slides(index)) {
+            self.unsymmetric = true;
+        }
+    }
+
+    /// Whether the surfaces of a contact pair are tied. ccx looks for tension at the end of a
+    /// step only where no contact pair is tied (checktruecontact.f).
+    pub fn tied(&self) -> bool {
+        self.pairs.iter().any(|pair| pair.tied)
     }
 
     /// The number of contact elements.
@@ -446,7 +443,7 @@ impl Contact {
     }
 
     /// The contact elements at the displacements `u`, with the slope of the
-    /// pressure-overclosure and the stick slope divided by `softening` (ccx `kscale`).
+    /// pressure-overclosure divided by `softening` (ccx `kscale`).
     ///
     /// The spring energy in the result of the n-th element is the one ccx prints for it
     /// (printout.f reads `ener` by element number, resultsmech.f stores it by integration
@@ -468,19 +465,13 @@ impl Contact {
                     .contact_point(index, time)
                     .expect("an element is paired");
                 point.slope /= softening;
-                if let Some(friction) = &mut point.friction {
-                    friction.stick_slope /= softening;
+                if let Some(stick) = &mut point.stick {
+                    stick.slope /= softening;
                 }
                 let (master, slave) = self.faces_of(model, u, index);
-                let state = point.state(&master, &slave, &self.slip_start[index]);
-                self.slip.borrow_mut()[index] = state.slip_state;
-                let position = face_sample(
-                    point.slave_shape,
-                    &slave.positions,
-                    point.slave_natural,
-                    1.0,
-                )
-                .position;
+                let state = point.state(&master, &slave);
+                let position =
+                    face_sample(point.slave_shape, &slave, point.slave_natural, 1.0).position;
                 let slave_point = &self.points[index];
                 let pair = &self.pairs[slave_point.pair];
                 let pairing = slave_point.pairing.as_ref().expect("paired");
@@ -499,6 +490,7 @@ impl Contact {
                         element: slave_face.code / 10,
                         face: slave_face.code % 10,
                         natural: slave_point.natural,
+                        pair: slave_point.pair,
                         position,
                         normal: pairing.normal,
                         area: pairing.area,
@@ -508,6 +500,7 @@ impl Contact {
                         shear: state.shear,
                         energy: state.energy,
                     },
+                    state: state.point,
                 }
             })
             .collect();
@@ -534,22 +527,56 @@ impl Contact {
             area: pairing.area,
             penetration: pairing.initial_penetration * (1.0 - time.end),
             slope: pair.slope,
-            friction: pair.friction,
+            stick: pair.stick_slope.map(|slope| Stick {
+                slope,
+                coefficient: pair.friction_coefficient,
+                undeformed_apart: pairing.undeformed_apart,
+                start: point.start,
+            }),
         })
     }
 
-    /// The master and the slave face nodes of a paired point.
-    fn faces_of(&self, model: &Model, u: &[[f64; 3]], index: usize) -> (FaceNodes, FaceNodes) {
+    /// Ends a converged increment with the contact `elements` of its last iteration: their
+    /// state is what the points of the next increment start from. A point without an
+    /// element ends with a state of zero, as in ccx gencontelem_f2f.f.
+    pub fn commit(&mut self, elements: &[ContactElement]) {
+        if self.pairs.iter().all(|pair| pair.stick_slope.is_none()) {
+            return;
+        }
+        let mut faces: Vec<Vec<FacePoints>> = (self.pairs.iter())
+            .map(|pair| vec![Vec::new(); pair.slave.len()])
+            .collect();
+        let mut states = self.elements.iter().zip(elements).peekable();
+        for (index, point) in self.points.iter().enumerate() {
+            let state = states
+                .next_if(|(element, _)| **element == index)
+                .map(|(_, element)| element.state)
+                .unwrap_or_default();
+            faces[point.pair][point.face].push((point.natural, state));
+        }
+        self.committed = Committed(faces);
+    }
+
+    /// The contact points the step ends with, for the next step.
+    pub fn into_committed(self) -> Committed {
+        self.committed
+    }
+
+    /// The positions of the master and the slave face nodes of a paired point.
+    fn faces_of(
+        &self,
+        model: &Model,
+        u: &[[f64; 3]],
+        index: usize,
+    ) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
         let point = &self.points[index];
         let pair = &self.pairs[point.pair];
         let pairing = point.pairing.as_ref().expect("a paired point");
-        let positions = |face: &SurfaceFace| FaceNodes {
-            positions: face
-                .nodes
+        let positions = |face: &SurfaceFace| -> Vec<[f64; 3]> {
+            face.nodes
                 .iter()
                 .map(|&node| position(model, u, node))
-                .collect(),
-            displacements: face.nodes.iter().map(|&node| u[node]).collect(),
+                .collect()
         };
         (
             positions(&pair.master.faces[pairing.face]),

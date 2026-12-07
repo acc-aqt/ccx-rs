@@ -66,8 +66,8 @@ pub struct Carry {
     /// The integration points at the end of the last nonlinear step, per element in model
     /// order (ccx `sti`, `eme`, `xstate`); `None` before the first one.
     points: Option<Vec<Vec<PointState>>>,
-    /// The friction states of the contact pair at the end of the last nonlinear step.
-    contact: contact::Carried,
+    /// The contact points at the end of the last nonlinear step and their state.
+    contact: contact::Committed,
 }
 
 impl Carry {
@@ -136,8 +136,8 @@ pub fn solve_step(
     let incrementation = step.incrementation;
     let period = step.time_period;
     let creep = step.procedure == Procedure::Visco;
-    let carried_contact = std::mem::take(&mut carry.contact);
-    let mut contact = Contact::new(model, carried_contact).map(|contact| ContactStep {
+    let committed_contact = std::mem::take(&mut carry.contact);
+    let mut contact = Contact::new(model, committed_contact).map(|contact| ContactStep {
         contact,
         count_before: 0,
     });
@@ -276,7 +276,7 @@ pub fn solve_step(
         );
         u.clone_from(&trial);
         if let Some(ContactStep { contact, .. }) = &mut contact {
-            contact.finish_increment();
+            contact.commit(&contact_elements);
         }
         // ccx nonlingeo.c (jprint): every n-th converged increment and the last one.
         unwritten += 1;
@@ -299,7 +299,7 @@ pub fn solve_step(
     }
     carry.points = committed;
     if let Some(ContactStep { contact, .. }) = contact {
-        carry.contact = contact.into_carried();
+        carry.contact = contact.into_committed();
     }
     Ok(u)
 }
@@ -553,7 +553,8 @@ impl Equilibrium<'_> {
                 Verdict::Converged => {
                     convergence.finish_increment(average_force);
                     sizes.converged(iteration);
-                    if contact.is_some() {
+                    // ccx looks for tension in the contact area only where no pair is tied.
+                    if contact.as_ref().is_some_and(|c| !c.contact.tied()) {
                         sizes.end_contact_increment(contact::pressure_ratio(&elements));
                     }
                     break Outcome::Converged;

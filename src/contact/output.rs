@@ -35,7 +35,7 @@ pub(crate) fn nodal_values(model: &Model, elements: &[ContactElementResult]) -> 
         }
         for (&node, value) in element.nodes.iter().zip(at_nodes) {
             // ccx stores the two shear stresses in each other's place and writes the block
-            // in the component order of a tensor (frd.c), which swaps them back.
+            // in the component order of a tensor (frd.c `icomptensor`), which swaps them back.
             for (sum, v) in sums[node].iter_mut().zip(value) {
                 *sum += v;
             }
@@ -245,6 +245,7 @@ mod tests {
             element: 1,
             face: 1,
             natural,
+            pair: 0,
             position: [0.0; 3],
             normal: [0.0, 0.0, 1.0],
             area: 1.0,

@@ -8,8 +8,6 @@ contact1 spec #134: node-to-surface contact
 contact3 spec #134: node-to-surface contact
 contact5 spec #134: surface-to-surface contact with friction, CF output
 contact6 spec #134: node-to-surface contact
-cubef2f1 spec #134: tied surface-to-surface contact
-cubef2f2 spec #134: tied surface-to-surface contact
 cubes spec #134: surface-to-surface contact with friction
 cubespring spec #134: node-to-surface contact
 fricloop spec #134: friction loop over several steps

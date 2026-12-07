@@ -302,13 +302,12 @@ pub struct SurfaceInteraction {
     pub name: String,
     /// Its `*SURFACE BEHAVIOR`; a contact pair needs one.
     pub behavior: Option<PressureOverclosure>,
-    /// Its `*FRICTION`; without one the contact is frictionless.
+    /// Its `*FRICTION`.
     pub friction: Option<Friction>,
 }
 
-/// `*FRICTION`: Coulomb friction of a surface interaction. The shear stress grows with the
-/// relative tangential displacement by the stick slope until it reaches the friction
-/// coefficient times the contact pressure; from there the surfaces slide.
+/// `*FRICTION`: the shear stress a contact point takes while it sticks is `stick_slope` times
+/// its tangential displacement, up to `coefficient` times the contact pressure.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Friction {
     pub coefficient: f64,
@@ -321,6 +320,9 @@ pub struct Friction {
 pub enum PressureOverclosure {
     /// The pressure is `slope` times the penetration.
     Linear { slope: f64 },
+    /// As `Linear`, but the surfaces also hold together in tension and never slide: the
+    /// stick slope of `*FRICTION` holds them in the tangential directions.
+    Tied { slope: f64 },
 }
 
 /// `*CONTACT PAIR, TYPE=SURFACE TO SURFACE`: the slave surface (the first one on the card)

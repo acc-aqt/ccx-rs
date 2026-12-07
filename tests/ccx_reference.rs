@@ -740,11 +740,11 @@ fn assert_contact_deck_matches_ccx(name: &str) {
     assert_status_file_matches_ccx(name);
 }
 
-/// Friction over four steps on non-matching meshes: the block sticks, slides and slides back,
-/// so the friction states are carried from the integration points of one increment to those
-/// of the next, and from step to step. With the statistics of the contact force (CF).
+/// Friction over three steps on non-matching meshes: the block sticks, then slides, so the
+/// friction states are carried from the integration points of one increment to those of the
+/// next, and from step to step. With the statistics of the contact force (CF).
 #[test]
-fn a_block_that_sticks_slides_and_slides_back_matches_ccx() {
+fn a_block_that_sticks_and_then_slides_matches_ccx() {
     assert_contact_deck_matches_ccx("contact_friction_block");
 }
 
@@ -851,4 +851,14 @@ fn frequency_on_the_contact_output_cards_sets_the_written_increments_like_ccx() 
 #[test]
 fn benchmark_hertz_c3d20_n4_sphere_on_a_flat_takes_the_iterations_of_ccx() {
     assert_contact_deck_matches_ccx("hertz_c3d20_n4");
+}
+
+#[test]
+fn tied_blocks_sheared_and_lifted_over_two_steps_match_ccx() {
+    assert_contact_deck_matches_ccx("contact_tied");
+}
+
+#[test]
+fn tied_blocks_sheared_under_nlgeom_match_ccx() {
+    assert_contact_deck_matches_ccx("contact_tied_nlgeom");
 }

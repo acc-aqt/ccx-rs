@@ -55,7 +55,8 @@ pub fn write_increment(
     write_section_prints(out, model, &sections, time, result);
     // ccx resultsprint.f: the contact forces come last (printoutcontact.f).
     for pair in contact_forces {
-        write_contact_forces(out, &model.contact_pairs[pair], time, &result.contact);
+        let elements = result.contact.iter().filter(|element| element.pair == pair);
+        write_contact_forces(out, &model.contact_pairs[pair], time, elements);
     }
 }
 
@@ -63,17 +64,17 @@ pub fn write_increment(
 /// contact stresses of each element act on the area its slave integration point stands for:
 /// the pressure against the master normal, the shear stresses along the two tangents of the
 /// master face turned round.
-fn write_contact_forces(
+fn write_contact_forces<'a>(
     out: &mut String,
     pair: &ContactPair,
     time: f64,
-    elements: &[ContactElementResult],
+    elements: impl Iterator<Item = &'a ContactElementResult>,
 ) {
     let (mut force, mut moment) = ([0.0; 3], [0.0; 3]);
     let (mut centre, mut normal) = ([0.0; 3], [0.0; 3]);
     let mut area = 0.0;
     for element in elements {
-        let [t1, t2] = contact::tangents(element.normal);
+        let [t1, t2] = contact::tangential_directions(element.normal);
         let df: [f64; 3] = std::array::from_fn(|i| {
             (element.pressure * element.normal[i]
                 - element.shear[0] * t1[i]
