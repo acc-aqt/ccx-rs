@@ -3,13 +3,13 @@
 
 use std::fmt::Write as _;
 
-use crate::analysis::{self, IntegrationPointResult, StepResult};
+use crate::analysis::{self, ContactElementResult, IntegrationPointResult, StepResult};
 use crate::material::{self, cross, dot};
 use crate::model::{
-    ElementOutput, ElementPrint, Model, NodeOutput, NodePrint, PrintRequest, SectionPrint, Step,
-    Totals, to_local,
+    ContactOutput, ContactPair, ContactPrint, ElementOutput, ElementPrint, Model, NodeOutput,
+    NodePrint, PrintRequest, SectionPrint, Step, Totals, to_local,
 };
-use crate::{elements, frd};
+use crate::{contact, elements, frd};
 
 /// Appends the step header, which ccx writes before solving a step that has print requests
 /// (calinput.f).
@@ -38,6 +38,7 @@ pub fn write_increment(
     )
     .unwrap();
     let mut sections = Vec::new();
+    let mut contact_forces = Vec::new();
     for request in &step.prints {
         match request {
             PrintRequest::Node(request) => write_node_print(out, model, request, time, result),
@@ -45,9 +46,85 @@ pub fn write_increment(
                 write_element_print(out, model, request, time, step, result);
             }
             PrintRequest::Section(section) => sections.push(section),
+            PrintRequest::Contact(request) => match request.output {
+                ContactOutput::Force { pair } => contact_forces.push(pair),
+                _ => write_contact_print(out, model, request, time, result),
+            },
         }
     }
     write_section_prints(out, model, &sections, time, result);
+    // ccx resultsprint.f: the contact forces come last (printoutcontact.f).
+    for pair in contact_forces {
+        let elements = result.contact.iter().filter(|element| element.pair == pair);
+        write_contact_forces(out, &model.contact_pairs[pair], time, elements);
+    }
+}
+
+/// printoutcontact.f: the force the contact elements of a pair put on its slave surface. The
+/// contact stresses of each element act on the area its slave integration point stands for:
+/// the pressure against the master normal, the shear stresses along the two tangents of the
+/// master face turned round.
+fn write_contact_forces<'a>(
+    out: &mut String,
+    pair: &ContactPair,
+    time: f64,
+    elements: impl Iterator<Item = &'a ContactElementResult>,
+) {
+    let (mut force, mut moment) = ([0.0; 3], [0.0; 3]);
+    let (mut centre, mut normal) = ([0.0; 3], [0.0; 3]);
+    let mut area = 0.0;
+    for element in elements {
+        let [t1, t2] = contact::tangential_directions(element.normal);
+        let df: [f64; 3] = std::array::from_fn(|i| {
+            (element.pressure * element.normal[i]
+                - element.shear[0] * t1[i]
+                - element.shear[1] * t2[i])
+                * element.area
+        });
+        let dm = cross(element.position, df);
+        for i in 0..3 {
+            force[i] += df[i];
+            moment[i] += dm[i];
+            centre[i] += element.position[i] * element.area;
+            normal[i] -= element.normal[i] * element.area;
+        }
+        area += element.area;
+    }
+    let centre = centre.map(|c| c / area);
+    let normal = normal.map(|n| n / area);
+    let about_centre = cross(centre, force);
+    let centre_moment: [f64; 3] = std::array::from_fn(|i| moment[i] - about_centre[i]);
+    let normal_force = dot(force, normal);
+    let shear = norm(std::array::from_fn(|i| force[i] - normal_force * normal[i]));
+    let row = |values: &[f64]| format!("  {}", e13_6_columns(values));
+    let [f1, f2, f3] = force;
+    let [m1, m2, m3] = moment;
+    let [c1, c2, c3] = centre;
+    let [n1, n2, n3] = normal;
+    writeln!(
+        out,
+        "\n\n statistics for slave set {}, master set {} and time {}\n",
+        pair.slave,
+        pair.master,
+        e14_7(time)
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "   total surface force (fx,fy,fz) and moment about the origin (mx,my,mz)\n"
+    )
+    .unwrap();
+    writeln!(out, "{}\n", row(&[f1, f2, f3, m1, m2, m3])).unwrap();
+    writeln!(out, "   center of gravity and mean normal\n").unwrap();
+    writeln!(out, "{}\n", row(&[c1, c2, c3, n1, n2, n3])).unwrap();
+    writeln!(out, "   moment about the center of gravity(mx,my,mz)\n").unwrap();
+    writeln!(out, "{}\n", row(&centre_moment)).unwrap();
+    writeln!(
+        out,
+        "   area,  normal force (+ = tension) and shear force (size)\n"
+    )
+    .unwrap();
+    writeln!(out, "{}", row(&[area, normal_force, shear])).unwrap();
 }
 
 /// printoutface.f: the section prints after all node and element prints, from the nodal
@@ -184,6 +261,9 @@ fn write_element_print(
     step: &Step,
     result: &StepResult,
 ) {
+    if request.output == ElementOutput::InternalEnergy {
+        return write_internal_energies(out, model, request, time, result);
+    }
     let title = match request.output {
         ElementOutput::Stress => "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
         ElementOutput::Strain => "strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)",
@@ -192,6 +272,7 @@ fn write_element_print(
         ElementOutput::StateVariables => "internal state variables (elem, integ.pnt.,values)",
         ElementOutput::Coordinates => "global coordinates (elem, integ.pnt.,x,y,z)",
         ElementOutput::Centrifugal => "centrifugal force(element,omega square)",
+        ElementOutput::InternalEnergy => unreachable!("written above"),
     };
     let blank = match request.output {
         ElementOutput::EquivalentPlasticStrain => "",
@@ -218,6 +299,96 @@ fn write_element_print(
         ElementOutput::StateVariables => write_state_variables(out, model, ids, result),
         ElementOutput::Coordinates => write_point_coordinates(out, model, ids),
         ElementOutput::Centrifugal => write_centrifugal_speeds(out, step, ids),
+        ElementOutput::InternalEnergy => unreachable!("written above"),
+    }
+}
+
+/// printout.f, printoutelem.f: the internal energy of each element of the set, unless
+/// TOTALS=ONLY, and with TOTALS=YES or ONLY their sum.
+fn write_internal_energies(
+    out: &mut String,
+    model: &Model,
+    request: &ElementPrint,
+    time: f64,
+    result: &StepResult,
+) {
+    let set = &request.set;
+    let time = e14_7(time);
+    let rows = request.totals != Totals::Only;
+    if rows {
+        writeln!(
+            out,
+            "\n internal energy (element, energy) for set {set} and time {time}\n"
+        )
+        .unwrap();
+    }
+    let mut total = 0.0;
+    for id in &model.element_sets[set] {
+        let energy = result.element_energies[model.element_index[id]];
+        total += energy;
+        if rows {
+            writeln!(out, "{id:>10}{}", e13_6_columns(&[energy])).unwrap();
+        }
+    }
+    if request.totals != Totals::No {
+        writeln!(
+            out,
+            "\n total internal energy for set {set} and time {time}\n"
+        )
+        .unwrap();
+        writeln!(out, "      {}", e13_6_columns(&[total])).unwrap();
+    }
+}
+
+/// printout.f, printoutelem.f: one row per contact element. With surface-to-surface contact
+/// it is named by the element and the face of its slave face, so the rows of a face share
+/// their ids; with node-to-surface contact by its slave node. CELS has a total as ELSE has;
+/// with TOTALS=ONLY ccx prints nothing for CDIS and CSTR.
+fn write_contact_print(
+    out: &mut String,
+    model: &Model,
+    request: &ContactPrint,
+    time: f64,
+    result: &StepResult,
+) {
+    let time = e14_7(time);
+    let (title, columns, values): (_, _, fn(&ContactElementResult) -> Vec<f64>) =
+        match request.output {
+            ContactOutput::Displacement => {
+                ("relative contact displacement", "normal,tang1,tang2", |e| {
+                    vec![e.clearance, e.slip[0], e.slip[1]]
+                })
+            }
+            ContactOutput::Stress => ("contact stress", "press,tang1,tang2", |e| {
+                vec![e.pressure, e.shear[0], e.shear[1]]
+            }),
+            ContactOutput::SpringEnergy => ("contact spring energy", "energy", |e| vec![e.energy]),
+            ContactOutput::Force { .. } => unreachable!("written by write_contact_forces"),
+        };
+    let slave = if model.node_to_surface_contact() {
+        "slave node"
+    } else {
+        "slave element+face"
+    };
+    if request.totals != Totals::Only {
+        // ccx's format has no blank between `time` and the field.
+        writeln!(
+            out,
+            "\n {title} ({slave},{columns}) for all contact elements and time{time}\n"
+        )
+        .unwrap();
+        for element in &result.contact {
+            let ids = match element.slave_node {
+                Some(node) => format!("{node:>10}"),
+                None => format!("{:>10} {:>10}", element.element, element.face),
+            };
+            writeln!(out, "{ids}{}", e13_6_columns(&values(element))).unwrap();
+        }
+    }
+    if request.output == ContactOutput::SpringEnergy && request.totals != Totals::No {
+        let total: f64 = result.contact.iter().map(|element| element.energy).sum();
+        writeln!(out, "\n total contact spring energy for time {time}\n").unwrap();
+        writeln!(out, "      {}", e13_6_columns(&[total])).unwrap();
     }
 }
 

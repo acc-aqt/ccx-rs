@@ -67,6 +67,21 @@ fn a_deck_in_memory_with_an_include_gives_the_exact_uniaxial_displacements() {
 }
 
 #[test]
+fn the_internal_energy_of_a_uniaxially_stretched_block_is_its_closed_form_value() {
+    let analysis = ccx_rs::analyze(&source(MAIN), "job.inp").expect("deck runs");
+
+    // Unit stress on a unit cube: U = sigma^2 / (2 E) V.
+    let exact = 1.0 / (2.0 * 210000.0);
+    let energies = &analysis.steps[0].result.element_energies;
+    assert_eq!(energies.len(), 1);
+    assert!(
+        (energies[0] - exact).abs() <= 1e-12 * exact,
+        "U = {:e}, exact {exact:e}",
+        energies[0]
+    );
+}
+
+#[test]
 fn a_missing_include_is_an_input_error_naming_file_and_line() {
     let source = DeckSource::in_memory([("job.inp", MAIN)]);
 
@@ -164,4 +179,185 @@ fn the_state_variables_of_a_plastic_point_are_in_the_result_and_an_elastic_point
         }
         assert!(point.state[4..].iter().all(|value| value.abs() < 1e-12));
     }
+}
+
+/// The largest difference between the displacements of the last step of two analyses,
+/// relative to the largest displacement of `linear`.
+fn displacement_difference(looped: &ccx_rs::Analysis, linear: &ccx_rs::Analysis) -> f64 {
+    let end = |analysis: &ccx_rs::Analysis| {
+        let step = analysis.steps.last().expect("a solved step");
+        step.result.displacements.concat()
+    };
+    let (looped, linear) = (end(looped), end(linear));
+    assert_eq!(looped.len(), linear.len());
+    let scale = linear.iter().fold(0.0, |m: f64, u| m.max(u.abs()));
+    let difference = looped
+        .iter()
+        .zip(&linear)
+        .fold(0.0, |m: f64, (a, b)| m.max((a - b).abs()));
+    difference / scale
+}
+
+/// `(increment, attempt, converged)` of every attempt of the analysis.
+fn attempts(analysis: &ccx_rs::Analysis) -> Vec<(usize, usize, bool)> {
+    analysis
+        .attempts
+        .iter()
+        .map(|a| (a.increment, a.attempt, a.converged))
+        .collect()
+}
+
+/// A second cube, held at all its nodes and far from the first, for a contact pair whose
+/// surfaces never meet.
+const FAR_BLOCK: &str = "\
+*NODE
+11,10,0,5
+12,11,0,5
+13,11,1,5
+14,10,1,5
+15,10,0,6
+16,11,0,6
+17,11,1,6
+18,10,1,6
+*ELEMENT,TYPE=C3D8,ELSET=EALL
+2,11,12,13,14,15,16,17,18
+*NSET,NSET=FAR,GENERATE
+11,18
+*BOUNDARY
+FAR,1,3
+";
+
+/// The top of the first cube against the bottom of the far one.
+const OPEN_CONTACT: &str = "\
+*SURFACE,NAME=SLAVE
+1,S2
+*SURFACE,NAME=MASTER
+2,S1
+*SURFACE INTERACTION,NAME=SI
+*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR
+1.e7
+*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE
+SLAVE,MASTER
+";
+
+fn with_far_block(deck: &str) -> String {
+    deck.replace("*MATERIAL", &format!("{FAR_BLOCK}*MATERIAL"))
+}
+
+/// `deck` with the far block and a contact pair that stays open: ccx then solves every step
+/// by the nonlinear procedure, with small-strain kinematics where the step has no NLGEOM.
+fn with_open_contact(deck: &str) -> ccx_rs::Analysis {
+    let deck = with_far_block(deck).replacen("*STEP", &format!("{OPEN_CONTACT}*STEP"), 1);
+    ccx_rs::analyze(&source(&deck), "job.inp").expect("deck runs")
+}
+
+fn without_contact(deck: &str) -> ccx_rs::Analysis {
+    ccx_rs::analyze(&source(&with_far_block(deck)), "job.inp").expect("deck runs")
+}
+
+fn linear_solution() -> ccx_rs::Analysis {
+    without_contact(MAIN)
+}
+
+#[test]
+fn a_deck_without_nlgeom_and_without_contact_is_one_linear_solve() {
+    let analysis = linear_solution();
+
+    assert!(analysis.diagnostics.is_empty());
+    assert_eq!(attempts(&analysis), [(1, 1, true)]);
+    assert_eq!(analysis.attempts[0].iterations, 1);
+}
+
+#[test]
+fn a_contact_pair_that_stays_open_without_nlgeom_gives_the_linear_solution_in_one_increment() {
+    let looped = with_open_contact(MAIN);
+
+    // Only the nonlinear procedure warns about its default increment.
+    match looped.diagnostics.as_slice() {
+        [Diagnostic::Warning(message)] => assert!(
+            message.contains("*STATIC without a data line in a nonlinear step"),
+            "{message}"
+        ),
+        other => panic!("expected one warning, got {other:?}"),
+    }
+    assert_eq!(attempts(&looped), [(1, 1, true)]);
+    let difference = displacement_difference(&looped, &linear_solution());
+    assert!(difference <= 1e-12, "relative difference {difference:e}");
+}
+
+#[test]
+fn a_contact_pair_that_stays_open_without_nlgeom_gives_the_linear_solution_in_fixed_increments() {
+    let deck = MAIN.replace("*STATIC\n", "*STATIC,DIRECT\n0.25,1.\n");
+
+    let looped = with_open_contact(&deck);
+
+    assert_eq!(
+        attempts(&looped),
+        [(1, 1, true), (2, 1, true), (3, 1, true), (4, 1, true)]
+    );
+    assert_eq!(looped.steps.len(), 1);
+    assert_eq!(looped.steps[0].increment, 4);
+    let difference = displacement_difference(&looped, &linear_solution());
+    assert!(difference <= 1e-12, "relative difference {difference:e}");
+}
+
+#[test]
+fn a_contact_pair_that_stays_open_without_nlgeom_gives_the_linear_solution_with_automatic_increments()
+ {
+    let deck = MAIN.replace("*STATIC\n", "*STATIC\n0.1,1.\n");
+
+    let looped = with_open_contact(&deck);
+
+    let attempts = attempts(&looped);
+    assert!(attempts.len() > 1, "{attempts:?}");
+    assert!(attempts.iter().all(|&(_, _, converged)| converged));
+    assert_eq!(looped.steps.len(), 1);
+    assert_eq!(looped.steps[0].increment, attempts.len());
+    assert_eq!(looped.steps[0].total_time, 1.0);
+    let difference = displacement_difference(&looped, &linear_solution());
+    assert!(difference <= 1e-12, "relative difference {difference:e}");
+}
+
+#[test]
+fn a_contact_pair_that_stays_open_without_nlgeom_ramps_displacements_and_pressures_to_the_linear_solution()
+ {
+    // A non-uniform state: a prescribed displacement, a face pressure and one nodal force.
+    let loads = "*BOUNDARY\n6,1,1,1.e-6\n*DLOAD\n1,P2,3.\n*CLOAD\n7,3,0.25\n*END STEP";
+    let deck = MAIN.replace("*END STEP", loads);
+    let linear = without_contact(&deck);
+
+    for increments in ["*STATIC,DIRECT\n0.25,1.\n", "*STATIC\n0.1,1.\n"] {
+        let looped = with_open_contact(&deck.replace("*STATIC\n", increments));
+
+        assert!(looped.attempts.len() > 1);
+        let difference = displacement_difference(&looped, &linear);
+        assert!(difference <= 1e-12, "relative difference {difference:e}");
+        let forces = |analysis: &ccx_rs::Analysis| analysis.steps[0].result.forces.concat();
+        for (looped, linear) in forces(&looped).iter().zip(forces(&linear)) {
+            assert!((looped - linear).abs() <= 1e-10, "{looped:e} {linear:e}");
+        }
+    }
+}
+
+#[test]
+fn a_contact_pair_that_stays_open_changes_nothing_in_a_step_with_nlgeom() {
+    let deck = MAIN
+        .replace("*STEP\n", "*STEP,NLGEOM\n")
+        .replace("*STATIC\n", "*STATIC\n0.5,1.\n")
+        .replace("0.25", "2500.");
+    let nlgeom = without_contact(&deck);
+
+    let looped = with_open_contact(&deck);
+
+    assert_eq!(looped.attempts, nlgeom.attempts);
+    assert_eq!(
+        looped.steps[0].result.displacements,
+        nlgeom.steps[0].result.displacements
+    );
+    // Large-deformation kinematics: not 10000 times the linear solution.
+    let mut linear = linear_solution();
+    for u in &mut linear.steps[0].result.displacements {
+        *u = u.map(|value| 1e4 * value);
+    }
+    assert!(displacement_difference(&looped, &linear) > 1e-4);
 }

@@ -17,7 +17,7 @@ mod tests;
 mod tet;
 
 use c3d20::Integration;
-pub use face::FaceSample;
+pub use face::{Face, FaceSample, FaceShape, QUAD4_CORNERS, sample as face_sample};
 pub use spec::{ElementType, ErrorHeuristic};
 
 pub use crate::material::Kinematics;
@@ -78,6 +78,14 @@ pub struct PointState {
     pub deformation_gradient: [[f64; 3]; 3],
     /// The law's state variables (ccx `xstate`); empty for a law without state.
     pub state: Vec<f64>,
+    /// The mechanical strain the law left (ccx `eme`), engineering shear: `strain` for every
+    /// law but one that reports another strain than it works with.
+    pub mechanical_strain: [f64; 6],
+    /// The internal energy per reference volume (ccx `ener`): the work of the stress on the
+    /// mechanical strain, summed over the increments by the trapezoidal rule.
+    pub energy: f64,
+    /// The reference volume the point stands for: its weight times the Jacobian determinant.
+    pub volume: f64,
 }
 
 /// An element at given displacements: internal forces (node-major), symmetric tangent

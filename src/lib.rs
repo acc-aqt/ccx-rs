@@ -8,6 +8,7 @@
 
 mod analysis;
 mod constraints;
+mod contact;
 mod dat;
 mod elements;
 mod error;
@@ -24,7 +25,7 @@ mod timing;
 
 use std::time::{Duration, Instant};
 
-pub use analysis::{IntegrationPointResult, SolvedStep, StepResult};
+pub use analysis::{Attempt, ContactElementResult, IntegrationPointResult, SolvedStep, StepResult};
 use analysis::{StepEvent, StepOutcome};
 pub use error::{Error, Result};
 pub use input::{DeckSource, Diagnostic, Handling, KEYWORDS, Keyword};
@@ -137,6 +138,9 @@ pub struct Analysis {
     pub diagnostics: Vec<Diagnostic>,
     /// The solved steps, in deck order: the last increment of each.
     pub steps: Vec<SolvedStep>,
+    /// Every attempt of an increment, in the order of the status file. A linear step is one
+    /// attempt of one iteration.
+    pub attempts: Vec<Attempt>,
 }
 
 /// Reads the deck `main` (and its `*INCLUDE` files) from `source` and solves every step,
@@ -146,19 +150,28 @@ pub fn analyze(source: &DeckSource, main: &str) -> Result<Analysis> {
     let deck = input::read_deck(source, main, &mut diagnostics)?;
     let solver = FaerCholesky::new(solver_threads());
     let mut steps = Vec::new();
+    let mut attempts = Vec::new();
     analysis::run_steps(&deck, &solver, &mut PhaseTimes::default(), |event| {
-        if let StepEvent::Increment(StepOutcome { solved, .. }) = event {
-            if steps
-                .last()
-                .is_some_and(|last: &SolvedStep| last.number == solved.number)
-            {
-                steps.pop();
+        match event {
+            StepEvent::Increment(StepOutcome { solved, .. }) => {
+                if steps
+                    .last()
+                    .is_some_and(|last: &SolvedStep| last.number == solved.number)
+                {
+                    steps.pop();
+                }
+                steps.push(solved);
             }
-            steps.push(solved);
+            StepEvent::Attempt(attempt) => attempts.push(attempt),
+            _ => {}
         }
         Ok(())
     })?;
-    Ok(Analysis { diagnostics, steps })
+    Ok(Analysis {
+        diagnostics,
+        steps,
+        attempts,
+    })
 }
 
 fn print_diagnostics(diagnostics: &[Diagnostic]) {

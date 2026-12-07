@@ -98,6 +98,21 @@ fn element_prints_follow_set_order_and_interleave_with_node_prints_like_ccx() {
 }
 
 #[test]
+fn internal_energy_per_element_with_its_total_matches_ccx_in_linear_and_nlgeom_steps() {
+    common::assert_deck_matches_ccx("el_print_else_totals_yes");
+}
+
+#[test]
+fn total_internal_energy_alone_matches_ccx_in_linear_and_nlgeom_steps() {
+    common::assert_deck_matches_ccx("el_print_else_totals_only");
+}
+
+#[test]
+fn internal_energy_of_the_undo_nlgeom_user_materials_is_the_work_on_the_biot_strain_like_ccx() {
+    common::assert_deck_matches_ccx("el_print_else_undo_nlgeom");
+}
+
+#[test]
 fn orthotropic_material_with_rotated_orientation_prints_local_axes_like_ccx() {
     common::assert_deck_matches_ccx("c3d8_ortho_orientation");
 }
@@ -716,4 +731,261 @@ fn a_direct_visco_increment_beyond_cetol_stops_like_ccx() {
         &["*ERROR in step 1, increment 1: the creep strain error exceeds CETOL"],
     );
     assert_status_file_matches_ccx(name);
+}
+
+/// Frictionless surface-to-surface contact with a linear pressure-overclosure: a deck of
+/// `scripts/gen_contact_decks.py`, with the increments and iterations of ccx.
+fn assert_contact_deck_matches_ccx(name: &str) {
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+/// Friction over three steps on non-matching meshes: the block sticks, then slides, so the
+/// friction states are carried from the integration points of one increment to those of the
+/// next, and from step to step. With the statistics of the contact force (CF).
+#[test]
+fn a_block_that_sticks_and_then_slides_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_friction_block");
+}
+
+/// A block that sticks along the stick slope and then slides at the Coulomb limit, increment
+/// by increment under displacement control (the closed form: tests/coulomb_friction.rs), for
+/// a surface-to-surface and for a node-to-surface pair.
+#[test]
+fn a_block_at_the_coulomb_limit_matches_ccx_in_both_contact_formulations() {
+    assert_contact_deck_matches_ccx("contact_coulomb_block");
+    assert_contact_deck_matches_ccx("contact_n2s_coulomb_block");
+}
+
+/// Friction with NLGEOM between six-node and eight-node faces, the slip turning from point
+/// to point.
+#[test]
+fn friction_under_nlgeom_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_friction_nlgeom");
+}
+
+/// `*CHANGE FRICTION` raises and then lowers the friction coefficient of a sliding block, and
+/// `*CONTROLS, PARAMETERS=LINE SEARCH` narrows and then widens the line search factor: ccx
+/// scales corrections by 0.8 in step 1 and by more than 1.01 from step 2 on.
+#[test]
+fn friction_and_line_search_limits_changed_between_steps_match_ccx() {
+    assert_contact_deck_matches_ccx("contact_change_friction");
+}
+
+/// `*CHANGE SURFACE BEHAVIOR` turns tied surfaces into surfaces with friction and back: the
+/// state of the contact points goes from one behaviour to the other.
+#[test]
+fn a_pressure_overclosure_changed_between_steps_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_change_surface_behavior");
+}
+
+#[test]
+fn two_c3d8_blocks_with_matching_meshes_press_on_each_other_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_c3d8_matching");
+}
+
+#[test]
+fn two_c3d8_blocks_with_non_matching_meshes_press_on_each_other_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_c3d8_nonmatching");
+}
+
+#[test]
+fn a_c3d10_block_presses_on_a_c3d20_block_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_c3d20_c3d10");
+}
+
+#[test]
+fn contact_under_nlgeom_takes_the_increments_of_ccx() {
+    assert_contact_deck_matches_ccx("contact_nlgeom");
+}
+
+#[test]
+fn an_initial_penetration_is_taken_off_over_the_first_step_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_initial_penetration");
+}
+
+#[test]
+fn contact_that_opens_over_a_part_of_the_surface_takes_the_iterations_of_ccx() {
+    assert_contact_deck_matches_ccx("contact_partial_opening");
+}
+
+#[test]
+fn a_step_that_ends_with_contact_in_tension_gets_the_zero_size_increment_of_ccx() {
+    assert_contact_deck_matches_ccx("contact_tension_at_step_end");
+}
+
+#[test]
+fn an_increment_with_contact_that_reaches_sixty_iterations_is_reattempted_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_reattempt");
+}
+
+#[test]
+fn only_the_first_reattempt_of_an_increment_with_contact_keeps_its_size_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_reattempt_nlgeom");
+}
+
+#[test]
+fn an_increment_with_contact_that_diverges_is_reattempted_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_divergence");
+}
+
+#[test]
+fn a_zero_size_increment_that_cannot_converge_stops_after_the_converged_increment_like_ccx() {
+    let name = "contact_zero_size_increment_fails";
+    common::assert_failing_deck_matches_ccx(
+        name,
+        &["*ERROR in step 1, increment 2: increment size smaller than minimum"],
+    );
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn contact_that_diverges_in_every_attempt_stops_after_the_converged_increments_like_ccx() {
+    let name = "contact_divergence_fails";
+    common::assert_failing_deck_matches_ccx(
+        name,
+        &["*ERROR in step 1, increment 10: too many cutbacks"],
+    );
+    assert_status_file_matches_ccx(name);
+}
+
+/// With friction a reattempt keeps the contact elements of the points that had one at the end
+/// of the last increment, whatever their clearance, and softens the stick slope with the
+/// contact stiffness: without either the attempts of step 2 are not those of ccx.
+#[test]
+fn a_reattempt_with_friction_keeps_its_contact_elements_and_softens_the_stick_slope_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_friction_reattempt");
+}
+
+/// The stick slope of a tied pair is softened in a reattempt too.
+#[test]
+fn a_reattempt_of_a_tied_pair_softens_its_stick_slope_like_ccx() {
+    let name = "contact_tied_reattempt_fails";
+    common::assert_failing_deck_matches_ccx(
+        name,
+        &["*ERROR in step 1, increment 3: too many cutbacks"],
+    );
+    assert_status_file_matches_ccx(name);
+}
+
+/// The second attempt of the first increment has a residual force far below 1e9: only the
+/// repetitive pattern of its contact elements lets it diverge.
+///
+/// On aarch64 only, where the ccx 2.24 reference was made: that attempt never settles, so the
+/// iteration at which it is abandoned depends on round-off (55 on x86-64, 57 in the reference).
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn contact_elements_that_come_and_go_with_the_same_residuals_are_reattempted_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_repetitive_pattern");
+}
+
+#[test]
+fn slave_nodes_that_lift_off_a_node_to_surface_pair_match_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_partial_opening");
+}
+
+#[test]
+fn a_slow_increment_of_node_to_surface_contact_shortens_the_next_one_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_slow_convergence");
+}
+
+#[test]
+fn a_slave_surface_of_nodes_on_an_exponential_pressure_overclosure_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_nodes_exponential");
+}
+
+#[test]
+fn node_to_surface_contact_takes_an_initial_penetration_off_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_initial_penetration");
+}
+
+#[test]
+fn slave_nodes_that_slide_under_nlgeom_match_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_nlgeom");
+}
+
+#[test]
+fn node_to_surface_contact_keeps_its_spring_energies_over_two_steps_like_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_two_steps");
+}
+
+/// Friction of a node-to-surface pair over three steps: the slave nodes stick, then slide,
+/// and some lift off, so the friction state of a node is carried over increments and steps.
+#[test]
+fn a_block_on_a_node_to_surface_pair_that_sticks_and_then_slides_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_friction_block");
+}
+
+/// The block moved forth and back within a step: slave nodes that slid stick again and
+/// slide the other way.
+#[test]
+fn a_block_on_a_node_to_surface_pair_that_slides_forth_and_back_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_friction_back");
+}
+
+/// Friction of a node-to-surface pair with NLGEOM between six-node and eight-node faces on
+/// an exponential pressure-overclosure.
+#[test]
+fn friction_of_a_node_to_surface_pair_under_nlgeom_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_n2s_friction_nlgeom");
+}
+
+/// On aarch64 only, where the ccx 2.24 reference was made: the residual forces ccx writes for
+/// the abandoned increment are those of an iterate that diverges, so they depend on round-off
+/// (one value is off by 2e-5 of itself on x86-64).
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn node_to_surface_contact_that_diverges_in_every_attempt_stops_like_ccx() {
+    let name = "contact_n2s_cutbacks_fails";
+    common::assert_failing_deck_matches_ccx(
+        name,
+        &["*ERROR in step 1, increment 2: too many cutbacks"],
+    );
+    assert_status_file_matches_ccx(name);
+}
+
+/// `*CONTACT PRINT, FREQUENCY=2` followed by `*CONTACT FILE, FREQUENCY=3` in a step of four
+/// increments: the last value read holds for both files.
+#[test]
+fn frequency_on_the_contact_output_cards_sets_the_written_increments_like_ccx() {
+    let name = "contact_output_frequency";
+    assert_contact_deck_matches_ccx(name);
+
+    let reference = common::repo_path("tests/reference");
+    let dat = std::fs::read_to_string(reference.join(format!("{name}.dat"))).unwrap();
+    let dat = common::dat::parse(&dat).unwrap();
+    let written: Vec<Option<u32>> = dat.increments.iter().map(|i| i.increment).collect();
+    assert_eq!(written, [Some(3), Some(4)]);
+    let frd = std::fs::read_to_string(reference.join(format!("{name}.frd"))).unwrap();
+    let frd = common::frd::parse(&frd).unwrap();
+    let contact_blocks: Vec<usize> = frd
+        .results
+        .iter()
+        .filter(|block| block.name() == "CONTACT")
+        .map(|block| block.increment())
+        .collect();
+    assert_eq!(contact_blocks, [3, 4]);
+}
+
+#[test]
+fn benchmark_hertz_c3d20_n4_sphere_on_a_flat_takes_the_iterations_of_ccx() {
+    assert_contact_deck_matches_ccx("hertz_c3d20_n4");
+}
+
+/// Two concentric cylinders in frictionless contact on a curved interface, with meshes that
+/// do not match around it: once with the inner and once with the outer one as the slave.
+#[test]
+fn benchmark_concentric_cylinders_c3d20_n4_take_the_iterations_of_ccx() {
+    assert_contact_deck_matches_ccx("concentric_cylinders_c3d20_n4");
+    assert_contact_deck_matches_ccx("concentric_cylinders_outer_slave_c3d20_n4");
+}
+
+#[test]
+fn tied_blocks_sheared_and_lifted_over_two_steps_match_ccx() {
+    assert_contact_deck_matches_ccx("contact_tied");
+}
+
+#[test]
+fn tied_blocks_sheared_under_nlgeom_match_ccx() {
+    assert_contact_deck_matches_ccx("contact_tied_nlgeom");
 }

@@ -3,7 +3,8 @@
 
 use std::fmt::Write as _;
 
-use crate::analysis::{IntegrationPointResult, StepResult};
+use crate::analysis::{ContactElementResult, IntegrationPointResult, StepResult};
+use crate::contact;
 use crate::elements;
 use crate::error_estimator;
 use crate::material;
@@ -81,6 +82,14 @@ impl FrdWriter {
             });
             let strain: Vec<f64> = strain.iter().map(|value| value[0]).collect();
             self.write_scalar_block(step_number, time, "PE", "PE", &strain);
+        }
+        if files.contact {
+            if model.node_to_surface_contact() {
+                self.write_contact_elements(step_number, time, &result.contact);
+            } else {
+                let values = contact::nodal_values(model, &result.contact);
+                self.write_contact_block(step_number, time, &values);
+            }
         }
         if files.state_variables {
             let components: Vec<Vec<f64>> = (0..material::state_variables(model))
@@ -164,8 +173,11 @@ impl FrdWriter {
         writeln!(out, "{}", user_line("COMPILETIME", "")).unwrap();
         writeln!(out, "{}", user_line("DIR", "")).unwrap();
         writeln!(out, "{}", user_line("DBN", "")).unwrap();
-        for (index, material) in model.materials.iter().enumerate() {
-            writeln!(out, "    1UMAT{:>5}{:<58}", index + 1, material.name).unwrap();
+        // ccx stores a surface interaction as a material, after the materials.
+        let materials = model.materials.iter().map(|material| &material.name);
+        let interactions = model.surface_interactions.iter().map(|i| &i.name);
+        for (index, name) in materials.chain(interactions).enumerate() {
+            writeln!(out, "    1UMAT{:>5}{:<58}", index + 1, name).unwrap();
         }
     }
 
@@ -207,6 +219,12 @@ impl FrdWriter {
 
     /// `1PSTEP` and `100CL` lines (frdheader.c) for a block over all used nodes.
     fn write_block_header(&mut self, step_number: usize, time: f64) {
+        let records = self.used_nodes.len();
+        self.write_block_header_of(step_number, time, records);
+    }
+
+    /// The header of a block of `records` records.
+    fn write_block_header_of(&mut self, step_number: usize, time: f64, records: usize) {
         self.blocks += 1;
         let out = &mut self.out;
         writeln!(
@@ -220,7 +238,7 @@ impl FrdWriter {
             "  100CL{:>5}{}{:>12}{:12}{:>10}{:>5}{:>12}",
             100 + self.kode,
             frd_time(time),
-            self.used_nodes.len(),
+            records,
             "",
             0,
             self.kode,
@@ -320,6 +338,54 @@ impl FrdWriter {
             writeln!(out, " -1{node:>10}{}", e12_5_columns(&[values[node]])).unwrap();
         }
         writeln!(out, " -3").unwrap();
+    }
+
+    /// CONTACT block: clearance, slips, pressure and shear stresses at the nodes.
+    fn write_contact_block(&mut self, step_number: usize, time: f64, values: &[[f64; 6]]) {
+        self.write_block_header(step_number, time);
+        self.write_contact_components();
+        let out = &mut self.out;
+        for &node in &self.used_nodes {
+            writeln!(out, " -1{node:>10}{}", e12_5_columns(&values[node])).unwrap();
+        }
+        writeln!(out, " -3").unwrap();
+    }
+
+    /// CONTACT block of node-to-surface contact (frd.c): one record per contact element,
+    /// named by its slave node, from the last element to the first; slave nodes without a
+    /// contact element and all other nodes have none.
+    fn write_contact_elements(
+        &mut self,
+        step_number: usize,
+        time: f64,
+        elements: &[ContactElementResult],
+    ) {
+        self.write_block_header_of(step_number, time, elements.len());
+        self.write_contact_components();
+        let out = &mut self.out;
+        for element in elements.iter().rev() {
+            let node = element.slave_node.expect("node-to-surface contact");
+            let [slip1, slip2] = element.slip;
+            let [shear1, shear2] = element.shear;
+            let values = [
+                element.clearance,
+                slip1,
+                slip2,
+                element.pressure,
+                shear1,
+                shear2,
+            ];
+            writeln!(out, " -1{node:>10}{}", e12_5_columns(&values)).unwrap();
+        }
+        writeln!(out, " -3").unwrap();
+    }
+
+    fn write_contact_components(&mut self) {
+        let out = &mut self.out;
+        writeln!(out, " -4  CONTACT     6    1").unwrap();
+        for name in ["COPEN", "CSLIP1", "CSLIP2", "CPRESS", "CSHEAR1", "CSHEAR2"] {
+            writeln!(out, " -5  {name:<8}    1    1    0    0").unwrap();
+        }
     }
 
     /// SDV block (`SDV1..`): the state variables, one list of nodal values per variable. A

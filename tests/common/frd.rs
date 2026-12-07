@@ -309,8 +309,14 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
             actual.node_header, reference.node_header
         ));
     }
-    compare_rows(&actual.nodes, &reference.nodes, relative, 0.0, false)
-        .map_err(|e| format!("node block: {e}"))?;
+    compare_rows(
+        &actual.nodes,
+        &reference.nodes,
+        relative,
+        0.0,
+        Scales::Block,
+    )
+    .map_err(|e| format!("node block: {e}"))?;
     if actual.elements != reference.elements {
         return Err(format!(
             "element block differs:\n{}\n reference\n{}",
@@ -352,13 +358,12 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
                 a.definition, b.definition
             ));
         }
-        let by_component = b.name() == STATE_VARIABLES;
         compare_rows(
             &a.rows,
             &b.rows,
             relative,
             noise_floor(b.name()),
-            by_component,
+            Scales::of(b.name()),
         )
         .map_err(|e| format!("{context}: {e}"))?;
     }
@@ -408,19 +413,48 @@ fn noise_floor(block: &str) -> f64 {
     if block == "ERROR" { 1e-9 } else { 0.0 }
 }
 
-/// The block of `*EL FILE` SDV. Its components are the state variables of the material laws,
-/// quantities of different size (a hardening stress next to a slip), so each component is
-/// gated against its own largest reference value.
-const STATE_VARIABLES: &str = "SDV";
+/// Which values of a block share a scale: the largest reference value the gate is relative to.
+#[derive(Clone, Copy)]
+enum Scales {
+    /// One scale for the block.
+    Block,
+    /// One scale per component.
+    Component,
+    /// One scale per three components.
+    Triple,
+}
 
-/// The gate on the rows of a block, against the largest reference value of the block or,
-/// `by_component`, of each component.
+impl Scales {
+    fn of(block: &str) -> Self {
+        match block {
+            // `*EL FILE` SDV. The components are the state variables of the material laws,
+            // quantities of different size (a hardening stress next to a slip).
+            "SDV" => Scales::Component,
+            // `*CONTACT FILE`. The relative displacements (COPEN, CSLIP1, CSLIP2) and the
+            // stresses (CPRESS, CSHEAR1, CSHEAR2), which the `.dat` file has in two blocks.
+            "CONTACT" => Scales::Triple,
+            _ => Scales::Block,
+        }
+    }
+
+    /// The index of the scale of `component` (0-based).
+    fn index(self, component: usize) -> usize {
+        match self {
+            Scales::Block => 0,
+            Scales::Component => component,
+            Scales::Triple => component / 3,
+        }
+    }
+}
+
+/// The gate on the rows of a block, each value against the largest reference value of its
+/// scale.
 fn compare_rows(
     actual: &[FrdRow],
     reference: &[FrdRow],
     relative: f64,
     floor: f64,
-    by_component: bool,
+    scales: Scales,
 ) -> Result<(), String> {
     let ids = |rows: &[FrdRow]| -> Vec<(usize, usize)> {
         rows.iter().map(|r| (r.node, r.values.len())).collect()
@@ -432,12 +466,9 @@ fn compare_rows(
             ids(reference)
         ));
     }
-    let scales = match by_component {
-        true => reference.iter().map(|r| r.values.len()).max().unwrap_or(0),
-        false => 1,
-    };
-    let scale_of = |component: usize| if by_component { component } else { 0 };
-    let mut max_ref = vec![0.0_f64; scales];
+    let components = reference.iter().map(|r| r.values.len()).max().unwrap_or(0);
+    let scale_of = |component: usize| scales.index(component);
+    let mut max_ref = vec![0.0_f64; scale_of(components.max(1) - 1) + 1];
     for row in reference {
         for (component, value) in row.values.iter().enumerate() {
             let scale = scale_of(component);

@@ -187,10 +187,10 @@ impl DeckReader {
     pub(super) fn read_surface(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["NAME", "TYPE"])?;
         let name = card.required_param("NAME")?.to_string();
-        if let Some(kind) = card.param("TYPE")
-            && kind != "ELEMENT"
-        {
-            return Err(card.error(format!("unsupported *SURFACE TYPE={kind}")));
+        match card.param("TYPE") {
+            None | Some("ELEMENT") => {}
+            Some("NODE") => return self.read_node_surface(card, name),
+            Some(kind) => return Err(card.error(format!("unsupported *SURFACE TYPE={kind}"))),
         }
         let mut faces = Vec::new();
         for data in &card.data {
@@ -206,6 +206,35 @@ impl DeckReader {
         }
         // A repeated *SURFACE with the same name extends it (ccx surfaces.f).
         self.model.surfaces.entry(name).or_default().extend(faces);
+        Ok(())
+    }
+
+    /// `*SURFACE, TYPE=NODE`: one node or node set per line (ccx surfaces.f).
+    fn read_node_surface(&mut self, card: &Card, name: String) -> Result<()> {
+        let mut nodes = Vec::new();
+        for data in &card.data {
+            if data.fields.iter().skip(1).any(|field| !field.is_empty()) {
+                return Err(data.error("*SURFACE, TYPE=NODE: only one entry per line allowed"));
+            }
+            let field = data.field(0);
+            if field.parse::<i64>().is_err() {
+                let set = self.model.node_sets.get(field).ok_or_else(|| {
+                    data.error(format!("node set {field} has not been defined yet"))
+                })?;
+                nodes.extend(set);
+                continue;
+            }
+            let id = positive_id(data, 0)?;
+            if self.model.node(id).is_none() {
+                return Err(data.error(format!("node {id} in surface {name} is not defined")));
+            }
+            nodes.push(id);
+        }
+        self.model
+            .node_surfaces
+            .entry(name)
+            .or_default()
+            .extend(nodes);
         Ok(())
     }
 }

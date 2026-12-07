@@ -460,6 +460,346 @@ class Lame(Benchmark):
         }
 
 
+class Hertz(Benchmark):
+    """Frictionless Hertz contact of an elastic sphere on an elastic flat, pressed by a force F.
+
+    Quarter model (x, y >= 0) of two blocks of side L and height H of the same material. The
+    lower block (master) has the flat top z = 0, the upper one (slave) a spherical bottom of
+    radius R >> L. Closed form (Johnson, Contact Mechanics, 4.2), with
+    1/E* = 2 (1 - nu^2) / E:
+      a^3 = 3 F R / (4 E*),  p(r) = p0 sqrt(1 - r^2/a^2),  p0 = 3 F / (2 pi a^2).
+    Symmetry: u_x = 0 on x = 0, u_y = 0 on y = 0; the bottom of the master has u_z = 0. The
+    top of the slave carries the uniform pressure F / (4 L^2); the slave is held along z by
+    the contact alone, so it starts with an overlap of OVERLAP at the centre, which ccx
+    takes up over the step. Surface-to-surface penalty contact with a linear
+    pressure-overclosure of slope SLOPE: the penetration p0 / SLOPE is 0.07% of the approach
+    a^2 / R. Both blocks are graded towards the contact zone (sinh), with different
+    strengths, so the two meshes do not match; a = 0.1 L, so the half-space of the closed
+    form is cut off at 10 contact radii.
+
+    Quantities, from the nodal stress of the .frd on the slave surface (p = -szz): p^2 is
+    linear in r^2, from p0^2 at the centre to zero at r = a, so the peak pressure and the
+    contact radius follow from the least-squares line through p^2 over r^2 of the nodes
+    with p above half the largest value. A node spacing cannot resolve the edge of the
+    contact, where p falls with a vertical tangent, and a single nodal stress scatters where
+    the meshes do not match. Criterion: the finest mesh within 5%; the rates are only
+    reported.
+    """
+
+    name = "hertz"
+    quantities = {"contact_radius": "displacement", "peak_pressure": "stress"}
+    SIDE, HEIGHT, RADIUS = 1.0, 1.0, 10.0
+    E, NU, FORCE = 210000.0, 0.3, 15.0
+    SLOPE, OVERLAP = 1.0e9, 2.0e-4
+    SLAVE_GRADING, MASTER_GRADING = 4.0, 3.5
+    finest_limit = 0.05
+    rate_criterion = False
+
+    def levels(self, kind):
+        # Fewer than three cells across the contact radius leave too few nodes for the line.
+        return [4, 6, 8] if kind in meshing.QUADRATIC else [8, 12, 16]
+
+    def exact(self):
+        modulus = self.E / (2 * (1 - self.NU**2))
+        a = (3 * self.FORCE * self.RADIUS / (4 * modulus)) ** (1 / 3)
+        return {"contact_radius": a, "peak_pressure": 3 * self.FORCE / (2 * math.pi * a * a)}
+
+    def _block(self, kind, level, grading, surface):
+        """A unit block graded towards x = 0, y = 0 and its contact face, mapped so that the
+        contact face is `surface(x, y)` and the opposite face flat."""
+        L, H = self.SIDE, self.HEIGHT
+
+        def graded(s):
+            return math.sinh(grading * s) / math.sinh(grading)
+
+        def mapping(stw):
+            s, t, w = stw
+            x, y = L * graded(s), L * graded(t)
+            if surface is None:
+                return (x, y, -H * graded(1 - w))
+            bottom = surface(x, y)
+            return (x, y, bottom + (H - bottom) * graded(w))
+
+        return meshing.block(kind, (level, level, level), (1.0, 1.0, 1.0), mapping=mapping)
+
+    def case(self, kind, level):
+        L, H, R = self.SIDE, self.HEIGHT, self.RADIUS
+
+        def sphere(x, y):
+            return R - math.sqrt(R * R - x * x - y * y) - self.OVERLAP
+
+        master = self._block(kind, level, self.MASTER_GRADING, None)
+        slave = self._block(kind, level, self.SLAVE_GRADING, sphere)
+        m, offset, element_offset = meshing.join(master, slave)
+
+        def on_sphere(x, y, z):
+            return _close(z, sphere(x, y))
+
+        def shifted(nodes):
+            return [n + offset for n in nodes]
+
+        def surface(name, faces, element_offset=0):
+            lines = [f"*SURFACE,NAME={name},TYPE=ELEMENT"]
+            return lines + [f"{f.element + element_offset},S{f.number}" for f in faces]
+
+        contact_nodes = slave.nodes_where(on_sphere)
+        top_faces = slave.faces_where(lambda x, y, z: _close(z, H))
+        x0 = master.nodes_where(lambda x, y, z: _close(x, 0))
+        y0 = master.nodes_where(lambda x, y, z: _close(y, 0))
+        lines = [
+            f"** Hertz contact of a sphere on a flat (quarter model), {kind}, level {level}: "
+            f"force {self.FORCE:g}, surface-to-surface penalty contact"
+        ]
+        lines += m.inp_lines()
+        lines += _nset("X0", x0 + shifted(slave.nodes_where(lambda x, y, z: _close(x, 0))))
+        lines += _nset("Y0", y0 + shifted(slave.nodes_where(lambda x, y, z: _close(y, 0))))
+        lines += _nset("BOTTOM", master.nodes_where(lambda x, y, z: _close(z, -H)))
+        lines += _material(self.E, self.NU)
+        lines += surface("SLAVE", slave.faces_where(on_sphere), element_offset)
+        lines += surface("MASTER", master.faces_where(lambda x, y, z: _close(z, 0)))
+        lines += [
+            "*SURFACE INTERACTION,NAME=SI",
+            "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR",
+            f"{self.SLOPE:.12g}",
+            "*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE",
+            "SLAVE,MASTER",
+            "*BOUNDARY",
+            "X0,1,1",
+            "Y0,2,2",
+            "BOTTOM,3,3",
+            "*STEP",
+            "*STATIC",
+            "*DLOAD",
+        ]
+        pressure = self.FORCE / (4 * L * L)
+        lines += [f"{f.element + element_offset},P{f.number},{pressure:.12g}" for f in top_faces]
+        lines += ["*NODE PRINT,NSET=BOTTOM,TOTALS=ONLY", "RF"]
+        lines += ["*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+        radius = {n + offset: math.hypot(*slave.nodes[n][:2]) for n in contact_nodes}
+        return Case(
+            self.name,
+            kind,
+            level,
+            L * math.sinh(self.SLAVE_GRADING / level) / math.sinh(self.SLAVE_GRADING),
+            m.dof,
+            "\n".join(lines),
+            {"radius": radius},
+        )
+
+    def extract(self, case, dat, frd):
+        stress = outputs.frd_field(frd, "STRESS")
+        radius = case.probes["radius"]
+        pressure = {n: -stress[n][2] for n in radius}
+        largest = max(pressure.values())
+        points = [(radius[n] ** 2, p * p) for n, p in pressure.items() if p >= 0.5 * largest]
+        count = len(points)
+        mean_x = sum(x for x, _ in points) / count
+        mean_y = sum(y for _, y in points) / count
+        slope = sum((x - mean_x) * (y - mean_y) for x, y in points) / sum(
+            (x - mean_x) ** 2 for x, _ in points
+        )
+        at_centre = mean_y - slope * mean_x
+        return {
+            "contact_radius": math.sqrt(-at_centre / slope),
+            "peak_pressure": math.sqrt(at_centre),
+        }
+
+
+class ConcentricCylinders(Benchmark):
+    """Two concentric cylinders in frictionless contact, the inner one under the pressure p on
+    its bore, plane strain.
+
+    Inner cylinder a <= r <= b, outer cylinder b <= r <= c, same material, no gap: quarter
+    model with one layer along z, meshed and supported like `Lame` (symmetry on x = 0 and
+    y = 0, u_z = 0 on both z faces). Each cylinder has n cells through its wall; around the
+    quarter the inner one has 4n and the outer one 5n, so the two meshes do not match at
+    r = b. Surface-to-surface penalty contact with a linear pressure-overclosure of slope
+    SLOPE joins them; SLAVE names the cylinder with the slave surface. The pressure only
+    presses the cylinders together, so the pair behaves as one cylinder a <= r <= c (Lamé):
+      sr = A - B/r^2,  st = A + B/r^2,  A = p a^2/(c^2 - a^2),  B = A c^2,
+      u_r = (1 + nu)/E ((1 - 2 nu) A r + B/r),
+    so the contact pressure is q = -sr(b) = A (c^2/b^2 - 1), the hoop stress at the bore
+    A (1 + c^2/a^2) and the radial displacement of the outer surface 2 (1 - nu^2) A c / E.
+
+    The penalty lets the surfaces overlap by q / SLOPE. With the radial compliance of the two
+    surfaces at r = b under a pressure there,
+      C = (1 - nu^2) b / E ((b^2 + a^2)/(b^2 - a^2) + (c^2 + b^2)/(c^2 - b^2)) = 4.01e-5,
+    the contact pressure, and with it the displacement of the outer surface, is low by
+    1 / (1 + SLOPE C): 2.5e-5 at the slope 1e9 of this case, 0.25% at 1e7, 2.4% at 1e6
+    (measured on C3D20 at n = 8: -2.5e-5, -0.249%, -2.43%).
+
+    Quantities:
+    - the contact pressure as the mean over the rows of the contact stress in the .dat file
+      (CSTR: one row per slave integration point in contact);
+    - the contact pressure from its resultant: a uniform pressure q on the quarter of the
+      interface pushes the outer cylinder with the force q b t along x and along y (t: the
+      thickness of the layer), whatever polygon stands for the arc, and its supports on
+      x = 0 and y = 0 hold that force (RF totals in the .dat file). The statistics of the
+      contact force (CF) are not asked for: the moment about their centre of gravity is
+      round-off under this load, which no two solvers share;
+    - the hoop stress at the bore from the .frd nodal stress and the radial displacement of
+      the outer surface from the .dat file, both as means over the nodes there.
+
+    The faces of the linear elements are flat: a polygon of 4n sides lies in one of 5n, and
+    the two touch near the corners only (they gape by up to b (pi/8n)^2 / 8 in between, as
+    much as the cylinders move at n = 8 under the P of `Lame`; P is therefore 20 times
+    that). The resultant is right, but the points in contact carry a multiple of q, and the
+    contact stress has no rows for the others: its mean is not the pressure of the closed
+    form. The curved faces of the quadratic elements differ by 1e-5 at n = 4, which the
+    stiff penalty turns into a scatter of the contact stress of +-35% there and +-2% at
+    n = 8.
+
+    Criterion: the finest mesh within 1%. The rates are only reported: the quadratic
+    elements reach the error of the penalty at the coarsest level in the displacement and
+    the resultant, and stay there.
+    """
+
+    name = "concentric_cylinders"
+    quantities = {
+        "contact_pressure": "stress",
+        "resultant_contact_pressure": "stress",
+        "bore_hoop_stress": "stress",
+        "outer_radial_displacement": "displacement",
+    }
+    A_IN, B_MID, C_OUT = 1.0, 1.5, 2.0
+    E, NU, P = 210000.0, 0.3, 2000.0
+    SLOPE = 1.0e9
+    SLAVE = "inner"
+    INNER_ARC, OUTER_ARC = 4, 5
+    rate_criterion = False
+
+    def levels(self, kind):
+        # C3D8R needs n = 64 for the hoop stress at the bore (first order, as in `Lame`).
+        return [4, 8, 16] if kind in meshing.QUADRATIC else [4, 8, 16, 32, 64]
+
+    def exact(self):
+        a, b, c = self.A_IN, self.B_MID, self.C_OUT
+        A = self.P * a * a / (c * c - a * a)
+        pressure = A * (c * c / (b * b) - 1)
+        return {
+            "contact_pressure": pressure,
+            "resultant_contact_pressure": pressure,
+            "bore_hoop_stress": A * (1 + c * c / (a * a)),
+            "outer_radial_displacement": 2 * (1 - self.NU**2) * A * c / self.E,
+        }
+
+    def _ring(self, kind, level, inner, outer, arc, thickness):
+        def polar(rtz):
+            r, t, z = rtz
+            return (r * math.cos(t), r * math.sin(t), z)
+
+        return meshing.block(
+            kind,
+            (level, arc * level, 1),
+            (outer - inner, math.pi / 2, thickness),
+            origin=(inner, 0.0, 0.0),
+            mapping=polar,
+        )
+
+    def case(self, kind, level):
+        a, b, c = self.A_IN, self.B_MID, self.C_OUT
+        thickness = (b - a) / level
+        inner = self._ring(kind, level, a, b, self.INNER_ARC, thickness)
+        outer = self._ring(kind, level, b, c, self.OUTER_ARC, thickness)
+        m, offset, element_offset = meshing.join(inner, outer)
+
+        def at(radius):
+            return lambda x, y, z: _close(math.hypot(x, y), radius)
+
+        def both(predicate):
+            return inner.nodes_where(predicate) + [n + offset for n in outer.nodes_where(predicate)]
+
+        def surface(name, faces, element_offset=0):
+            lines = [f"*SURFACE,NAME={name},TYPE=ELEMENT"]
+            return lines + [f"{f.element + element_offset},S{f.number}" for f in faces]
+
+        inner_names, outer_names = (
+            ("SLAVE", "MASTER") if self.SLAVE == "inner" else ("MASTER", "SLAVE")
+        )
+        bore = inner.nodes_where(at(a))
+        rim = [n + offset for n in outer.nodes_where(at(c))]
+        lines = [
+            f"** Two concentric cylinders (plane strain quarter), {kind}, level {level}: "
+            f"internal pressure {self.P:g}, surface-to-surface penalty contact, the "
+            f"{self.SLAVE} cylinder is the slave"
+        ]
+        lines += m.inp_lines()
+        lines += _nset("YSYM", both(lambda x, y, z: _close(y, 0)))
+        lines += _nset("XSYM", both(lambda x, y, z: _close(x, 0)))
+        lines += _nset("ZFACES", both(lambda x, y, z: _close(z, 0) or _close(z, thickness)))
+        lines += _nset("RIM", rim)
+        lines += _nset(
+            "OUTERX0", [n + offset for n in outer.nodes_where(lambda x, y, z: _close(x, 0))]
+        )
+        lines += _nset(
+            "OUTERY0", [n + offset for n in outer.nodes_where(lambda x, y, z: _close(y, 0))]
+        )
+        lines += _material(self.E, self.NU)
+        lines += surface(inner_names, inner.faces_where(at(b)))
+        lines += surface(outer_names, outer.faces_where(at(b)), element_offset)
+        lines += [
+            "*SURFACE INTERACTION,NAME=SI",
+            "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR",
+            f"{self.SLOPE:.12g}",
+            "*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE",
+            "SLAVE,MASTER",
+            "*BOUNDARY",
+            "YSYM,2,2",
+            "XSYM,1,1",
+            "ZFACES,3,3",
+            "*STEP",
+            "*STATIC",
+            "*DLOAD",
+        ]
+        lines += [f"{f.element},P{f.number},{self.P:.12g}" for f in inner.faces_where(at(a))]
+        lines += ["*NODE PRINT,NSET=RIM", "U"]
+        lines += ["*NODE PRINT,NSET=OUTERX0,TOTALS=ONLY", "RF"]
+        lines += ["*NODE PRINT,NSET=OUTERY0,TOTALS=ONLY", "RF"]
+        lines += ["*CONTACT PRINT", "CSTR"]
+        lines += ["*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+
+        def angles(nodes):
+            return {n: math.atan2(m.nodes[n][1], m.nodes[n][0]) for n in nodes}
+
+        return Case(
+            self.name,
+            kind,
+            level,
+            (b - a) / level,
+            m.dof,
+            "\n".join(lines),
+            {"bore": angles(bore), "rim": angles(rim), "thickness": thickness},
+        )
+
+    def extract(self, case, dat, frd):
+        contact = outputs.dat_block(dat, "contact stress (slave element+face,press,tang1,tang2)")
+        disp = outputs.dat_block(dat, "displacements (vx,vy,vz) for set RIM")
+        rim = case.probes["rim"]
+        ur = sum(
+            row[0] * math.cos(rim[n]) + row[1] * math.sin(rim[n])
+            for (n,), row in zip(disp.ids, disp.rows, strict=True)
+        )
+        stress = outputs.frd_field(frd, "STRESS")
+        held = [
+            abs(outputs.dat_block(dat, f"total force (fx,fy,fz) for set {name}").rows[0][axis])
+            for axis, name in enumerate(("OUTERX0", "OUTERY0"))
+        ]
+        projected = self.B_MID * case.probes["thickness"]
+        return {
+            "contact_pressure": sum(row[0] for row in contact.rows) / len(contact.rows),
+            "resultant_contact_pressure": sum(held) / (2 * projected),
+            "bore_hoop_stress": _mean_polar_stress(stress, case.probes["bore"])[1],
+            "outer_radial_displacement": ur / len(disp.rows),
+        }
+
+
+class ConcentricCylindersOuterSlave(ConcentricCylinders):
+    """`ConcentricCylinders` with the slave surface on the outer cylinder."""
+
+    name = "concentric_cylinders_outer_slave"
+    SLAVE = "outer"
+
+
 def inflated_cylinder(a, b, E, nu, p, steps=2000):
     """Plane-strain thick cylinder a <= R <= b of St. Venant-Kirchhoff material inflated by a
     follower pressure p on its bore; returns (u_r(a), Cauchy sr(a), Cauchy st(a)).
@@ -907,8 +1247,11 @@ BENCHMARKS = {
     for b in (
         Cantilever(),
         CantileverSections(),
+        ConcentricCylinders(),
+        ConcentricCylindersOuterSlave(),
         ElasticaCantilever(),
         GravityBar(),
+        Hertz(),
         InflatedCylinder(),
         Lame(),
         NafemsLE1(),

@@ -4,6 +4,7 @@
 //! prefix rule, so e.g. `*STATICXYZ` is an error rather than `*STATIC`.
 
 mod cards;
+mod contact;
 mod equations;
 mod history;
 mod hyperelastic;
@@ -81,8 +82,13 @@ pub fn read_deck(
 fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Result<Deck> {
     let mut heading = Vec::new();
     let mut seen_step = false;
+    let mut changes = contact::ChangeCards::default();
     let mut cards = Vec::new();
     for card in cards::read_cards(source, path, log)? {
+        if let Some(read) = changes.reader_of(&card.keyword) {
+            cards.push((100, read, card));
+            continue;
+        }
         match card.keyword.as_str() {
             "*HEADING" => {
                 card.check_params(&[])?;
@@ -93,8 +99,11 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
                 continue;
             }
             "*STEP" => seen_step = true,
-            "*TRANSFORM" if seen_step => {
-                return Err(card.error("*TRANSFORM must be placed before the first *STEP"));
+            keyword if seen_step => {
+                if let Some(name) = before_first_step(keyword) {
+                    let message = format!("{name} must be placed before the first *STEP");
+                    return Err(card.error(message));
+                }
             }
             _ => {}
         }
@@ -111,6 +120,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         distributed_elements: HashMap::new(),
         diagnostics: log.clone(),
         nonlinear_only: None,
+        changing: None,
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -118,6 +128,19 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
     let mut deck = reader.finish()?;
     deck.heading = heading;
     Ok(deck)
+}
+
+/// The cards that are read before the steps wherever they stand in the file, by their name
+/// with blanks: their place has to be checked while the file is read.
+fn before_first_step(keyword: &str) -> Option<&'static str> {
+    match keyword {
+        "*TRANSFORM" => Some("*TRANSFORM"),
+        "*SURFACEINTERACTION" => Some("*SURFACE INTERACTION"),
+        "*SURFACEBEHAVIOR" => Some("*SURFACE BEHAVIOR"),
+        "*FRICTION" => Some("*FRICTION"),
+        "*CONTACTPAIR" => Some("*CONTACT PAIR"),
+        _ => None,
+    }
 }
 
 /// How the reader treats a keyword.
@@ -232,7 +255,21 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*USERMATERIAL", 60, DeckReader::read_user_material),
     Keyword::ordered("*DISTRIBUTION", 65, DeckReader::read_distribution),
     Keyword::ordered("*ORIENTATION", 70, DeckReader::read_orientation),
+    Keyword::ordered(
+        "*SURFACEINTERACTION",
+        75,
+        DeckReader::read_surface_interaction,
+    ),
+    Keyword::ordered("*SURFACEBEHAVIOR", 75, DeckReader::read_surface_behavior),
+    Keyword::ordered("*FRICTION", 75, DeckReader::read_friction),
     Keyword::ordered("*AMPLITUDE", 80, DeckReader::read_amplitude),
+    Keyword::ordered("*CONTACTPAIR", 90, DeckReader::read_contact_pair),
+    Keyword::ordered("*CHANGEFRICTION", 100, DeckReader::read_change_friction),
+    Keyword::ordered(
+        "*CHANGESURFACEBEHAVIOR",
+        100,
+        DeckReader::read_change_surface_behavior,
+    ),
     Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),
     Keyword::ordered("*BOUNDARY", 100, DeckReader::read_boundary),
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
@@ -248,6 +285,8 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*NODEFILE", 100, DeckReader::read_node_file),
     Keyword::ordered("*ELFILE", 100, DeckReader::read_element_file),
     Keyword::ordered("*SECTIONPRINT", 100, DeckReader::read_section_print),
+    Keyword::ordered("*CONTACTPRINT", 100, DeckReader::read_contact_print),
+    Keyword::ordered("*CONTACTFILE", 100, DeckReader::read_contact_file),
     Keyword::ordered("*ENDSTEP", 100, DeckReader::read_end_step),
     Keyword::ordered("*CONTROLS", 100, DeckReader::read_controls),
     Keyword::ordered("*OUTPUT", 100, DeckReader::read_output),
@@ -305,6 +344,9 @@ struct DeckReader {
     distributed_elements: HashMap<usize, (usize, usize)>,
     /// The error for the first card that is unsupported only in a deck with a nonlinear step.
     nonlinear_only: Option<Error>,
+    /// The surface interaction the last `*CHANGE FRICTION` or `*CHANGE SURFACE BEHAVIOR`
+    /// card names, by its index in the model.
+    changing: Option<usize>,
 }
 
 /// `*DISTRIBUTION`: one set of rectangular axes per data line, the first being the default.
@@ -320,6 +362,7 @@ impl DeckReader {
     fn finish(self) -> Result<Deck> {
         let mut steps = self.history.finish().map_err(Error::Model)?;
         drop_equivalent_plastic_strain(&self.model, &mut steps, &self.diagnostics);
+        requests::check_energy_requested_from_start(&steps)?;
         if let Some(error) = self.nonlinear_only
             && steps.iter().any(Step::nonlinear)
         {
@@ -332,6 +375,7 @@ impl DeckReader {
             materials::check_law(&self.model.materials[material])?;
         }
         materials::check_laws_in_steps(&self.model, &steps)?;
+        contact::check_steps(&self.model, &steps)?;
         let density_loads = steps.iter().flat_map(|step| {
             let gravity = step.gravity.keys().map(|id| (id, "GRAV"));
             gravity.chain(step.centrifugal.keys().map(|id| (id, "CENTRIF")))
@@ -346,8 +390,10 @@ impl DeckReader {
                 )));
             }
         }
+        let mut model = self.model;
+        crate::contact::adjust_slave_nodes(&mut model);
         Ok(Deck {
-            model: self.model,
+            model,
             equations: self.equations,
             steps,
             heading: Vec::new(),

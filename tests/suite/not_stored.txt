@@ -1,0 +1,6 @@
+# Not-stored decks: suite decks that are neither stored in the repo nor compared, although
+# ccx-rs supports them (or will). scripts/classify_test_suite.py records such a deck as
+# `not-stored` once ccx-rs accepts it, and stores neither its job dir nor a reference.
+# Format: <deck name> <reason>. Read by scripts/classify_test_suite.py and tests/ccx_test_suite.rs.
+hueeber2 2.1 MB input and 1.8 MB reference .frd; hueeber1 and hueeber4 are stored and cover both parameter sets and both orders of slave and master
+hueeber3 2.1 MB input and 1.8 MB reference .frd; hueeber1 and hueeber4 are stored and cover both parameter sets and both orders of slave and master

@@ -5,7 +5,8 @@
 //! that now passes (remove it from the list), fails the test. Decks in
 //! tests/suite/tolerances.txt are compared with the relative gate tolerance given there (each a
 //! `[[tolerance_decisions]]` entry of docs/ccx-notes.toml). Excluded decks
-//! (tests/suite/excluded.txt, job dirs in tests/suite/excluded) are run but not compared. Run
+//! (tests/suite/excluded.txt, job dirs in tests/suite/excluded) are run but not compared.
+//! Not-stored decks (tests/suite/not_stored.txt) are not in the repo and not run. Run
 //! with `-- --nocapture` for the per-deck listing and the coverage summary.
 
 mod common;
@@ -239,6 +240,55 @@ fn target_deck_references_are_stored_and_readable() {
     }
 }
 
+/// Not-stored decks (tests/suite/not_stored.txt) are recorded with a reason, and nothing of
+/// them is in the repo: no job dir and no reference output, whether ccx-rs supports them yet
+/// or not.
+#[test]
+fn not_stored_decks_have_a_reason_and_nothing_stored() {
+    let not_stored = read_list("tests/suite/not_stored.txt");
+    let targets = read_list("tests/suite/targets.txt");
+    let excluded = read_list("tests/suite/excluded.txt");
+    let classification =
+        std::fs::read_to_string(common::repo_path("tests/suite/classification.txt")).unwrap();
+    for (name, reason) in &not_stored {
+        assert!(!reason.is_empty(), "not_stored.txt: {name} has no reason");
+        assert!(
+            !targets.contains_key(name) && !excluded.contains_key(name),
+            "{name} is a not-stored deck and a target or excluded deck"
+        );
+        for stored in [
+            format!("tests/suite/decks/{name}"),
+            format!("tests/suite/reference/{name}.dat"),
+            format!("tests/suite/reference/{name}.frd"),
+            format!("tests/suite/reference/{name}.sta"),
+        ] {
+            assert!(
+                !common::repo_path(&stored).exists(),
+                "{stored} is stored for the not-stored deck {name}"
+            );
+        }
+        let line = classification
+            .lines()
+            .find(|line| line.split('\t').next() == Some(name))
+            .unwrap_or_else(|| panic!("classification.txt does not name {name}"));
+        let status = line.split('\t').nth(1);
+        assert!(
+            status == Some("unsupported") || line == format!("{name}\tnot-stored\t{reason}"),
+            "classification.txt: {line:?} (run scripts/classify_test_suite.py)"
+        );
+    }
+    let unlisted: Vec<&str> = classification
+        .lines()
+        .filter(|line| line.split('\t').nth(1) == Some("not-stored"))
+        .filter_map(|line| line.split('\t').next())
+        .filter(|name| !not_stored.contains_key(*name))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "classified as not-stored but not in not_stored.txt: {unlisted:?}"
+    );
+}
+
 /// Excluded decks are ill-posed for a comparison with ccx but must still run.
 #[test]
 fn excluded_test_suite_decks_run() {
@@ -308,6 +358,133 @@ fn orthotropic_plasticity_decks_take_the_attempts_and_iterations_of_ccx() {
 #[test]
 fn single_crystal_decks_take_the_attempts_and_iterations_of_ccx() {
     for name in ["sc123", "sc123creep"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
+/// Frictionless surface-to-surface contact without NLGEOM on 3360 integration points: 14
+/// iterations with the slope 1e15 (hueeber1), 5 with 1e12 and the other pair of surfaces
+/// (hueeber4); and one slave face on a larger master face, which prints the energy of its 28
+/// contact springs and their total (contactenergy).
+#[test]
+fn frictionless_contact_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["hueeber1", "hueeber4", "contactenergy"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
+/// Surface-to-surface contact with NLGEOM: the default slope of HARD behaviour (contact4),
+/// slave nodes adjusted by a distance (punch1) and by a node set (punch2), and two pairs that
+/// share a surface interaction (beamcontact, whose second increment is the 0.001 left of the
+/// step). Two cubes tied by surface-to-surface contact and sheared in two increments: a C3D10
+/// mesh against a C3D20 mesh, with the slave surface on the C3D10 side (cubef2f1) and on the
+/// C3D20 side (cubef2f2).
+#[test]
+fn nlgeom_and_tied_contact_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in [
+        "contact4",
+        "punch1",
+        "punch2",
+        "beamcontact",
+        "cubef2f1",
+        "cubef2f2",
+    ] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
+/// Surface-to-surface contact with friction: a block sheared over two steps, with the
+/// statistics of the contact force (contact5), and two cubes pressed together and sheared in
+/// one increment (cubes).
+#[test]
+fn friction_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["contact5", "cubes"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
+/// Contact over several steps: a block slid forth and back with the line search limits of
+/// `*CONTROLS` (fricloop, 39 increments), with a friction that `*CHANGE FRICTION` replaces
+/// (changefric, 139 increments), and with a tied interaction that `*CHANGE SURFACE BEHAVIOR`
+/// makes linear (changesurfbeh).
+#[test]
+fn decks_that_change_contact_between_steps_take_the_attempts_and_iterations_of_ccx() {
+    for (name, increments) in [
+        ("fricloop", Some(39)),
+        ("changefric", Some(139)),
+        ("changesurfbeh", None),
+    ] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+        if let Some(increments) = increments {
+            assert_eq!(actual.len(), increments, "{name}");
+        }
+    }
+}
+
+/// Node-to-surface contact with NLGEOM: a slave surface of nodes on an exponential
+/// pressure-overclosure (contact1) and on a linear one (contact3, contact6), and a slave
+/// surface of element faces whose contact output goes to the .frd file (cubespring).
+#[test]
+fn node_to_surface_contact_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["contact1", "contact3", "contact6", "cubespring"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
+/// Node-to-surface contact with friction: a cube pressed onto a larger one, whose slave
+/// nodes lie on edges and nodes of the master faces (friction1), and a sheet between a punch
+/// and a die, with plasticity (metalforming).
+#[test]
+fn node_to_surface_friction_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["friction1", "metalforming"] {
         let run = common::run_suite_deck(name);
         let actual = common::sta::parse(&run.sta_text())
             .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));

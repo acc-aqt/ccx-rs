@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::constraints::{Affine, DofMap, Equations};
+use crate::contact::ContactElement;
 use crate::elements::{
     self, BodyForce, ElementState, ElementStiffness, Evaluation, Kinematics, PointState, Rotation,
 };
@@ -14,7 +15,7 @@ use crate::model::{
     Dof, Element, ElementId, LawDefinition, Model, NodeId, Procedure, Step, to_global, to_local,
 };
 use crate::nonlinear;
-use crate::solver::{LinearSolver, SolverError, SymmetricMatrix};
+use crate::solver::{BlockMatrix, LinearSolver, SolverError, SymmetricMatrix, UnsymmetricMatrix};
 use crate::timing::{PhaseTimes, timed};
 
 /// Nodal results indexed by node id (unused ids hold zeros).
@@ -25,6 +26,49 @@ pub struct StepResult {
     pub forces: Vec<[f64; 3]>,
     /// Per element (in `Model::elements` order), per integration point in ccx order.
     pub integration_points: Vec<Vec<IntegrationPointResult>>,
+    /// The internal energy of each element (in `Model::elements` order; ccx ELSE): its energy
+    /// per reference volume integrated over the element.
+    pub element_energies: Vec<f64>,
+    /// The contact elements of the increment in the order ccx makes them: by slave face, then
+    /// by slave integration point; with node-to-surface contact by slave node.
+    pub contact: Vec<ContactElementResult>,
+}
+
+/// A contact element at the end of an increment, as ccx stores it for output (`stx` and
+/// `ener` of a contact spring element).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactElementResult {
+    /// With node-to-surface contact the slave node of the element; the element, the face
+    /// and the natural coordinates below are not used then.
+    pub slave_node: Option<NodeId>,
+    /// The element of the slave face.
+    pub element: ElementId,
+    /// The face of that element, from 1.
+    pub face: usize,
+    /// Natural coordinates of the slave integration point in the face.
+    pub natural: [f64; 2],
+    /// Index of its contact pair in the model.
+    pub pair: usize,
+    /// Where the slave integration point is.
+    pub position: [f64; 3],
+    /// Unit normal of the master face opposite to it, pointing out of the master body; zero
+    /// with node-to-surface contact, which does not report it.
+    pub normal: [f64; 3],
+    /// The slave area the point stands for.
+    pub area: f64,
+    /// Distance of the slave point from the master face (ccx CDIS normal, COPEN); negative
+    /// where it penetrates.
+    pub clearance: f64,
+    /// Relative tangential displacements along the two tangents of the master face.
+    pub slip: [f64; 2],
+    /// Contact pressure (ccx CSTR press, CPRESS); negative while the element is in tension.
+    pub pressure: f64,
+    /// Shear stresses along the two tangents.
+    pub shear: [f64; 2],
+    /// What ccx prints as the energy of the contact spring (CELS): for the n-th contact
+    /// element of the increment the energy at its n-th slave integration point, which is
+    /// this element's own only if every point before it has a contact element.
+    pub energy: f64,
 }
 
 /// Components xx, yy, zz, xy, xz, yz, global axes.
@@ -111,7 +155,7 @@ pub enum StepEvent<'a> {
 /// Solves the deck's steps in order, reporting each step's start and written increments to
 /// `on_event`, and adding the time per solution phase to `times`. A step solves linearly,
 /// or by the nonlinear procedure where ccx would use its nonlinear driver (NLGEOM, or a deck
-/// with a nonlinear material). Stops at
+/// with a nonlinear material or a contact pair). Stops at
 /// the first error, from a step or from `on_event`, and after a `*NO ANALYSIS` step. The deck
 /// itself is not changed.
 pub fn run_steps(
@@ -269,6 +313,18 @@ pub(crate) fn solve_tangent(
         .map_err(solver_error)
 }
 
+/// Solves with a tangent stiffness that is not symmetric: sliding friction.
+pub(crate) fn solve_unsymmetric(
+    solver: &dyn LinearSolver,
+    matrix: UnsymmetricMatrix,
+    rhs: &[f64],
+    times: &mut PhaseTimes,
+) -> Result<Vec<f64>> {
+    solver
+        .solve_unsymmetric(matrix, rhs, times)
+        .map_err(solver_error)
+}
+
 fn solver_error(error: SolverError) -> Error {
     match error {
         SolverError::Singular => Error::Singular,
@@ -277,71 +333,82 @@ fn solver_error(error: SolverError) -> Error {
 }
 
 /// The reduced system TᵀKT·u_free = Tᵀ(f − K·u_p).
-fn assemble(
+fn assemble<M: BlockMatrix>(
     model: &Model,
     equations: &Equations,
     step: &Step,
-) -> Result<(DofMap, SymmetricMatrix, Vec<f64>)> {
+) -> Result<(DofMap, M, Vec<f64>)> {
     let dofs = DofMap::new(model, equations, step)?;
     let mut rhs = vec![0.0; dofs.count];
     let matrix = assemble_matrix(
         model,
         &dofs,
         |element| element_stiffness(model, element),
+        &[],
         Some(&mut rhs),
     )?;
     add_nodal(&dofs, &mut rhs, &external_forces(model, step)?);
     Ok((dofs, matrix, rhs))
 }
 
-/// The reduced tangent TᵀK_T·T of the element states and the reduced residual
-/// Tᵀ(f_ext − f_int).
-pub(crate) fn assemble_states(
+/// The reduced tangent TᵀK_T·T of the element states and the contact elements, and the
+/// reduced residual Tᵀ(f_ext − f_int). The symmetric matrix takes the upper triangle of each
+/// element tangent, so it is for symmetric tangents only.
+pub(crate) fn assemble_states<M: BlockMatrix>(
     model: &Model,
     dofs: &DofMap,
     states: &[ElementState],
+    contact: &[ContactElement],
     external: &[[f64; 3]],
-) -> Result<(SymmetricMatrix, Vec<f64>)> {
+) -> Result<(M, Vec<f64>)> {
     let mut tangents = states.iter().map(|state| &state.tangent);
     let matrix = assemble_matrix(
         model,
         dofs,
         |_| Ok(tangents.next().expect("one state per element")),
+        contact,
         None,
     )?;
-    Ok((matrix, residual(model, dofs, states, external)))
+    Ok((matrix, residual(model, dofs, states, contact, external)))
 }
 
-/// The reduced residual Tᵀ(f_ext − f_int) of the element states.
+/// The reduced residual Tᵀ(f_ext − f_int) of the element states and the contact elements.
 pub(crate) fn residual(
     model: &Model,
     dofs: &DofMap,
     states: &[ElementState],
+    contact: &[ContactElement],
     external: &[[f64; 3]],
 ) -> Vec<f64> {
     let mut nodal = external.to_vec();
-    for (element, state) in model.elements.iter().zip(states) {
-        let negative: Vec<f64> = state.forces.iter().map(|f| -f).collect();
-        scatter(&mut nodal, element, &negative);
+    let elements = model.elements.iter().zip(states);
+    let elements = elements.map(|(element, state)| (&element.nodes, &state.forces));
+    let contact = contact.iter().map(|c| (&c.nodes, &c.forces));
+    for (nodes, forces) in elements.chain(contact) {
+        let negative: Vec<f64> = forces.iter().map(|f| -f).collect();
+        scatter(&mut nodal, nodes, &negative);
     }
     let mut rhs = vec![0.0; dofs.count];
     add_nodal(dofs, &mut rhs, &nodal);
     rhs
 }
 
-/// TᵀKT over the elements in model order, with K from `element_matrix`; with `offsets`,
-/// also subtracts Tᵀ·K·u_p from it.
-fn assemble_matrix<K: std::borrow::Borrow<ElementStiffness>>(
+/// TᵀKT over the elements in model order, with K from `element_matrix`, and then over the
+/// contact elements, each one more group of unknowns; with `offsets`, also subtracts Tᵀ·K·u_p
+/// from it.
+fn assemble_matrix<M: BlockMatrix, K: std::borrow::Borrow<ElementStiffness>>(
     model: &Model,
     dofs: &DofMap,
     mut element_matrix: impl FnMut(&Element) -> Result<K>,
+    contact: &[ContactElement],
     mut offsets: Option<&mut [f64]>,
-) -> Result<SymmetricMatrix> {
-    let element_unknowns: Vec<Vec<usize>> = model
-        .elements
+) -> Result<M> {
+    let groups = model.elements.iter().map(|element| &element.nodes);
+    let groups: Vec<&Vec<NodeId>> = groups.chain(contact.iter().map(|c| &c.nodes)).collect();
+    let element_unknowns: Vec<Vec<usize>> = groups
         .iter()
-        .map(|element| {
-            let mut unknowns: Vec<usize> = element_expansions(dofs, element)
+        .map(|nodes| {
+            let mut unknowns: Vec<usize> = node_expansions(dofs, nodes)
                 .iter()
                 .flat_map(|affine| affine.terms.iter().map(|&(eq, _)| eq))
                 .collect();
@@ -355,14 +422,20 @@ fn assemble_matrix<K: std::borrow::Borrow<ElementStiffness>>(
         .iter()
         .map(|&node| model.node(node).expect("validated node"))
         .collect();
-    let mut matrix = SymmetricMatrix::from_groups(&element_unknowns, positions);
+    let mut matrix = M::from_groups(&element_unknowns, positions);
     // Position of an unknown within the current element's unknowns.
     let mut local = vec![0; dofs.count];
     let mut block = Vec::new();
-    for (element, unknowns) in model.elements.iter().zip(&element_unknowns) {
-        let k = element_matrix(element)?;
-        let k = k.borrow();
-        let expansions = element_expansions(dofs, element);
+    for (index, (nodes, unknowns)) in groups.iter().zip(&element_unknowns).enumerate() {
+        let element_k;
+        let k = match model.elements.get(index) {
+            Some(element) => {
+                element_k = element_matrix(element)?;
+                element_k.borrow()
+            }
+            None => &contact[index - model.elements.len()].tangent,
+        };
+        let expansions = node_expansions(dofs, nodes);
         for (p, &eq) in unknowns.iter().enumerate() {
             local[eq] = p;
         }
@@ -400,10 +473,9 @@ fn add_nodal(dofs: &DofMap, rhs: &mut [f64], nodal: &[[f64; 3]]) {
     }
 }
 
-/// Expansion of each element DOF (node-major) in terms of the free unknowns.
-fn element_expansions<'a>(dofs: &'a DofMap, element: &Element) -> Vec<&'a Affine> {
-    element
-        .nodes
+/// Expansion of each DOF of the nodes (node-major) in terms of the free unknowns.
+fn node_expansions<'a>(dofs: &'a DofMap, nodes: &[NodeId]) -> Vec<&'a Affine> {
+    nodes
         .iter()
         .flat_map(|&node| (0..3).map(move |direction| dofs.expansion(node, direction)))
         .collect()
@@ -416,28 +488,37 @@ fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<StepResult>
         .iter()
         .map(|element| element_state(model, element, &displacements, &Iterate::LINEAR, None, None))
         .collect::<Result<Vec<_>>>()?;
-    Ok(result_from_states(model, dofs, displacements, &states))
+    Ok(result_from_states(model, dofs, displacements, &states, &[]))
 }
 
-/// The results at `displacements` from the element states there: internal forces as
-/// reaction forces (with the equation reactions), Cauchy stress and strain per point.
+/// The results at `displacements` from the element states and the contact elements there:
+/// internal forces as reaction forces (with the equation reactions), Cauchy stress and strain
+/// per point.
 pub(crate) fn result_from_states(
     model: &Model,
     dofs: &DofMap,
     displacements: Vec<[f64; 3]>,
     states: &[ElementState],
+    contact: &[ContactElement],
 ) -> StepResult {
     let mut forces = vec![[0.0; 3]; displacements.len()];
     let mut integration_points = Vec::with_capacity(model.elements.len());
+    let mut element_energies = Vec::with_capacity(model.elements.len());
     for (element, state) in model.elements.iter().zip(states) {
-        scatter(&mut forces, element, &state.forces);
+        scatter(&mut forces, &element.nodes, &state.forces);
         integration_points.push(state.points.iter().map(output_point).collect());
+        element_energies.push(state.points.iter().map(|p| p.energy * p.volume).sum());
+    }
+    for element in contact {
+        scatter(&mut forces, &element.nodes, &element.forces);
     }
     dofs.add_equation_reactions(&mut forces);
     StepResult {
         displacements,
         forces,
         integration_points,
+        element_energies,
+        contact: contact.iter().map(|element| element.result).collect(),
     }
 }
 
@@ -462,7 +543,7 @@ pub(crate) fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]
         let force = body_force(model, step, element);
         let f = elements::body_forces(element.kind, &element_coords(model, element), &force)
             .map_err(|e| element_error(element, e))?;
-        scatter(&mut forces, element, &f);
+        scatter(&mut forces, &element.nodes, &f);
     }
     Ok(forces)
 }
@@ -487,7 +568,7 @@ pub(crate) fn add_pressure(
         }
     }
     let f = elements::pressure_forces(element.kind, &coords, face, pressure);
-    scatter(forces, element, &f);
+    scatter(forces, &element.nodes, &f);
 }
 
 /// Adds a concentrated load to the nodal forces. On a transformed node the load acts in
@@ -535,8 +616,8 @@ fn body_force(model: &Model, step: &Step, element: &Element) -> BodyForce {
     }
 }
 
-fn scatter(forces: &mut [[f64; 3]], element: &Element, element_forces: &[f64]) {
-    for (a, &node) in element.nodes.iter().enumerate() {
+fn scatter(forces: &mut [[f64; 3]], nodes: &[NodeId], element_forces: &[f64]) {
+    for (a, &node) in nodes.iter().enumerate() {
         for direction in 0..3 {
             forces[node][direction] += element_forces[3 * a + direction];
         }
@@ -688,6 +769,140 @@ mod tests {
         })
         .unwrap();
         outcomes
+    }
+
+    /// A solver that notes of every system it is given whether it is unsymmetric.
+    struct Counting {
+        solver: FaerCholesky,
+        unsymmetric: std::cell::RefCell<Vec<bool>>,
+    }
+
+    impl LinearSolver for Counting {
+        fn solve(
+            &self,
+            matrix: SymmetricMatrix,
+            rhs: &[f64],
+            times: &mut PhaseTimes,
+        ) -> std::result::Result<Vec<f64>, SolverError> {
+            self.unsymmetric.borrow_mut().push(false);
+            self.solver.solve(matrix, rhs, times)
+        }
+
+        fn solve_indefinite(
+            &self,
+            matrix: SymmetricMatrix,
+            rhs: &[f64],
+            times: &mut PhaseTimes,
+        ) -> std::result::Result<Vec<f64>, SolverError> {
+            self.unsymmetric.borrow_mut().push(false);
+            self.solver.solve_indefinite(matrix, rhs, times)
+        }
+
+        fn solve_unsymmetric(
+            &self,
+            matrix: UnsymmetricMatrix,
+            rhs: &[f64],
+            times: &mut PhaseTimes,
+        ) -> std::result::Result<Vec<f64>, SolverError> {
+            self.unsymmetric.borrow_mut().push(true);
+            self.solver.solve_unsymmetric(matrix, rhs, times)
+        }
+    }
+
+    /// Of every system a deck in tests/decks is solved with, in order, whether it is
+    /// unsymmetric.
+    fn solves_of(name: &str) -> Vec<bool> {
+        let path = format!("{}/tests/decks/{name}.inp", env!("CARGO_MANIFEST_DIR"));
+        let source = input::DeckSource::file_system();
+        let deck = input::read_deck(&source, &path, &mut Vec::new()).unwrap();
+        let solver = Counting {
+            solver: FaerCholesky::new(1),
+            unsymmetric: Default::default(),
+        };
+        run_steps(&deck, &solver, &mut PhaseTimes::default(), |_| Ok(())).unwrap();
+        solver.unsymmetric.into_inner()
+    }
+
+    /// How many symmetric and how many unsymmetric systems a deck in tests/decks is solved
+    /// with.
+    fn systems_of(name: &str) -> (usize, usize) {
+        let solves = solves_of(name);
+        let unsymmetric = solves.iter().filter(|&&unsymmetric| unsymmetric).count();
+        (solves.len() - unsymmetric, unsymmetric)
+    }
+
+    #[test]
+    fn contact_without_friction_and_tied_contact_are_solved_as_symmetric_systems() {
+        for name in ["contact_c3d8_nonmatching", "contact_tied"] {
+            let (symmetric, unsymmetric) = systems_of(name);
+            assert!(symmetric > 0, "{name}");
+            assert_eq!(unsymmetric, 0, "{name}");
+        }
+    }
+
+    #[test]
+    fn contact_with_friction_is_solved_as_unsymmetric_systems_once_it_has_an_element() {
+        // Fifteen iterations in all (the status file of ccx). The surfaces touch from the
+        // start, so already the first one has contact elements.
+        assert_eq!(systems_of("contact_friction_block"), (0, 15));
+    }
+
+    #[test]
+    fn node_to_surface_contact_with_friction_is_solved_as_unsymmetric_systems() {
+        // Twenty-five iterations in all (the status file of ccx).
+        assert_eq!(systems_of("contact_n2s_friction_block"), (0, 25));
+        // Without friction the tangent of its contact elements is made symmetric.
+        let (symmetric, unsymmetric) = systems_of("contact_n2s_partial_opening");
+        assert!(symmetric > 0);
+        assert_eq!(unsymmetric, 0);
+    }
+
+    #[test]
+    fn the_solver_follows_the_interaction_from_tied_to_friction_and_back_step_by_step() {
+        // The iterations of the status file of ccx: 4 in step 1 and 4 in step 4, where the
+        // surfaces are tied; 9 in step 2 and 11 in step 3, where they have friction and
+        // contact elements from the first iteration on.
+        let expected = [vec![false; 4], vec![true; 20], vec![false; 4]].concat();
+        assert_eq!(solves_of("contact_change_surface_behavior"), expected);
+    }
+
+    #[test]
+    fn a_model_assembled_into_the_unsymmetric_matrix_gives_the_symmetric_displacements() {
+        let path = format!(
+            "{}/tests/decks/cantilever_c3d8_n4.inp",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let source = input::DeckSource::file_system();
+        let deck = input::read_deck(&source, &path, &mut Vec::new()).unwrap();
+        let (model, step) = (&deck.model, &deck.steps[0]);
+        let solver = FaerCholesky::new(1);
+        let mut times = PhaseTimes::default();
+
+        let (dofs, matrix, rhs) =
+            assemble::<SymmetricMatrix>(model, &deck.equations, step).unwrap();
+        assert!(dofs.count > 1000, "{} unknowns", dofs.count);
+        let solution = solver.solve(matrix, &rhs, &mut times).unwrap();
+        let symmetric = recover(model, &dofs, &solution).unwrap().displacements;
+
+        let (dofs, matrix, rhs) =
+            assemble::<UnsymmetricMatrix>(model, &deck.equations, step).unwrap();
+        let solution = solver.solve_unsymmetric(matrix, &rhs, &mut times).unwrap();
+        let unsymmetric = recover(model, &dofs, &solution).unwrap().displacements;
+
+        let largest = symmetric
+            .iter()
+            .flatten()
+            .fold(0.0_f64, |m, v| m.max(v.abs()));
+        assert!(largest > 0.0);
+        for (node, (u, s)) in unsymmetric.iter().zip(&symmetric).enumerate() {
+            for direction in 0..3 {
+                let (u, s) = (u[direction], s[direction]);
+                assert!(
+                    (u - s).abs() <= 1e-11 * largest,
+                    "node {node}, direction {direction}: {u} vs {s}"
+                );
+            }
+        }
     }
 
     #[test]

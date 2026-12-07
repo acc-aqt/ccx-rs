@@ -287,11 +287,89 @@ pub struct Model {
     pub element_sets: HashMap<String, Vec<ElementId>>,
     /// Element-face surfaces: (element, 1-based face), input order, duplicates kept.
     pub surfaces: HashMap<String, Vec<(ElementId, usize)>>,
+    /// `*SURFACE, TYPE=NODE`: surfaces of nodes, input order, duplicates kept. ccx keeps them
+    /// apart from the element-face surfaces, so one name may stand for one of each.
+    pub node_surfaces: HashMap<String, Vec<NodeId>>,
     pub materials: Vec<Material>,
     pub orientations: Vec<Orientation>,
     pub transforms: Vec<Transform>,
     /// Index into `transforms` per transformed node (the last `*TRANSFORM` naming it wins).
     pub node_transforms: HashMap<NodeId, usize>,
+    pub surface_interactions: Vec<SurfaceInteraction>,
+    pub contact_pairs: Vec<ContactPair>,
+}
+
+/// `*SURFACE INTERACTION`: a named set of contact properties.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SurfaceInteraction {
+    pub name: String,
+    /// Its `*SURFACE BEHAVIOR`; a contact pair needs one.
+    pub behavior: Option<PressureOverclosure>,
+    /// Its `*FRICTION`.
+    pub friction: Option<Friction>,
+}
+
+/// `*FRICTION`: the shear stress a contact point takes while it sticks is `stick_slope` times
+/// its tangential displacement, up to `coefficient` times the contact pressure.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Friction {
+    pub coefficient: f64,
+    pub stick_slope: f64,
+}
+
+/// `*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=`: the contact pressure as a function of the
+/// clearance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PressureOverclosure {
+    /// The pressure is `slope` times the penetration. Node-to-surface contact rounds the
+    /// kink at zero clearance off: `tension` is the tension it lets the pressure go to at a
+    /// large clearance (`None`: not given), and a slave node gets a contact element up to
+    /// the clearance `clearance` times the root of its area.
+    Linear {
+        slope: f64,
+        tension: Option<f64>,
+        clearance: f64,
+    },
+    /// As `Linear`, but the surfaces also hold together in tension and never slide: the
+    /// stick slope of `*FRICTION` holds them in the tangential directions.
+    Tied { slope: f64 },
+    /// The pressure is `pressure` at zero clearance and a hundredth of it at the clearance
+    /// `clearance`, exponential in between and beyond.
+    Exponential { clearance: f64, pressure: f64 },
+}
+
+/// `*CONTACT PAIR, TYPE=`: how the slave surface is kept out of the master surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactFormulation {
+    /// One contact element per slave node.
+    NodeToSurface,
+    /// One contact element per integration point of the slave faces.
+    SurfaceToSurface,
+}
+
+/// `*CONTACT PAIR`: the slave surface (the first one on the card) may not penetrate the
+/// master surface.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContactPair {
+    /// Index into `Model::surface_interactions`.
+    pub interaction: usize,
+    pub formulation: ContactFormulation,
+    /// A surface of element faces, or with [`ContactFormulation::NodeToSurface`] one of
+    /// nodes: if both have the name, that of nodes.
+    pub slave: String,
+    pub master: String,
+    pub adjust: Option<Adjust>,
+}
+
+/// `ADJUST=` on `*CONTACT PAIR`: the slave nodes that are moved onto the master surface
+/// before the first step.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Adjust {
+    /// The nodes that are no further from the master surface than this, and all that
+    /// penetrate it.
+    Distance(f64),
+    /// The nodes of this node set.
+    NodeSet(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -319,6 +397,14 @@ impl Equation {
 }
 
 impl Model {
+    /// Whether the contact of the model is node-to-surface. ccx has one formulation for
+    /// all pairs of a model, and writes the contact output of the two differently.
+    pub fn node_to_surface_contact(&self) -> bool {
+        self.contact_pairs
+            .iter()
+            .any(|pair| pair.formulation == ContactFormulation::NodeToSurface)
+    }
+
     pub fn node(&self, id: NodeId) -> Option<[f64; 3]> {
         self.nodes.get(id).copied().flatten()
     }
@@ -384,12 +470,18 @@ pub enum ElementOutput {
     Coordinates,
     /// CENT: the element's centrifugal speed squared, one row per element.
     Centrifugal,
+    /// ELSE: the element's internal energy, one row per element.
+    InternalEnergy,
 }
 
 #[derive(Debug, Clone)]
 pub struct ElementPrint {
     pub set: String,
     pub output: ElementOutput,
+    /// `TOTALS=`: the total over the set, after the rows (`Yes`) or in their place (`Only`).
+    /// Only [`ElementOutput::InternalEnergy`] has a total; ccx prints the other outputs the
+    /// same whatever the value (printout.f).
+    pub totals: Totals,
     /// `GLOBAL=YES`; otherwise elements with an orientation print in their material axes.
     pub global: bool,
 }
@@ -400,18 +492,44 @@ pub struct SectionPrint {
     pub surface: String,
 }
 
-/// `.dat` print requests; ccx keeps all requests in one list (prlab) and writes node and
-/// element prints in that order, then the section prints in theirs (printout.f, then
+/// What `*CONTACT PRINT` prints per contact element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactOutput {
+    /// CDIS: the clearance and the relative tangential displacements.
+    Displacement,
+    /// CSTR: the contact pressure and the shear stresses.
+    Stress,
+    /// CELS: the energy of the contact spring.
+    SpringEnergy,
+    /// CF: the statistics of the contact force of one contact pair (an index into
+    /// `Model::contact_pairs`), named on the card by `SLAVE=` and `MASTER=`.
+    Force { pair: usize },
+}
+
+/// One output of a `*CONTACT PRINT` card: a row per contact element of the model, or the
+/// force statistics of a contact pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContactPrint {
+    pub output: ContactOutput,
+    /// `TOTALS=`: for [`ContactOutput::SpringEnergy`] the total over the contact elements,
+    /// after the rows (`Yes`) or in their place (`Only`). The other outputs have no total:
+    /// ccx prints them the same with `Yes` and not at all with `Only` (printout.f).
+    pub totals: Totals,
+}
+
+/// `.dat` print requests; ccx keeps all requests in one list (prlab) and writes node, element
+/// and contact prints in that order, then the section prints in theirs (printout.f, then
 /// printoutface.f).
 #[derive(Debug, Clone)]
 pub enum PrintRequest {
     Node(NodePrint),
     Element(ElementPrint),
     Section(SectionPrint),
+    Contact(ContactPrint),
 }
 
 /// `.frd` output requests. ccx writes the blocks in a fixed order (DISP, STRESS,
-/// TOSTRAIN, FORC, PE, SDV, ERROR), independent of the request order.
+/// TOSTRAIN, FORC, PE, SDV, CONTACT, ERROR), independent of the request order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FileRequests {
     /// `*NODE FILE` U.
@@ -433,6 +551,8 @@ pub struct FileRequests {
     /// The stress error estimate (ERROR block): `*EL FILE` ERR, also turned on by S and off
     /// by NOE, label by label (ccx noelfiles.f).
     pub stress_error: bool,
+    /// `*CONTACT FILE` CDIS or CSTR: either one asks for the whole CONTACT block.
+    pub contact: bool,
 }
 
 /// The analysis a step runs: its procedure card.
@@ -629,6 +749,9 @@ pub struct Controls {
     /// `*VISCO, CETOL=`: the largest creep strain error an increment of a `*VISCO` step may
     /// have (ccx `ctrl(40)`); not positive until a `*VISCO` card gives it.
     pub cetol: f64,
+    /// The smallest and the largest factor the line search of surface-to-surface contact
+    /// scales a correction by (ccx `sminls`, `smaxls`).
+    pub line_search: (f64, f64),
 }
 
 impl Default for Controls {
@@ -655,6 +778,7 @@ impl Default for Controls {
             qa0: 0.0,
             qau: 0.0,
             cetol: -1.0,
+            line_search: (0.25, 1.01),
         }
     }
 }
@@ -670,6 +794,9 @@ pub struct Step {
     /// The deck has a card that makes every step nonlinear (ccx `iperturb(1)=3`): a material
     /// card other than `*ELASTIC` and `*DENSITY`.
     pub nonlinear_material: bool,
+    /// The model has a contact pair (ccx `iperturb(1)=2`, contactpairs.f): the step is solved
+    /// by the nonlinear procedure, with the kinematics `nonlinear_geometry` selects.
+    pub contact: bool,
     /// Increments of a nonlinear step; unused by a linear one.
     pub incrementation: Incrementation,
     /// SPCs active in the step with their end-of-step values (amplitudes applied).
@@ -697,12 +824,27 @@ pub struct Step {
     /// for the last increment of the step (ccx jout: one value for the job, set by the last
     /// `FREQUENCY=n` on a print or file card read so far; default 1).
     pub output_frequency: usize,
+    /// The surface interactions that `*CHANGE FRICTION` and `*CHANGE SURFACE BEHAVIOR` of
+    /// this step or an earlier one have changed, as they hold in this step, by their index in
+    /// `Model::surface_interactions`.
+    pub changed_interactions: BTreeMap<usize, SurfaceInteraction>,
 }
 
 impl Step {
+    /// The surface interaction `index` of `model` as it holds in this step.
+    pub fn surface_interaction<'a>(
+        &'a self,
+        model: &'a Model,
+        index: usize,
+    ) -> &'a SurfaceInteraction {
+        self.changed_interactions
+            .get(&index)
+            .unwrap_or(&model.surface_interactions[index])
+    }
+
     /// Solved by the nonlinear procedure, in increments and iterations (ccx nonlingeo.c),
     /// and not by the direct linear static step.
     pub fn nonlinear(&self) -> bool {
-        self.nonlinear_geometry || self.nonlinear_material
+        self.nonlinear_geometry || self.nonlinear_material || self.contact
     }
 }

@@ -1,7 +1,8 @@
 //! The nonlinear static procedure (ccx nonlingeo.c): the step is divided into increments, and
 //! each increment is solved by Newton-Raphson iterations on the element states, checked for
 //! equilibrium as ccx checks it (checkconvergence.c). With NLGEOM the element states are total
-//! Lagrangian; without it (a deck with a nonlinear material) they are small-strain.
+//! Lagrangian; without it (a deck with a nonlinear material or a contact pair) they are
+//! small-strain.
 //!
 //! A `*VISCO` step is the same procedure with creep acting in the material laws; its
 //! increments must also keep the creep strain error of every integration point within
@@ -15,21 +16,32 @@
 //! Each integration point keeps the values of the last converged increment (committed); a
 //! material law is evaluated from them in every iteration, so an attempt that is cut back
 //! leaves nothing behind.
+//!
+//! With a contact pair the contact elements join the element states: made at the start of
+//! every increment and anew in every iteration from the second on, with ccx's line search on
+//! the correction and its convergence rules for surface-to-surface contact: a reattempt
+//! iterates on a softened contact until it converges, the first reattempt of an increment
+//! keeps its size, and a step that ends with tension in the contact area gets a zero-size
+//! increment appended. From the moment a step has a contact element with friction its
+//! tangent is not symmetric and is solved as such, as in ccx.
 
 mod control;
 
 use std::collections::BTreeMap;
 
-use control::{Convergence, StepSize, Verdict};
+use control::{ContactChange, Convergence, StepSize, Verdict};
 
 use crate::analysis::{self, Attempt, Iterate, StepResult};
 use crate::constraints::DofMap;
+use crate::contact::{self, Contact, ContactElement, IncrementTime};
 use crate::elements::{ElementState, Kinematics, PointState};
 use crate::error::{Error, Result};
 use crate::input::Deck;
 use crate::material::{Response, Time};
-use crate::model::{AmplitudeValue, Dof, ElementId, Model, NodeId, Procedure, Step};
-use crate::solver::LinearSolver;
+use crate::model::{
+    AmplitudeValue, ContactFormulation, Dof, ElementId, Model, NodeId, Procedure, Step,
+};
+use crate::solver::{BlockMatrix, LinearSolver};
 use crate::timing::{PhaseTimes, timed};
 
 /// Where a nonlinear step starts.
@@ -56,6 +68,8 @@ pub struct Carry {
     /// The integration points at the end of the last nonlinear step, per element in model
     /// order (ccx `sti`, `eme`, `xstate`); `None` before the first one.
     points: Option<Vec<Vec<PointState>>>,
+    /// The contact points at the end of the last nonlinear step and their state.
+    contact: contact::Committed,
 }
 
 impl Carry {
@@ -124,7 +138,13 @@ pub fn solve_step(
     let incrementation = step.incrementation;
     let period = step.time_period;
     let creep = step.procedure == Procedure::Visco;
-    let (mut convergence, mut sizes) = controls_of(step, carry.average_force);
+    let committed_contact = std::mem::take(&mut carry.contact);
+    let mut contact = Contact::new(model, step, committed_contact).map(|contact| ContactStep {
+        contact,
+        count_before: 0,
+    });
+    let formulation = contact.as_ref().map(|c| c.contact.formulation());
+    let (mut convergence, mut sizes) = controls_of(step, carry.average_force, formulation);
     let fail = |increment: usize, message: &str| Error::NoConvergence {
         step: start.number,
         increment,
@@ -159,6 +179,15 @@ pub fn solve_step(
         step_at.prescribed_displacements = prescribed;
         let dofs = DofMap::new(model, &deck.equations, &step_at)?;
 
+        let contact_time = IncrementTime {
+            first_step: start.number == 1,
+            start: sizes.done,
+            end: fraction,
+        };
+        let reattempt = sizes.cutbacks > 0;
+        if let Some(ContactStep { contact, .. }) = &mut contact {
+            contact.start_increment(model, &u, contact_time, reattempt)?;
+        }
         let (predicted, prediction) = predicted(&u, velocity.as_deref(), increment_time, &dofs);
         convergence.start_attempt(prediction);
         let unknowns = dofs.free_values(&predicted);
@@ -198,16 +227,21 @@ pub fn solve_step(
             iterate: &iterate,
             committed: committed_points,
             fraction,
+            contact_time,
+            reattempt,
             linear_start,
             direct: incrementation.direct,
+            line_search: incrementation.controls.line_search,
         };
         let Iterated {
             outcome,
             iterations: iteration,
             trial,
             states,
+            contact: contact_elements,
         } = equilibrium.iterate(
             (unknowns, trial, states),
+            contact.as_mut(),
             times,
             &mut carry.average_force,
             &mut convergence,
@@ -245,6 +279,9 @@ pub fn solve_step(
                 .collect(),
         );
         u.clone_from(&trial);
+        if let Some(ContactStep { contact, .. }) = &mut contact {
+            contact.commit(&contact_elements);
+        }
         // ccx nonlingeo.c (jprint): every n-th converged increment and the last one.
         unwritten += 1;
         if unwritten == step.output_frequency || sizes.finished() {
@@ -252,19 +289,82 @@ pub fn solve_step(
             on_output(Output::Converged(Increment {
                 number: increment,
                 total_time,
-                result: analysis::result_from_states(model, &dofs, trial, &states),
+                result: analysis::result_from_states(
+                    model,
+                    &dofs,
+                    trial,
+                    &states,
+                    &contact_elements,
+                ),
             }))?;
         }
         // The converged points are what the laws start the next increment from.
         committed = Some(states.into_iter().map(|state| state.points).collect());
     }
     carry.points = committed;
+    if let Some(ContactStep { contact, .. }) = contact {
+        carry.contact = contact.into_committed();
+    }
     Ok(u)
 }
 
+/// The contact pair of a step and what ccx's convergence check keeps of it.
+struct ContactStep {
+    contact: Contact,
+    /// The number of contact elements before they were last made anew (ccx `neold`).
+    count_before: usize,
+}
+
+impl ContactStep {
+    /// ccx nonlingeo.c: from the second iteration of an attempt on the contact elements are
+    /// made anew at the displacements `trial`; a change of their number beyond the tolerance
+    /// keeps the iteration from converging. With node-to-surface contact they are made anew
+    /// up to the eighth iteration only, and any change of their number counts.
+    fn renew(
+        &mut self,
+        model: &Model,
+        trial: &[[f64; 3]],
+        time: IncrementTime,
+        iteration: usize,
+        reattempt: bool,
+    ) -> ContactChange {
+        let node_to_surface = self.contact.formulation() == ContactFormulation::NodeToSurface;
+        let frozen = node_to_surface && iteration > LAST_NODE_TO_SURFACE_REGENERATION;
+        let mut significant = false;
+        if iteration > 1 && !frozen {
+            self.count_before = self.contact.count();
+            self.contact.regenerate(model, trial, time, reattempt);
+            let (before, now) = (self.count_before as f64, self.contact.count() as f64);
+            significant = if node_to_surface {
+                now != before
+            } else {
+                now < before * (1.0 - CONTACT_COUNT_TOLERANCE)
+                    || now > before * (1.0 + CONTACT_COUNT_TOLERANCE)
+            };
+        }
+        ContactChange {
+            significant,
+            difference: self.contact.count() as i64 - self.count_before as i64,
+        }
+    }
+}
+
+/// ccx nonlingeo.c: with node-to-surface contact the contact elements are made anew up to
+/// this iteration of an attempt and kept as they are from then on.
+const LAST_NODE_TO_SURFACE_REGENERATION: usize = 8;
+
+/// ccx `delcon`: the relative change of the number of surface-to-surface contact elements
+/// up to which an iteration may converge.
+const CONTACT_COUNT_TOLERANCE: f64 = 0.001;
+
 /// The convergence check and the increment sizes of a step, from its controls.
-/// `average_force` is the one the previous nonlinear step ended with.
-fn controls_of(step: &Step, average_force: f64) -> (Convergence, StepSize) {
+/// `average_force` is the one the previous nonlinear step ended with; `contact` is the
+/// formulation of the contact pairs of the model, if it has any.
+fn controls_of(
+    step: &Step,
+    average_force: f64,
+    contact: Option<ContactFormulation>,
+) -> (Convergence, StepSize) {
     let incrementation = step.incrementation;
     let period = step.time_period;
     let controls = incrementation.controls;
@@ -274,13 +374,17 @@ fn controls_of(step: &Step, average_force: f64) -> (Convergence, StepSize) {
         incrementation.direct,
         average_force,
         creep.then_some(controls.cetol),
+        contact,
     );
     let sizes = StepSize::new(
         controls,
         incrementation.direct,
-        incrementation.initial / period,
-        incrementation.minimum / period,
-        incrementation.maximum / period,
+        (
+            incrementation.initial / period,
+            incrementation.minimum / period,
+            incrementation.maximum / period,
+        ),
+        contact,
     );
     (convergence, sizes)
 }
@@ -339,20 +443,26 @@ struct Equilibrium<'a> {
     committed: Option<&'a [Vec<PointState>]>,
     /// The fraction of the step at the end of the increment.
     fraction: f64,
+    contact_time: IncrementTime,
+    /// Whether this is a reattempt of the increment (ccx `icutb` > 0).
+    reattempt: bool,
     /// Whether the first iteration is the linear one of a step that changes its prescribed
     /// displacements.
     linear_start: bool,
     /// Whether the step has fixed increments (DIRECT).
     direct: bool,
+    /// The smallest and the largest factor of the line search.
+    line_search: (f64, f64),
 }
 
 /// How the equilibrium iterations of an attempt ended.
 struct Iterated {
     outcome: Outcome,
     iterations: usize,
-    /// The displacements and the element states of the last iteration.
+    /// The displacements, the element states and the contact elements of the last iteration.
     trial: Vec<[f64; 3]>,
     states: Vec<ElementState>,
+    contact: Vec<ContactElement>,
 }
 
 impl Equilibrium<'_> {
@@ -362,6 +472,7 @@ impl Equilibrium<'_> {
     fn iterate(
         &self,
         (mut unknowns, mut trial, mut states): (Vec<f64>, Vec<[f64; 3]>, Vec<ElementState>),
+        mut contact: Option<&mut ContactStep>,
         times: &mut PhaseTimes,
         carried_force: &mut f64,
         convergence: &mut Convergence,
@@ -374,8 +485,32 @@ impl Equilibrium<'_> {
             ..
         } = *self;
         let model = &deck.model;
+        let time = self.contact_time;
+        let formulation = contact.as_ref().map(|c| c.contact.formulation());
+        let surface_to_surface = formulation == Some(ContactFormulation::SurfaceToSurface);
+        let contact_at =
+            |contact: &Option<&mut ContactStep>, trial: &[[f64; 3]], softening: f64| {
+                contact
+                    .as_ref()
+                    .map(|c| c.contact.elements(model, trial, time, softening))
+                    .unwrap_or_default()
+            };
+        let mut elements;
         let mut iteration = 1;
         let outcome = loop {
+            let contact_change = contact
+                .as_deref_mut()
+                .map(|contact| contact.renew(model, &trial, time, iteration, self.reattempt));
+            // ccx `kscale`: a reattempt iterates on a softened contact until it converges.
+            let softening = convergence.contact_softening();
+            elements = contact_at(&contact, &trial, softening);
+            if self.linear_start && iteration == 1 {
+                // ccx resultsmech.f leaves the contact forces out of the linear iteration;
+                // the contact stiffness is in its matrix.
+                for element in &mut elements {
+                    element.forces.fill(0.0);
+                }
+            }
             // ccx e_c3d.f: under NLGEOM pressures act on the geometry the tangent is assembled
             // at, so they lag one iteration and add no load stiffness; on the reference
             // geometry in the linear first iteration and without NLGEOM.
@@ -383,26 +518,60 @@ impl Equilibrium<'_> {
                 iterate.kinematics == Kinematics::Large && !(self.linear_start && iteration == 1);
             let geometry = follows.then_some(trial.as_slice());
             let external = self.ramp.external_at(model, self.fraction, geometry);
-            let (matrix, rhs) = timed(&mut times.assemble, || {
-                analysis::assemble_states(model, dofs, &states, &external)
-            })?;
-            let correction = analysis::solve_tangent(self.solver, matrix, &rhs, times)?;
-            for (x, dx) in unknowns.iter_mut().zip(&correction) {
-                *x += dx;
+            // ccx nonlingeo.c (`nasym`): friction makes the tangent unsymmetric.
+            let unsymmetric = contact.as_ref().is_some_and(|c| c.contact.unsymmetric());
+            let (mut correction, rhs) = if unsymmetric {
+                let solve = analysis::solve_unsymmetric;
+                self.correction(&states, &elements, &external, solve, times)?
+            } else {
+                let solve = analysis::solve_tangent;
+                self.correction(&states, &elements, &external, solve, times)?
+            };
+            let at = |unknowns: &[f64], times: &mut PhaseTimes| -> Result<_> {
+                let trial = dofs.displacements(unknowns, model.nodes.len());
+                let states = timed(&mut times.recovery, || {
+                    element_states(deck, &trial, iterate, self.committed)
+                })?;
+                let elements = contact_at(&contact, &trial, softening);
+                let residual = analysis::residual(model, dofs, &states, &elements, &external);
+                Ok((trial, states, elements, residual))
+            };
+            let corrected = |correction: &[f64]| -> Vec<f64> {
+                let corrected = unknowns.iter().zip(correction);
+                corrected.map(|(x, dx)| x + dx).collect()
+            };
+            // ccx nonlingeo.c: the line search of static surface-to-surface contact, not in
+            // the first iteration: the correction is scaled to where the residual along it,
+            // taken as linear between its start and its end, vanishes. ccx takes the largest
+            // correction over both the whole and the scaled one (resultsini.c is run on each).
+            let mut largest_correction = max_abs(&correction);
+            if iteration != 1
+                && surface_to_surface
+                && contact.as_ref().is_some_and(|c| c.contact.count() > 0)
+            {
+                let (.., full_residual) = at(&corrected(&correction), times)?;
+                let along = |residual: &[f64]| -> f64 {
+                    correction.iter().zip(residual).map(|(c, r)| c * r).sum()
+                };
+                let factor =
+                    line_search_factor(along(&rhs), along(&full_residual), self.line_search);
+                for dx in &mut correction {
+                    *dx *= factor;
+                }
+                largest_correction = largest_correction.max(max_abs(&correction));
             }
-            trial = dofs.displacements(&unknowns, model.nodes.len());
-            states = timed(&mut times.recovery, || {
-                element_states(deck, &trial, iterate, self.committed)
-            })?;
-            let residual = analysis::residual(model, dofs, &states, &external);
-            let average_force = average_force(&states);
+            unknowns = corrected(&correction);
+            let residual;
+            (trial, states, elements, residual) = at(&unknowns, times)?;
+            let average_force = average_force(&states, &elements);
             *carried_force = average_force;
             let verdict = convergence.check(
                 iteration,
                 max_abs(&residual),
-                max_abs(&correction),
+                largest_correction,
                 average_force,
                 creep_error(&states),
+                contact_change,
             );
             let verdict = law_cut_back(verdict, &states, self.direct);
             let failed = |message| Outcome::Failed(message, residual);
@@ -410,7 +579,14 @@ impl Equilibrium<'_> {
                 Verdict::Continue => iteration += 1,
                 Verdict::Converged => {
                     convergence.finish_increment(average_force);
-                    sizes.converged(iteration);
+                    if let Err(message) = sizes.converged(iteration) {
+                        break failed(message);
+                    }
+                    // ccx looks for tension in the contact area only with surface-to-surface
+                    // contact, and only where no pair is tied.
+                    if surface_to_surface && contact.as_ref().is_some_and(|c| !c.contact.tied()) {
+                        sizes.end_contact_increment(contact::pressure_ratio(&elements));
+                    }
                     break Outcome::Converged;
                 }
                 Verdict::CutBack { factor, .. } => {
@@ -428,7 +604,48 @@ impl Equilibrium<'_> {
             iterations: iteration,
             trial,
             states,
+            contact: elements,
         })
+    }
+}
+
+/// How a tangent assembled as a matrix `M` is solved.
+type Solve<M> = fn(&dyn LinearSolver, M, &[f64], &mut PhaseTimes) -> Result<Vec<f64>>;
+
+impl Equilibrium<'_> {
+    /// The correction of an iteration and the residual it is solved from, with the tangent
+    /// assembled as the matrix `solve` takes.
+    fn correction<M: BlockMatrix>(
+        &self,
+        states: &[ElementState],
+        contact: &[ContactElement],
+        external: &[[f64; 3]],
+        solve: Solve<M>,
+        times: &mut PhaseTimes,
+    ) -> Result<(Vec<f64>, Vec<f64>)> {
+        let (matrix, rhs) = timed(&mut times.assemble, || {
+            analysis::assemble_states(&self.deck.model, self.dofs, states, contact, external)
+        })?;
+        Ok((solve(self.solver, matrix, &rhs, times)?, rhs))
+    }
+}
+
+/// ccx nonlingeo.c: the factor of the line search from the work of the residual along the
+/// correction before it (`before`) and after the whole of it (`after`), within its `limits`.
+fn line_search_factor(before: f64, after: f64, limits: (f64, f64)) -> f64 {
+    let (smallest, largest) = limits;
+    if (before - after).abs() < 1e-30 {
+        return 1.0;
+    }
+    let factor = before / (before - after);
+    // Not `clamp`: a deck may give a smallest factor above the largest, which ccx takes as
+    // it is.
+    if factor > largest {
+        largest
+    } else if factor < smallest {
+        smallest
+    } else {
+        factor
     }
 }
 
@@ -698,11 +915,14 @@ fn creep_error(states: &[ElementState]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// ccx `qa`: the mean absolute element internal force component (resultsmech.f, results.c).
-fn average_force(states: &[ElementState]) -> f64 {
-    let (sum, count) = states.iter().fold((0.0, 0), |(sum, count), state| {
-        let total: f64 = state.forces.iter().map(|f| f.abs()).sum();
-        (sum + total, count + state.forces.len())
+/// ccx `qa`: the mean absolute internal force component of the elements, contact elements
+/// included (resultsmech.f, results.c).
+fn average_force(states: &[ElementState], contact: &[ContactElement]) -> f64 {
+    let forces = states.iter().map(|state| &state.forces);
+    let forces = forces.chain(contact.iter().map(|element| &element.forces));
+    let (sum, count) = forces.fold((0.0, 0), |(sum, count), forces| {
+        let total: f64 = forces.iter().map(|f| f.abs()).sum();
+        (sum + total, count + forces.len())
     });
     if count == 0 { 0.0 } else { sum / count as f64 }
 }
@@ -715,6 +935,17 @@ fn max_abs(values: &[f64]) -> f64 {
 mod tests {
     use super::*;
     use crate::elements::ElementStiffness;
+
+    #[test]
+    fn the_line_search_factor_stays_within_the_limits_of_the_controls() {
+        // The residual along the correction falls from 1 to -1: it vanishes halfway.
+        assert_eq!(line_search_factor(1.0, -1.0, (0.25, 1.01)), 0.5);
+        assert_eq!(line_search_factor(1.0, -9.0, (0.25, 1.01)), 0.25);
+        assert_eq!(line_search_factor(1.0, 0.5, (0.25, 1.01)), 1.01);
+        // changefric and fricloop: both limits 1.
+        assert_eq!(line_search_factor(1.0, -1.0, (1.0, 1.0)), 1.0);
+        assert_eq!(line_search_factor(1.0, 0.5, (1.0, 1.0)), 1.0);
+    }
 
     fn state(cut_back: Option<f64>) -> ElementState {
         ElementState {

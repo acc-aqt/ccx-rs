@@ -117,15 +117,12 @@ fn unsupported_keyword_in_an_included_file_names_file_keyword_and_line() {
         &deck("*INCLUDE,INPUT=inc/a.inp\n", ""),
         &[
             ("inc/a.inp", "*INCLUDE,INPUT=inc/b.inp\n"),
-            ("inc/b.inp", "** comment\n\n*Surface Interaction,Name=X\n"),
+            ("inc/b.inp", "** comment\n\n*Rigid Body,Nset=X\n"),
         ],
     );
     assert_fails_with(
         result,
-        &[
-            "unsupported keyword *SURFACEINTERACTION",
-            "line 3 of inc/b.inp",
-        ],
+        &["unsupported keyword *RIGIDBODY", "line 3 of inc/b.inp"],
     );
 }
 
@@ -248,13 +245,13 @@ fn binary_reports_an_error_in_an_included_file_on_stderr_with_exit_code_201() {
         &deck("*INCLUDE,INPUT=inc/a.inp\n", ""),
         &[
             ("inc/a.inp", "*INCLUDE,INPUT=inc/b.inp\n"),
-            ("inc/b.inp", "** comment\n\n*Surface Interaction,Name=X\n"),
+            ("inc/b.inp", "** comment\n\n*Rigid Body,Nset=X\n"),
         ],
     );
     assert_eq!(run.exit_code, Some(201), "stdout:\n{}", run.stdout);
     for needle in [
-        "*ERROR reading input, line 3 of inc/b.inp: unsupported keyword *SURFACEINTERACTION",
-        "card: *SURFACEINTERACTION,NAME=X",
+        "*ERROR reading input, line 3 of inc/b.inp: unsupported keyword *RIGIDBODY",
+        "card: *RIGIDBODY,NSET=X",
     ] {
         assert!(
             run.stderr.contains(needle),
@@ -488,8 +485,8 @@ fn controls_other_than_time_incrementation_are_errors_in_a_deck_with_a_nonlinear
             "unsupported *CONTROLS PARAMETERS=FIELD in a deck with a nonlinear step",
         ),
         (
-            "*CONTROLS,PARAMETERS=LINE SEARCH\n",
-            "unsupported *CONTROLS PARAMETERS=LINESEARCH in a deck with a nonlinear step",
+            "*CONTROLS,PARAMETERS=CONTACT\n0.001,0.1,100,60\n",
+            "unsupported *CONTROLS PARAMETERS=CONTACT in a deck with a nonlinear step",
         ),
         (
             "*CONTROLS,RESET\n",
@@ -507,6 +504,37 @@ fn controls_other_than_time_incrementation_are_errors_in_a_deck_with_a_nonlinear
         assert_fails_with(
             solve_text("controls.inp", &text),
             &[message, "line 20 of controls.inp"],
+        );
+    }
+}
+
+#[test]
+fn line_search_controls_are_read_in_a_deck_with_a_nonlinear_step() {
+    // ccx runs its line search with surface-to-surface contact only.
+    let plain = succeeded(solve_text(
+        "plain.inp",
+        &nlgeom_deck(",NLGEOM", "*STATIC", ""),
+    ));
+    let controls = "*CONTROLS,PARAMETERS=LINE SEARCH\n,1.,1.,\n";
+    let text = nlgeom_deck(",NLGEOM", "*STATIC", controls);
+    let analysis = succeeded(solve_text("controls.inp", &text));
+    assert_same_results(&analysis, &plain);
+}
+
+#[test]
+fn line_search_controls_take_one_line_of_five_numbers() {
+    for (data, message) in [
+        (
+            "4,0.25,1.01,1.,1.,3.\n",
+            "field 6 is beyond the five fields",
+        ),
+        ("4,0.25\n4,0.25\n", "takes at most one data line"),
+        ("4,X\n", "controls.inp"),
+    ] {
+        let card = format!("*CONTROLS,PARAMETERS=LINE SEARCH\n{data}");
+        assert_fails_with(
+            solve_text("controls.inp", &deck(&card, "")),
+            &[message, "controls.inp"],
         );
     }
 }
@@ -718,19 +746,22 @@ fn a_nonlinear_static_card_without_data_line_warns_that_ccx_uses_its_defaults() 
 }
 
 #[test]
-fn el_file_position_averaged_at_nodes_has_no_effect_and_warns_as_in_ccx() {
+fn el_file_position_has_no_effect_and_warns_as_in_ccx() {
     let plain = succeeded(solve_text("position.inp", &deck("", "*EL FILE\nS\n")));
-    let text = deck("", "*EL FILE, POSITION=AVERAGED AT NODES\nS\n");
-    let analysis = succeeded(solve_text("position.inp", &text));
-    assert_same_results(&analysis, &plain);
-    let [Diagnostic::Warning(warning)] = analysis.diagnostics.as_slice() else {
-        panic!("expected one warning, got {:?}", analysis.diagnostics);
-    };
-    for needle in [
-        "of position.inp",
-        "POSITION=AVERAGED AT NODES has no effect",
-    ] {
-        assert!(warning.contains(needle), "{warning}");
+    for position in ["AVERAGED AT NODES", "NODES", "INTEGRATION POINTS"] {
+        let text = deck("", &format!("*EL FILE, POSITION={position}\nS\n"));
+        let analysis = succeeded(solve_text("position.inp", &text));
+        assert_same_results(&analysis, &plain);
+        let [Diagnostic::Warning(warning)] = analysis.diagnostics.as_slice() else {
+            panic!("expected one warning, got {:?}", analysis.diagnostics);
+        };
+        for needle in [
+            "of position.inp",
+            "POSITION= has no effect",
+            "values at the nodes",
+        ] {
+            assert!(warning.contains(needle), "{warning}");
+        }
     }
 }
 
@@ -752,13 +783,4 @@ fn nlgeom_on_visco_has_no_effect_and_warns_as_in_ccx() {
     for needle in ["of visco.inp", "*VISCO: NLGEOM has no effect"] {
         assert!(warning.contains(needle), "{warning}");
     }
-}
-
-#[test]
-fn el_file_position_at_the_integration_points_is_unsupported() {
-    let text = deck("", "*EL FILE, POSITION=INTEGRATION POINTS\nS\n");
-    assert_fails_with(
-        solve_text("position.inp", &text),
-        &["unsupported POSITION=INTEGRATIONPOINTS on *EL FILE"],
-    );
 }

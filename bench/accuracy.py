@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -47,6 +48,19 @@ _LOCKING = (
     "linear {0}: constant strain in the bending plane locks in bending (shear "
     "locking); converges at the expected rate but reaches 1% only beyond n=16 "
     "(70k DOF, the finest linear level)"
+)
+_CONTACT_SURFACE_STRESS = (
+    "linear {0}: both quantities are read from the nodal stress on the contact surface, a "
+    "first-order value that scatters from node to node where the two meshes do not match; "
+    "{1} (30k DOF, the finest level). ccx 2.24 gives the same values, and the quadratic "
+    "elements meet the limit"
+)
+_SPOT_CONTACT = (
+    "linear {0}: flat faces, so a polygon of 4n sides lies in one of 5n and the two touch near "
+    "the corners only. The contact stress has rows for the points in contact alone, which carry "
+    "a multiple of the mean pressure: their mean is {1} high at n=64 (220k DOF, the finest "
+    "level), falling at rate 1. The resultant of the contact pressure is within 0.01% there. "
+    "ccx 2.24 gives the same values, and the quadratic elements meet the limit"
 )
 EXCEPTIONS = {
     ("cantilever", "C3D4", "tip_deflection"): _LOCKING.format("tetrahedra"),
@@ -102,6 +116,31 @@ EXCEPTIONS = {
             ("C3D6", "1.30%", 170),
         )
     },
+    **{
+        (benchmark, kind, "contact_pressure"): _SPOT_CONTACT.format(kind, high)
+        for benchmark in ("concentric_cylinders", "concentric_cylinders_outer_slave")
+        for kind, high in (("C3D8", "227%"), ("C3D8R", "188%"), ("C3D4", "230%"), ("C3D6", "227%"))
+    },
+    **{
+        ("hertz", kind, quantity): _CONTACT_SURFACE_STRESS.format(kind, what)
+        for kind, quantity, what in (
+            (
+                "C3D8",
+                "contact_radius",
+                "the radius is +1.2, +18.9, +5.7% off at n=8, 12, 16 without settling",
+            ),
+            (
+                "C3D8",
+                "peak_pressure",
+                "the peak pressure stays +5.8, +4.4, +5.3% high at n=8, 12, 16",
+            ),
+            (
+                "C3D4",
+                "contact_radius",
+                "the radius is -28.5, -19.0, -13.9% off at n=8, 12, 16 (rate about 1)",
+            ),
+        )
+    },
     (
         "nafems_le10",
         "C3D4",
@@ -125,19 +164,21 @@ def run_solver(exe, case, workdir):
     workdir.mkdir(parents=True, exist_ok=True)
     (workdir / "job.inp").write_text(case.deck)
     env = dict(os.environ, OMP_NUM_THREADS="1")
+    started = time.perf_counter()
     result = subprocess.run(
         [str(exe), "-i", "job"], cwd=workdir, env=env, capture_output=True, text=True
     )
+    seconds = time.perf_counter() - started
     if result.returncode != 0:
         raise RuntimeError(
             f"{exe} failed on {case.name}:\n{result.stdout[-2000:]}{result.stderr[-2000:]}"
         )
-    return outputs.read_dat(workdir / "job.dat"), outputs.read_frd(workdir / "job.frd")
+    return outputs.read_dat(workdir / "job.dat"), outputs.read_frd(workdir / "job.frd"), seconds
 
 
 def evaluate(benchmark, case, ccx_rs, ccx, work):
-    dat_rs, frd_rs = run_solver(ccx_rs, case, work / case.name / "ccx-rs")
-    dat_cx, frd_cx = run_solver(ccx, case, work / case.name / "ccx")
+    dat_rs, frd_rs, seconds_rs = run_solver(ccx_rs, case, work / case.name / "ccx-rs")
+    dat_cx, frd_cx, seconds_cx = run_solver(ccx, case, work / case.name / "ccx")
     mismatch = outputs.compare(dat_rs, dat_cx) or outputs.compare(frd_rs, frd_cx)
     ratio = max(outputs.gate_ratio(dat_rs, dat_cx), outputs.gate_ratio(frd_rs, frd_cx))
     shutil.rmtree(work / case.name)
@@ -162,6 +203,8 @@ def evaluate(benchmark, case, ccx_rs, ccx, work):
                 "outputs_agree": mismatch is None,
                 "gate_ratio": f"{ratio:.3g}",
                 "mismatch": mismatch or "",
+                "seconds_ccx_rs": f"{seconds_rs:.3g}",
+                "seconds_ccx": f"{seconds_cx:.3g}",
             }
         )
     return rows

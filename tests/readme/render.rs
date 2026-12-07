@@ -36,6 +36,8 @@ pub struct Classification {
     pub decks: Vec<String>,
     compared: usize,
     excluded: usize,
+    /// Decks that pass check mode but are neither stored nor compared.
+    not_stored: usize,
     expected_failures: usize,
 }
 
@@ -54,13 +56,14 @@ impl Classification {
     /// `expected_failures` one `<deck> <reason>` line per expected failure; `#` starts a comment.
     fn parse(classification: &str, expected_failures: &str) -> Self {
         let mut decks = Vec::new();
-        let (mut compared, mut excluded) = (0, 0);
+        let (mut compared, mut excluded, mut not_stored) = (0, 0, 0);
         for line in data_lines(classification) {
             let mut fields = line.split('\t');
             decks.push(fields.next().unwrap().to_string());
             match fields.next() {
                 Some("in-scope") => compared += 1,
                 Some("excluded") => excluded += 1,
+                Some("not-stored") => not_stored += 1,
                 _ => {}
             }
         }
@@ -68,11 +71,12 @@ impl Classification {
             decks,
             compared,
             excluded,
+            not_stored,
             expected_failures: data_lines(expected_failures).count(),
         }
     }
 
-    /// Decks that pass check mode, excluded decks included.
+    /// Decks that pass check mode and are stored, excluded decks included.
     pub fn in_scope(&self) -> usize {
         self.compared + self.excluded
     }
@@ -269,6 +273,10 @@ fn headline(classification: &Classification, tables: &Tables) -> String {
     let total = classification.decks.len();
     let coverage = classification.coverage();
     let expected_failures = classification.expected_failures;
+    let not_stored = match classification.not_stored {
+        0 => String::new(),
+        n => format!("; {n} more supported but not stored"),
+    };
     let accepted = count(&tables.keywords, Status::AcceptedNoEffect);
     let partial = tables
         .rows()
@@ -276,7 +284,7 @@ fn headline(classification: &Classification, tables: &Tables) -> String {
         .count();
     format!(
         "**{coverage} of {total} CalculiX test decks** ({:.1}%) pass the gate against ccx 2.24 \
-         ({} in scope, {} excluded, {expected_failures} expected failure{}).\n\n\
+         ({} in scope, {} excluded, {expected_failures} expected failure{}{not_stored}).\n\n\
          Supported: {} of {} analysis procedures, {} of {} element types and {} of {} keywords \
          ({partial} of these items partially; {accepted} more keywords are accepted but have no \
          effect).\n\n",
@@ -401,6 +409,30 @@ mod tests {
             text.starts_with(
                 "**1 of 4 CalculiX test decks** (25.0%) pass the gate against ccx 2.24 \
                  (3 in scope, 1 excluded, 1 expected failure).\n\n"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn headline_names_not_stored_decks_apart_from_the_decks_in_scope() {
+        let tables = Tables {
+            procedures: vec![],
+            elements: vec![],
+            keywords: vec![],
+        };
+        let classified = format!("{CLASSIFIED}e\tnot-stored\t2 MB input\n");
+        let classification = Classification::parse(&classified, "");
+        assert_eq!(
+            (classification.in_scope(), classification.coverage()),
+            (3, 2)
+        );
+        let text = headline(&classification, &tables);
+        assert!(
+            text.starts_with(
+                "**2 of 5 CalculiX test decks** (40.0%) pass the gate against ccx 2.24 \
+                 (3 in scope, 1 excluded, 0 expected failures; 1 more supported but not \
+                 stored).\n\n"
             ),
             "{text}"
         );

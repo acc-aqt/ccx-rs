@@ -63,11 +63,11 @@ pub fn parse(text: &str) -> Result<DatFile, String> {
     let mut increments: Vec<DatIncrement> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
-        if is_section_statistics(&lines, i) {
+        if let Some(statistics) = STATISTICS.iter().find(|s| s.starts_at(&lines, i)) {
             let increment = increments
                 .last_mut()
-                .ok_or("section statistics before first S T E P header")?;
-            i = parse_section_statistics(&lines, i, &mut increment.blocks)?;
+                .ok_or("statistics before first S T E P header")?;
+            i = statistics.parse(&lines, i, &mut increment.blocks)?;
             continue;
         }
         expect_blank(&lines, i)?;
@@ -136,58 +136,84 @@ pub fn parse(text: &str) -> Result<DatFile, String> {
     Ok(DatFile { increments })
 }
 
-const STATISTICS_HEADER: &str = " statistics for surface set ";
-
-/// The subheadings of a `*SECTION PRINT` statistics section (printoutface.f), in order.
-const STATISTICS_PARTS: [&str; 4] = [
-    "   total surface force (fx,fy,fz) and moment about the origin(mx,my,mz)",
-    "   center of gravity and mean normal",
-    "   moment about the center of gravity(mx,my,mz)",
-    "   area, normal force (+ = tension), shear force (size), torque and bending moment (size)",
-];
-
-/// Three blank lines, then a statistics header.
-fn is_section_statistics(lines: &[&str], i: usize) -> bool {
-    lines.get(i..i + 4).is_some_and(|l| {
-        l[..3].iter().all(|line| line.is_empty()) && l[3].starts_with(STATISTICS_HEADER)
-    })
+/// A statistics section: a header naming what it is for and the time, then parts of a
+/// subheading and one row each.
+struct Statistics {
+    /// Blank lines before the header.
+    blank_lines: usize,
+    /// The header up to the name of what the statistics are for.
+    header: &'static str,
+    /// The subheadings, in order.
+    parts: [&'static str; 4],
 }
 
-/// One statistics section starting at line `i`: each part becomes a one-row block named
-/// `statistics: <part>` for the surface. Returns the line after the section.
-fn parse_section_statistics(
-    lines: &[&str],
-    i: usize,
-    blocks: &mut Vec<DatBlock>,
-) -> Result<usize, String> {
-    let header = lines[i + 3];
-    let (set, time) = header[STATISTICS_HEADER.len()..]
-        .split_once(" and time ")
-        .ok_or_else(|| format!("line {}: no time in header: {header:?}", i + 4))?;
-    let time = parse_fortran_real(time.trim())
-        .filter(|_| time.len() == 14)
-        .ok_or_else(|| format!("line {}: bad time {time:?}", i + 4))?;
-    let mut i = i + 4;
-    for part in STATISTICS_PARTS {
-        expect_blank(lines, i)?;
-        if get(lines, i + 1)? != part {
-            return Err(format!(
-                "line {}: expected {part:?}, got {:?}",
-                i + 2,
-                lines[i + 1]
-            ));
-        }
-        expect_blank(lines, i + 2)?;
-        let row = parse_row(get(lines, i + 3)?).map_err(|e| format!("line {}: {e}", i + 4))?;
-        blocks.push(DatBlock {
-            kind: format!("statistics: {}", part.trim()),
-            set: set.to_string(),
-            time,
-            rows: vec![row],
-        });
-        i += 4;
+const STATISTICS: [Statistics; 2] = [
+    // `*SECTION PRINT` (printoutface.f).
+    Statistics {
+        blank_lines: 3,
+        header: " statistics for surface set ",
+        parts: [
+            "   total surface force (fx,fy,fz) and moment about the origin(mx,my,mz)",
+            "   center of gravity and mean normal",
+            "   moment about the center of gravity(mx,my,mz)",
+            "   area, normal force (+ = tension), shear force (size), torque and bending moment (size)",
+        ],
+    },
+    // `*CONTACT PRINT` CF of one contact pair (printoutcontact.f), named
+    // `<slave>, master set <master>`.
+    Statistics {
+        blank_lines: 2,
+        header: " statistics for slave set ",
+        parts: [
+            "   total surface force (fx,fy,fz) and moment about the origin (mx,my,mz)",
+            "   center of gravity and mean normal",
+            "   moment about the center of gravity(mx,my,mz)",
+            "   area,  normal force (+ = tension) and shear force (size)",
+        ],
+    },
+];
+
+impl Statistics {
+    /// The blank lines, then the header.
+    fn starts_at(&self, lines: &[&str], i: usize) -> bool {
+        lines.get(i..=i + self.blank_lines).is_some_and(|l| {
+            l[..self.blank_lines].iter().all(|line| line.is_empty())
+                && l[self.blank_lines].starts_with(self.header)
+        })
     }
-    Ok(i)
+
+    /// One statistics section starting at line `i`: each part becomes a one-row block named
+    /// `statistics: <part>`, its set the name in the header. Returns the line after the
+    /// section.
+    fn parse(&self, lines: &[&str], i: usize, blocks: &mut Vec<DatBlock>) -> Result<usize, String> {
+        let mut i = i + self.blank_lines;
+        let header = lines[i];
+        let (set, time) = header[self.header.len()..]
+            .split_once(" and time ")
+            .ok_or_else(|| format!("line {}: no time in header: {header:?}", i + 1))?;
+        let time = parse_time(time).map_err(|e| format!("line {}: {e}", i + 1))?;
+        i += 1;
+        for part in self.parts {
+            expect_blank(lines, i)?;
+            if get(lines, i + 1)? != part {
+                return Err(format!(
+                    "line {}: expected {part:?}, got {:?}",
+                    i + 2,
+                    lines[i + 1]
+                ));
+            }
+            expect_blank(lines, i + 2)?;
+            let row = parse_row(get(lines, i + 3)?).map_err(|e| format!("line {}: {e}", i + 4))?;
+            blocks.push(DatBlock {
+                kind: format!("statistics: {}", part.trim()),
+                set: set.to_string(),
+                time,
+                rows: vec![row],
+            });
+            i += 4;
+        }
+        Ok(i)
+    }
 }
 
 fn get<'a>(lines: &[&'a str], i: usize) -> Result<&'a str, String> {
@@ -228,10 +254,27 @@ fn parse_increment(line: &str) -> Option<u32> {
 /// The block kinds ccx writes without a blank before `for set` (printoutint.f).
 const KINDS_WITHOUT_BLANK: [&str; 1] = ["equivalent plastic strain (elem, integ.pnt.,pe)"];
 
+/// The set of a `*CONTACT PRINT` block of CDIS, CSTR or CELS, which ccx writes for all contact
+/// elements of the model (printout.f).
+pub const ALL_CONTACT_ELEMENTS: &str = "all contact elements";
+
+/// The header of the CELS total up to its time; it names no set (printout.f).
+const CONTACT_ENERGY_TOTAL_HEADER: &str = "total contact spring energy for time ";
+
 fn parse_block_header(line: &str) -> Result<(String, String, f64), String> {
     let body = line
         .strip_prefix(' ')
         .ok_or("header must start with one blank")?;
+    // Written without a blank between `time` and the e14.7 field.
+    if let Some((kind, time_text)) = body.split_once(" for all contact elements and time") {
+        let time = parse_time(time_text)?;
+        return Ok((kind.to_string(), ALL_CONTACT_ELEMENTS.to_string(), time));
+    }
+    if let Some(time_text) = body.strip_prefix(CONTACT_ENERGY_TOTAL_HEADER) {
+        let kind = CONTACT_ENERGY_TOTAL_HEADER.trim_end_matches(" for time ");
+        let time = parse_time(time_text)?;
+        return Ok((kind.to_string(), ALL_CONTACT_ELEMENTS.to_string(), time));
+    }
     let (kind, rest) = body
         .split_once("for set ")
         .ok_or_else(|| format!("not a block header: {line:?}"))?;
@@ -243,12 +286,15 @@ fn parse_block_header(line: &str) -> Result<(String, String, f64), String> {
     let (set, time_text) = rest
         .split_once(" and time ")
         .ok_or_else(|| format!("no time in header: {line:?}"))?;
+    Ok((kind.to_string(), set.to_string(), parse_time(time_text)?))
+}
+
+/// The e14.7 time field that ends a block header.
+fn parse_time(time_text: &str) -> Result<f64, String> {
     if time_text.len() != 14 {
         return Err(format!("time field must be e14.7, got {time_text:?}"));
     }
-    let time =
-        parse_fortran_real(time_text.trim()).ok_or_else(|| format!("bad time {time_text:?}"))?;
-    Ok((kind.to_string(), set.to_string(), time))
+    parse_fortran_real(time_text.trim()).ok_or_else(|| format!("bad time {time_text:?}"))
 }
 
 fn is_e13_6(token: &str) -> bool {

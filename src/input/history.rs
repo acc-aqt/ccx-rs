@@ -9,9 +9,9 @@ use std::sync::Arc;
 use super::loads::{Amplitudes, BodyLoadKind, BodyLoadSlots, LoadDatabase};
 use super::{Diagnostic, DiagnosticLog};
 use crate::model::{
-    Amplitude, AmplitudeValues, Controls, Dof, ElementId, ElementPrint, FileRequests,
+    Amplitude, AmplitudeValues, ContactPrint, Controls, Dof, ElementId, ElementPrint, FileRequests,
     Incrementation, LoadAmplitude, NodeId, NodeOutput, NodePrint, PrintRequest, Procedure,
-    RotationAxis, SectionPrint, Step,
+    RotationAxis, SectionPrint, Step, SurfaceInteraction,
 };
 
 /// `OP=` of a load or boundary card.
@@ -86,6 +86,11 @@ pub enum Request {
     },
     ElementFile(Vec<ElementFileLabel>),
     SectionPrint(Vec<SectionPrint>),
+    ContactPrint(Vec<ContactPrint>),
+    /// `*CONTACT FILE`; `block`: a label asks for the CONTACT block.
+    ContactFile {
+        block: bool,
+    },
 }
 
 /// A `*EL FILE` label.
@@ -117,6 +122,8 @@ enum CardKind {
     NodeFile,
     ElementFile,
     SectionPrint,
+    ContactPrint,
+    ContactFile,
 }
 
 impl CardKind {
@@ -131,6 +138,8 @@ impl CardKind {
             CardKind::NodeFile => "*NODEFILE",
             CardKind::ElementFile => "*ELFILE",
             CardKind::SectionPrint => "*SECTIONPRINT",
+            CardKind::ContactPrint => "*CONTACTPRINT",
+            CardKind::ContactFile => "*CONTACTFILE",
         }
     }
 
@@ -166,6 +175,8 @@ impl Request {
             },
             Request::ElementFile(_) => Request::ElementFile(Vec::new()),
             Request::SectionPrint(_) => Request::SectionPrint(Vec::new()),
+            Request::ContactPrint(_) => Request::ContactPrint(Vec::new()),
+            Request::ContactFile { .. } => Request::ContactFile { block: false },
         }
     }
 
@@ -176,6 +187,8 @@ impl Request {
             Request::NodeFile { .. } => CardKind::NodeFile,
             Request::ElementFile(_) => CardKind::ElementFile,
             Request::SectionPrint(_) => CardKind::SectionPrint,
+            Request::ContactPrint(_) => CardKind::ContactPrint,
+            Request::ContactFile { .. } => CardKind::ContactFile,
         }
     }
 }
@@ -218,12 +231,17 @@ pub struct StepHistory {
     nonlinear_geometry: bool,
     /// A material card made every step nonlinear (ccx `iperturb(1)=3`).
     nonlinear_material: bool,
+    /// The model has a contact pair (ccx `iperturb(1)=2`).
+    contact: bool,
     finished: Vec<Step>,
     /// The card kinds seen since the last `*STEP` (before the first one: in the model part).
     kinds_seen: Vec<CardKind>,
     open_step: Option<OpenStep>,
     /// The constants of the automatic incrementation, as the last `*CONTROLS` left them.
     controls: Controls,
+    /// The surface interactions the `*CHANGE` cards have changed so far, by their index in
+    /// the model.
+    changed_interactions: BTreeMap<usize, SurfaceInteraction>,
     diagnostics: DiagnosticLog,
 }
 
@@ -349,9 +367,16 @@ impl StepHistory {
     }
 
     /// True if the open step and every later one are solved by the nonlinear procedure: a
-    /// step has had NLGEOM, or the deck has a nonlinear material.
+    /// step has had NLGEOM, or the deck has a nonlinear material or a contact pair.
     pub fn nonlinear(&self) -> bool {
-        self.nonlinear_geometry || self.nonlinear_material
+        self.nonlinear_geometry || self.nonlinear_material || self.contact
+    }
+
+    /// The model has a contact pair: every step is solved by the nonlinear procedure (ccx
+    /// contactpairs.f sets `iperturb(1)=2`). Unlike a nonlinear material it leaves NLGEOM as
+    /// it is: without NLGEOM the steps keep small-strain kinematics.
+    pub fn contact_pair(&mut self) {
+        self.contact = true;
     }
 
     /// A material card that makes every step of the deck nonlinear (ccx's material readers
@@ -533,6 +558,25 @@ impl StepHistory {
         }
     }
 
+    /// `*CONTROLS, PARAMETERS=LINE SEARCH` (controlss.f): the smallest and the largest factor
+    /// of the line search; a `None` keeps the current value.
+    pub fn line_search(&mut self, smallest: Option<f64>, largest: Option<f64>) {
+        let limits = &mut self.controls.line_search;
+        limits.0 = smallest.unwrap_or(limits.0);
+        limits.1 = largest.unwrap_or(limits.1);
+    }
+
+    /// The surface interaction `index` as an earlier `*CHANGE` card left it, if one changed it.
+    pub fn changed_interaction(&self, index: usize) -> Option<&SurfaceInteraction> {
+        self.changed_interactions.get(&index)
+    }
+
+    /// `*CHANGE FRICTION`, `*CHANGE SURFACE BEHAVIOR`: the surface interaction `index` is
+    /// `interaction` from the open step on.
+    pub fn change_interaction(&mut self, index: usize, interaction: SurfaceInteraction) {
+        self.changed_interactions.insert(index, interaction);
+    }
+
     /// `*NO ANALYSIS`, which like ccx noanalysiss.f resets the step time period to 1.
     pub fn no_analysis_procedure(&mut self) -> Result<(), String> {
         let open = self
@@ -684,6 +728,17 @@ impl StepHistory {
                     }
                 }
             }
+            Request::ContactPrint(prints) => {
+                if replace {
+                    self.prints
+                        .retain(|p| !matches!(p, PrintRequest::Contact(_)));
+                }
+                self.prints
+                    .extend(prints.into_iter().map(PrintRequest::Contact));
+            }
+            Request::ContactFile { block } => {
+                self.files.contact = block || (self.files.contact && !replace);
+            }
             Request::NodeFile { labels, local } => {
                 if replace {
                     self.files.displacement = false;
@@ -780,6 +835,7 @@ impl StepHistory {
             time_period: step_time,
             nonlinear_geometry: self.nonlinear_geometry,
             nonlinear_material: self.nonlinear_material,
+            contact: self.contact,
             incrementation: Incrementation {
                 controls: self.controls,
                 ..open.incrementation
@@ -801,6 +857,7 @@ impl StepHistory {
             prints: self.prints.clone(),
             files: self.files,
             output_frequency: self.output_frequency.unwrap_or(1),
+            changed_interactions: self.changed_interactions.clone(),
         };
         if self.nonlinear() {
             self.check_nonlinear_loads(&step, step_amplitude)?;
