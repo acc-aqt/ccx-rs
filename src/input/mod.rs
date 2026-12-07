@@ -23,7 +23,9 @@ use std::rc::Rc;
 use crate::constraints::Equations;
 use crate::error::{Error, Result};
 use crate::material::Axes;
-use crate::model::{ElementOutput, LawDefinition, Material, Model, PrintRequest, Step};
+use crate::model::{
+    ContactOutput, ElementOutput, LawDefinition, Material, Model, PrintRequest, Step,
+};
 use cards::{Card, DataLine};
 use history::StepHistory;
 use sets::SetKind;
@@ -299,6 +301,8 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*NODEFILE", 100, DeckReader::read_node_file),
     Keyword::ordered("*ELFILE", 100, DeckReader::read_element_file),
     Keyword::ordered("*SECTIONPRINT", 100, DeckReader::read_section_print),
+    Keyword::ordered("*CONTACTPRINT", 100, DeckReader::read_contact_print),
+    Keyword::ordered("*CONTACTFILE", 100, DeckReader::read_contact_file),
     Keyword::ordered("*ENDSTEP", 100, DeckReader::read_end_step),
     Keyword::ordered("*CONTROLS", 100, DeckReader::read_controls),
     Keyword::ordered("*OUTPUT", 100, DeckReader::read_output),
@@ -409,22 +413,32 @@ impl DeckReader {
 }
 
 /// ccx CalculiX.c: the internal energy sums the work of every increment, so a nonlinear step
-/// cannot be the first to ask for it after an earlier step. ccx stops there with an error.
+/// cannot be the first to ask for an energy after an earlier step. ccx stops there with an
+/// error.
 fn check_energy_requested_from_start(steps: &[Step]) -> Result<()> {
-    let requested = |step: &Step| {
-        step.prints.iter().any(|print| {
-            matches!(
-                print,
-                PrintRequest::Element(print) if print.output == ElementOutput::InternalEnergy
-            )
+    let request = |step: &Step| {
+        step.prints.iter().find_map(|print| match print {
+            PrintRequest::Element(print) if print.output == ElementOutput::InternalEnergy => {
+                Some("ELSE on *EL PRINT")
+            }
+            PrintRequest::Contact(print) if print.output == ContactOutput::SpringEnergy => {
+                Some("CELS on *CONTACT PRINT")
+            }
+            _ => None,
         })
     };
-    match steps.iter().position(requested) {
-        Some(first) if first > 0 && steps[first].nonlinear() => Err(Error::Model(format!(
-            "in nonlinear calculations energy output requests must be specified in the first \
-             step, and step {} is the first with ELSE on *EL PRINT",
-            first + 1
-        ))),
+    let first = steps
+        .iter()
+        .enumerate()
+        .find_map(|(index, step)| request(step).map(|label| (index, label)));
+    match first {
+        Some((first, label)) if first > 0 && steps[first].nonlinear() => {
+            Err(Error::Model(format!(
+                "in nonlinear calculations energy output requests must be specified in the \
+                 first step, and step {} is the first with {label}",
+                first + 1
+            )))
+        }
         _ => Ok(()),
     }
 }

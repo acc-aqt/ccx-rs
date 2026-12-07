@@ -31,9 +31,12 @@ pub(super) struct ContactPoint {
 
 /// A contact element at given nodal positions.
 pub(super) struct ContactElementState {
+    pub clearance: f64,
     /// Contact pressure; negative (tension) while the element exists with a positive
     /// clearance.
     pub pressure: f64,
+    /// Energy of the spring: half the force times the clearance.
+    pub energy: f64,
     /// Internal forces, node-major: master nodes, then slave nodes.
     pub forces: Vec<f64>,
     /// Their derivative by the nodal positions, in the same order.
@@ -85,7 +88,9 @@ impl ContactPoint {
             }
         }
         ContactElementState {
+            clearance,
             pressure: -self.slope * clearance,
+            energy: force * clearance / 2.0,
             forces,
             tangent: ElementStiffness { size, values },
         }

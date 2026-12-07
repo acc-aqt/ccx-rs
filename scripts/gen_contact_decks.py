@@ -1,5 +1,6 @@
 """Generate the hand-written contact decks tests/decks/contact_*.inp (#143): two blocks, the
-upper one resting on the lower one, joined by a surface-to-surface contact pair.
+upper one resting on the lower one, joined by a surface-to-surface contact pair. Every deck
+asks for contact output (#145), with the variable names and parameters spread over the decks.
 
 Usage: python3 scripts/gen_contact_decks.py tests/decks   (then scripts/regenerate_references.py)
 """
@@ -250,10 +251,13 @@ def deck(
     loaded=lambda key: True,
     pressure=None,
     youngs=("210000.", "210000."),
+    contact_print=("*CONTACT PRINT,TOTALS=YES", "CDIS,CSTR,CELS"),
+    contact_file=("*CONTACT FILE", "CDIS,CSTR"),
 ):
     """Two blocks in contact. The lower one stands on z = 0; both are held on their planes
     x = 0 and y = 0. `press` moves the top of the upper block down by that much; `pressure`
-    loads the top faces whose corners satisfy `loaded`."""
+    loads the top faces whose corners satisfy `loaded`. `contact_print` and `contact_file` are
+    the lines of the contact output cards."""
     upper_bottom = upper.faces_where(bottom)
     lower_top = lower.faces_where(lower.top)
     slave_faces, master_faces = (
@@ -280,8 +284,8 @@ def deck(
     if pressure is not None:
         top_faces = upper.faces_where(lambda key: upper.top(key) and loaded(key))
         out += ["*DLOAD", *(f"{element},P{face},{pressure}" for element, face in top_faces)]
-    out += ["*NODE PRINT,NSET=NALL", "U,RF", "*EL PRINT,ELSET=EALL", "S"]
-    out += ["*NODE FILE", "U,RF", "*EL FILE", "S,E", "*END STEP"]
+    out += ["*NODE PRINT,NSET=NALL", "U,RF", "*EL PRINT,ELSET=EALL", "S", *contact_print]
+    out += ["*NODE FILE", "U,RF", "*EL FILE", "S,E", *contact_file, "*END STEP"]
     return "\n".join(out) + "\n"
 
 
@@ -296,6 +300,7 @@ def decks():
             Block("C3D8", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
             Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (2, 2, 1), 101, 101),
             press=0.01,
+            contact_print=("*CONTACT PRINT", "CDIS,CSTR", "CELS"),
         ),
     )
     yield (
@@ -308,6 +313,8 @@ def decks():
             Block("C3D8", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
             Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (3, 3, 1), 101, 101),
             pressure="100.",
+            contact_print=("*CONTACT PRINT,TOTALS=YES", "CDISP,CSTRESS,CELS"),
+            contact_file=("*CONTACT FILE", "CDISP,CSTRESS"),
         ),
     )
     yield (
@@ -320,6 +327,13 @@ def decks():
             Block("C3D20", (0, 0, 0), (1, 1, 0.5), (2, 2, 1), 1, 1),
             Block("C3D10", (0, 0, 0.5), (1, 1, 0.5), (2, 2, 1), 201, 101),
             pressure="100.",
+            contact_print=(
+                "*CONTACT PRINT",
+                "CDIS,CSTRE",
+                "*CONTACT PRINT,TOTALS=ONLY",
+                "CELS,CSTR",
+            ),
+            contact_file=("*CONTACT FILE", "CSTRE"),
         ),
     )
     yield (
@@ -351,6 +365,7 @@ def decks():
             Block("C3D4", (0, 0, 0.498), (1, 1, 0.5), (2, 2, 1), 101, 101),
             static=("*STATIC", "0.5,1."),
             pressure="100.",
+            contact_file=("*CONTACT FILE", "CDIS"),
         ),
     )
     for name, comment, changes in PLATE_DECKS:
@@ -369,6 +384,25 @@ def decks():
                 **{**plate, **changes},
             ),
         )
+    yield (
+        "contact_output_frequency",
+        deck(
+            [
+                "The deck contact_nlgeom with FREQUENCY= on both contact output cards. The last",
+                "one read sets the output frequency of the job: of the four increments the",
+                "third and the last are written, to the .dat and to the .frd file.",
+            ],
+            Block("C3D20R", (0, 0, 0), (1.5, 1.5, 0.5), (3, 3, 1), 1, 1),
+            Block("C3D8", (0, 0, 0.5), (1, 1, 0.5), (3, 3, 1), 301, 101),
+            slave="lower",
+            step="*STEP,NLGEOM",
+            static=("*STATIC", "0.25,1."),
+            press=0.05,
+            youngs=("2000.", "210000."),
+            contact_print=("*CONTACT PRINT,TOTALS=YES,FREQUENCY=2", "CDIS,CSTR,CELS"),
+            contact_file=("*CONTACT FILE,FREQUENCY=3", "CDIS,CSTR"),
+        ),
+    )
 
 
 def main():
