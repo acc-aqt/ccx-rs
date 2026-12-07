@@ -808,3 +808,100 @@ fn a_plastic_hardening_curve_ccx_rs_cannot_use_is_an_error() {
         assert_fails_with(solve_text("plastic.inp", &deck), &[message]);
     }
 }
+
+#[test]
+fn a_creep_law_other_than_norton_names_the_card_and_the_value() {
+    let cards = "*ELASTIC\n210000.,0.3\n*CREEP,LAW=USER\n";
+    let mesh = mesh_with_material("STEEL", cards);
+    let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+    assert_fails_with(
+        solve_text("creep.inp", &deck),
+        &["unsupported *CREEP LAW=USER", "line 15 of creep.inp"],
+    );
+}
+
+#[test]
+fn creep_needs_isotropic_elastic_before_it_in_its_material() {
+    for (cards, message) in [
+        ("*CREEP\n1.e-10,5.,0.\n", "*CREEP must follow the *ELASTIC"),
+        (
+            "*ELASTIC,TYPE=ORTHO\n500.,157.2,400.,157.2,157.2,300.,126.2,126.2\n126.2\n\
+             *CREEP\n1.e-10,5.,0.\n",
+            "*CREEP on *ELASTIC, TYPE=ORTHO or ANISO is not supported",
+        ),
+    ] {
+        let mesh = mesh_with_material("STEEL", cards);
+        let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+        assert_fails_with(solve_text("creep.inp", &deck), &[message]);
+    }
+}
+
+#[test]
+fn creep_constants_ccx_rs_cannot_use_are_an_error() {
+    for (lines, message) in [
+        ("", "*CREEP needs one data line A, n, m"),
+        (
+            "1.e-10,5.,0.,20.\n2.e-10,5.,0.,100.\n",
+            "temperature tables are unsupported",
+        ),
+        ("0.,5.,0.\n", "*CREEP: A of the Norton law must be positive"),
+        (
+            "1.e-10,0.,0.\n",
+            "*CREEP: n of the Norton law must be positive",
+        ),
+    ] {
+        let cards = format!("*ELASTIC\n210000.,0.3\n*CREEP\n{lines}");
+        let mesh = mesh_with_material("STEEL", &cards);
+        let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
+        assert_fails_with(solve_text("creep.inp", &deck), &[message]);
+    }
+}
+
+const CREEPING_STEEL: &str = "*ELASTIC\n210000.,0.3\n*CREEP\n1.e-10,5.,0.\n";
+
+#[test]
+fn visco_needs_a_positive_cetol() {
+    let mesh = mesh_with_material("STEEL", CREEPING_STEEL);
+    for (card, message) in [
+        ("*VISCO", "*VISCO needs CETOL= with a positive value"),
+        (
+            "*VISCO,CETOL=0.",
+            "*VISCO needs CETOL= with a positive value",
+        ),
+        ("*VISCO,CETOL=x", "CETOL=X is not a number"),
+        ("*VISCO,CETOL=1.e-4,FOO", "unsupported parameter FOO"),
+    ] {
+        let step = STEP.replace("*STATIC", card);
+        let deck = format!("{mesh}{FIXED_BOTTOM}{step}");
+        assert_fails_with(solve_text("visco.inp", &deck), &[message, "visco.inp"]);
+    }
+}
+
+/// ccx applies the loads of a `*VISCO` step in full at its start; only the ramp amplitude of
+/// `*STEP, AMPLITUDE=RAMP` would ramp them.
+#[test]
+fn a_visco_step_with_the_ramp_amplitude_is_unsupported() {
+    let mesh = mesh_with_material("STEEL", CREEPING_STEEL);
+    let step = STEP
+        .replace("*STEP", "*STEP,AMPLITUDE=RAMP")
+        .replace("*STATIC", "*VISCO,CETOL=1.e-4");
+    let deck = format!("{mesh}{FIXED_BOTTOM}{step}");
+    assert_fails_with(
+        solve_text("visco.inp", &deck),
+        &["unsupported *STEP, AMPLITUDE=RAMP with *VISCO"],
+    );
+}
+
+#[test]
+fn a_visco_time_period_ccx_only_complains_about_is_an_error() {
+    let mesh = mesh_with_material("STEEL", CREEPING_STEEL);
+    for (line, message) in [
+        ("0.,1.", "*VISCO: initial increment size must be positive"),
+        ("0.1,0.", "*VISCO: step size must be positive"),
+        ("2.,1.", "*VISCO: initial increment size exceeds step size"),
+    ] {
+        let step = STEP.replace("*STATIC", &format!("*VISCO,CETOL=1.e-4\n{line}"));
+        let deck = format!("{mesh}{FIXED_BOTTOM}{step}");
+        assert_fails_with(solve_text("visco.inp", &deck), &[message]);
+    }
+}

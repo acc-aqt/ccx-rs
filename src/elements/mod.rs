@@ -89,6 +89,9 @@ pub struct ElementState {
     /// The smallest factor by which a law of the element asks to cut the increment back (ccx
     /// `pnewdt`). The forces, the tangent and the points are then of no use.
     pub cut_back: Option<f64>,
+    /// The largest contribution of a point to the creep criterion of a `*VISCO` step (ccx
+    /// `depvisc`); zero without creep.
+    pub creep_error: f64,
 }
 
 /// How an element is evaluated: its law and what the procedure hands to every integration
@@ -99,6 +102,8 @@ pub struct Evaluation<'a> {
     pub kinematics: Kinematics,
     pub response: Response,
     pub time: Time,
+    /// Whether creep acts in the step (see `LawInput::creep`).
+    pub creep: bool,
     /// The material axes of the element's `*ORIENTATION`.
     pub orientation: Option<&'a Axes>,
     /// The element's points at the start of the increment, in ccx order; `None` before the
@@ -122,6 +127,7 @@ impl<'a> Evaluation<'a> {
             kinematics,
             response: Response::Full,
             time: Time::default(),
+            creep: false,
             orientation: None,
             committed: None,
             linear_from: None,
@@ -281,12 +287,9 @@ pub fn integration_point_coordinates(kind: ElementType, coords: &[[f64; 3]]) -> 
     }
 }
 
-/// Values of `N` components given at the integration points (ccx order) extrapolated to the
-/// element nodes exactly as ccx extrapolate.f does (before nodal averaging).
-pub fn extrapolate_to_nodes<const N: usize>(
-    kind: ElementType,
-    at_points: &[[f64; N]],
-) -> Vec<[f64; N]> {
+/// Tensors given at the integration points (ccx order) extrapolated to the element nodes
+/// exactly as ccx extrapolate.f does (before nodal averaging).
+pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     match kind {
         ElementType::C3D8 => c3d8::extrapolate(at_points),
         ElementType::C3D8R => vec![at_points[0]; 8],
@@ -300,14 +303,14 @@ pub fn extrapolate_to_nodes<const N: usize>(
 }
 
 /// `matrix · at_points` per tensor component: row = node, column = integration point.
-fn extrapolate_with<const POINTS: usize, const N: usize>(
+fn extrapolate_with<const POINTS: usize>(
     matrix: &[[f64; POINTS]],
-    at_points: &[[f64; N]],
-) -> Vec<[f64; N]> {
+    at_points: &[[f64; 6]],
+) -> Vec<[f64; 6]> {
     matrix
         .iter()
         .map(|weights| {
-            let mut value = [0.0; N];
+            let mut value = [0.0; 6];
             for (weight, point) in weights.iter().zip(at_points) {
                 for (v, p) in value.iter_mut().zip(point) {
                     *v += weight * p;
@@ -319,7 +322,7 @@ fn extrapolate_with<const POINTS: usize, const N: usize>(
 }
 
 /// Appends one value per midside node: the mean of its two edge corners (extrapolate.f).
-fn push_midside_means<const N: usize>(nodes: &mut Vec<[f64; N]>, edges: &[[usize; 2]]) {
+fn push_midside_means(nodes: &mut Vec<[f64; 6]>, edges: &[[usize; 2]]) {
     for &[a, b] in edges {
         let mean = std::array::from_fn(|k| 0.5 * (nodes[a][k] + nodes[b][k]));
         nodes.push(mean);

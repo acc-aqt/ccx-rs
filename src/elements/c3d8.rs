@@ -114,6 +114,6 @@ pub fn integration_point_coordinates(coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
 }
 
 /// Integration-point tensors extrapolated to the nodes.
-pub fn extrapolate<const N: usize>(at_points: &[[f64; N]]) -> Vec<[f64; N]> {
+pub fn extrapolate(at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     super::extrapolate_with(&EXTRAPOLATION, at_points)
 }

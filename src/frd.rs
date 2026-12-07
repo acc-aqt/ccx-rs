@@ -75,13 +75,15 @@ impl FrdWriter {
             self.write_vector_block(step_number, time, "FORC", 'F', &values);
         }
         if files.equivalent_plastic_strain {
-            let values = nodal_average(model, result, |p| [p.state_variable(0)]);
-            let values: Vec<f64> = values.iter().map(|&[value]| value).collect();
-            self.write_scalar_block(step_number, time, ("PE", "PE"), &values);
+            let strain = nodal_average(model, result, |p| {
+                [p.equivalent_plastic_strain(), 0.0, 0.0, 0.0, 0.0, 0.0]
+            });
+            let strain: Vec<f64> = strain.iter().map(|value| value[0]).collect();
+            self.write_scalar_block(step_number, time, "PE", "PE", &strain);
         }
         if files.stress_error {
             let error = error_estimator::stress_error(model, result);
-            self.write_scalar_block(step_number, time, ("ERROR", "STR(%)"), &error);
+            self.write_scalar_block(step_number, time, "ERROR", "STR(%)", &error);
         }
     }
 
@@ -286,13 +288,14 @@ impl FrdWriter {
         writeln!(out, " -3").unwrap();
     }
 
-    /// A block `name` with the one component `component`: one value per node, as the
-    /// estimated stress error (ERROR, `STR(%)`) and the equivalent plastic strain (PE, `PE`).
+    /// A block of one value per node: ERROR (`STR(%)`, the estimated stress error) or PE
+    /// (`PE`, the equivalent plastic strain).
     fn write_scalar_block(
         &mut self,
         step_number: usize,
         time: f64,
-        (name, component): (&str, &str),
+        name: &str,
+        component: &str,
         values: &[f64],
     ) {
         self.write_block_header(step_number, time);
@@ -321,18 +324,17 @@ fn output_axes(model: &Model, values: &[[f64; 3]], local: bool) -> Vec<[f64; 3]>
         .collect()
 }
 
-/// ccx extrapolate.f: each element extrapolates its integration-point values (`N` components)
-/// to its nodes; a node gets the plain mean over the elements containing it. Indexed by node
-/// id.
-pub(crate) fn nodal_average<const N: usize>(
+/// ccx extrapolate.f: each element extrapolates its integration-point values to its nodes;
+/// a node gets the plain mean over the elements containing it. Indexed by node id.
+pub(crate) fn nodal_average(
     model: &Model,
     result: &StepResult,
-    pick: impl Fn(&IntegrationPointResult) -> [f64; N],
-) -> Vec<[f64; N]> {
-    let mut sums = vec![[0.0; N]; model.nodes.len()];
+    pick: impl Fn(&IntegrationPointResult) -> [f64; 6],
+) -> Vec<[f64; 6]> {
+    let mut sums = vec![[0.0; 6]; model.nodes.len()];
     let mut counts = vec![0_u32; model.nodes.len()];
     for (element, points) in model.elements.iter().zip(&result.integration_points) {
-        let at_points: Vec<[f64; N]> = points.iter().map(&pick).collect();
+        let at_points: Vec<[f64; 6]> = points.iter().map(&pick).collect();
         let at_nodes = elements::extrapolate_to_nodes(element.kind, &at_points);
         for (&node, value) in element.nodes.iter().zip(at_nodes) {
             for (sum, v) in sums[node].iter_mut().zip(value) {

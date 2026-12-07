@@ -121,7 +121,7 @@ fn a_peeq_request_without_a_plastic_material_is_dropped_with_a_warning_diagnosti
 
     match analysis.diagnostics.as_slice() {
         [Diagnostic::Warning(message)] => assert!(
-            message.starts_with("*WARNING reading input, line 21 of job.inp: PEEQ output"),
+            message.starts_with("the output of the equivalent plastic strain (PEEQ) is dropped"),
             "{message}"
         ),
         other => panic!("expected one warning, got {other:?}"),

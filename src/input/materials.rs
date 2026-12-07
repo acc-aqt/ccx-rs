@@ -1,4 +1,4 @@
-//! The material cards: `*MATERIAL`, `*DEFORMATION PLASTICITY`, `*ELASTIC`, `*USER MATERIAL`, `*DENSITY`, `*DISTRIBUTION`,
+//! The material cards: `*MATERIAL`, `*CREEP`, `*DEFORMATION PLASTICITY`, `*ELASTIC`, `*USER MATERIAL`, `*DENSITY`, `*DISTRIBUTION`,
 //! `*ORIENTATION` and `*SOLID SECTION`, and `*TRANSFORM`, which reads the same rectangular axes.
 
 use super::cards::{Card, DataLine};
@@ -6,8 +6,8 @@ use super::{DeckReader, Distribution};
 use crate::error::Result;
 use crate::material::{self, Axes};
 use crate::model::{
-    AnisotropicConstants, Elastic, HardeningPoint, IsotropicElastic, LawDefinition, Material,
-    Orientation, Plastic, RambergOsgood, Transform, TransformKind, UserMaterial,
+    AnisotropicConstants, Creep, Elastic, HardeningPoint, IsotropicElastic, LawDefinition,
+    Material, Norton, Orientation, Plastic, RambergOsgood, Transform, TransformKind, UserMaterial,
 };
 
 impl DeckReader {
@@ -222,6 +222,67 @@ impl DeckReader {
                 "*CYCLIC HARDENING must follow the *PLASTIC, HARDENING=COMBINED of its material",
             )),
         }
+    }
+
+    /// `*CREEP` (ccx creeps.f) with the Norton law on the isotropic `*ELASTIC` of the
+    /// material, after its `*PLASTIC` if it has one: one line `A, n, m[, temperature]`.
+    /// Without `*PLASTIC` the material gets ccx's yield stress of zero. The card makes every
+    /// step nonlinear.
+    pub(super) fn read_creep(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["LAW"])?;
+        if let Some(law) = card.param("LAW")
+            && law != "NORTON"
+        {
+            return Err(card.error(format!("unsupported *CREEP LAW={law}")));
+        }
+        let material = self
+            .model
+            .materials
+            .last_mut()
+            .ok_or_else(|| card.error("*CREEP outside *MATERIAL"))?;
+        let plastic = match &material.law {
+            Some(LawDefinition::Plastic(plastic)) => plastic.clone(),
+            Some(LawDefinition::Elastic(Elastic::Isotropic(elastic))) => Plastic {
+                elastic: *elastic,
+                isotropic: [0.0, 10e10]
+                    .map(|strain| HardeningPoint {
+                        strain,
+                        stress: 0.0,
+                    })
+                    .to_vec(),
+                kinematic: Vec::new(),
+            },
+            Some(LawDefinition::Elastic(_)) => {
+                return Err(card.error("*CREEP on *ELASTIC, TYPE=ORTHO or ANISO is not supported"));
+            }
+            _ => {
+                return Err(card.error(
+                    "*CREEP must follow the *ELASTIC, or the *ELASTIC and *PLASTIC, of its \
+                     material",
+                ));
+            }
+        };
+        let [line] = card.data.as_slice() else {
+            return Err(card.error(if card.data.is_empty() {
+                "*CREEP needs one data line A, n, m"
+            } else {
+                "*CREEP at several temperatures (temperature tables are unsupported)"
+            }));
+        };
+        let norton = Norton {
+            a: line.real(0)?,
+            n: line.real(1)?,
+            m: line.real(2)?,
+        };
+        if norton.a <= 0.0 {
+            return Err(line.error("*CREEP: A of the Norton law must be positive"));
+        }
+        if norton.n <= 0.0 {
+            return Err(line.error("*CREEP: n of the Norton law must be positive"));
+        }
+        material.law = Some(LawDefinition::Creep(Creep { plastic, norton }));
+        self.history.nonlinear_material(None);
+        Ok(())
     }
 
     pub(super) fn read_density(&mut self, card: &Card) -> Result<()> {

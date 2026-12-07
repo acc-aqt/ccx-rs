@@ -594,3 +594,31 @@ fn a_law_that_cannot_integrate_stops_a_direct_step_like_ccx() {
     );
     assert_status_file_matches_ccx(name);
 }
+
+#[test]
+fn visco_increments_limited_by_cetol_match_ccx_increment_for_increment() {
+    let name = "visco_creep_cetol";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+    let reference = common::repo_path(&format!("tests/reference/{name}.sta"));
+    let attempts = common::sta::parse(&std::fs::read_to_string(reference).unwrap()).unwrap();
+    let cutbacks = attempts.iter().filter(|a| !a.converged).count();
+    assert_eq!((attempts.len(), cutbacks), (35, 7));
+}
+
+#[test]
+fn creep_above_a_yield_stress_under_nlgeom_takes_the_increments_of_ccx() {
+    let name = "visco_creep_plastic_nlgeom";
+    common::assert_deck_matches_ccx(name);
+    assert_status_file_matches_ccx(name);
+}
+
+#[test]
+fn a_direct_visco_increment_beyond_cetol_stops_like_ccx() {
+    let name = "visco_cetol_direct_fails";
+    common::assert_failing_deck_matches_ccx(
+        name,
+        &["*ERROR in step 1, increment 1: the creep strain error exceeds CETOL"],
+    );
+    assert_status_file_matches_ccx(name);
+}

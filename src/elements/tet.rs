@@ -150,7 +150,7 @@ const A4: [[f64; 4]; 4] = {
 /// Integration-point tensors extrapolated to the nodes (extrapolate.f): C3D4 copies its
 /// single point to all nodes; C3D10 applies `a4` to the corners and takes the mean of the
 /// two edge corners at each midside node.
-pub fn extrapolate<const N: usize>(tet: Tet, at_points: &[[f64; N]]) -> Vec<[f64; N]> {
+pub fn extrapolate(tet: Tet, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     match tet {
         Tet::Linear => vec![at_points[0]; 4],
         Tet::Quadratic => {

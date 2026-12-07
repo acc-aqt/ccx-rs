@@ -19,6 +19,7 @@ pub fn input_at(strain: [f64; 6], kinematics: Kinematics) -> LawInput<'static> {
         orientation: None,
         kinematics,
         response: Response::Full,
+        creep: false,
     }
 }
 

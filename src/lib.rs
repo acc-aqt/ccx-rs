@@ -68,7 +68,11 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let outcome = analysis::run_steps(&deck, &solver, &mut times, |event| {
         match event {
             StepEvent::Started(number, step) => {
-                println!(" STEP {number:>12}\n\n Static analysis was selected\n");
+                let procedure = match step.procedure {
+                    model::Procedure::Visco => "Visco",
+                    _ => "Static",
+                };
+                println!(" STEP {number:>12}\n\n {procedure} analysis was selected\n");
                 dat::write_step_start(&mut dat, number, step);
             }
             StepEvent::Increment(StepOutcome { step, solved }) => timed(&mut step_writing, || {

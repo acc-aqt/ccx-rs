@@ -94,6 +94,6 @@ pub fn pressure_forces(coords: &[[f64; 3]], face: usize, pressure: f64) -> Vec<f
 }
 
 /// Integration-point tensors extrapolated to the six nodes (extrapolate.f).
-pub fn extrapolate<const N: usize>(at_points: &[[f64; N]]) -> Vec<[f64; N]> {
+pub fn extrapolate(at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     super::extrapolate_with(&EXTRAPOLATION, at_points)
 }

@@ -187,18 +187,18 @@ fn write_element_print(
     let title = match request.output {
         ElementOutput::Stress => "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
         ElementOutput::Strain => "strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)",
+        // ccx's format has no blank before `for set` here (printout.f).
+        ElementOutput::EquivalentPlasticStrain => "equivalent plastic strain (elem, integ.pnt.,pe)",
         ElementOutput::Coordinates => "global coordinates (elem, integ.pnt.,x,y,z)",
         ElementOutput::Centrifugal => "centrifugal force(element,omega square)",
-        ElementOutput::EquivalentPlasticStrain => "equivalent plastic strain (elem, integ.pnt.,pe)",
     };
-    // printout.f: this one title runs into "for set".
-    let gap = match request.output {
+    let blank = match request.output {
         ElementOutput::EquivalentPlasticStrain => "",
         _ => " ",
     };
     writeln!(
         out,
-        "\n {title}{gap}for set {} and time {}\n",
+        "\n {title}{blank}for set {} and time {}\n",
         request.set,
         e14_7(time)
     )
@@ -211,28 +211,11 @@ fn write_element_print(
         ElementOutput::Strain => {
             write_point_tensors(out, model, request, ids, result, |p| p.strain)
         }
+        ElementOutput::EquivalentPlasticStrain => {
+            write_equivalent_plastic_strains(out, model, ids, result)
+        }
         ElementOutput::Coordinates => write_point_coordinates(out, model, ids),
         ElementOutput::Centrifugal => write_centrifugal_speeds(out, step, ids),
-        ElementOutput::EquivalentPlasticStrain => {
-            write_point_values(out, model, ids, result, |p| [p.state_variable(0)]);
-        }
-    }
-}
-
-/// printoutint.f: one row of values that have no axes per integration point.
-fn write_point_values<const N: usize>(
-    out: &mut String,
-    model: &Model,
-    ids: &[usize],
-    result: &StepResult,
-    values: impl Fn(&IntegrationPointResult) -> [f64; N],
-) {
-    for &id in ids {
-        let points = &result.integration_points[model.element_index[&id]];
-        for (index, point) in points.iter().enumerate() {
-            let row = e13_6_columns(&values(point));
-            writeln!(out, "{id:>10} {:>3}{row}", index + 1).unwrap();
-        }
     }
 }
 
@@ -268,6 +251,22 @@ fn write_point_tensors(
                 e13_6_columns(&values)
             )
             .unwrap();
+        }
+    }
+}
+
+/// printoutint.f: the equivalent plastic strain of each integration point.
+fn write_equivalent_plastic_strains(
+    out: &mut String,
+    model: &Model,
+    ids: &[usize],
+    result: &StepResult,
+) {
+    for &id in ids {
+        let points = &result.integration_points[model.element_index[&id]];
+        for (index, point) in points.iter().enumerate() {
+            let value = point.equivalent_plastic_strain();
+            writeln!(out, "{id:>10} {:>3}{}", index + 1, e13_6_columns(&[value])).unwrap();
         }
     }
 }

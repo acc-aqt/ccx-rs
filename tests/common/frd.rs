@@ -56,6 +56,11 @@ impl FrdResult {
             .expect("increment number")
     }
 
+    /// The `100CL` line around its time field, which [`compare_increments`] holds to the gate.
+    fn cl_line_without_time(&self) -> (&str, &str) {
+        (&self.cl_line[..12], &self.cl_line[24..])
+    }
+
     /// Step time from the `100CL` line.
     pub fn time(&self) -> f64 {
         self.cl_line[12..24].trim().parse().expect("time value")
@@ -313,7 +318,7 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
             reference.elements.join("\n")
         ));
     }
-    compare_increments(actual, reference)?;
+    compare_increments(actual, reference, relative)?;
     if actual.result_names() != reference.result_names() {
         return Err(format!(
             "result blocks {:?}\n reference {:?}",
@@ -334,10 +339,12 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
             b.increment(),
             b.name()
         );
-        for (la, lb) in [(&a.step_line, &b.step_line), (&a.cl_line, &b.cl_line)] {
-            if la != lb {
-                return Err(format!("{context}: {la:?} vs reference {lb:?}"));
-            }
+        if a.step_line != b.step_line || a.cl_line_without_time() != b.cl_line_without_time() {
+            return Err(format!(
+                "{context}: {:?} vs reference {:?}",
+                (&a.step_line, &a.cl_line),
+                (&b.step_line, &b.cl_line)
+            ));
         }
         if a.definition != b.definition {
             return Err(format!(
@@ -350,8 +357,10 @@ pub fn compare(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(
     Ok(())
 }
 
-/// Same written increments (step, increment number) in the same order, with the same times.
-fn compare_increments(actual: &FrdFile, reference: &FrdFile) -> Result<(), String> {
+/// Same written increments (step, increment number) in the same order, at times within the
+/// gate: an increment size that follows from the solution (a `CETOL` cutback) equals ccx's
+/// only as closely as the solution does.
+fn compare_increments(actual: &FrdFile, reference: &FrdFile, relative: f64) -> Result<(), String> {
     let increments = |f: &FrdFile| {
         let mut list: Vec<(usize, usize, f64)> = Vec::new();
         for r in &f.results {
@@ -374,7 +383,7 @@ fn compare_increments(actual: &FrdFile, reference: &FrdFile) -> Result<(), Strin
         ));
     }
     for (&(step, increment, a), &(_, _, b)) in actual.iter().zip(&reference) {
-        if a != b {
+        if (a - b).abs() > gate_tolerance(relative, b.abs()) {
             return Err(format!(
                 "step {step}, increment {increment}: time {a} vs reference {b}"
             ));

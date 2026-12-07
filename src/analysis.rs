@@ -39,11 +39,10 @@ pub struct IntegrationPointResult {
 }
 
 impl IntegrationPointResult {
-    /// The state variable `index` (0-based) as ccx outputs it: ccx stores the largest
-    /// number of state variables of all materials at every point, so a law with fewer has
-    /// zero there.
-    pub fn state_variable(&self, index: usize) -> f64 {
-        self.state.get(index).copied().unwrap_or(0.0)
+    /// The equivalent plastic strain (ccx output PEEQ): the first state variable of every
+    /// law that keeps one, zero for a law without state.
+    pub fn equivalent_plastic_strain(&self) -> f64 {
+        self.state.first().copied().unwrap_or(0.0)
     }
 }
 
@@ -583,6 +582,8 @@ pub(crate) struct Iterate<'a> {
     pub kinematics: Kinematics,
     pub response: Response,
     pub time: Time,
+    /// Whether creep acts in the step (see `LawInput::creep`).
+    pub creep: bool,
     /// In ccx's linear first iteration of an increment: the displacements at its start. The
     /// elements are then evaluated at the change of the displacements (see
     /// `Evaluation::linear_from`).
@@ -599,6 +600,7 @@ impl Iterate<'_> {
             total: 0.0,
             increment: 0.0,
         },
+        creep: false,
         linear_from: None,
     };
 }
@@ -623,6 +625,7 @@ pub(crate) fn element_state(
         kinematics: iterate.kinematics,
         response: iterate.response,
         time: iterate.time,
+        creep: iterate.creep,
         orientation,
         committed,
         linear_from: linear_from.as_deref(),

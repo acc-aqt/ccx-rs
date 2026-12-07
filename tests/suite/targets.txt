@@ -7,7 +7,6 @@ anipla2         epic D #123: *PLASTIC on orthotropic elasticity
 anipla3         epic D #123: *PLASTIC on orthotropic elasticity
 anipla4         epic D #123: *PLASTIC on orthotropic elasticity
 anipla_nl_st    epic D #123: *PLASTIC on orthotropic elasticity, NLGEOM
-beamcr          epic D #123: *VISCO and *CREEP
 beamcr3         epic D #123: *VISCO and *CREEP
 sc123           epic D #123: *USER MATERIAL SINGLE_CRYSTAL
 sc123creep      epic D #123: *USER MATERIAL SINGLE_CRYSTAL_CREEP
