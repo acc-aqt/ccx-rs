@@ -9,9 +9,6 @@ anipla4         epic D #123: *PLASTIC on orthotropic elasticity
 anipla_nl_st    epic D #123: *PLASTIC on orthotropic elasticity, NLGEOM
 beamcr          epic D #123: *VISCO and *CREEP
 beamcr3         epic D #123: *VISCO and *CREEP
-beamhf          epic D #123: *HYPERFOAM
-beamnh          epic D #123: *HYPERELASTIC, NEO HOOKE
-beamog          epic D #123: *HYPERELASTIC, OGDEN
 beampd          epic D #123: *PLASTIC, combined hardening
 beampik         epic D #123: *PLASTIC, combined hardening
 beampiso        epic D #123: *PLASTIC, isotropic hardening

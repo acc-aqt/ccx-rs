@@ -628,6 +628,77 @@ fn cload_time_delay_needs_an_amplitude_and_a_number() {
     }
 }
 
+/// The valid deck with the material `cards` in place of `*ELASTIC` (line 17) and a load the
+/// soft material carries.
+fn rubber_deck(cards: &str) -> String {
+    deck("", "")
+        .replace("*ELASTIC\n210000.,0.3\n", cards)
+        .replace("7,3,1.", "7,3,0.01")
+}
+
+#[test]
+fn hyperelastic_and_hyperfoam_switch_nlgeom_on_and_say_so() {
+    for (cards, keyword) in [
+        ("*HYPERELASTIC,NEO HOOKE\n1.92505,0.026\n", "*HYPERELASTIC"),
+        ("*HYPERFOAM,N=2\n2.,2.5,0.5,-2.,0.1,0.2\n", "*HYPERFOAM"),
+    ] {
+        let text = rubber_deck(cards);
+        let analysis = succeeded(solve_text("rubber.inp", &text));
+        let [Diagnostic::Info(notice), Diagnostic::Warning(_)] = analysis.diagnostics.as_slice()
+        else {
+            panic!(
+                "expected a notice and a warning: {:?}",
+                analysis.diagnostics
+            );
+        };
+        assert_eq!(
+            *notice,
+            format!(
+                " *INFO reading {keyword}: nonlinear geometric\n       effects are turned on\n"
+            )
+        );
+        assert_fails_with(
+            solve_text("rubber.inp", &text.replace("*STEP\n", "*STEP,NLGEOM=NO\n")),
+            &["unsupported NLGEOM=NO", "line 20 of rubber.inp"],
+        );
+    }
+}
+
+#[test]
+fn a_zero_hyperelastic_compressibility_is_replaced_as_in_ccx_with_a_warning() {
+    // 0.1 / mu1 and 0.1 / (2 C10)
+    for (zero, replaced) in [
+        (
+            "*HYPERELASTIC,OGDEN,N=1\n4.,2.163,0.\n",
+            "*HYPERELASTIC,OGDEN,N=1\n4.,2.163,0.025\n",
+        ),
+        (
+            "*HYPERELASTIC,NEO HOOKE\n2.\n",
+            "*HYPERELASTIC,NEO HOOKE\n2.,0.025\n",
+        ),
+    ] {
+        let analysis = succeeded(solve_text("rubber.inp", &rubber_deck(zero)));
+        let expected = succeeded(solve_text("rubber.inp", &rubber_deck(replaced)));
+        assert_same_results(&analysis, &expected);
+        let warning = analysis
+            .diagnostics
+            .iter()
+            .find_map(|diagnostic| match diagnostic {
+                Diagnostic::Warning(warning) if warning.contains("*HYPERELASTIC") => Some(warning),
+                _ => None,
+            })
+            .expect("a warning about the compressibility");
+        for needle in ["line 17 of rubber.inp", "D1 = 2.5000e-2", "0.475"] {
+            assert!(warning.contains(needle), "{warning}");
+        }
+        let silent = expected
+            .diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic, Diagnostic::Warning(w) if w.contains("D1")));
+        assert!(silent, "{:?}", expected.diagnostics);
+    }
+}
+
 #[test]
 fn nlgeom_no_before_any_nlgeom_step_is_a_linear_step() {
     let linear = succeeded(solve_text("linear.inp", &deck("", "")));

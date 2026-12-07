@@ -119,6 +119,33 @@ pub enum Elastic {
     Anisotropic(AnisotropicConstants),
 }
 
+/// `*HYPERELASTIC`: the strain energy potentials of rubber-like materials that ccx-rs solves
+/// (ccx hyperelastics.f, rubber.f).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Hyperelastic {
+    /// `NEO HOOKE`: `U = C10 (I1b - 3) + (J - 1)^2 / D1`, `I1b` the first reduced invariant.
+    NeoHooke { c10: f64, d1: f64 },
+    /// `OGDEN, N=1`: `U = 2 mu / alpha^2 (lb1^alpha + lb2^alpha + lb3^alpha - 3) +
+    /// (J - 1)^2 / D1`, in the reduced principal stretches.
+    Ogden { mu: f64, alpha: f64, d1: f64 },
+}
+
+/// One term of the `*HYPERFOAM` strain energy potential.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HyperfoamTerm {
+    pub mu: f64,
+    pub alpha: f64,
+    pub nu: f64,
+}
+
+/// `*HYPERFOAM, N=2` (ccx hyperfoams.f, rubber.f): `U = sum 2 mu / alpha^2 (l1^alpha +
+/// l2^alpha + l3^alpha - 3 + (J^(-alpha beta) - 1) / beta)` with `beta = nu / (1 - 2 nu)`, in
+/// the principal stretches.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hyperfoam {
+    pub terms: [HyperfoamTerm; 2],
+}
+
 /// `*USER MATERIAL`: the constants of the card. The law is one of ccx's built-in laws,
 /// selected by the start of the material's name (see `material::user`).
 #[derive(Debug, Clone, PartialEq)]
@@ -149,6 +176,10 @@ pub enum LawDefinition {
     DeformationPlasticity(RambergOsgood),
     /// `*ELASTIC`: linear elasticity.
     Elastic(Elastic),
+    /// `*HYPERELASTIC`.
+    Hyperelastic(Hyperelastic),
+    /// `*HYPERFOAM`.
+    Hyperfoam(Hyperfoam),
     /// `*USER MATERIAL`.
     User(UserMaterial),
 }

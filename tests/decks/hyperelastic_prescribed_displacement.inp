@@ -1,0 +1,72 @@
+** Rubber and foam materials with prescribed displacements. *HYPERELASTIC and *HYPERFOAM switch
+** NLGEOM on themselves: no step names it. The first iteration of each step is ccx's linear
+** one: the law is evaluated at the linear strain of the displacements and its stress replaced
+** by its tangent times the strain of the prescribed change, which in step 2 starts from the
+** deformed state of step 1. The Ogden material has D1 = 0, which ccx replaces. Element 5 is
+** a C3D8R: its hourglass control follows the first component of the law's current tangent.
+** Output of every increment.
+*NODE,NSET=NALL
+101,0.0,0.0,0.0
+103,0.0,0.0,1.0
+105,0.0,1.0,0.0
+107,0.0,1.0,1.0
+109,1.0,0.0,0.0
+111,1.1,0.0,1.0
+113,1.0,1.0,0.0
+115,1.0,1.0,1.0
+117,2.0,0.0,0.0
+119,2.0,0.0,1.0
+121,2.0,1.0,0.0
+123,2.1,1.05,0.95
+125,3.0,0.0,0.0
+127,3.0,0.0,1.0
+129,3.0,1.0,0.0
+131,3.0,1.0,1.0
+*ELEMENT,TYPE=C3D8,ELSET=E1
+20,109,117,121,113,111,119,123,115
+*ELEMENT,TYPE=C3D8R,ELSET=E2
+5,101,109,113,105,103,111,115,107
+*ELEMENT,TYPE=C3D8,ELSET=E3
+7,117,125,129,121,119,127,131,123
+*ELSET,ELSET=EALL
+E1,E2,E3
+*NSET,NSET=FIX
+101,103,105,107
+*NSET,NSET=TIP
+125,127,129,131
+*BOUNDARY
+FIX,1,3
+*MATERIAL,NAME=OGDEN
+*HYPERELASTIC,OGDEN,N=1
+3.488,2.163,0.
+*MATERIAL,NAME=NEOHOOKE
+*HYPERELASTIC,NEO HOOKE
+1.92505,0.026
+*MATERIAL,NAME=FOAM
+*HYPERFOAM,N=2
+2.,2.5,0.5,-2.,0.1,0.2
+*SOLID SECTION,ELSET=E1,MATERIAL=OGDEN
+*SOLID SECTION,ELSET=E2,MATERIAL=NEOHOOKE
+*SOLID SECTION,ELSET=E3,MATERIAL=FOAM
+*STEP
+*STATIC
+0.5,1.
+*BOUNDARY
+TIP,1,1,0.3
+*NODE PRINT,NSET=NALL
+U,RF
+*EL PRINT,ELSET=EALL
+S,E
+*NODE FILE
+U,RF
+*EL FILE
+S,E
+*END STEP
+*STEP
+*STATIC
+0.5,1.
+*BOUNDARY
+TIP,2,2,0.2
+*CLOAD
+123,3,0.1
+*END STEP

@@ -313,6 +313,11 @@ fn stateless_user_materials_under_nlgeom_match_ccx_with_their_attempts_and_itera
 }
 
 #[test]
+fn rubber_and_foam_with_prescribed_displacements_take_the_iterations_of_ccx() {
+    assert_deck_and_status_file_match_ccx("hyperelastic_prescribed_displacement");
+}
+
+#[test]
 fn deformation_plasticity_switches_nlgeom_on_and_takes_the_iterations_of_ccx() {
     assert_deck_and_status_file_match_ccx("deformation_plasticity_prescribed");
 }

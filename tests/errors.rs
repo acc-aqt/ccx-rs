@@ -568,3 +568,87 @@ fn a_user_material_without_constants_and_without_elastic_has_no_law() {
         &["material LIN_ISO_EL has no law"],
     );
 }
+
+#[test]
+fn a_hyperelastic_model_ccx_rs_does_not_solve_names_the_card_and_the_model() {
+    for (card, model) in [
+        (
+            "*HYPERELASTIC,MOONEY-RIVLIN\n1.,0.5,0.01\n",
+            "MOONEY-RIVLIN",
+        ),
+        ("*HYPERELASTIC,ARRUDA-BOYCE\n1.,7.,0.01\n", "ARRUDA-BOYCE"),
+        (
+            "*HYPERELASTIC,REDUCED POLYNOMIAL\n1.,0.01\n",
+            "REDUCEDPOLYNOMIAL",
+        ),
+        ("*HYPERELASTIC,YEOH\n1.,0.,0.,0.01,0.01,0.01\n", "YEOH"),
+        // hyperelastics.f: without a model the card is a polynomial of order 1.
+        ("*HYPERELASTIC\n1.,0.5,0.01\n", "POLYNOMIAL"),
+    ] {
+        let deck = format!("{}{FIXED_BOTTOM}{STEP}", mesh_with_material("HY", card));
+        assert_fails_with(
+            solve_text("rubber.inp", &deck),
+            &["unsupported *HYPERELASTIC model", model, "line 13"],
+        );
+    }
+}
+
+#[test]
+fn a_hyperelastic_or_hyperfoam_order_ccx_rs_does_not_solve_names_the_card_and_the_order() {
+    for (card, message) in [
+        (
+            "*HYPERELASTIC,OGDEN,N=2\n1.,2.,1.,-2.,0.01,0.01\n",
+            "unsupported *HYPERELASTIC, OGDEN, N=2",
+        ),
+        (
+            "*HYPERELASTIC,OGDEN,N=3\n1.,2.,1.,-2.,1.,3.,0.01,0.01\n0.01\n",
+            "unsupported *HYPERELASTIC, OGDEN, N=3",
+        ),
+        (
+            "*HYPERELASTIC,NEO HOOKE,N=2\n1.,0.01\n",
+            "unsupported *HYPERELASTIC, NEOHOOKE, N=2",
+        ),
+        ("*HYPERFOAM,N=1\n1.,2.,0.1\n", "unsupported *HYPERFOAM, N=1"),
+        // hyperfoams.f: N=1 is the default.
+        ("*HYPERFOAM\n1.,2.,0.1\n", "unsupported *HYPERFOAM, N=1"),
+        (
+            "*HYPERFOAM,N=3\n1.,2.,1.,-2.,1.,3.,0.1,0.1\n0.1\n",
+            "unsupported *HYPERFOAM, N=3",
+        ),
+    ] {
+        let deck = format!("{}{FIXED_BOTTOM}{STEP}", mesh_with_material("HY", card));
+        assert_fails_with(solve_text("rubber.inp", &deck), &[message, "line 13"]);
+    }
+}
+
+#[test]
+fn a_hyperelastic_or_hyperfoam_temperature_table_is_unsupported() {
+    for card in [
+        "*HYPERELASTIC,NEO HOOKE\n1.9,0.026,0.\n1.8,0.026,100.\n",
+        "*HYPERELASTIC,OGDEN,N=1\n3.5,2.2,0.,0.\n3.4,2.2,0.,100.\n",
+        "*HYPERFOAM,N=2\n0.16,8.9,2.3e-5,-4.8,0.,0.,0.\n0.15,8.9,2.3e-5,-4.8,0.,0.,100.\n",
+    ] {
+        let deck = format!("{}{FIXED_BOTTOM}{STEP}", mesh_with_material("HY", card));
+        assert_fails_with(
+            solve_text("rubber.inp", &deck),
+            &["temperature tables are unsupported", "line 13"],
+        );
+    }
+}
+
+#[test]
+fn more_constants_than_a_hyperelastic_or_hyperfoam_model_has_are_an_error() {
+    for (card, message) in [
+        (
+            "*HYPERELASTIC,NEO HOOKE\n1.9,0.026,0.,5.\n",
+            "expected the 2 constants of *HYPERELASTIC, NEOHOOKE",
+        ),
+        (
+            "*HYPERFOAM,N=2\n0.16,8.9,2.3e-5,-4.8,0.,0.,0.,5.\n",
+            "expected the 6 constants of *HYPERFOAM, N=2",
+        ),
+    ] {
+        let deck = format!("{}{FIXED_BOTTOM}{STEP}", mesh_with_material("HY", card));
+        assert_fails_with(solve_text("rubber.inp", &deck), &[message, "line 14"]);
+    }
+}

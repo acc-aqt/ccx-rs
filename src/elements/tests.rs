@@ -640,6 +640,62 @@ fn a_law_receives_the_deformation_gradient_the_time_and_the_committed_point_of_e
     }
 }
 
+#[test]
+fn a_linear_first_iteration_takes_the_tangent_at_the_start_and_the_stress_of_the_change() {
+    use crate::material::tangent_check::input_at;
+    use crate::model::Hyperelastic;
+
+    // A law whose tangent changes with the strain.
+    let law = Hyperelastic::NeoHooke {
+        c10: 1.92505,
+        d1: 0.026,
+    };
+    let start = [[0.1, 0.02, 0.0], [0.0, -0.05, 0.03], [0.01, 0.0, 0.08]];
+    let change = [[0.02, 0.0, 0.01], [0.03, 0.01, 0.0], [0.0, -0.02, 0.04]];
+    // Engineering shear; `quadratic` adds the terms of the Green-Lagrange strain.
+    let strain = |g: [[f64; 3]; 3], quadratic: f64| {
+        let component = |i: usize, j: usize| {
+            let products: f64 = (0..3).map(|k| g[k][i] * g[k][j]).sum();
+            g[i][j] + g[j][i] + quadratic * products
+        };
+        [
+            component(0, 0) / 2.0,
+            component(1, 1) / 2.0,
+            component(2, 2) / 2.0,
+            component(0, 1),
+            component(0, 2),
+            component(1, 2),
+        ]
+    };
+    let tangent = law
+        .evaluate(&input_at(strain(start, 1.0), Kinematics::Small), &mut [])
+        .unwrap()
+        .tangent;
+    let change_strain = strain(change, 0.0);
+    let expected = tangent.map(|row| {
+        row.iter()
+            .zip(&change_strain)
+            .map(|(a, b)| a * b)
+            .sum::<f64>()
+    });
+    for kind in ElementType::ALL {
+        let (coords, _) = element(kind, 0.1);
+        let displacements_at_start = homogeneous(&coords, start);
+        let evaluation = Evaluation {
+            response: Response::Elastic,
+            linear_from: Some(&displacements_at_start),
+            ..Evaluation::new(&law, Kinematics::Small)
+        };
+        let u = homogeneous(&coords, change);
+        let state = element_state(kind, &coords, &u, &evaluation).unwrap();
+        for point in &state.points {
+            for (actual, expected) in point.stress.iter().zip(expected) {
+                assert!((actual - expected).abs() < 1e-11, "{kind:?}: {point:?}");
+            }
+        }
+    }
+}
+
 /// A law that cannot integrate a strain above its limit: it asks for a cutback by a factor
 /// that falls with the strain, or stops the run.
 struct Limited {
@@ -720,9 +776,11 @@ fn the_linear_first_iteration_keeps_the_stress_of_a_law_that_undoes_nlgeom() {
     for kind in ElementType::ALL {
         let (coords, _) = element(kind, 0.1);
         let u = homogeneous(&coords, gradient);
+        let undeformed = vec![0.0; u.len()];
         let forces = |law: &dyn MaterialLaw| {
             let evaluation = Evaluation {
                 response: Response::Elastic,
+                linear_from: Some(&undeformed),
                 ..Evaluation::new(law, Kinematics::Small)
             };
             element_state(kind, &coords, &u, &evaluation)
