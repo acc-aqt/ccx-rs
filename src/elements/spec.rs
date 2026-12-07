@@ -33,6 +33,9 @@ pub struct ElementSpec {
     pub frd_code: u8,
     /// The element-local nodes in the order of the `.frd` `-2` lines.
     pub frd_node_order: &'static [usize],
+    /// Midside nodes as pairs of element-local corner indices (0-based), in node order after
+    /// the corners; empty for linear elements.
+    pub midside_edges: &'static [[usize; 2]],
 }
 
 /// Faces of one shape and one pressure rule from their node tables.
@@ -124,6 +127,35 @@ const HEX20_FRD_ORDER: [usize; 20] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 16, 17, 18, 19, 12, 13, 14, 15,
 ];
 
+/// The edge corners of the midside nodes (ccx extrapolate.f `nonei10`, `nonei15`, `nonei20`,
+/// 0-based): C3D10 nodes 5..10, C3D15 nodes 7..15, C3D20 nodes 9..20.
+const TET10_MIDSIDE_EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+const WEDGE15_MIDSIDE_EDGES: [[usize; 2]; 9] = [
+    [0, 1],
+    [1, 2],
+    [2, 0],
+    [3, 4],
+    [4, 5],
+    [5, 3],
+    [0, 3],
+    [1, 4],
+    [2, 5],
+];
+const HEX20_MIDSIDE_EDGES: [[usize; 2]; 12] = [
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 0],
+    [4, 5],
+    [5, 6],
+    [6, 7],
+    [7, 4],
+    [0, 4],
+    [1, 5],
+    [2, 6],
+    [3, 7],
+];
+
 /// Every supported element type, by node count.
 static SPECS: [ElementSpec; 8] = [
     ElementSpec {
@@ -134,6 +166,7 @@ static SPECS: [ElementSpec; 8] = [
         faces: &C3D4_FACES,
         frd_code: 3,
         frd_node_order: &[0, 1, 2, 3],
+        midside_edges: &[],
     },
     ElementSpec {
         kind: ElementType::C3D6,
@@ -143,6 +176,7 @@ static SPECS: [ElementSpec; 8] = [
         faces: &C3D6_FACES,
         frd_code: 2,
         frd_node_order: &[0, 1, 2, 3, 4, 5],
+        midside_edges: &[],
     },
     ElementSpec {
         kind: ElementType::C3D8,
@@ -152,6 +186,7 @@ static SPECS: [ElementSpec; 8] = [
         faces: &C3D8_FACES,
         frd_code: 1,
         frd_node_order: &[0, 1, 2, 3, 4, 5, 6, 7],
+        midside_edges: &[],
     },
     ElementSpec {
         kind: ElementType::C3D8R,
@@ -161,6 +196,7 @@ static SPECS: [ElementSpec; 8] = [
         faces: &C3D8R_FACES,
         frd_code: 1,
         frd_node_order: &[0, 1, 2, 3, 4, 5, 6, 7],
+        midside_edges: &[],
     },
     ElementSpec {
         kind: ElementType::C3D10,
@@ -170,6 +206,7 @@ static SPECS: [ElementSpec; 8] = [
         faces: &C3D10_FACES,
         frd_code: 6,
         frd_node_order: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        midside_edges: &TET10_MIDSIDE_EDGES,
     },
     ElementSpec {
         kind: ElementType::C3D15,
@@ -180,6 +217,7 @@ static SPECS: [ElementSpec; 8] = [
         frd_code: 5,
         // frd.c: nodes 1..9,13 | 14,15,10,11,12
         frd_node_order: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11],
+        midside_edges: &WEDGE15_MIDSIDE_EDGES,
     },
     ElementSpec {
         kind: ElementType::C3D20,
@@ -189,6 +227,7 @@ static SPECS: [ElementSpec; 8] = [
         faces: &C3D20_FACES,
         frd_code: 4,
         frd_node_order: &HEX20_FRD_ORDER,
+        midside_edges: &HEX20_MIDSIDE_EDGES,
     },
     ElementSpec {
         kind: ElementType::C3D20R,
@@ -198,6 +237,7 @@ static SPECS: [ElementSpec; 8] = [
         faces: &C3D20R_FACES,
         frd_code: 4,
         frd_node_order: &HEX20_FRD_ORDER,
+        midside_edges: &HEX20_MIDSIDE_EDGES,
     },
 ];
 

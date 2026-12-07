@@ -5,7 +5,7 @@
 
 use super::face::{self, Face};
 use super::isoparametric::{self, Point, Shape};
-use super::{BodyForce, ElementState, ElementStiffness, Evaluation};
+use super::{BodyForce, ElementState, ElementStiffness, ElementType, Evaluation};
 use crate::material::ElasticityMatrix;
 
 #[derive(Debug, Clone, Copy)]
@@ -123,9 +123,6 @@ pub fn integration_point_coordinates(tet: Tet, coords: &[[f64; 3]]) -> Vec<[f64;
     isoparametric::point_coordinates(&tet, tet.rule(), coords)
 }
 
-/// C3D10 midside nodes 5..10 as their edge corners (ccx extrapolate.f `nonei10`, 0-based).
-const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
-
 /// ccx extrapolate.f `a4` literals: IP i (gauss3d5) to corner node i.
 const A4: [[f64; 4]; 4] = {
     const D: f64 = 1.92705;
@@ -141,16 +138,8 @@ pub fn extrapolate(tet: Tet, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
         Tet::Linear => vec![at_points[0]; 4],
         Tet::Quadratic => {
             let mut nodes = super::extrapolate_with(&A4, at_points);
-            super::push_midside_means(&mut nodes, &EDGES);
+            super::push_midside_means(&mut nodes, ElementType::C3D10.spec().midside_edges);
             nodes
         }
-    }
-}
-
-/// Midside nodes of C3D10 as their two edge corners (0-based); empty for C3D4.
-pub fn midside_edges(tet: Tet) -> &'static [[usize; 2]] {
-    match tet {
-        Tet::Linear => &[],
-        Tet::Quadratic => &EDGES,
     }
 }

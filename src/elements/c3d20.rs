@@ -4,7 +4,7 @@
 
 use super::face::{self, Face};
 use super::isoparametric::{self, Point, Shape};
-use super::{BodyForce, ElementState, ElementStiffness, Evaluation, c3d8};
+use super::{BodyForce, ElementState, ElementStiffness, ElementType, Evaluation, c3d8};
 use crate::material::ElasticityMatrix;
 
 const NODES: usize = 20;
@@ -165,22 +165,6 @@ pub fn integration_point_coordinates(
     isoparametric::point_coordinates(&Hex20, &integration_points(integration), coords)
 }
 
-/// Corners of the edges of midside nodes 9..20, 0-based (extrapolate.f `nonei20`).
-pub const MIDSIDE_EDGES: [[usize; 2]; 12] = [
-    [0, 1],
-    [1, 2],
-    [2, 3],
-    [3, 0],
-    [4, 5],
-    [5, 6],
-    [6, 7],
-    [7, 4],
-    [0, 4],
-    [1, 5],
-    [2, 6],
-    [3, 7],
-];
-
 /// ccx extrapolate.f `a27`: 3x3x3 integration points to all 20 nodes, literal values,
 /// `A27[node][ip]`.
 #[rustfmt::skip]
@@ -215,7 +199,7 @@ pub fn extrapolate(integration: Integration, at_points: &[[f64; 6]]) -> Vec<[f64
         Integration::Full => super::extrapolate_with(&A27, at_points),
         Integration::Reduced => {
             let mut nodal = c3d8::extrapolate(at_points);
-            super::push_midside_means(&mut nodal, &MIDSIDE_EDGES);
+            super::push_midside_means(&mut nodal, ElementType::C3D20R.spec().midside_edges);
             nodal
         }
     }

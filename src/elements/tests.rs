@@ -92,7 +92,7 @@ fn element(kind: ElementType, jitter: f64) -> (Vec<[f64; 3]>, f64) {
             ]
         })
         .collect();
-    for &[a, b] in midside_edges(kind) {
+    for &[a, b] in kind.spec().midside_edges {
         coords.push(std::array::from_fn(|i| 0.5 * (coords[a][i] + coords[b][i])));
     }
     assert_eq!(coords.len(), kind.spec().nodes);
@@ -261,7 +261,7 @@ fn pressure_on_a_deformed_face_acts_on_the_deformed_area_along_the_deformed_norm
 
 fn reference_element(kind: ElementType) -> Vec<[f64; 3]> {
     let (mut coords, _) = reference_corners(kind);
-    for &[a, b] in midside_edges(kind) {
+    for &[a, b] in kind.spec().midside_edges {
         coords.push(std::array::from_fn(|i| 0.5 * (coords[a][i] + coords[b][i])));
     }
     coords

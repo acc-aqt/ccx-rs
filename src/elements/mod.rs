@@ -319,16 +319,3 @@ fn push_midside_means(nodes: &mut Vec<[f64; 6]>, edges: &[[usize; 2]]) {
         nodes.push(mean);
     }
 }
-
-/// Midside nodes as pairs of element-local corner indices (0-based), in node order after
-/// the corners; empty for linear elements.
-pub fn midside_edges(kind: ElementType) -> &'static [[usize; 2]] {
-    match kind {
-        ElementType::C3D8 | ElementType::C3D8R => &[],
-        ElementType::C3D4 => tet::midside_edges(Tet::Linear),
-        ElementType::C3D10 => tet::midside_edges(Tet::Quadratic),
-        ElementType::C3D6 => &[],
-        ElementType::C3D15 => &c3d15::MIDSIDE_EDGES,
-        ElementType::C3D20 | ElementType::C3D20R => &c3d20::MIDSIDE_EDGES,
-    }
-}

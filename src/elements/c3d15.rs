@@ -4,7 +4,7 @@
 
 use super::face::{self, Face, FaceShape};
 use super::isoparametric::{self, Point, Shape};
-use super::{BodyForce, ElementState, ElementStiffness, Evaluation};
+use super::{BodyForce, ElementState, ElementStiffness, ElementType, Evaluation};
 use crate::material::ElasticityMatrix;
 
 /// ccx gauss3d8 / weight3d8 literals: 3-point triangle rule (fastest) times 3-point Gauss
@@ -138,19 +138,6 @@ pub fn pressure_forces(coords: &[[f64; 3]], face: &Face, pressure: f64) -> Vec<f
     face::scatter(coords.len(), face.nodes, &face_forces)
 }
 
-/// Midside nodes 7..15 as 0-based (corner, corner) pairs (extrapolate.f `nonei15`).
-pub const MIDSIDE_EDGES: [[usize; 2]; 9] = [
-    [0, 1],
-    [1, 2],
-    [2, 0],
-    [3, 4],
-    [4, 5],
-    [5, 3],
-    [0, 3],
-    [1, 4],
-    [2, 5],
-];
-
 /// ccx extrapolate.f `a9` (literal values, rows = corner nodes, columns = gauss3d8 points).
 const EXTRAPOLATION: [[f64; 9]; 6] = [
     [
@@ -177,6 +164,6 @@ const EXTRAPOLATION: [[f64; 9]; 6] = [
 /// their edge corners.
 pub fn extrapolate(at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     let mut nodes = super::extrapolate_with(&EXTRAPOLATION, at_points);
-    super::push_midside_means(&mut nodes, &MIDSIDE_EDGES);
+    super::push_midside_means(&mut nodes, ElementType::C3D15.spec().midside_edges);
     nodes
 }

@@ -6,7 +6,6 @@
 //! elements) and converted into a stress error in percent by a per-element-type heuristic.
 
 use crate::analysis::StepResult;
-use crate::elements;
 use crate::model::{ElementType, Model};
 
 /// Estimated stress error in percent, indexed by node id (zero for unused nodes). Midside
@@ -27,8 +26,9 @@ pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
         }
     }
     for element in &model.elements {
-        for (offset, [a, b]) in elements::midside_edges(element.kind).iter().enumerate() {
-            let midside = element.nodes[element.kind.spec().vertices + offset];
+        let spec = element.kind.spec();
+        for (offset, [a, b]) in spec.midside_edges.iter().enumerate() {
+            let midside = element.nodes[spec.vertices + offset];
             error[midside] = 0.5 * (error[element.nodes[*a]] + error[element.nodes[*b]]);
         }
     }
