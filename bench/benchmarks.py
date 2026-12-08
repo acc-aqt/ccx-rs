@@ -46,6 +46,8 @@ class Benchmark:
     # max |relative error| on the finest mesh; None: the ratio to the reference is only reported
     finest_limit = 0.01
     rate_criterion = True  # accuracy.py requires the expected asymptotic rate
+    # Why both solvers differ from the closed form alike on every mesh, for the report.
+    note = ""
 
     def levels(self, kind):
         if kind == "C3D20R":
@@ -62,11 +64,12 @@ class Benchmark:
         raise NotImplementedError
 
 
-def _material(E, nu, density=None):
+def _material(E, nu, density=None, law=()):
+    """The material MAT of all elements: isotropic *ELASTIC, then the cards `law`."""
     lines = ["*MATERIAL,NAME=MAT", "*ELASTIC", f"{E:.12g},{nu:.12g}"]
     if density is not None:
         lines += ["*DENSITY", f"{density:.12g}"]
-    return lines + ["*SOLID SECTION,ELSET=EALL,MATERIAL=MAT"]
+    return [*lines, *law, "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT"]
 
 
 def _nset(name, ids):
@@ -451,6 +454,10 @@ class Lame(Benchmark):
         lines += ["*BOUNDARY", "YSYM,2,2", "XSYM,1,1", "ZFACES,3,3", "*STEP", "*STATIC", "*DLOAD"]
         lines += [f"{f.element},P{f.number},{self.P:.12g}" for f in faces]
         lines += ["*NODE PRINT,NSET=BORE", "U", "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+
+        def angle(n):
+            return math.atan2(m.nodes[n][1], m.nodes[n][0])
+
         return Case(
             self.name,
             kind,
@@ -458,7 +465,13 @@ class Lame(Benchmark):
             (b - a) / level,
             m.dof,
             "\n".join(lines),
-            {"bore": bore, "angles": {n: math.atan2(m.nodes[n][1], m.nodes[n][0]) for n in bore}},
+            {
+                "bore": bore,
+                "angles": {n: angle(n) for n in bore},
+                "outer": {
+                    n: angle(n) for n in m.nodes_where(lambda x, y, z: _close(math.hypot(x, y), b))
+                },
+            },
         )
 
     def extract(self, case, dat, frd):
@@ -771,34 +784,44 @@ class LameSphere(Benchmark):
         lines += ["*STEP", "*STATIC", "*DLOAD"]
         lines += [f"{f.element},P{f.number},{self.P:.12g}" for f in faces]
         lines += ["*NODE PRINT,NSET=BORE", "U", "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
-        normals = {n: tuple(c / a for c in m.nodes[n]) for n in bore}
-        return Case(
-            self.name, kind, level, (b - a) / level, m.dof, "\n".join(lines), {"normals": normals}
-        )
+        outer = m.nodes_where(lambda x, y, z: _close(math.hypot(x, y, z), b))
+        probes = {
+            "normals": {n: tuple(c / a for c in m.nodes[n]) for n in bore},
+            "outer": {n: tuple(c / b for c in m.nodes[n]) for n in outer},
+        }
+        return Case(self.name, kind, level, (b - a) / level, m.dof, "\n".join(lines), probes)
 
     def extract(self, case, dat, frd):
         disp = outputs.dat_block(dat, "displacements (vx,vy,vz) for set BORE")
         stress = outputs.frd_field(frd, "STRESS")
         normals = case.probes["normals"]
-        ur = sr = st = 0.0
+        ur = 0.0
         for (n,), row in zip(disp.ids, disp.rows, strict=True):
             ur += sum(u * c for u, c in zip(row, normals[n], strict=True))
-        for n, (nx, ny, nz) in normals.items():
-            sxx, syy, szz, sxy, syz, szx = stress[n]
-            radial = (
-                sxx * nx * nx
-                + syy * ny * ny
-                + szz * nz * nz
-                + 2 * (sxy * nx * ny + syz * ny * nz + szx * nz * nx)
-            )
-            sr += radial
-            st += (sxx + syy + szz - radial) / 2
-        count = len(normals)
+        sr, st = _mean_spherical_stress(stress, normals)
         return {
             "bore_radial_displacement": ur / len(disp.rows),
-            "bore_radial_stress": sr / count,
-            "bore_hoop_stress": st / count,
+            "bore_radial_stress": sr,
+            "bore_hoop_stress": st,
         }
+
+
+def _mean_spherical_stress(stress, normals):
+    """Mean (sr, st) over the nodes in `normals` (node -> unit radius vector) from the .frd
+    nodal stress: sr = n.S n, st = (tr S - sr)/2, the mean of the two stresses across the
+    radius."""
+    sr = st = 0.0
+    for n, (nx, ny, nz) in normals.items():
+        sxx, syy, szz, sxy, syz, szx = stress[n]
+        radial = (
+            sxx * nx * nx
+            + syy * ny * ny
+            + szz * nz * nz
+            + 2 * (sxy * nx * ny + syz * ny * nz + szx * nz * nx)
+        )
+        sr += radial
+        st += (sxx + syy + szz - radial) / 2
+    return sr / len(normals), st / len(normals)
 
 
 class Hertz(Benchmark):
@@ -2056,6 +2079,659 @@ class CooksMembrane(Benchmark):
         return {"tip_deflection": sum(row[1] for row in rows) / len(rows)}
 
 
+# Output of the last increment of a step only (ccx writes the end of a step at any FREQUENCY),
+# so that a step of several increments has one result block.
+LAST_INCREMENT = "FREQUENCY=100000"
+
+
+def _replaced(deck, old, new):
+    """`deck` with its one `old` replaced: a benchmark that rewrites cards of another one's
+    deck must not miss them silently."""
+    if deck.count(old) != 1:
+        raise ValueError(f"expected one {old!r} in the deck, found {deck.count(old)}")
+    return deck.replace(old, new)
+
+
+def _with_law(deck, law, step):
+    """The deck of `Lame` or `LameSphere` with the cards `law` after its *ELASTIC, the
+    procedure cards `step` for its *STEP and *STATIC, and its output for the last increment
+    only."""
+    section = "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT"
+    deck = _replaced(deck, section, "\n".join([*law, section]))
+    deck = _replaced(deck, "\n*STEP\n*STATIC\n", "\n" + "\n".join(step) + "\n")
+    for card in ("*NODE PRINT,NSET=BORE", "*NODE FILE", "*EL FILE"):
+        deck = _replaced(deck, card + "\n", f"{card},{LAST_INCREMENT}\n")
+    return deck
+
+
+class PlasticSphere(LameSphere):
+    """The Lame sphere of elastic-perfectly plastic material (*PLASTIC, von Mises), loaded
+    beyond first yield (Hill, The Mathematical Theory of Plasticity, 1950, ch. V).
+
+    Mesh, supports and load as in `LameSphere`, without NLGEOM. Yield stress Y; the wall has
+    yielded from the bore to the radius c, where st - sr = Y:
+      elastic zone (Lame with C = 2 Y c^3 / (3 b^3)): sr = C (1 - b^3/r^3),
+        st = C (1 + b^3/(2 r^3)),  u(b) = (1 - nu) Y c^3 / (E b^2);
+      plastic zone (dsr/dr = 2 Y / r): sr = -2 Y ln(c/r) - (2 Y/3)(1 - c^3/b^3), st = sr + Y;
+      p = -sr(a) = 2 Y ln(c/a) + (2 Y/3)(1 - c^3/b^3).
+    The stress has only one distinct difference, so von Mises and Tresca agree, and it is
+    statically determinate in the plastic zone: the elastic compressibility does not enter.
+    First yield is at p = (2 Y/3)(1 - a^3/b^3) = 0.58 Y, collapse at 2 Y ln(b/a) = 1.39 Y.
+    The pressure is the one of c = 1.6 (1.27 Y), a radius that is no element boundary of any
+    level. Quantities: u_r and st on the outer surface (elastic zone) and st at the bore
+    (plastic zone, Y - p), means of the .frd nodal values over the surface. The yield front
+    is a kink of the stress inside one element, which limits the rate: the criterion is the
+    finest mesh.
+    """
+
+    name = "plastic_sphere"
+    quantities = {
+        "outer_radial_displacement": "displacement",
+        "outer_hoop_stress": "stress",
+        "bore_hoop_stress": "stress",
+    }
+    YIELD, C = 300.0, 1.6
+    finest_limit = 0.05
+    rate_criterion = False
+
+    def levels(self, kind):
+        return [2, 4, 8] if kind in meshing.QUADRATIC else [4, 8, 16]
+
+    @property
+    def P(self):
+        a, b, c = self.A_IN, self.B_OUT, self.C
+        return 2 * self.YIELD * (math.log(c / a) + (1 - (c / b) ** 3) / 3)
+
+    def exact(self):
+        b, c, Y = self.B_OUT, self.C, self.YIELD
+        return {
+            "outer_radial_displacement": (1 - self.NU) * Y * c**3 / (self.E * b * b),
+            "outer_hoop_stress": Y * (c / b) ** 3,
+            "bore_hoop_stress": Y - self.P,
+        }
+
+    def case(self, kind, level):
+        case = super().case(kind, level)
+        deck = _replaced(case.deck, "** Lame sphere", "** Elastic-perfectly plastic sphere")
+        case.deck = _with_law(
+            deck,
+            ["*PLASTIC", f"{self.YIELD:.12g},0."],
+            ["*STEP,INC=1000", "*STATIC", "0.1,1."],
+        )
+        return case
+
+    def extract(self, case, dat, frd):
+        disp = outputs.frd_field(frd, "DISP")
+        stress = outputs.frd_field(frd, "STRESS")
+        outer = case.probes["outer"]
+        ur = sum(
+            sum(u * c for u, c in zip(disp[n], normal, strict=True)) for n, normal in outer.items()
+        )
+        return {
+            "outer_radial_displacement": ur / len(outer),
+            "outer_hoop_stress": _mean_spherical_stress(stress, outer)[1],
+            "bore_hoop_stress": _mean_spherical_stress(stress, case.probes["normals"])[1],
+        }
+
+
+def _homogeneous_levels(kind):
+    """Levels of a block in a homogeneous state, which every mesh reproduces: one cell and
+    2^3 (one C3D20R alone has a zero-energy mode)."""
+    return [2] if kind == "C3D20R" else [1, 2]
+
+
+def _unit_cube(kind, level):
+    """(mesh, lines) of the cube [0, 1]^3 with level^3 cells and the node sets X0, Y0, Z0,
+    X1, Y1, Z1 of its faces."""
+    m = meshing.block(kind, (level, level, level), (1.0, 1.0, 1.0))
+    lines = m.inp_lines()
+    for axis, letter in enumerate("XYZ"):
+        for at in (0, 1):
+            nodes = m.nodes_where(lambda *xyz, i=axis, v=at: _close(xyz[i], v))
+            lines += _nset(f"{letter}{at}", nodes)
+    return m, lines
+
+
+# The cube in uniaxial stress along x: its three faces on the coordinate planes slide.
+UNIAXIAL_SUPPORTS = ["*BOUNDARY", "X0,1,1", "Y0,2,2", "Z0,3,3"]
+STRESS_BLOCK = "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL"
+
+
+def _block_means(dat, prefix, column):
+    """The mean of a column of each .dat block whose title starts with `prefix`, in file
+    order: one value per step if the print card has LAST_INCREMENT."""
+    blocks = [b for b in dat if b.title.startswith(prefix)]
+    return [sum(row[column] for row in b.rows) / len(b.rows) for b in blocks]
+
+
+def _mean_rows(field, nodes):
+    """The mean row of the .frd result `field` ({node: row}) over `nodes`."""
+    return [sum(column) / len(nodes) for column in zip(*(field[n] for n in nodes), strict=True)]
+
+
+class CyclicBar(Benchmark):
+    """Cube in uniaxial stress taken through one strain-controlled cycle, *PLASTIC with
+    linear kinematic hardening.
+
+    The cube [0, 1]^3 slides on its faces x = 0, y = 0 and z = 0; the face x = 1 is moved so
+    that the logarithmic strain goes 0 -> +e -> -e -> +e in three steps. The state is
+    homogeneous. Exact, with the yield stress R = Y + Hi p (p: accumulated plastic strain),
+    the back stress X = Hk ep and Et = E H / (E + H), H = Hk + Hi: a half cycle that starts
+    at the plastic strain ep is elastic up to the stress X +- R, at the strain ep + (X +- R)/E,
+    and has the slope Et beyond. Hk and Hi are the slopes of the curves of *PLASTIC,
+    HARDENING=KINEMATIC and of *CYCLIC HARDENING; here Hi = 0, so the stress at the reversals
+    is +-(Y + Et (e - Y/E)): the bar yields back after 2 Y, before the stress has changed
+    sign (the Bauschinger effect), where isotropic hardening would take twice the stress of
+    the first reversal.
+
+    The steps run under NLGEOM. Without it ccx 2.24 (incplas_lin.f) moves the back stress
+    against the plastic flow, so the bar does not yield back early and its stress depends on
+    the increments taken (docs/ccx-notes.toml, *PLASTIC); ccx-rs reproduces that, and there
+    is no closed form to compare. Under NLGEOM the law is multiplicative plasticity
+    (incplas.f) with a neo-Hookean elastic part, which the small-strain closed form above
+    describes up to terms of the order of the strain (0.3%). Quantities: the Cauchy stress
+    sxx (mean of the .dat integration point values) at the end of each step.
+    """
+
+    name = "cyclic_bar_kinematic"
+    quantities = {
+        "stress_at_first_reversal": "stress",
+        "stress_at_second_reversal": "stress",
+        "stress_at_end": "stress",
+    }
+    E, NU, YIELD = 210000.0, 0.3, 200.0
+    KINEMATIC_SLOPE, ISOTROPIC_SLOPE = 20000.0, 0.0
+    STRAIN = 0.003
+    finest_limit = 0.001
+    rate_criterion = False
+    note = (
+        "the steps run under NLGEOM, because without it ccx 2.24 moves the back stress against "
+        "the plastic flow and has no Bauschinger effect (docs/ccx-notes.toml, *PLASTIC). The "
+        "law is then multiplicative plasticity with a neo-Hookean elastic part, and the closed "
+        "form is the small-strain one, taken at the logarithmic strain and the Cauchy stress: "
+        "the two differ by terms of the order of the strain (0.3%), which leaves 0.03% to 0.05% "
+        "on every mesh."
+    )
+
+    def levels(self, kind):
+        return _homogeneous_levels(kind)
+
+    def strains(self):
+        """The logarithmic strain at the end of each step."""
+        return [self.STRAIN, -self.STRAIN, self.STRAIN]
+
+    def exact(self):
+        E, Hk, Hi = self.E, self.KINEMATIC_SLOPE, self.ISOTROPIC_SLOPE
+        tangent = E * (Hk + Hi) / (E + Hk + Hi)
+        stress = strain = plastic = accumulated = 0.0
+        stresses = []
+        for target in self.strains():
+            direction = math.copysign(1.0, target - strain)
+            yield_stress = Hk * plastic + direction * (self.YIELD + Hi * accumulated)
+            yield_strain = plastic + yield_stress / E
+            if direction * (target - yield_strain) > 0:
+                stress = yield_stress + tangent * (target - yield_strain)
+                accumulated += abs(target - stress / E - plastic)
+                plastic = target - stress / E
+            else:
+                stress += E * (target - strain)
+            strain = target
+            stresses.append(stress)
+        return dict(zip(self.quantities, stresses, strict=True))
+
+    def law_lines(self):
+        Y = self.YIELD
+        lines = [
+            "*PLASTIC,HARDENING=KINEMATIC",
+            f"{Y:.12g},0.",
+            f"{Y + self.KINEMATIC_SLOPE:.12g},1.",
+        ]
+        if self.ISOTROPIC_SLOPE:
+            lines += ["*CYCLIC HARDENING", f"{Y:.12g},0.", f"{Y + self.ISOTROPIC_SLOPE:.12g},1."]
+        return lines
+
+    def case(self, kind, level):
+        m, lines = _unit_cube(kind, level)
+        lines.insert(0, f"** Cyclic bar ({self.name}), {kind}, level {level}: one strain cycle")
+        lines += _material(self.E, self.NU, law=self.law_lines())
+        lines += UNIAXIAL_SUPPORTS
+        for step, strain in enumerate(self.strains()):
+            lines += ["*STEP,NLGEOM,INC=1000", "*STATIC", "0.1,1.", "*BOUNDARY"]
+            lines += [f"X1,1,1,{math.expm1(strain):.12g}"]
+            if step == 0:
+                lines += [f"*EL PRINT,ELSET=EALL,{LAST_INCREMENT}", "S"]
+                lines += [f"*NODE FILE,{LAST_INCREMENT}", "U", f"*EL FILE,{LAST_INCREMENT}", "S"]
+            lines += ["*END STEP"]
+        return Case(self.name, kind, level, 1.0 / level, m.dof, "\n".join(lines + [""]), {})
+
+    def extract(self, case, dat, frd):
+        return dict(zip(self.quantities, _block_means(dat, STRESS_BLOCK, 0), strict=True))
+
+
+class CyclicBarCombined(CyclicBar):
+    """`CyclicBar` with combined hardening: *PLASTIC, HARDENING=KINEMATIC followed by
+    *CYCLIC HARDENING, whose curve is the size of the yield surface. With Hk = 20000 and
+    Hi = 10000 the surface has grown at each reversal, so the stress at the second reversal
+    is larger in magnitude than at the first and the stress at the end larger again."""
+
+    name = "cyclic_bar_combined"
+    ISOTROPIC_SLOPE = 10000.0
+
+
+class CreepRelaxation(Benchmark):
+    """Cube in uniaxial stress held at a fixed strain, relaxing by Norton creep (*CREEP in a
+    *VISCO step), without NLGEOM.
+
+    The cube of `CyclicBar` with the face x = 1 moved by e0; a *VISCO step applies it in full
+    at its start. The creep strain rate is A s^n, the strain is fixed, so
+    ds/dt = -E A s^n from s(0) = E e0:
+      s(t) = (s0^(1-n) + (n - 1) E A t)^(1/(1-n)).
+    With E e0 = 210, n = 5, A = 1e-14 the stress falls to 0.49 s0 at t = 1. ccx integrates
+    the law implicitly (first order in the increment) and sizes the increments by CETOL, the
+    largest change of the creep strain rate over an increment times the increment: the error
+    of the quantity is the one of the time integration, the same on every mesh. Quantity: sxx
+    at the end (mean of the .dat integration point values).
+    """
+
+    name = "creep_relaxation"
+    quantities = {"relaxed_stress": "stress"}
+    E, NU = 210000.0, 0.3
+    A, N = 1.0e-14, 5.0
+    STRAIN, TIME = 1.0e-3, 1.0
+    CETOL, FIRST_INCREMENT = 1.0e-8, 1.0e-6
+    finest_limit = 0.002
+    rate_criterion = False
+    note = (
+        "the error is the one of the time integration, the same on every mesh: ccx integrates "
+        "the creep law implicitly, first order in the increment, in increments sized by CETOL. "
+        "It falls with the square root of CETOL: 0.85% at 1e-6, 0.26% at 1e-7 and 0.08% at the "
+        "1e-8 of the deck."
+    )
+
+    def levels(self, kind):
+        return _homogeneous_levels(kind)
+
+    def exact(self):
+        s0, n = self.E * self.STRAIN, self.N
+        relaxed = (s0 ** (1 - n) + (n - 1) * self.E * self.A * self.TIME) ** (1 / (1 - n))
+        return {"relaxed_stress": relaxed}
+
+    def case(self, kind, level):
+        m, lines = _unit_cube(kind, level)
+        lines.insert(0, f"** Creep relaxation at a fixed strain, {kind}, level {level}")
+        lines += _material(self.E, self.NU, law=["*CREEP", f"{self.A:.12g},{self.N:.12g},0."])
+        lines += UNIAXIAL_SUPPORTS
+        lines += [
+            "*STEP,INC=100000",
+            f"*VISCO,CETOL={self.CETOL:.12g}",
+            f"{self.FIRST_INCREMENT:.12g},{self.TIME:.12g}",
+            "*BOUNDARY",
+            f"X1,1,1,{self.STRAIN:.12g}",
+            f"*EL PRINT,ELSET=EALL,{LAST_INCREMENT}",
+            "S",
+            f"*NODE FILE,{LAST_INCREMENT}",
+            "U",
+            f"*EL FILE,{LAST_INCREMENT}",
+            "S",
+            "*END STEP",
+            "",
+        ]
+        return Case(self.name, kind, level, 1.0 / level, m.dof, "\n".join(lines), {})
+
+    def extract(self, case, dat, frd):
+        (relaxed,) = _block_means(dat, STRESS_BLOCK, 0)
+        return {"relaxed_stress": relaxed}
+
+
+class CreepCylinder(Lame):
+    """The Lame cylinder creeping by Norton's law (*CREEP in a *VISCO step) until its
+    stresses are steady, without NLGEOM.
+
+    Mesh, supports and load as in `Lame` (plane strain). The elastic stresses redistribute
+    until the creep strain rates alone are compatible; with the rate A s^n of the von Mises
+    stress and no volume change (Bailey 1935; Odqvist, Mathematical Theory of Creep and
+    Creep Rupture, 1966), k = (b/a)^(2/n) - 1:
+      sr = -p ((b/r)^(2/n) - 1) / k,  st = p ((2 - n)/n (b/r)^(2/n) + 1) / k,
+    and sz = (sr + st)/2. For n = 1 this is the Lame solution. With n = 5 the hoop stress at
+    the bore falls from 1.67 p to 0.65 p and rises from 0.67 p to 1.25 p on the outer
+    surface. The stresses approach the steady state as the creep strain outgrows the
+    elastic one (p/E = 4.8e-4; the creep strain rate at s = p is A p^n = 1e-4): at t = 20
+    they have stopped changing in the digits printed (C3D20R gives the same four digits at
+    t = 20 and at t = 300). Quantities at t = 20, means of the .frd nodal values: st at the
+    bore and on the outer surface, and st - sr at the bore, 2 p (b/a)^(2/n) / (n k).
+
+    Creep flow keeps the volume, which the fully integrated elements cannot follow point by
+    point (volumetric locking): they answer with a pressure that alternates from integration
+    point to integration point and grows with the creep strain, so with the time. The
+    extrapolation to a surface node, which has elements on one side only, keeps it. st - sr
+    is free of that pressure; sr and st each carry it.
+    """
+
+    name = "creep_cylinder"
+    # st - sr first: it labels the refinement GIF, which shows the von Mises stress.
+    quantities = {
+        "bore_stress_difference": "stress",
+        "bore_hoop_stress": "stress",
+        "outer_hoop_stress": "stress",
+    }
+    A, N = 1.0e-14, 5.0
+    TIME = 20.0
+    CETOL, FIRST_INCREMENT = 1.0e-5, 1.0e-3
+    finest_limit = 0.03
+    rate_criterion = False
+
+    def levels(self, kind):
+        return [2, 4, 8, 16] if kind in meshing.QUADRATIC else [4, 8, 16, 32]
+
+    def stresses(self, r):
+        """(sr, st) of the steady state at the radius r."""
+        power = (self.B_OUT / r) ** (2 / self.N)
+        k = (self.B_OUT / self.A_IN) ** (2 / self.N) - 1
+        return -self.P * (power - 1) / k, self.P * ((2 - self.N) / self.N * power + 1) / k
+
+    def exact(self):
+        sr, st = self.stresses(self.A_IN)
+        return {
+            "bore_hoop_stress": st,
+            "outer_hoop_stress": self.stresses(self.B_OUT)[1],
+            "bore_stress_difference": st - sr,
+        }
+
+    def case(self, kind, level):
+        case = super().case(kind, level)
+        deck = _replaced(case.deck, "** Lame cylinder", "** Creeping cylinder")
+        case.deck = _with_law(
+            deck,
+            ["*CREEP", f"{self.A:.12g},{self.N:.12g},0."],
+            [
+                "*STEP,INC=100000",
+                f"*VISCO,CETOL={self.CETOL:.12g}",
+                f"{self.FIRST_INCREMENT:.12g},{self.TIME:.12g}",
+            ],
+        )
+        return case
+
+    def extract(self, case, dat, frd):
+        stress = outputs.frd_field(frd, "STRESS")
+        sr, st = _mean_polar_stress(stress, case.probes["angles"])
+        return {
+            "bore_hoop_stress": st,
+            "outer_hoop_stress": _mean_polar_stress(stress, case.probes["outer"])[1],
+            "bore_stress_difference": st - sr,
+        }
+
+
+class NeoHookeBlocks(Benchmark):
+    """Three unit cubes of a rubber or foam material in homogeneous deformations under
+    NLGEOM: simple shear, confined compression and uniaxial stress. Here *HYPERELASTIC,
+    NEO HOOKE.
+
+    Cube 1 (x in [0, 1]): simple shear, u_x = g y on all its boundary nodes, u_y = u_z = 0.
+    Cube 2 (x in [2, 3]): stretch lc along x between rigid walls, u_y = 0 on its y faces and
+    u_z = 0 on its z faces. Cube 3 (x in [4, 5]): stretch lu along x, sliding on x = 4, y = 0
+    and z = 0, free on its other y and z face. The exact Cauchy stresses follow from ccx's
+    strain energy (rubber.f) by s_i = (l_i / J) dU/dl_i in the principal stretches l_i,
+    J = l1 l2 l3:
+      NEO HOOKE:    U = C10 (I1 J^(-2/3) - 3) + (J - 1)^2 / D1,
+                    s_i = 2 C10 J^(-5/3) (l_i^2 - I1/3) + 2 (J - 1)/D1;
+      OGDEN, N=1:   U = 2 mu/alpha^2 (sum (l_i J^(-1/3))^alpha - 3) + (J - 1)^2 / D1,
+                    s_i = 2 mu/(alpha J) ((l_i J^(-1/3))^alpha - mean) + 2 (J - 1)/D1;
+      *HYPERFOAM:   U = sum_k 2 mu_k/alpha_k^2 (sum l_i^alpha_k - 3
+                        + (J^(-alpha_k beta_k) - 1)/beta_k),  beta = nu/(1 - 2 nu),
+                    s_i = sum_k 2 mu_k/(alpha_k J) (l_i^alpha_k - J^(-alpha_k beta_k)).
+    Simple shear has the stretches sqrt(1 + g^2/4) +- g/2 and 1 in axes that turn with g; the
+    stress is coaxial with b = F F^T, whose in-plane part is [[1 + g^2, g], [g, 1]], so with
+    w = sqrt(4 + g^2): sxy = (s1 - s2)/w and sxx = (s1 + s2)/2 + (s1 - s2) g/(2 w). Confined
+    compression has the stretches (lc, 1, 1), uniaxial stress (lu, t, t) with the lateral
+    stretch t the root of s2 = 0 (bisection). Quantities: sxy and sxx of cube 1, sxx and syy
+    of cube 2, sxx of cube 3, means of the .frd nodal stress over the cube.
+    """
+
+    name = "hyperelastic_neo_hooke"
+    quantities = {
+        "shear_stress": "stress",
+        "shear_normal_stress": "stress",
+        "confined_axial_stress": "stress",
+        "confined_lateral_stress": "stress",
+        "uniaxial_stress": "stress",
+    }
+    SHEAR, CONFINED_STRETCH, UNIAXIAL_STRETCH = 0.4, 0.8, 1.25
+    C10, D1 = 0.5, 0.2
+    finest_limit = 1e-4
+    rate_criterion = False
+    note = (
+        "the state is homogeneous, so every mesh has the error of the output alone: up to 0.004% "
+        "on the elements whose nodal stress ccx extrapolates from the integration points with "
+        "literals of 4 to 5 digits (C3D8, C3D20, C3D20R, C3D10, C3D15), and print precision on "
+        "those with one point or a constant stress (C3D8R, C3D4, C3D6)."
+    )
+
+    def levels(self, kind):
+        return _homogeneous_levels(kind)
+
+    def law_lines(self):
+        return ["*HYPERELASTIC,NEO HOOKE", f"{self.C10:.12g},{self.D1:.12g}"]
+
+    def principal_stresses(self, stretches):
+        j = math.prod(stretches)
+        mean = sum(s * s for s in stretches) / 3
+        return [
+            2 * self.C10 * j ** (-5 / 3) * (s * s - mean) + 2 * (j - 1) / self.D1 for s in stretches
+        ]
+
+    def lateral_stretch(self, axial):
+        """The stretch across a bar in uniaxial stress stretched by `axial`."""
+        low, high = 0.5, 1.5
+        for _ in range(100):
+            middle = (low + high) / 2
+            if self.principal_stresses((axial, middle, middle))[1] < 0:
+                low = middle
+            else:
+                high = middle
+        return (low + high) / 2
+
+    def exact(self):
+        g = self.SHEAR
+        w = math.sqrt(4 + g * g)
+        s1, s2, _ = self.principal_stresses((w / 2 + g / 2, w / 2 - g / 2, 1.0))
+        confined = self.principal_stresses((self.CONFINED_STRETCH, 1.0, 1.0))
+        lateral = self.lateral_stretch(self.UNIAXIAL_STRETCH)
+        uniaxial = self.principal_stresses((self.UNIAXIAL_STRETCH, lateral, lateral))
+        return {
+            "shear_stress": (s1 - s2) / w,
+            "shear_normal_stress": (s1 + s2) / 2 + (s1 - s2) * g / (2 * w),
+            "confined_axial_stress": confined[0],
+            "confined_lateral_stress": confined[1],
+            "uniaxial_stress": uniaxial[0],
+        }
+
+    def case(self, kind, level):
+        m = None
+        for origin in (0.0, 2.0, 4.0):
+            cube = meshing.block(kind, (level, level, level), (1.0, 1.0, 1.0), (origin, 0.0, 0.0))
+            m = cube if m is None else meshing.join(m, cube)[0]
+
+        def nodes(origin, on=lambda x, y, z: True):
+            return m.nodes_where(lambda x, y, z: -0.5 < x - origin < 1.5 and on(x - origin, y, z))
+
+        def face(axis, at):
+            return lambda *xyz: _close(xyz[axis], at)
+
+        def faces(axis):
+            return lambda *xyz: _close(xyz[axis], 0) or _close(xyz[axis], 1)
+
+        sheared = nodes(0.0, lambda *xyz: any(faces(axis)(*xyz) for axis in range(3)))
+        lines = [f"** Homogeneous deformations ({self.name}), {kind}, level {level}"]
+        lines += m.inp_lines()
+        lines += _nset("SHEARED", sheared)
+        lines += _nset("CX0", nodes(2.0, face(0, 0))) + _nset("CX1", nodes(2.0, face(0, 1)))
+        lines += _nset("CY", nodes(2.0, faces(1))) + _nset("CZ", nodes(2.0, faces(2)))
+        lines += _nset("UX0", nodes(4.0, face(0, 0))) + _nset("UX1", nodes(4.0, face(0, 1)))
+        lines += _nset("UY0", nodes(4.0, face(1, 0))) + _nset("UZ0", nodes(4.0, face(2, 0)))
+        lines += ["*MATERIAL,NAME=MAT"] + self.law_lines()
+        lines += ["*SOLID SECTION,ELSET=EALL,MATERIAL=MAT"]
+        lines += ["*BOUNDARY", "SHEARED,2,3", "CX0,1,1", "CY,2,2", "CZ,3,3"]
+        lines += ["UX0,1,1", "UY0,2,2", "UZ0,3,3"]
+        lines += ["*STEP,NLGEOM,INC=1000", "*STATIC", "0.1,1.", "*BOUNDARY"]
+        lines += [f"{n},1,1,{self.SHEAR * m.nodes[n][1]:.12g}" for n in sorted(sheared)]
+        lines += [
+            f"CX1,1,1,{self.CONFINED_STRETCH - 1:.12g}",
+            f"UX1,1,1,{self.UNIAXIAL_STRETCH - 1:.12g}",
+            f"*NODE FILE,{LAST_INCREMENT}",
+            "U",
+            f"*EL FILE,{LAST_INCREMENT}",
+            "S",
+            "*END STEP",
+            "",
+        ]
+        probes = {"sheared": nodes(0.0), "confined": nodes(2.0), "uniaxial": nodes(4.0)}
+        return Case(self.name, kind, level, 1.0 / level, m.dof, "\n".join(lines), probes)
+
+    def extract(self, case, dat, frd):
+        stress = outputs.frd_field(frd, "STRESS")
+        sheared, confined, uniaxial = (
+            _mean_rows(stress, case.probes[cube]) for cube in ("sheared", "confined", "uniaxial")
+        )
+        return {
+            "shear_stress": sheared[3],
+            "shear_normal_stress": sheared[0],
+            "confined_axial_stress": confined[0],
+            "confined_lateral_stress": confined[1],
+            "uniaxial_stress": uniaxial[0],
+        }
+
+
+class OgdenBlocks(NeoHookeBlocks):
+    """`NeoHookeBlocks` with *HYPERELASTIC, OGDEN, N=1 (alpha = 3; alpha = 2 is NEO HOOKE)."""
+
+    name = "hyperelastic_ogden"
+    MU, ALPHA, D1 = 1.0, 3.0, 0.2
+
+    def law_lines(self):
+        return ["*HYPERELASTIC,OGDEN,N=1", f"{self.MU:.12g},{self.ALPHA:.12g},{self.D1:.12g}"]
+
+    def principal_stresses(self, stretches):
+        j = math.prod(stretches)
+        powers = [(s * j ** (-1 / 3)) ** self.ALPHA for s in stretches]
+        factor = 2 * self.MU / (self.ALPHA * j)
+        return [factor * (p - sum(powers) / 3) + 2 * (j - 1) / self.D1 for p in powers]
+
+
+class HyperfoamBlocks(NeoHookeBlocks):
+    """`NeoHookeBlocks` with *HYPERFOAM, N=2: a compressible foam, whose lateral strain in
+    uniaxial stress is small."""
+
+    name = "hyperfoam"
+    TERMS = ((1.0, 2.0, 0.1), (0.3, 4.0, 0.2))  # (mu, alpha, nu) of each term
+
+    def law_lines(self):
+        (mu1, alpha1, nu1), (mu2, alpha2, nu2) = self.TERMS
+        return [
+            "*HYPERFOAM,N=2",
+            f"{mu1:.12g},{alpha1:.12g},{mu2:.12g},{alpha2:.12g},{nu1:.12g},{nu2:.12g}",
+        ]
+
+    def principal_stresses(self, stretches):
+        j = math.prod(stretches)
+        return [
+            sum(
+                2 * mu / (alpha * j) * (s**alpha - j ** (-alpha * nu / (1 - 2 * nu)))
+                for mu, alpha, nu in self.TERMS
+            )
+            for s in stretches
+        ]
+
+
+class MohrCoulombCompression(Benchmark):
+    """Compression of a confined cube of *MOHR COULOMB material without hardening in plane
+    strain, without NLGEOM.
+
+    The cube [0, 1]^3 slides on its faces x = 0 and y = 0 and between rigid walls on both z
+    faces. Step 1 puts the confining pressure s3 on the faces x = 1 and y = 1 (*DLOAD); step 2
+    moves the face x = 1 inward to the axial strain -ea while the pressure stays on y = 1.
+    With compression positive, friction angle phi and cohesion c, the cube fails at
+      s1 = k s3 + 2 c sqrt(k),  k = (1 + sin phi)/(1 - sin phi)
+    (the yield condition k s_max - s_min = 2 c sqrt(k) of ccx in tension-positive principal
+    stresses, with s_max = -s3 and s_min = -s1), and keeps that stress, as c is constant. It
+    flows in the x-y plane only, so the stress across it stays the elastic one,
+    nu (s1 + s3), between the two others. The flow rule has the form of the yield condition
+    with the dilation angle psi: per unit of axial plastic shortening the cube widens by
+    m = (1 + sin psi)/(1 - sin psi) along y. The elastic strains are those of the failure
+    stress in plane strain, so the lateral strain at the end is
+      ey = (1 + nu) (nu s1 - (1 - nu) s3)/E + m (ea - (1 + nu) ((1 - nu) s1 - nu s3)/E).
+    Quantities: sxx at the end (-s1; mean of the .dat integration point values) and u_y of
+    the face y = 1 (mean of its .frd nodal values). The stress goes to the .dat only: with it
+    the .frd gets ccx's stress error estimate, which under a uniform stress is the round-off
+    of the principal axes this law computes (5e-7 %) and differs between the solvers.
+
+    The triaxial test with the pressure on the y and the z faces has no unique solution
+    without hardening: its two lateral stresses are equal, the stress lies on an edge of the
+    yield surface, and the tangent there does not resist widening along y at the cost of z.
+    ccx-rs stops with a singular matrix; ccx 2.24 does not converge, or on some linear meshes
+    (2^3 cells of C3D8 or C3D4) returns one of the splits.
+    """
+
+    name = "mohr_coulomb_compression"
+    quantities = {"failure_axial_stress": "stress", "lateral_displacement": "displacement"}
+    E, NU = 50000.0, 0.3
+    FRICTION_ANGLE, DILATION_ANGLE, COHESION = 30.0, 10.0, 10.0
+    CONFINING_STRESS, AXIAL_STRAIN = 100.0, 0.02
+    finest_limit = 1e-4
+    rate_criterion = False
+
+    def levels(self, kind):
+        return _homogeneous_levels(kind)
+
+    def exact(self):
+        def ratio(degrees):
+            sine = math.sin(math.radians(degrees))
+            return (1 + sine) / (1 - sine)
+
+        k, m = ratio(self.FRICTION_ANGLE), ratio(self.DILATION_ANGLE)
+        s3, nu = self.CONFINING_STRESS, self.NU
+        s1 = k * s3 + 2 * self.COHESION * math.sqrt(k)
+        elastic_shortening = (1 + nu) * ((1 - nu) * s1 - nu * s3) / self.E
+        elastic_widening = (1 + nu) * (nu * s1 - (1 - nu) * s3) / self.E
+        return {
+            "failure_axial_stress": -s1,
+            "lateral_displacement": elastic_widening + m * (self.AXIAL_STRAIN - elastic_shortening),
+        }
+
+    def case(self, kind, level):
+        m, lines = _unit_cube(kind, level)
+        lines.insert(0, f"** Mohr-Coulomb compression in plane strain, {kind}, level {level}")
+        loaded = m.faces_where(lambda x, y, z: _close(x, 1) or _close(y, 1))
+        cohesion = f"{self.COHESION:.12g}"
+        law = [
+            "*MOHR COULOMB",
+            f"{self.FRICTION_ANGLE:.12g},{self.DILATION_ANGLE:.12g}",
+            "*MOHR COULOMB HARDENING",
+            f"{cohesion},0.",
+            f"{cohesion},1.",
+        ]
+        lines += _material(self.E, self.NU, law=law)
+        lines += [*UNIAXIAL_SUPPORTS, "Z1,3,3"]
+        lines += ["*STEP,INC=1000", "*STATIC", "0.1,1.", "*DLOAD"]
+        lines += [f"{f.element},P{f.number},{self.CONFINING_STRESS:.12g}" for f in loaded]
+        lines += [
+            f"*NODE FILE,{LAST_INCREMENT}",
+            "U",
+            f"*EL PRINT,ELSET=EALL,{LAST_INCREMENT}",
+            "S",
+        ]
+        lines += ["*END STEP", "*STEP,INC=1000", "*STATIC", "0.1,1.", "*BOUNDARY"]
+        lines += [f"X1,1,1,{-self.AXIAL_STRAIN:.12g}", "*END STEP", ""]
+        side = m.nodes_where(lambda x, y, z: _close(y, 1))
+        return Case(self.name, kind, level, 1.0 / level, m.dof, "\n".join(lines), {"side": side})
+
+    def extract(self, case, dat, frd):
+        disp = outputs.frd_field(frd, "DISP", step=2)
+        return {
+            "failure_axial_stress": _block_means(dat, STRESS_BLOCK, 0)[1],
+            "lateral_displacement": _mean_rows(disp, case.probes["side"])[1],
+        }
+
+
 BENCHMARKS = {
     b.name: b
     for b in (
@@ -2064,9 +2740,14 @@ BENCHMARKS = {
         ConcentricCylinders(),
         ConcentricCylindersOuterSlave(),
         CooksMembrane(),
+        CreepCylinder(),
+        CreepRelaxation(),
+        CyclicBar(),
+        CyclicBarCombined(),
         ElasticaCantilever(),
         GravityBar(),
         Hertz(),
+        HyperfoamBlocks(),
         InflatedCylinder(),
         Kirsch(),
         Lame(),
@@ -2075,9 +2756,13 @@ BENCHMARKS = {
         *(NearlyIncompressibleCylinder(nu) for nu in (0.49, 0.499, 0.4999)),
         *(StraightBeam(shape) for shape in StraightBeam.LEAN),
         TwistedBeam(),
+        MohrCoulombCompression(),
         NafemsLE1(),
         NafemsLE10(),
         NafemsR0031_1(),
+        NeoHookeBlocks(),
+        OgdenBlocks(),
+        PlasticSphere(),
         RotatingBar(),
         RotatingDisk(),
         Torsion(),

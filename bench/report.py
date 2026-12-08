@@ -45,6 +45,7 @@ import matplotlib.pyplot as plt
 import model_picture
 import models
 import outputs
+from benchmarks import BENCHMARKS
 from ccx_binary import CCX_RS, DEFAULT_CCX, DEFAULT_CGX, ccx_version
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.ticker import NullFormatter
@@ -638,7 +639,8 @@ def accuracy_section(rows, summary, plots):
         "Each benchmark is a mesh-refinement series per element type, run through ccx-rs "
         "and ccx 2.24 on identical decks (bench/accuracy.py, bench/benchmarks.py). Rate = "
         "observed convergence order of |error| in h from the two finest levels above the "
-        'print-precision noise floor ("exact" = reproduced to print precision). Verdict: '
+        'print-precision noise floor ("exact" = reproduced to print precision, "-" = one '
+        "level above it: no rate). Verdict: "
         "ok = rate within 0.3 of the expected order and finest error within the limit; "
         "waived = a documented element limitation (reasons below); a waiver never covers "
         "ccx-rs vs ccx agreement; reported = a benchmark on the coarse meshes of its paper, "
@@ -702,6 +704,7 @@ def accuracy_section(rows, summary, plots):
             + ", ".join(f"{s['benchmark']} {s['element']} {s['quantity']}" for s in unused)
             + ".",
         ]
+    out += closed_form_notes(dict.fromkeys(r["benchmark"] for r in rows))
     out += ["", "### Convergence plots", ""]
     for benchmark in dict.fromkeys(r["benchmark"] for r in rows):
         series = [r for r in rows if r["benchmark"] == benchmark]
@@ -959,6 +962,20 @@ def locking_section(rows, summary, plots=None):
     out += ["", "### Why", ""]
     out += [f"- {note}" for note in LOCKING_NOTES]
     return out
+
+
+def closed_form_notes(benchmarks):
+    """The section on the benchmarks whose error is the same on every mesh and in both
+    solvers, with the reason each one gives (`Benchmark.note`); nothing if none has one."""
+    notes = [
+        f"- **{name}**: {BENCHMARKS[name].note}"
+        for name in benchmarks
+        if name in BENCHMARKS and BENCHMARKS[name].note
+    ]
+    if not notes:
+        return []
+    heading = "### Differences from the closed form that ccx 2.24 shares on every mesh"
+    return ["", heading, "", *notes]
 
 
 def media_row(benchmark, plots):

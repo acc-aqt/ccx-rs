@@ -245,6 +245,21 @@ def test_accuracy_table_lists_every_benchmark_element_with_rate_error_and_waiver
     assert "coarse fixture" in text
 
 
+def test_benchmarks_with_a_note_explain_the_error_both_solvers_share():
+    lines = report.closed_form_notes(["cantilever", "creep_relaxation", "cyclic_bar_kinematic"])
+    assert lines[1].startswith("### Differences from the closed form")
+    notes = [line for line in lines if line.startswith("- ")]
+    assert [line.split("**")[1] for line in notes] == ["creep_relaxation", "cyclic_bar_kinematic"]
+    assert "time integration" in notes[0]
+    assert "NLGEOM" in notes[1]
+
+
+def test_a_report_without_noted_benchmarks_has_no_section_for_them(tmp_path):
+    assert report.closed_form_notes(["cantilever", "not_a_benchmark"]) == []
+    text, _ = generate(tmp_path)
+    assert "Differences from the closed form" not in text
+
+
 def test_ccx_agreement_reports_the_largest_gate_ratio(tmp_path):
     text, _ = generate(tmp_path)
     assert "0.31" in text  # worst benchmark gate ratio

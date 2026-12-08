@@ -57,6 +57,8 @@ MEDIA = {
     "nafems_le10": Media(4, "isometric", ISOMETRIC),
     "torsion": Media(8, "isometric", ISOMETRIC),
     "nafems_r0031_1": Media(4, "isometric", ISOMETRIC),
+    "plastic_sphere": Media(8, "isometric", ISOMETRIC),
+    "creep_cylinder": Media(8, "xy", TOP),
 }
 
 
@@ -84,11 +86,18 @@ SKIPPED = {
     "cantilever_sections": "same model as cantilever (one extra print request)",
     "concentric_cylinders": "same shape as lame, in two bodies",
     "concentric_cylinders_outer_slave": "same shape as lame, in two bodies",
+    "creep_relaxation": "one cube in a homogeneous state",
+    "cyclic_bar_combined": "one cube in a homogeneous state",
+    "cyclic_bar_kinematic": "one cube in a homogeneous state",
     "elastica_cantilever": "NLGEOM: the deformation GIF scales a linear displacement field",
     "hertz": "the contact zone is a tenth of the side of the model: the media would not show it",
+    "hyperelastic_neo_hooke": "three cubes in homogeneous states",
+    "hyperelastic_ogden": "three cubes in homogeneous states",
+    "hyperfoam": "three cubes in homogeneous states",
     "inflated_cylinder": "NLGEOM: the deformation GIF scales a linear displacement field",
     "mh_cylinder_nu499": "same model as mh_cylinder_nu49 (another Poisson ratio)",
     "mh_cylinder_nu4999": "same model as mh_cylinder_nu49 (another Poisson ratio)",
+    "mohr_coulomb_compression": "one cube in a homogeneous state",
 }
 
 
