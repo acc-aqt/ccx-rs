@@ -5,10 +5,11 @@ import pytest
 from benchmarks import BENCHMARKS
 
 
-def test_every_benchmark_has_media_or_a_skip_reason():
+def test_every_benchmark_has_media_a_picture_or_a_skip_reason():
     for name in BENCHMARKS:
-        assert (name in models.MEDIA) != (name in models.SKIPPED), name
-    assert set(models.MEDIA) | set(models.SKIPPED) <= set(BENCHMARKS)
+        kinds = [name in table for table in (models.MEDIA, models.PICTURES, models.SKIPPED)]
+        assert sum(kinds) == 1, name
+    assert set(models.MEDIA) | set(models.PICTURES) | set(models.SKIPPED) <= set(BENCHMARKS)
     assert all(reason for reason in models.SKIPPED.values())
 
 
@@ -17,7 +18,9 @@ def test_media_level_is_the_second_coarsest_c3d8_level():
         assert media.level == sorted(BENCHMARKS[name].levels("C3D8"))[1], name
 
 
-@pytest.mark.parametrize("benchmark", ["nafems_le1", "lame", "rotating_disk", "kirsch"])
+@pytest.mark.parametrize(
+    "benchmark", ["nafems_le1", "lame", "rotating_disk", "kirsch", "creep_cylinder"]
+)
 def test_plates_and_rings_are_viewed_from_the_top_in_both_cameras(benchmark):
     media = models.MEDIA[benchmark]
     assert media.view == "xy"  # PyVista, looking along -z
@@ -26,7 +29,15 @@ def test_plates_and_rings_are_viewed_from_the_top_in_both_cameras(benchmark):
 
 @pytest.mark.parametrize(
     "benchmark",
-    ["cantilever", "gravity_bar", "rotating_bar", "nafems_le10", "torsion", "lame_sphere"],
+    [
+        "cantilever",
+        "gravity_bar",
+        "rotating_bar",
+        "nafems_le10",
+        "torsion",
+        "lame_sphere",
+        "plastic_sphere",
+    ],
 )
 def test_solids_are_viewed_isometrically_in_both_cameras(benchmark):
     media = models.MEDIA[benchmark]
@@ -220,3 +231,61 @@ def test_size_lines_list_each_media_file_and_warn_about_gifs_over_1_mb(tmp_path)
         "deform_cantilever.gif  1500 kB  warning: GIF over 1 MB",
         "refine_cantilever.gif  800 kB",
     ]
+
+
+def test_roll_up_turns_count_the_rotating_steps_and_repeat_where_a_step_holds():
+    deck = BENCHMARKS["cantilever_circle"].case("C3D20R", 1).deck
+    turns = models.roll_up_turns(deck, rotating_steps=24)
+    assert len(turns) == 27
+    assert turns[:7] == pytest.approx([1 / 24, 2 / 24, 3 / 24, 4 / 24, 5 / 24, 0.25, 0.25])
+    assert turns[12:14] == [0.5, 0.5]
+    assert turns[-2:] == [1.0, 1.0]
+    assert turns == sorted(turns)
+
+
+def test_roll_up_deck_writes_displacements_and_stresses_at_the_end_of_every_step():
+    deck = models.with_file_output("*STEP\n*STATIC\n*END STEP\n*STEP\n*STATIC\n*END STEP\n")
+    step = "*STEP\n*STATIC\n*NODE FILE,FREQUENCY=1000\nU\n*EL FILE,FREQUENCY=1000\nS\n*END STEP\n"
+    assert deck == 2 * step
+
+
+def test_roll_up_script_shows_every_step_at_true_scale_on_one_colour_range():
+    lines = models.roll_up_script(("rot z", "frame"), [2, 5, 8], mises_max=6600.0).splitlines()
+    assert lines[0] == "read job.frd" and lines[-1] == "quit"
+    assert "min 0 i l" in lines and "max 6600 i l" in lines
+    start = lines.index("view disp")
+    assert lines[start + 1 : -1] == [
+        "anim tune 0",
+        "hcpy png frame_00",
+        "anim tune 1",
+        "ds 2 e 7",
+        "hcpy png frame_01",
+        "ds 5 e 7",
+        "hcpy png frame_02",
+        "ds 8 e 7",
+        "hcpy png frame_03",
+    ]
+
+
+def test_reported_series_get_a_model_picture_only():
+    # no criteria: a deformation scaled to the model size would hide how stiff the mesh is
+    reported = {name for name, b in BENCHMARKS.items() if b.finest_limit is None}
+    same_model = {"mh_cylinder_nu499", "mh_cylinder_nu4999"}  # as mh_cylinder_nu49
+    assert set(models.PICTURES) == reported - same_model
+    assert same_model <= set(models.SKIPPED)
+    for name, picture in models.PICTURES.items():
+        assert picture.level in BENCHMARKS[name].levels("C3D8"), name
+        assert models.media_files(name) == {f"model_{name}.png": f"model of {name}"}
+
+
+def test_picture_case_is_the_c3d8_deck_of_the_picture_level():
+    case = models.media_case("cooks_membrane")
+    assert case.deck == BENCHMARKS["cooks_membrane"].case("C3D8", 4).deck
+
+
+def test_the_roll_up_is_the_only_medium_of_cantilever_circle():
+    assert models.media_files("cantilever_circle") == {
+        "model_cantilever_circle.png": "model of cantilever_circle",
+        "deform_cantilever_circle.gif": "deformation of cantilever_circle",
+    }
+    assert "deform_elastica_cantilever.gif" not in models.media_files("elastica_cantilever")

@@ -472,6 +472,13 @@ fn benchmark_elastica_cantilever_c3d20r_n2_nlgeom_matches_ccx() {
     common::assert_deck_matches_ccx("elastica_cantilever_c3d20r_n2");
 }
 
+/// The end face turned to the arc in 24 steps with three holding steps: 88 attempts, of which
+/// 19 are abandoned.
+#[test]
+fn benchmark_cantilever_circle_c3d20r_n1_prescribed_end_rotation_matches_ccx() {
+    common::assert_deck_matches_ccx("cantilever_circle_c3d20r_n1");
+}
+
 #[test]
 fn benchmark_cantilever_c3d10_n1_matches_ccx() {
     common::assert_deck_matches_ccx("cantilever_c3d10_n1");
@@ -510,6 +517,51 @@ fn benchmark_lame_sphere_c3d20_n2_sector_held_by_equations_matches_ccx() {
 #[test]
 fn benchmark_inflated_cylinder_c3d20_n4_follower_pressure_matches_ccx() {
     common::assert_deck_matches_ccx("inflated_cylinder_c3d20_n4");
+}
+
+#[test]
+fn benchmark_plastic_sphere_c3d20r_n4_yielded_wall_matches_ccx() {
+    common::assert_deck_matches_ccx("plastic_sphere_c3d20r_n4");
+}
+
+#[test]
+fn benchmark_cyclic_bar_kinematic_c3d8_n1_strain_cycle_matches_ccx() {
+    common::assert_deck_matches_ccx("cyclic_bar_kinematic_c3d8_n1");
+}
+
+#[test]
+fn benchmark_cyclic_bar_combined_c3d8r_n1_strain_cycle_matches_ccx() {
+    common::assert_deck_matches_ccx("cyclic_bar_combined_c3d8r_n1");
+}
+
+#[test]
+fn benchmark_creep_relaxation_c3d8_n1_fixed_strain_matches_ccx() {
+    common::assert_deck_matches_ccx("creep_relaxation_c3d8_n1");
+}
+
+#[test]
+fn benchmark_creep_cylinder_c3d20r_n4_steady_creep_matches_ccx() {
+    common::assert_deck_matches_ccx("creep_cylinder_c3d20r_n4");
+}
+
+#[test]
+fn benchmark_hyperelastic_neo_hooke_c3d8_n1_homogeneous_deformations_matches_ccx() {
+    common::assert_deck_matches_ccx("hyperelastic_neo_hooke_c3d8_n1");
+}
+
+#[test]
+fn benchmark_hyperelastic_ogden_c3d20_n1_homogeneous_deformations_matches_ccx() {
+    common::assert_deck_matches_ccx("hyperelastic_ogden_c3d20_n1");
+}
+
+#[test]
+fn benchmark_hyperfoam_c3d10_n1_homogeneous_deformations_matches_ccx() {
+    common::assert_deck_matches_ccx("hyperfoam_c3d10_n1");
+}
+
+#[test]
+fn benchmark_mohr_coulomb_compression_c3d8_n1_plane_strain_failure_matches_ccx() {
+    common::assert_deck_matches_ccx("mohr_coulomb_compression_c3d8_n1");
 }
 
 #[test]

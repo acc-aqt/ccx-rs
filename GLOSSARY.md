@@ -306,11 +306,20 @@ passes, 0 is identical.
 
 **Benchmark**:
 A problem with a known answer: an analytical solution (cantilever, bar under self-weight, Lamé
-cylinder) or a NAFEMS target value (LE1, LE10).
+cylinder), a NAFEMS target value (LE1, LE10) or a reference value of a paper (the MacNeal-Harder
+beams, Cook's membrane).
 _Avoid_: benchmark (for timing runs)
 
 **Series**:
-One benchmark, element type and result quantity, solved on successively finer meshes.
+One benchmark, element type and result quantity, solved on successively finer meshes. A benchmark
+that is run on the coarse meshes of its paper only (one level for the MacNeal-Harder problems) has
+reported series.
+
+**Reported series**:
+A series without accuracy criteria: its result is the ratio of the computed value to the reference
+value, on every level. A poor ratio is a property of the element on that mesh, not a failure. The
+gate applies as to any series.
+_Avoid_: waived series, unjudged series
 
 **Level**:
 One mesh of a series, named by its refinement number.

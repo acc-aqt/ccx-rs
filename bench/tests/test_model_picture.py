@@ -143,3 +143,19 @@ def test_bc_colours_follow_the_direction_scheme():
 def test_model_size_is_the_largest_bounding_box_extent_of_the_deck_nodes():
     deck = parse_deck(BENCHMARKS["cantilever"].case("C3D8", 2).deck)  # 5 x 1 x 1 beam
     assert model_size(deck.nodes) == pytest.approx(5.0)
+
+
+def test_a_deck_that_replaces_its_cload_in_every_step_has_one_load_set_per_step():
+    plan = render_plan(BENCHMARKS["mh_straight_beam_trapezoidal"].case("C3D8", 1).deck)
+    assert [sum(step.values()) for step in plan.load_steps] == [
+        pytest.approx([1, 0, 0], abs=1e-9),
+        pytest.approx([0, 1, 0], abs=1e-9),
+        pytest.approx([0, 0, 1], abs=1e-9),
+    ]
+    assert plan.load_direction is None
+    assert set(plan.bc_classes) == {"xyz"}
+
+
+def test_a_deck_with_one_load_has_no_load_steps():
+    assert plan_of("cantilever").load_steps == []
+    assert render_plan(BENCHMARKS["cooks_membrane"].case("C3D8", 2).deck).load_steps == []
