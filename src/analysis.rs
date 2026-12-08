@@ -500,6 +500,22 @@ fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<StepResult>
     Ok(result_from_states(model, dofs, displacements, &states, &[]))
 }
 
+/// The internal forces of the element states and the contact elements, by node id.
+pub(crate) fn internal_forces(
+    model: &Model,
+    states: &[ElementState],
+    contact: &[ContactElement],
+) -> Vec<[f64; 3]> {
+    let mut forces = vec![[0.0; 3]; model.nodes.len()];
+    for (element, state) in model.elements.iter().zip(states) {
+        scatter(&mut forces, &element.nodes, &state.forces);
+    }
+    for element in contact {
+        scatter(&mut forces, &element.nodes, &element.forces);
+    }
+    forces
+}
+
 /// The results at `displacements` from the element states and the contact elements there:
 /// internal forces as reaction forces (with the equation reactions), Cauchy stress and strain
 /// per point.
@@ -510,16 +526,12 @@ pub(crate) fn result_from_states(
     states: &[ElementState],
     contact: &[ContactElement],
 ) -> StepResult {
-    let mut forces = vec![[0.0; 3]; displacements.len()];
+    let mut forces = internal_forces(model, states, contact);
     let mut integration_points = Vec::with_capacity(model.elements.len());
     let mut element_energies = Vec::with_capacity(model.elements.len());
-    for (element, state) in model.elements.iter().zip(states) {
-        scatter(&mut forces, &element.nodes, &state.forces);
+    for state in states {
         integration_points.push(state.points.iter().map(output_point).collect());
         element_energies.push(state.points.iter().map(|p| p.energy * p.volume).sum());
-    }
-    for element in contact {
-        scatter(&mut forces, &element.nodes, &element.forces);
     }
     dofs.add_equation_reactions(&mut forces);
     StepResult {

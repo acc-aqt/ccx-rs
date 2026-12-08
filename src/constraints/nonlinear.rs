@@ -3,6 +3,7 @@
 //! iteration from the second on. A step that does not iterate takes them as the linear MPCs
 //! they are at the input coordinates.
 
+use super::distance::DistMpc;
 use super::geometric::{BeamMpc, PlaneMpc, StraightMpc};
 use super::mean_rotation;
 use super::rigid::RigidMpc;
@@ -22,6 +23,8 @@ pub(crate) enum NonlinearMpc {
     Plane(PlaneMpc),
     /// `*MPC` MEANROT. What there is to know of it is in the terms of its MPC.
     MeanRotation,
+    /// Two nodes that come no farther apart than a limit (ccx DIST).
+    Dist(DistMpc),
     /// A constraint given by what it is at some displacements, for the tests of what all
     /// kinds share.
     #[cfg(test)]
@@ -46,8 +49,23 @@ impl NonlinearMpc {
             NonlinearMpc::MeanRotation => {
                 mean_rotation::linearised(model, displacements, before.terms, before.taken)
             }
+            NonlinearMpc::Dist(mpc) => mpc.linearised(model, displacements, before),
             #[cfg(test)]
             NonlinearMpc::Given(linearised) => Ok(linearised(displacements)),
+        }
+    }
+
+    /// Whether the last linearisation changed what the MPC constrains (ccx `idiscon`): the
+    /// increment that starts with it does not continue the one before.
+    pub(crate) fn switched(&self) -> bool {
+        matches!(self, NonlinearMpc::Dist(mpc) if mpc.switched())
+    }
+
+    /// Takes the internal force at the dependent DOF of the MPC after an iteration and the
+    /// coefficient there, for a kind that goes by the force of its MPC (ccx `fmpc`).
+    pub(crate) fn keep_force(&mut self, internal: f64, coefficient: f64) {
+        if let NonlinearMpc::Dist(mpc) = self {
+            mpc.keep_force(internal, coefficient);
         }
     }
 }
@@ -59,6 +77,9 @@ pub struct StepPoint {
     pub fraction: f64,
     /// Whether this is the first linearisation of the step (ccx `newstep`).
     pub new_step: bool,
+    /// Whether this is the linearisation at the start of an attempt of an increment, not
+    /// that of an iteration (ccx `iit` ≤ 1).
+    pub attempt_start: bool,
 }
 
 impl StepPoint {
@@ -67,6 +88,7 @@ impl StepPoint {
     pub const END: StepPoint = StepPoint {
         fraction: 1.0,
         new_step: false,
+        attempt_start: false,
     };
 }
 

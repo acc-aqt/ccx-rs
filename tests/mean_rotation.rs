@@ -168,7 +168,7 @@ fn an_mpc_inside_a_step_is_an_error() {
 
 #[test]
 fn the_mpc_types_other_than_meanrot_are_errors_naming_the_type() {
-    for kind in ["DIST", "USER"] {
+    for kind in ["USER", "DISTANCE"] {
         let card = format!("*MPC\n{kind},5,6,7,8\n");
         assert_fails_with(
             solve_text("kind.inp", &cube(&card, "")),

@@ -22,7 +22,9 @@
 //! the second on, each with what it is violated by as its constant (ccx nonlinmpc.f), and
 //! the constraint elimination is made anew from them. The displacements of an iteration
 //! satisfy the constraints as linearised before it; the convergence check has no term for
-//! them. An MPC that changes its dependent DOF keeps it from then on.
+//! them. An MPC that changes its dependent DOF keeps it from then on. An `*MPC` DIST is
+//! linked or freed at the start of an attempt only, by the force of its MPC after the last
+//! iteration; the increment that starts so does not continue the one before.
 //!
 //! With a contact pair the contact elements join the element states: made at the start of
 //! every increment and anew in every iteration from the second on, with ccx's line search on
@@ -169,6 +171,9 @@ pub fn solve_step(
     let mut mpcs = (deck.equations.has_nonlinear())
         .then(|| carry.equations.take())
         .map(|carried| carried.unwrap_or_else(|| deck.equations.clone()));
+    // ccx `xbounini` in the first increment: what the last step left its MPCs violated by.
+    let residuals_at_start = mpcs.as_ref().map(|mpcs| mpcs.residuals().to_vec());
+    let residuals_at_start = residuals_at_start.unwrap_or_default();
     let mut new_step = true;
     let mut committed = carry.points.take();
     let mut increment = 0;
@@ -194,10 +199,20 @@ pub fn solve_step(
         step_at.prescribed_displacements = prescribed;
         // ccx nonlingeo.c: the nonlinear MPCs are linearised at the start of every attempt.
         let mut violation = 0.0;
+        let mut discontinuous = false;
         if let Some(mpcs) = &mut mpcs {
-            let point = StepPoint { fraction, new_step };
+            let point = StepPoint {
+                fraction,
+                new_step,
+                attempt_start: true,
+            };
             let linearised = mpcs.linearised_at(model, &u, &step_at, point)?;
-            violation = linearised.largest_residual;
+            let residuals = linearised.equations.residuals().iter();
+            let changes = residuals
+                .zip(&residuals_at_start)
+                .map(|(now, start)| now - start);
+            violation = changes.fold(0.0, |largest: f64, change| largest.max(change.abs()));
+            discontinuous = linearised.discontinuous;
             *mpcs = linearised.equations;
             new_step = false;
         }
@@ -212,7 +227,10 @@ pub fn solve_step(
         if let Some(ContactStep { contact, .. }) = &mut contact {
             contact.start_increment(model, &u, contact_time, reattempt)?;
         }
-        let (predicted, prediction) = predicted(&u, velocity.as_deref(), increment_time, &dofs);
+        // ccx prediction.c (`idiscon`): an increment that starts with an MPC linked or freed
+        // starts its iterations where the last one ended.
+        let continued = velocity.as_deref().filter(|_| !discontinuous);
+        let (predicted, prediction) = predicted(&u, continued, increment_time, &dofs);
         convergence.start_attempt(prediction);
         let unknowns = dofs.free_values(&predicted);
         let trial = dofs.displacements(&unknowns, model.nodes.len());
@@ -225,7 +243,8 @@ pub fn solve_step(
         // strain of the change as the stress (resultsmech.f, `iperturb(1)=-1`;
         // `Evaluation::linear_from` in the elements).
         // The value ccx keeps on the extra node of a nonlinear MPC is what the MPC is
-        // violated by, so that counts as a prescribed displacement that changes.
+        // violated by, so that counts as a prescribed displacement that changes: from what
+        // the MPC was linearised with last in the step before.
         let prescribed_change = ramp.prescribed_change(fraction).max(violation);
         let linear_start = increment == 1 && prescribed_change > 1e-5;
         let iterate = Iterate {
@@ -264,7 +283,7 @@ pub fn solve_step(
         let Iterated {
             outcome,
             iterations: iteration,
-            trial,
+            mut trial,
             states,
             contact: contact_elements,
             dofs: renewed,
@@ -276,6 +295,17 @@ pub fn solve_step(
             &mut convergence,
             &mut sizes,
         )?;
+        // ccx resultsforc.c: the forces of the MPCs are those of the last iteration, also of
+        // an attempt that is cut back. A DOF no MPC has a term for any more stays where the
+        // prediction put it (ccx prediction.c continues every DOF).
+        if let Some(mpcs) = &mut mpcs {
+            (renewed.as_ref().unwrap_or(&dofs)).keep_inactive(&mut trial, &predicted);
+            mpcs.keep_forces(&analysis::internal_forces(
+                model,
+                &states,
+                &contact_elements,
+            ));
+        }
         on_output(Output::Attempt(Attempt {
             step: start.number,
             increment,
@@ -557,6 +587,7 @@ impl Equilibrium<'_> {
                 let point = StepPoint {
                     fraction: self.fraction,
                     new_step: false,
+                    attempt_start: false,
                 };
                 *mpcs = mpcs
                     .linearised_at(model, &trial, self.prescribed, point)?

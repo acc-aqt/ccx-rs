@@ -7,7 +7,7 @@ use super::steps::op_param;
 use super::{DeckReader, positive_id};
 use crate::constraints::{
     Equations, couple_mean_displacement, fix_mean_rotation, fix_to_rigid_body, keep_distance,
-    keep_in_plane, keep_on_line,
+    keep_in_plane, keep_on_line, limit_distance,
 };
 use crate::elements::COUPLING_ELEMENT_LABEL;
 use crate::error::Result;
@@ -212,8 +212,47 @@ impl DeckReader {
             "BEAM" => self.read_geometric_mpc(card, &fields, "BEAM", keep_distance),
             "STRAIGHT" => self.read_geometric_mpc(card, &fields, "STRAIGHT", keep_on_line),
             "PLANE" => self.read_geometric_mpc(card, &fields, "PLANE", keep_in_plane),
+            "DIST" => self.read_distance_mpc(card, &fields),
             kind => Err(first.error(format!("unsupported *MPC type {kind}"))),
         }
+    }
+
+    /// `DIST, a,a,a, b,b,b, c` (ccx usermpc.f): the two nodes, each three times, and the
+    /// node whose first coordinate is the distance they may come apart to. The card makes
+    /// every step of the deck iterate with NLGEOM.
+    fn read_distance_mpc(&mut self, card: &Card, fields: &[(&DataLine, usize)]) -> Result<()> {
+        let mut nodes = Vec::with_capacity(fields.len());
+        for &(data, index) in fields {
+            let field = data.field(index);
+            if field.is_empty() {
+                continue;
+            }
+            if field.parse::<i64>().is_err() {
+                return Err(data.error(format!("*MPC DIST takes node numbers, got {field}")));
+            }
+            let node = positive_id(data, index)?;
+            if self.model.node(node).is_none() {
+                return Err(data.error(format!("node {node} is not defined")));
+            }
+            if self.model.node_transforms.contains_key(&node) {
+                return Err(data.error(format!(
+                    "node {node} of the *MPC has a *TRANSFORM, which is not supported"
+                )));
+            }
+            nodes.push(node);
+        }
+        let &[a, a2, a3, b, b2, b3, limit] = nodes.as_slice() else {
+            return Err(card.error(dist_needs(&nodes)));
+        };
+        if [a2, a3] != [a, a] || [b2, b3] != [b, b] {
+            return Err(card.error(dist_needs(&nodes)));
+        }
+        limit_distance(&self.model, &mut self.equations, [a, b, limit])
+            .map_err(|message| card.error(message))?;
+        self.history.nonlinear_mpc();
+        let message = "*MPC DIST is not supported in a deck with a *CONTACT PAIR";
+        self.without_contact.get_or_insert(card.error(message));
+        Ok(())
     }
 
     /// `BEAM`, `STRAIGHT` or `PLANE` and its nodes (ccx mpcs.f): each field is a node or a
@@ -387,6 +426,15 @@ impl DeckReader {
         }
         Ok(nodes.clone())
     }
+}
+
+fn dist_needs(nodes: &[NodeId]) -> String {
+    let given: Vec<String> = nodes.iter().map(|node| node.to_string()).collect();
+    format!(
+        "*MPC DIST needs the first node three times, the second node three times and the node \
+         with the distance, got {}",
+        given.join(", ")
+    )
 }
 
 /// One `node, dof, coefficient` triple of an `*EQUATION` line, starting at field `first`.

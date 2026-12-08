@@ -3,6 +3,7 @@
 //! then forms TᵀKT and Tᵀ(f − K·u_p), as ccx does implicitly (mastruct.c, mafillsm.f).
 
 mod coupling;
+mod distance;
 mod distributing;
 mod geometric;
 mod mean_displacement;
@@ -12,6 +13,7 @@ mod rigid;
 mod tie;
 
 pub(crate) use coupling::couple_kinematically;
+pub(crate) use distance::limit_distance;
 pub(crate) use distributing::distribute_over_surface;
 pub(crate) use mean_displacement::couple_mean_displacement;
 pub(crate) use mean_rotation::fix_mean_rotation;
@@ -233,6 +235,20 @@ impl DofMap {
             .collect()
     }
 
+    /// Gives every DOF that is not part of the system the displacement it has in `before`
+    /// (both by node id): ccx leaves such a DOF where it was. It has one from an MPC that
+    /// had a term for it and has none now, as an `*MPC` DIST that was linked.
+    pub fn keep_inactive(&self, displacements: &mut [[f64; 3]], before: &[[f64; 3]]) {
+        let nodes = displacements.iter_mut().zip(before).zip(&self.kinds);
+        for ((now, before), kinds) in nodes {
+            for direction in 0..3 {
+                if matches!(kinds[direction], DofKind::Inactive) {
+                    now[direction] = before[direction];
+                }
+            }
+        }
+    }
+
     pub fn displacement(&self, node: NodeId, direction: usize, solution: &[f64]) -> f64 {
         let affine = self.expansion(node, direction);
         affine.offset
@@ -274,6 +290,9 @@ pub struct Equations {
     dependents: HashSet<(NodeId, Dof)>,
     /// The nonlinear MPCs among them, by their place in the list.
     nonlinear: Vec<(usize, NonlinearMpc)>,
+    /// What each nonlinear MPC was violated by when it was linearised last (ccx `xbounact`
+    /// of its extra node); zero before the first time.
+    residuals: Vec<f64>,
 }
 
 impl Equations {
@@ -318,7 +337,13 @@ impl Equations {
     /// is what it is at the input coordinates, for a step that does not iterate.
     pub(crate) fn push_nonlinear(&mut self, equation: Equation, mpc: NonlinearMpc) {
         self.nonlinear.push((self.list.len(), mpc));
+        self.residuals.push(0.0);
         self.push(equation);
+    }
+
+    /// What each nonlinear MPC was violated by when it was linearised last, in their order.
+    pub fn residuals(&self) -> &[f64] {
+        &self.residuals
     }
 
     /// Whether an iterating step has MPCs to linearise anew.
@@ -377,7 +402,7 @@ impl Equations {
         point: StepPoint,
     ) -> Result<Linearised> {
         let mut equations = self.clone();
-        let mut largest_residual: f64 = 0.0;
+        let mut discontinuous = false;
         let dof_of = |equation: &Equation| (equation.dependent().node, equation.dependent().dof);
         for (slot, (index, mpc)) in self.nonlinear.iter().enumerate() {
             let index = *index;
@@ -393,8 +418,9 @@ impl Equations {
             };
             let linearisation =
                 (mpc.linearised(model, displacements, before)).map_err(Error::Model)?;
+            discontinuous |= mpc.switched();
             equations.nonlinear[slot].1 = mpc;
-            largest_residual = largest_residual.max(linearisation.residual.abs());
+            equations.residuals[slot] = linearisation.residual;
             let equation = linearisation.equation(displacements);
             let (before, now) = (dof_of(&equations.list[index]), dof_of(&equation));
             if before != now {
@@ -412,8 +438,19 @@ impl Equations {
         }
         Ok(Linearised {
             equations,
-            largest_residual,
+            discontinuous,
         })
+    }
+
+    /// Gives every nonlinear MPC the internal force at its dependent DOF (`internal`, by
+    /// node id) after an iteration: ccx resultsforc.c keeps the force of each MPC, which
+    /// decides whether a linked `*MPC` DIST is freed.
+    pub fn keep_forces(&mut self, internal: &[[f64; 3]]) {
+        for (index, mpc) in &mut self.nonlinear {
+            let dependent = self.list[*index].dependent();
+            let at_dependent = internal[dependent.node][dependent.dof - 1];
+            mpc.keep_force(at_dependent, dependent.coefficient);
+        }
     }
 
     /// ccx equations.f: a term c·u_local(dir) on a transformed node becomes Σ_j c·a(j,dir)·u_j
@@ -467,8 +504,9 @@ impl Equations {
 /// The MPCs of an iterating step at some displacements ([`Equations::linearised_at`]).
 pub struct Linearised {
     pub equations: Equations,
-    /// The most a nonlinear MPC is violated by at those displacements.
-    pub largest_residual: f64,
+    /// Whether an MPC changed what it constrains (ccx `idiscon`): the increment that starts
+    /// here does not continue the one before.
+    pub discontinuous: bool,
 }
 
 /// The step's SPCs with those on transformed nodes rewritten as in ccx bounadd.f: an SPC
@@ -909,7 +947,7 @@ mod tests {
             .linearised_at(&model, &reached, &Step::default(), StepPoint::END)
             .unwrap();
 
-        assert_eq!(linearised.largest_residual, 0.5);
+        assert_eq!(linearised.equations.residuals(), [0.5]);
         // 0.5 + 2·(u1 − 0.2) − 2·(u2 − 0.1) = 0.
         let map = DofMap::new(&model, &linearised.equations, &Step::default()).unwrap();
         let s = solution(&map);

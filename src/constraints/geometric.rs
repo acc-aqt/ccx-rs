@@ -8,12 +8,12 @@ use super::nonlinear::{Before, Linearisation, NonlinearMpc, StepPoint};
 use crate::model::{Dof, EquationTerm, Model, NodeId};
 
 /// Where the nodes are in the input.
-fn coordinates<const N: usize>(model: &Model, nodes: [NodeId; N]) -> [[f64; 3]; N] {
+pub(super) fn coordinates<const N: usize>(model: &Model, nodes: [NodeId; N]) -> [[f64; 3]; N] {
     nodes.map(|node| model.node(node).expect("validated node"))
 }
 
 /// Where the nodes are now: their coordinates plus `displacements`.
-fn positions<const N: usize>(
+pub(super) fn positions<const N: usize>(
     model: &Model,
     displacements: &[[f64; 3]],
     nodes: [NodeId; N],
@@ -22,7 +22,7 @@ fn positions<const N: usize>(
     std::array::from_fn(|n| std::array::from_fn(|i| from[n][i] + displacements[nodes[n]][i]))
 }
 
-fn term(node: NodeId, dof: Dof, coefficient: f64) -> EquationTerm {
+pub(super) fn term(node: NodeId, dof: Dof, coefficient: f64) -> EquationTerm {
     EquationTerm {
         node,
         dof,
@@ -31,7 +31,7 @@ fn term(node: NodeId, dof: Dof, coefficient: f64) -> EquationTerm {
 }
 
 /// The direction after `dof`, cyclically.
-fn next(dof: Dof) -> Dof {
+pub(super) fn next(dof: Dof) -> Dof {
     dof % 3 + 1
 }
 
@@ -161,7 +161,11 @@ fn check_each_once(nodes: &[NodeId]) -> Result<(), String> {
 /// coefficients when it reads the card; the equation gives the MPC its dependent DOF for
 /// the cards that follow. ccx leaves out an MPC whose dependent DOF another MPC has, with a
 /// warning; here that is an error.
-fn push(model: &Model, equations: &mut Equations, mut mpc: NonlinearMpc) -> Result<(), String> {
+pub(super) fn push(
+    model: &Model,
+    equations: &mut Equations,
+    mut mpc: NonlinearMpc,
+) -> Result<(), String> {
     let at_rest = vec![[0.0; 3]; model.nodes.len()];
     let before = Before {
         terms: &[],
@@ -545,10 +549,7 @@ mod tests {
     }
 
     /// At the end of an increment that ends the step, after its first linearisation.
-    const AT_END: StepPoint = StepPoint {
-        fraction: 1.0,
-        new_step: false,
-    };
+    const AT_END: StepPoint = StepPoint::END;
 
     /// The node 7 on the line through the nodes 9 and 10, in the direction `dependent`,
     /// with the line taken along z.
@@ -619,7 +620,11 @@ mod tests {
         let deck = cube();
         let at_rest = vec![[0.0; 3]; deck.model.nodes.len()];
         let mut mpc = node_7_on_the_line(1);
-        let at = |fraction: f64, new_step: bool| StepPoint { fraction, new_step };
+        let at = |fraction: f64, new_step: bool| StepPoint {
+            fraction,
+            new_step,
+            attempt_start: new_step,
+        };
 
         let mut residual = |displacements: &[[f64; 3]], point: StepPoint| {
             let linearised = mpc.linearised(&deck.model, displacements, point);

@@ -1215,6 +1215,32 @@ fn a_straight_mpc_whose_line_turns_across_its_direction_stops_like_ccx() {
     );
 }
 
+/// `*MPC` DIST linked on the way of a pull whose increments grow, and a step with it linked.
+#[test]
+fn a_dist_mpc_that_is_linked_on_the_way_matches_ccx() {
+    common::assert_deck_matches_ccx("mpc_dist_links");
+}
+
+/// `*MPC` DIST with its nodes beyond the distance in the input: linked in the first
+/// increment, then freed, linked and freed again over three steps.
+#[test]
+fn a_dist_mpc_that_is_freed_and_linked_again_matches_ccx() {
+    common::assert_deck_matches_ccx("mpc_dist_frees");
+}
+
+/// A step that starts with a linked `*MPC` DIST violated by another amount than at its last
+/// linearisation in the step before: its first iteration is a linear one.
+#[test]
+fn a_step_that_starts_with_a_linked_dist_mpc_matches_ccx() {
+    common::assert_deck_matches_ccx("mpc_dist_linked_step_start");
+}
+
+/// `*MPC` DIST linked in an increment that is cut back: the reattempt keeps it linked.
+#[test]
+fn a_dist_mpc_linked_in_an_increment_that_is_cut_back_matches_ccx() {
+    common::assert_deck_matches_ccx("mpc_dist_cut_back");
+}
+
 /// A cantilever rolled into a quarter circle by its rigid end face (bench/benchmarks.py).
 #[test]
 fn benchmark_rigid_end_roll_matches_ccx() {
