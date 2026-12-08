@@ -458,7 +458,7 @@ impl Equations {
         displacements: &[[f64; 3]],
         step: &Step,
         point: StepPoint,
-    ) -> Result<Linearised> {
+    ) -> Result<LinearisedMpcs> {
         let mut equations = self.clone();
         let mut discontinuous = false;
         let dof_of = |equation: &Equation| (equation.dependent().node, equation.dependent().dof);
@@ -494,7 +494,7 @@ impl Equations {
             }
             equations.list[index] = equation;
         }
-        Ok(Linearised {
+        Ok(LinearisedMpcs {
             equations,
             discontinuous,
         })
@@ -560,7 +560,7 @@ impl Equations {
 }
 
 /// The MPCs of an iterating step at some displacements ([`Equations::linearised_at`]).
-pub struct Linearised {
+pub struct LinearisedMpcs {
     pub equations: Equations,
     /// Whether an MPC changed what it constrains (ccx `idiscon`): the increment that starts
     /// here does not continue the one before.
