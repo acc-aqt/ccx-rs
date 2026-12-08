@@ -327,12 +327,18 @@ class RigidEndMoment(Benchmark):
             "*BOUNDARY",
             "ROOT,1,3",
             f"*RIGID BODY,NSET=END,REF NODE={reference},ROT NODE={rotation}",
+        ]
+        lines += self.section_cards(m, rotation + 1)
+        lines += [
             "*STEP",
             "*STATIC",
             "*CLOAD",
             f"{rotation},3,{self.M:.12g}",
             "*NODE PRINT,NSET=HANDLES",
             "U",
+        ]
+        lines += self.step_extras()
+        lines += [
             "*NODE FILE",
             "U",
             "*EL FILE",
@@ -343,6 +349,14 @@ class RigidEndMoment(Benchmark):
         return Case(
             self.name, kind, level, H / level, m.dof, "\n".join(lines), {"top_root": top_root}
         )
+
+    def section_cards(self, m, free_node):
+        """Cards before the step for a model that adds to this one; `free_node` is the first
+        unused node number."""
+        return []
+
+    def step_extras(self):
+        return []
 
     def extract(self, case, dat, frd):
         (reference, rotation) = outputs.dat_block(
@@ -355,6 +369,41 @@ class RigidEndMoment(Benchmark):
             "end_deflection": reference[1],
             "fibre_stress": sum(stress[n][0] for n in top) / len(top),
         }
+
+
+class MeanRotationBending(RigidEndMoment):
+    """The mean rotation of a cross section of a bent cantilever (*MPC MEANROT).
+
+    The beam, the rigid end face and the moment M of `RigidEndMoment`. A *MPC MEANROT about z
+    holds the mean rotation of the nodes of the cross section x = S, those on the axis y = 0
+    left out, on DOF 1 of its axis node. That node is free and not loaded, so the MPC changes
+    nothing in the beam and only measures. In pure bending u = -M x y / (E I): the node at
+    (S, y) turns by -u / y = M S / (E I) about z whatever its y, and so does their mean.
+    Quantity: the mean rotation on the axis node, read from the .dat. The displacement is
+    quadratic, so the quadratic elements reproduce it to print precision on every mesh.
+    """
+
+    name = "mean_rotation_bending"
+    quantities = {"section_rotation": "displacement"}
+    S = 2.0
+
+    def exact(self):
+        return {"section_rotation": self.M / (self.E * self.B * self.H**3 / 12) * self.S}
+
+    def section_cards(self, m, free_node):
+        section = sorted(m.nodes_where(lambda x, y, z: _close(x, self.S) and not _close(y, 0)))
+        fields = [str(n) for node in section for n in (node, node, node)] + [str(free_node)]
+        mpc = ["MEANROT," + ",".join(fields[:9]) + ","]
+        mpc += [",".join(fields[i : i + 12]) + "," for i in range(9, len(fields), 12)]
+        mpc[-1] = mpc[-1].rstrip(",")
+        return ["*NODE,NSET=AXIS", f"{free_node},0,0,1", "*MPC"] + mpc
+
+    def step_extras(self):
+        return ["*NODE PRINT,NSET=AXIS", "U"]
+
+    def extract(self, case, dat, frd):
+        (axis,) = outputs.dat_block(dat, "displacements (vx,vy,vz) for set AXIS").rows
+        return {"section_rotation": axis[0]}
 
 
 class ElasticaCantilever(Benchmark):
@@ -1935,6 +1984,7 @@ BENCHMARKS = {
         Kirsch(),
         Lame(),
         LameSphere(),
+        MeanRotationBending(),
         NafemsLE1(),
         NafemsLE10(),
         NafemsR0031_1(),

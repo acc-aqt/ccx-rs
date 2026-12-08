@@ -1083,3 +1083,10 @@ fn internal_energy_density_of_isotropic_and_orthotropic_elastic_elements_matches
 fn mean_rotations_about_three_axes_prescribed_loaded_and_measured_match_ccx() {
     common::assert_deck_matches_ccx("meanrot_three_axes");
 }
+
+/// The mean rotation of a cross section of a bent cantilever (bench/benchmarks.py).
+#[test]
+fn benchmark_mean_rotation_bending_matches_ccx() {
+    common::assert_deck_matches_ccx("mean_rotation_bending_c3d20r_n2");
+    common::assert_deck_matches_ccx("mean_rotation_bending_c3d8_n4");
+}

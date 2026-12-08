@@ -519,6 +519,26 @@ fn a_moment_on_the_rotation_node_of_a_rigid_end_face_bends_a_cantilever_as_beam_
     assert!((deflection - rotation).abs() < 1e-6);
 }
 
+/// The mean rotation of the cross section x = 2 of that cantilever, held on the axis node of
+/// a `*MPC` MEANROT: in pure bending every node of the section turns by the curvature times x.
+const SECTION_ROTATION: f64 = RIGID_END_CURVATURE * 2.0;
+
+#[test]
+fn the_mean_rotation_of_a_cross_section_in_pure_bending_is_the_curvature_times_its_distance() {
+    let rotation = |name: &str| {
+        let out = run(name);
+        let axis = &out.dat.block(0, "displacements (vx,vy,vz)", "AXIS").rows;
+        relative_error(axis[0].values[0], SECTION_ROTATION)
+    };
+    // Quadratic elements hold the quadratic displacement of pure bending: print precision.
+    let error = rotation("mean_rotation_bending_c3d20r_n2");
+    assert!(error.abs() < 1e-6, "rotation error {error}");
+
+    // C3D8 is too stiff in bending, by 3 % at four elements through the depth.
+    let error = rotation("mean_rotation_bending_c3d8_n4");
+    assert!(error < 0.0 && error > -0.04, "rotation error {error}");
+}
+
 /// Hertz contact of a sphere (R = 10) on a flat of the same material (E = 210000, nu = 0.3)
 /// under F = 15: with E* = E / (2 (1 - nu^2)), a^3 = 3 F R / (4 E*) and
 /// p0 = 3 F / (2 pi a^2).
