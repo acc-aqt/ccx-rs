@@ -1089,12 +1089,40 @@ fn a_kinematic_coupling_in_the_local_directions_of_an_orientation_matches_ccx() 
     common::assert_deck_matches_ccx("kinematic_coupling_oriented");
 }
 
+/// A distributing coupling whose reference node is printed: ccx gives it no displacement.
+/// The load changes over three steps.
+#[test]
+fn a_distributing_coupling_leaves_its_reference_node_where_it_is_as_in_ccx() {
+    common::assert_deck_matches_ccx("distributing_coupling_reference_node");
+}
+
+/// Faces of tetrahedra that do not lie in a plane, the load in the axes of an orientation,
+/// under NLGEOM.
+#[test]
+fn a_distributing_coupling_on_tetrahedra_with_an_orientation_under_nlgeom_matches_ccx() {
+    common::assert_deck_matches_ccx("distributing_coupling_tets_nlgeom");
+}
+
+/// Triangles and quadrilaterals of wedges in one surface, the load in the axes of a
+/// cylindrical orientation.
+#[test]
+fn a_distributing_coupling_on_two_sides_of_wedges_matches_ccx() {
+    common::assert_deck_matches_ccx("distributing_coupling_wedges");
+}
+
 /// A beam bent through a kinematic coupling that keeps its end face plane
 /// (bench/benchmarks.py).
 #[test]
 fn benchmark_coupling_end_moment_matches_ccx() {
     common::assert_deck_matches_ccx("coupling_end_moment_c3d20r_n2");
     common::assert_deck_matches_ccx("coupling_end_moment_c3d8_n4");
+}
+
+/// A beam bent through a distributing coupling on its end face (bench/benchmarks.py).
+#[test]
+fn benchmark_distributing_end_moment_matches_ccx() {
+    common::assert_deck_matches_ccx("distributing_end_moment_c3d20r_n2");
+    common::assert_deck_matches_ccx("distributing_end_moment_c3d8_n4");
 }
 
 #[test]

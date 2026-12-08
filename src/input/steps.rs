@@ -185,7 +185,10 @@ impl DeckReader {
             let dof = data.int(1)?;
             let value = data.real(2)?;
             for node in nodes {
-                definitions.push((self.translational_dof(data, node, dof)?, value));
+                match self.distributed_load(node, dof, value) {
+                    Some(forces) => definitions.extend(forces),
+                    None => definitions.push((self.translational_dof(data, node, dof)?, value)),
+                }
             }
         }
         let definitions = Definitions::ConcentratedLoads(definitions);

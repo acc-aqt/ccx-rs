@@ -596,6 +596,43 @@ fn a_moment_on_dof_6_of_the_reference_node_of_a_kinematic_coupling_bends_a_beam_
     assert!((deflection - rotation).abs() < 1e-3);
 }
 
+/// Relative errors of the rotation and the deflection of the cross section x = 3 and of the
+/// fibre stress at the root of that beam, bent by the moment M = 100 on DOF 6 of the
+/// reference node of a distributing coupling on its end face. The coupling keeps nothing
+/// plane and its nodal forces are not the consistent loads of the bending stress, but two
+/// depths away from the end the beam is in pure bending (Saint-Venant).
+fn distributing_end_moment(name: &str) -> (f64, f64, f64) {
+    let out = run(name);
+    let along = mean_displacement(&out.frd, 0, |[x, y, _]| close(x, 3.0) && close(y, 0.5));
+    let deflection = mean_displacement(&out.frd, 1, |[x, y, z]| {
+        close(x, 3.0) && close(y, 0.0) && close(z, 0.0)
+    });
+    let stress = mean_sxx(&out.frd, |[x, y, _]| close(x, 0.0) && close(y, 0.5));
+    (
+        relative_error(-along / 0.5, RIGID_END_CURVATURE * 3.0),
+        relative_error(deflection, RIGID_END_CURVATURE * 4.5),
+        relative_error(stress, RIGID_END_FIBRE_STRESS),
+    )
+}
+
+#[test]
+fn a_moment_on_the_reference_node_of_a_distributing_coupling_bends_a_beam_as_beam_theory_says() {
+    // What is left of the end effect at two elements through the depth is below 0.02 %.
+    let (rotation, deflection, stress) =
+        distributing_end_moment("distributing_end_moment_c3d20r_n2");
+    assert!(rotation.abs() < 2e-4, "rotation error {rotation}");
+    assert!(deflection.abs() < 1e-4, "deflection error {deflection}");
+    assert!(stress.abs() < 1e-4, "fibre stress error {stress}");
+
+    // C3D8 is too stiff in bending, by 3 % at four elements through the depth.
+    let (rotation, deflection, _) = distributing_end_moment("distributing_end_moment_c3d8_n4");
+    assert!(
+        rotation < 0.0 && rotation > -0.04,
+        "rotation error {rotation}"
+    );
+    assert!((deflection - rotation).abs() < 1e-3);
+}
+
 /// The mean rotation of the cross section x = 2 of that cantilever, held on the axis node of
 /// a `*MPC` MEANROT: in pure bending every node of the section turns by the curvature times x.
 const SECTION_ROTATION: f64 = RIGID_END_CURVATURE * 2.0;

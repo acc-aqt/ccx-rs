@@ -23,6 +23,8 @@ DECKS = [
     ("coupled_cantilever", "C3D8", 4),
     ("coupling_end_moment", "C3D20R", 2),
     ("coupling_end_moment", "C3D8", 4),
+    ("distributing_end_moment", "C3D20R", 2),
+    ("distributing_end_moment", "C3D8", 4),
     ("elastica_cantilever", "C3D20R", 2),
     ("gravity_bar", "C3D20", 1),
     ("gravity_bar", "C3D15", 1),

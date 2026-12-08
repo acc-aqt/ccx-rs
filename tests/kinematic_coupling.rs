@@ -275,18 +275,6 @@ fn a_coupling_inside_a_step_is_an_error() {
 }
 
 #[test]
-fn a_distributing_coupling_is_an_error() {
-    let coupling = "*COUPLING,REF NODE=9,SURFACE=TOP,CONSTRAINT NAME=C1\n*DISTRIBUTING\n4,6\n";
-    assert_fails_with(
-        solve_text("distributing.inp", &cube(coupling, "")),
-        &[
-            "unsupported keyword *DISTRIBUTING",
-            &format!("line {}", BEFORE_LINE + 1),
-        ],
-    );
-}
-
-#[test]
 fn a_coupling_card_and_its_kind_must_follow_each_other() {
     let line = |offset: usize| format!("line {}", BEFORE_LINE + offset);
     let header = "*COUPLING,REF NODE=9,SURFACE=TOP,CONSTRAINT NAME=C1\n";

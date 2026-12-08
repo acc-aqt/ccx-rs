@@ -314,6 +314,7 @@ pub struct Model {
     pub ties: Vec<Tie>,
     pub rigid_bodies: Vec<RigidBody>,
     pub kinematic_couplings: Vec<KinematicCoupling>,
+    pub distributing_couplings: Vec<DistributingCoupling>,
     pub mean_rotations: Vec<MeanRotation>,
 }
 
@@ -359,6 +360,43 @@ pub struct KinematicCoupling {
     /// in the order of `nodes`: these follow the reference node in all DOFs, and the nodes
     /// of the surface follow them in the local directions listed. Empty without one.
     pub duplicates: Vec<NodeId>,
+}
+
+/// `*COUPLING` with `*DISTRIBUTING`: a load on the reference node is spread over the nodes
+/// of the surface as forces. It constrains nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DistributingCoupling {
+    /// `CONSTRAINT NAME=`.
+    pub name: String,
+    /// `REF NODE=`.
+    pub reference: NodeId,
+    pub reference_position: [f64; 3],
+    /// `ORIENTATION=`: the local axes in which the DOFs of a load on the reference node
+    /// are read.
+    pub orientation: Option<Transform>,
+    /// The unit vectors e1, e2, e3 of the surface: the principal axes of its weighted nodes
+    /// about their weighted centre.
+    pub axes: [[f64; 3]; 3],
+    /// The nodes of `SURFACE=`, ascending, each once.
+    pub shares: Vec<NodeShare>,
+    /// Whether the DOFs 4, 5 and 6 of the reference node are listed under `*DISTRIBUTING`.
+    /// A force on its DOFs 1 to 3 is always distributed.
+    pub moments: [bool; 3],
+}
+
+/// What a node of the surface of a distributing coupling gets of a load on its reference
+/// node (ccx `coeffc`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodeShare {
+    pub node: NodeId,
+    /// Its share of the area of the surface; the shares sum to 1.
+    pub weight: f64,
+    /// Per global direction, the force on the node for a unit force on the reference node
+    /// along e1, e2 and e3.
+    pub force: [[f64; 3]; 3],
+    /// Per global direction, the force on the node for a unit moment on the reference node
+    /// about e1, e2 and e3.
+    pub moment: [[f64; 3]; 3],
 }
 
 /// `*MPC` MEANROT: the mean rotation of the nodes about an axis through their centre.
@@ -511,6 +549,12 @@ impl Model {
         let mut couplings = self.kinematic_couplings.iter();
         let coupling = couplings.find(|coupling| coupling.reference == reference)?;
         Some(coupling.rotation)
+    }
+
+    /// The distributing coupling with the reference node `reference`.
+    pub fn distributing_coupling(&self, reference: NodeId) -> Option<&DistributingCoupling> {
+        let mut couplings = self.distributing_couplings.iter();
+        couplings.find(|coupling| coupling.reference == reference)
     }
 
     /// Whether `id` is an element of the deck, of any type.
