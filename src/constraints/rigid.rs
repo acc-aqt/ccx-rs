@@ -17,7 +17,7 @@ pub(crate) fn fix_to_rigid_body(
     for &node in &followers {
         if let Some(dof) = (1..=3).find(|&dof| equations.is_dependent(node, dof)) {
             return Err(format!(
-                "node {node} of the rigid body is the dependent DOF of an equation in \
+                "node {node} of the rigid body is the dependent DOF of an MPC in \
                  direction {dof}, which is not supported"
             ));
         }

@@ -40,7 +40,7 @@ pub(crate) fn couple_kinematically(
                 let taken = || {
                     format!(
                         "node {node} of the surface cannot follow the reference node in \
-                         direction {dof}: its DOFs are already dependent DOFs of equations, \
+                         direction {dof}: its DOFs are already dependent DOFs of MPCs, \
                          which is not supported"
                     )
                 };

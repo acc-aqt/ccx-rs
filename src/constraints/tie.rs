@@ -16,15 +16,15 @@ const IN_FACE_FRACTION: f64 = 0.025;
 const NO_POSITION_TOLERANCE: f64 = 1e-10;
 
 /// Makes the MPCs of the ties of `model` and appends them to `equations`: per slave node and
-/// direction one MPC with the slave DOF as dependent DOF and the nodes of the master face the
-/// node is projected onto as the other terms, weighted by the shape functions of the face.
-/// Unless the tie says `ADJUST=NO`, the slave node is moved onto the face.
+/// direction one MPC with that DOF of the slave node as dependent DOF and the nodes of the
+/// master face the node is projected onto as the other terms, weighted by the shape functions
+/// of the face. Unless the tie says `ADJUST=NO`, the slave node is moved onto the face.
 ///
 /// A slave node is tied if it lies in front of a master triangle, the edges of the triangle
 /// moved out by the in-face tolerance, and no further from the plane of that triangle than
-/// the position tolerance of the tie, which is the in-face tolerance by default. A slave DOF
-/// that is in `prescribed` or is the dependent DOF of an earlier MPC gets no MPC. The
-/// warnings name the nodes and DOFs that are left out.
+/// the position tolerance of the tie, which is the in-face tolerance by default. A DOF of a
+/// slave node that is in `prescribed` or is the dependent DOF of an earlier MPC gets no MPC.
+/// The warnings name the nodes and DOFs that are left out.
 pub(crate) fn tie_slave_nodes(
     model: &mut Model,
     equations: &mut Equations,
@@ -139,7 +139,7 @@ struct LeftOut {
     beside: Vec<NodeId>,
     /// Slave nodes too far from the master face in front of them, with their distance.
     far: Vec<(NodeId, f64)>,
-    /// Slave DOFs that already have a boundary condition or are a dependent DOF.
+    /// DOFs of slave nodes that already have a boundary condition or are a dependent DOF.
     taken: Vec<(NodeId, Dof)>,
 }
 
@@ -352,7 +352,7 @@ mod tests {
     }
 
     #[test]
-    fn a_slave_dof_that_is_prescribed_in_the_first_step_or_dependent_gets_no_mpc() {
+    fn a_dof_of_a_slave_node_that_is_prescribed_in_the_first_step_or_dependent_gets_no_mpc() {
         let cards = format!("*EQUATION\n2\n12,1,1.,13,1,-1.\n{TIE}");
         let (deck, diagnostics) = read(&two_blocks(0.0, &cards, "*BOUNDARY\n11,3,3\n"));
 

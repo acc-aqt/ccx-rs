@@ -428,7 +428,7 @@ fn a_surface_node_that_another_constraint_card_already_governs_is_an_error() {
     let deck = cube(&format!("{TOP_FOLLOWS}{BOTTOM_IS_FIXED}{fixed}"), "");
     assert_fails_with(
         solve_text("fixed.inp", &deck),
-        &["node 7 in direction 3 is the dependent DOF of an equation"],
+        &["node 7 in direction 3 is the dependent DOF of an MPC"],
     );
 }
 

@@ -17,7 +17,7 @@
 //! material law is evaluated from them in every iteration, so an attempt that is cut back
 //! leaves nothing behind.
 //!
-//! The nonlinear MPCs of the deck (rigid bodies, kinematic couplings, mean rotations) are
+//! The nonlinear MPCs of the deck (those of rigid bodies, kinematic couplings and `*MPC`) are
 //! linearised at the displacements of the start of every attempt and of every iteration from
 //! the second on, each with what it is violated by as its constant (ccx nonlinmpc.f), and
 //! the constraint elimination is made anew from them. The displacements of an iteration

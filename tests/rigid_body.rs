@@ -319,7 +319,7 @@ fn a_rigid_body_node_that_another_constraint_card_already_governs_is_an_error() 
     assert_fails_with(
         solve_text("taken.inp", &cube(&format!("{equation}{TOP_IS_RIGID}"), "")),
         &[
-            "node 7 of the rigid body is the dependent DOF of an equation in direction 2",
+            "node 7 of the rigid body is the dependent DOF of an MPC in direction 2",
             &format!("line {}", BEFORE_LINE + 3),
         ],
     );
@@ -339,6 +339,6 @@ fn a_rigid_body_node_that_another_constraint_card_already_governs_is_an_error() 
     let deck = cube(&format!("{TOP_IS_RIGID}{BOTTOM_IS_FIXED}{fixed}"), "");
     assert_fails_with(
         solve_text("fixed.inp", &deck),
-        &["node 7 in direction 3 is the dependent DOF of an equation"],
+        &["node 7 in direction 3 is the dependent DOF of an MPC"],
     );
 }

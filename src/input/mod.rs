@@ -35,8 +35,9 @@ pub use source::DeckSource;
 #[derive(Debug)]
 pub struct Deck {
     pub model: Model,
-    /// The MPCs: those of the `*EQUATION` and `*RIGID BODY` cards in input order, then those
-    /// of the ties, in global directions.
+    /// The MPCs in global directions: those of the constraint cards read before the steps
+    /// (`*EQUATION`, `*DISTRIBUTING COUPLING`, `*RIGID BODY`, `*COUPLING` with `*KINEMATIC`,
+    /// `*MPC`) in ccx's order of reading them, then those of the ties.
     pub equations: Equations,
     pub steps: Vec<Step>,
     /// `*HEADING` lines: case and blanks kept, at most 66 characters each (for the .frd).

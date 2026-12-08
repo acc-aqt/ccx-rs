@@ -16,7 +16,7 @@ pub(crate) fn couple_mean_displacement(
     reference: NodeId,
 ) -> Result<(), String> {
     let Some(&(dependent, weight)) = nodes.first() else {
-        return Err("a distributing coupling needs at least one coupled node".to_string());
+        return Err("a mean-displacement coupling needs at least one coupled node".to_string());
     };
     if weight.abs() < ZERO_COEFFICIENT {
         return Err(format!(
@@ -38,7 +38,7 @@ pub(crate) fn couple_mean_displacement(
         if equations.is_dependent(dependent, dof) {
             return Err(format!(
                 "DOF {dof} of node {dependent}, the first coupled node, is already the dependent \
-                 DOF of an equation"
+                 DOF of an MPC"
             ));
         }
         let term = |(node, coefficient)| EquationTerm {

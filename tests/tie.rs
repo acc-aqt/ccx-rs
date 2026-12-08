@@ -178,7 +178,7 @@ fn an_unreferenced_surface_interaction_leaves_a_tied_deck_linear() {
 }
 
 #[test]
-fn a_slave_dof_fixed_in_the_first_step_keeps_its_boundary_condition_with_a_warning() {
+fn a_dof_of_a_slave_node_fixed_in_the_first_step_keeps_its_boundary_condition_with_a_warning() {
     let deck = two_cubes(&format!("{SLAVE}{TIE}"), "*BOUNDARY\n11,1,1,0.002\n");
     let analysis = succeeded(solve_text("fixed.inp", &deck));
 

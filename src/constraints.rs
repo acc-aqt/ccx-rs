@@ -51,7 +51,7 @@ enum DofKind {
 pub struct DofMap {
     kinds: Vec<[DofKind; 3]>,
     expansions: Vec<[Affine; 3]>,
-    /// Equations after cascading: no independent term is the dependent DOF of an equation.
+    /// The MPCs after cascading: no independent term is the dependent DOF of an MPC.
     /// After construction, without their terms on hidden nodes.
     equations: Vec<Equation>,
     in_element: Vec<bool>,
@@ -96,7 +96,7 @@ impl DofMap {
             let EquationTerm { node, dof, .. } = *equation.dependent();
             if matches!(kinds[node][dof - 1], DofKind::Prescribed(_)) {
                 return Err(Error::Model(format!(
-                    "node {node} in direction {dof} is the dependent DOF of an equation \
+                    "node {node} in direction {dof} is the dependent DOF of an MPC \
                      and also has a boundary condition"
                 )));
             }
@@ -568,8 +568,8 @@ impl SpcSet {
                 .ok_or_else(|| {
                     Error::Model(format!(
                         "the boundary condition on node {node} in local direction {dof} cannot \
-                         be applied: all global DOFs of the node are dependent DOFs of other \
-                         equations or have too small a coefficient"
+                         be applied: all global DOFs of the node are dependent DOFs of MPCs \
+                         or have too small a coefficient"
                     ))
                 })?;
             let mut terms: Vec<EquationTerm> = (0..3)
@@ -872,7 +872,7 @@ mod tests {
         };
         assert_eq!(
             message,
-            "node 1 in direction 1 is the dependent DOF of an equation and also has a boundary \
+            "node 1 in direction 1 is the dependent DOF of an MPC and also has a boundary \
              condition"
         );
     }
