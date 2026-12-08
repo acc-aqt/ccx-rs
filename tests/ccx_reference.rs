@@ -1128,6 +1128,13 @@ fn a_rigid_body_in_an_nlgeom_step_after_a_linear_step_matches_ccx() {
     common::assert_deck_matches_ccx("rigid_body_nlgeom_after_linear");
 }
 
+/// A cantilever rolled into a quarter circle by its rigid end face (bench/benchmarks.py).
+#[test]
+fn benchmark_rigid_end_roll_matches_ccx() {
+    common::assert_deck_matches_ccx("rigid_end_roll_c3d20r_n2");
+    common::assert_deck_matches_ccx("rigid_end_roll_c3d10_n1");
+}
+
 #[test]
 fn a_kinematic_coupling_loaded_and_turned_by_finite_rotations_matches_ccx() {
     common::assert_deck_matches_ccx("kinematic_coupling_nlgeom");

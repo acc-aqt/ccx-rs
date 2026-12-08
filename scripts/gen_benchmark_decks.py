@@ -42,6 +42,8 @@ DECKS = [
     ("nafems_r0031_1", "C3D20", 1),
     ("rigid_end_moment", "C3D20R", 2),
     ("rigid_end_moment", "C3D8", 4),
+    ("rigid_end_roll", "C3D20R", 2),
+    ("rigid_end_roll", "C3D10", 1),
     ("rotating_bar", "C3D20", 2),
     ("rotating_disk", "C3D20", 4),
     ("rotating_disk", "C3D8", 4),

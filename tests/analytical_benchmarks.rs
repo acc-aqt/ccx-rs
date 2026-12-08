@@ -502,6 +502,31 @@ fn rigid_end_moment(name: &str) -> (f64, f64, f64) {
     )
 }
 
+/// The inextensible elastica in pure bending: a beam of length L = 10 whose end is turned by
+/// θ = π/2 is an arc of radius L/θ, so its end moves by L(sin θ/θ − 1) along the beam and by
+/// L(1 − cos θ)/θ across it, and the moment is E·I·θ/L with I = 0.5⁴/12. The slender solid
+/// beam (L/H = 20) differs from it by about 0.3 %.
+#[test]
+fn a_rigid_end_face_turned_by_a_quarter_turn_rolls_a_cantilever_into_an_arc() {
+    let theta = std::f64::consts::FRAC_PI_2;
+    let (shortening, deflection) = (10.0 * (1.0 / theta - 1.0), 10.0 / theta);
+    let moment = 210_000.0 * 0.5_f64.powi(4) / 12.0 * theta / 10.0;
+    for name in ["rigid_end_roll_c3d20r_n2", "rigid_end_roll_c3d10_n1"] {
+        let out = run(name);
+        // The reference node, then the rotation node: neither is part of an element.
+        let moved = &out.dat.block(0, "displacements (vx,vy,vz)", "HANDLES").rows;
+        let reactions = &out.dat.block(0, "forces (fx,fy,fz)", "HANDLES").rows;
+        let errors = [
+            relative_error(moved[0].values[0], shortening),
+            relative_error(moved[0].values[1], deflection),
+            relative_error(reactions[1].values[2], moment),
+        ];
+        assert!(errors.iter().all(|e| e.abs() < 0.005), "{name}: {errors:?}");
+        // The face has turned by the angle that is prescribed on the rotation node.
+        assert!((moved[1].values[2] - theta).abs() < 1e-6, "{name}");
+    }
+}
+
 #[test]
 fn a_moment_on_the_rotation_node_of_a_rigid_end_face_bends_a_cantilever_as_beam_theory_says() {
     // Quadratic elements hold the quadratic displacement of pure bending: print precision.

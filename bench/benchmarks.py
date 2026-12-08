@@ -558,6 +558,91 @@ class ElasticaCantilever(Benchmark):
         }
 
 
+class RigidEndRoll(Benchmark):
+    """A cantilever rolled into a quarter circle by its rigid end face under NLGEOM.
+
+    The beam of the elastica benchmark, x in [0, L], y and z in [-H/2, H/2], nu = 0, root
+    face x = 0 clamped. The nodes of the end face x = L are a *RIGID BODY whose reference
+    node lies at the centre of the face and is free; the rotation node is turned by
+    theta = pi/2 about z in ten increments. The rigid face moves as a rigid body at any
+    rotation only if its MPCs are linearised anew in every iteration. Reference: the
+    inextensible elastica in pure bending, an arc of radius L / theta, so the reference node
+    moves by v = L (1 - cos theta) / theta and u = L (sin theta / theta - 1), and the moment
+    on the rotation node is E I theta / L. Values: the displacement of the reference node
+    and the reaction on the rotation node from the .dat. The beam is slender (L/H = 20,
+    H theta / L = 0.08): the 3D answer differs from the elastica by about 0.3%; the
+    criterion is the finest mesh within 1%, the rate is only reported. Linear elements lock
+    in bending at this slenderness, so only quadratic elements run.
+    """
+
+    name = "rigid_end_roll"
+    quantities = {
+        "end_deflection": "displacement",
+        "end_shortening": "displacement",
+        "end_moment": "stress",
+    }
+    L, H = 10.0, 0.5
+    E = 210000.0
+    THETA = math.pi / 2
+    finest_limit = 0.01
+    rate_criterion = False
+
+    def levels(self, kind):
+        if kind == "C3D20R":
+            return [2, 4]
+        return [1, 2, 4] if kind in meshing.QUADRATIC else []
+
+    def exact(self):
+        L, theta = self.L, self.THETA
+        return {
+            "end_deflection": L * (1 - math.cos(theta)) / theta,
+            "end_shortening": L * (math.sin(theta) / theta - 1),
+            "end_moment": self.E * self.H**4 / 12 * theta / L,
+        }
+
+    def case(self, kind, level):
+        L, H = self.L, self.H
+        m = meshing.block(kind, (20 * level, level, level), (L, H, H), origin=(0.0, -H / 2, -H / 2))
+        root = m.nodes_where(lambda x, y, z: _close(x, 0))
+        end = m.nodes_where(lambda x, y, z: _close(x, L))
+        reference = max(m.nodes) + 1
+        rotation = reference + 1
+        lines = [
+            f"** Cantilever rolled up by its rigid end face, {kind}, level {level}: rotation "
+            "pi/2 about z on the rotation node, NLGEOM"
+        ]
+        lines += m.inp_lines()
+        lines += ["*NODE,NSET=HANDLES"]
+        lines += [f"{node},{L:.12g},0,0" for node in (reference, rotation)]
+        lines += _nset("ROOT", root) + _nset("END", end)
+        lines += _material(self.E, 0.0)
+        lines += [
+            "*BOUNDARY",
+            "ROOT,1,3",
+            f"{rotation},1,2",
+            f"*RIGID BODY,NSET=END,REF NODE={reference},ROT NODE={rotation}",
+            "*STEP,NLGEOM,INC=100",
+            "*STATIC",
+            "0.1,1.",
+            "*BOUNDARY",
+            f"{rotation},3,3,{self.THETA:.12g}",
+            "*NODE PRINT,NSET=HANDLES,FREQUENCY=100",
+            "U,RF",
+            "*END STEP",
+            "",
+        ]
+        return Case(self.name, kind, level, H / level, m.dof, "\n".join(lines), {})
+
+    def extract(self, case, dat, frd):
+        (reference, _) = outputs.dat_block(dat, "displacements (vx,vy,vz) for set HANDLES").rows
+        (_, rotation) = outputs.dat_block(dat, "forces (fx,fy,fz) for set HANDLES").rows
+        return {
+            "end_deflection": reference[1],
+            "end_shortening": reference[0],
+            "end_moment": rotation[2],
+        }
+
+
 class GravityBar(Benchmark):
     """Prismatic bar under self-weight, hanging from its x = L face, gravity along -x.
 
@@ -2078,6 +2163,7 @@ BENCHMARKS = {
         NafemsLE10(),
         NafemsR0031_1(),
         RigidEndMoment(),
+        RigidEndRoll(),
         RotatingBar(),
         RotatingDisk(),
         TiedCylinders(),
