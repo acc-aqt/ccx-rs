@@ -1266,3 +1266,19 @@ fn benchmark_mean_rotation_roll_matches_ccx() {
 fn a_kinematic_coupling_loaded_and_turned_by_finite_rotations_matches_ccx() {
     common::assert_deck_matches_ccx("kinematic_coupling_nlgeom");
 }
+
+#[test]
+fn a_homogeneous_mpc_on_a_fixed_dof_prints_zero_without_a_sign_like_ccx() {
+    // The gate compares numbers, for which -0 is 0; ccx 2.24 writes 0.000000E+00 here.
+    let deck = std::fs::read_to_string(common::repo_path("tests/decks/c3d8_single_cload.inp"))
+        .expect("read deck");
+    let deck = deck.replace("*BOUNDARY\n", "*EQUATION\n2\n2,1,1.,1,1,1.\n*BOUNDARY\n");
+    let run = common::run_deck("signless_zero", &deck);
+    assert!(run.succeeded(), "{}", run.stderr);
+    let (dat, frd) = (run.dat_text(), run.frd_text());
+    let of_node_2 = dat.lines().find(|line| line.starts_with("         2 "));
+    let of_node_2 = of_node_2.expect("node 2 is printed");
+    assert!(of_node_2.contains("  0.000000E+00"), "{of_node_2}");
+    assert!(!dat.contains("-0.000000E+00"), "{dat}");
+    assert!(!frd.contains("-0.00000E+00"), "{frd}");
+}

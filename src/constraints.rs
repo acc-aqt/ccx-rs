@@ -150,9 +150,15 @@ impl DofMap {
             DofKind::Dependent(index) => {
                 let equation = &self.equations[index];
                 let scale = -1.0 / equation.dependent().coefficient;
+                // A homogeneous MPC starts from 0 and not from −0, which the results would show.
+                let offset = if equation.constant == 0.0 {
+                    0.0
+                } else {
+                    scale * equation.constant
+                };
                 let mut result = Affine {
                     terms: Vec::new(),
-                    offset: scale * equation.constant,
+                    offset,
                 };
                 for term in equation.independents() {
                     // Cascading guarantees independents are never dependent DOFs.
