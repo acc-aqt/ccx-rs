@@ -543,17 +543,28 @@ fn beamcr_takes_the_attempts_and_iterations_of_ccx() {
 }
 
 /// The decks with nonlinear MPCs in an NLGEOM step (spec #167): the rigid body turned and
-/// moved through its two nodes, and the kinematic coupling that swings a beam by 1.57 rad,
-/// whose first attempt diverges and is cut back to four increments of a quarter.
+/// moved through its two nodes, the kinematic coupling that swings a beam by 1.57 rad, and
+/// the `*MPC` cards that keep nodes on a line, in a plane and at their distance (beammpc
+/// iterates without NLGEOM on its `*STEP`). The first attempts of hinge and of beamplane
+/// diverge and are cut back to four increments of a quarter.
 #[test]
 fn nonlinear_mpc_decks_take_the_attempts_and_iterations_of_ccx() {
-    for name in ["beamrb", "beamrb2", "hinge"] {
+    let decks = [
+        "beamrb",
+        "beamrb2",
+        "hinge",
+        "beamstraight",
+        "beamplane",
+        "beammpc",
+    ];
+    for name in decks {
         let run = common::run_suite_deck(name);
         let actual = common::sta::parse(&run.sta_text())
             .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
         let reference = reference_attempts(name);
         let cut_back = actual.iter().any(|attempt| !attempt.converged);
-        assert_eq!(cut_back, name == "hinge", "{name}: cut back");
+        let cuts_back = ["hinge", "beamplane"].contains(&name);
+        assert_eq!(cut_back, cuts_back, "{name}: cut back");
         assert!(
             actual == reference,
             "{name}: {}",

@@ -3,14 +3,22 @@
 //! iteration from the second on. A step that does not iterate takes them as the linear MPCs
 //! they are at the input coordinates.
 
+use super::geometric::{BeamMpc, PlaneMpc, StraightMpc};
 use super::rigid::RigidMpc;
 use crate::model::{Equation, EquationTerm, Model};
 
-/// What makes an MPC of the deck nonlinear, by its kind (ccx `labmpc`).
-#[derive(Debug, Clone, Copy)]
+/// What makes an MPC of the deck nonlinear, by its kind (ccx `labmpc`), with what the kind
+/// keeps from one linearisation to the next.
+#[derive(Debug, Clone)]
 pub(crate) enum NonlinearMpc {
     /// A node of a rigid body or of a kinematic coupling in one direction (ccx RIGID).
     Rigid(RigidMpc),
+    /// Two nodes that keep their distance (ccx BEAM).
+    Beam(BeamMpc),
+    /// A node on the line through two nodes, in one direction (ccx STRAIGHT).
+    Straight(StraightMpc),
+    /// A node in the plane of three nodes (ccx PLANE).
+    Plane(PlaneMpc),
     /// A constraint given by what it is at some displacements, for the tests of what all
     /// kinds share.
     #[cfg(test)]
@@ -18,14 +26,41 @@ pub(crate) enum NonlinearMpc {
 }
 
 impl NonlinearMpc {
-    /// The constraint at `displacements` (by node id).
-    pub(crate) fn linearised(&self, model: &Model, displacements: &[[f64; 3]]) -> Linearisation {
-        match self {
+    /// The constraint at `displacements` (by node id), for the increment that ends at
+    /// `point` of the step. The error is what the kind cannot follow the displacements in.
+    pub(crate) fn linearised(
+        &mut self,
+        model: &Model,
+        displacements: &[[f64; 3]],
+        point: StepPoint,
+    ) -> Result<Linearisation, String> {
+        Ok(match self {
             NonlinearMpc::Rigid(mpc) => mpc.linearised(model, displacements),
+            NonlinearMpc::Beam(mpc) => mpc.linearised(model, displacements)?,
+            NonlinearMpc::Straight(mpc) => mpc.linearised(model, displacements, point)?,
+            NonlinearMpc::Plane(mpc) => mpc.linearised(model, displacements),
             #[cfg(test)]
             NonlinearMpc::Given(linearised) => linearised(displacements),
-        }
+        })
     }
+}
+
+/// Where in its step an iterating step linearises its nonlinear MPCs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StepPoint {
+    /// The fraction of the step at the end of the increment (ccx `reltime`).
+    pub fraction: f64,
+    /// Whether this is the first linearisation of the step (ccx `newstep`).
+    pub new_step: bool,
+}
+
+impl StepPoint {
+    /// The end of a step that has been linearised before: nothing of what the step started
+    /// with is left.
+    pub const END: StepPoint = StepPoint {
+        fraction: 1.0,
+        new_step: false,
+    };
 }
 
 /// A nonlinear MPC g(u) = 0 at some displacements ū.

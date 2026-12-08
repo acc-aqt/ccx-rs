@@ -1156,6 +1156,37 @@ fn a_rigid_body_in_an_nlgeom_step_after_a_linear_step_matches_ccx() {
     common::assert_deck_matches_ccx("rigid_body_nlgeom_after_linear");
 }
 
+/// `*MPC` STRAIGHT with a node that is not on its line in the input: the violation is taken
+/// away in proportion to the step, and the step after starts from what it left.
+#[test]
+fn a_straight_mpc_that_starts_off_its_line_matches_ccx() {
+    common::assert_deck_matches_ccx("mpc_straight_off_line");
+}
+
+/// `*MPC` BEAM to a node without elements that is moved, over two steps.
+#[test]
+fn a_beam_mpc_dragged_by_a_moved_node_matches_ccx() {
+    common::assert_deck_matches_ccx("mpc_beam_swings");
+}
+
+/// `*MPC` PLANE whose plane turns until it holds the dependent direction of its MPCs: they
+/// take another dependent DOF, the equations are made anew and the displacements put on
+/// them, in the iterations of the last increment of step 1; step 2 goes on from there.
+#[test]
+fn a_plane_mpc_that_changes_its_dependent_dof_matches_ccx() {
+    common::assert_deck_matches_ccx("mpc_plane_turns");
+}
+
+/// `*MPC` STRAIGHT whose line turns across the direction its MPCs are made for: ccx stops
+/// when it changes their dependent DOFs, ccx-rs where the first of them would change.
+#[test]
+fn a_straight_mpc_whose_line_turns_across_its_direction_stops_like_ccx() {
+    common::assert_failing_deck_matches_ccx(
+        "mpc_straight_turns_fails",
+        &["*MPC STRAIGHT has turned across direction 3"],
+    );
+}
+
 /// A cantilever rolled into a quarter circle by its rigid end face (bench/benchmarks.py).
 #[test]
 fn benchmark_rigid_end_roll_matches_ccx() {

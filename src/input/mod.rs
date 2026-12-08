@@ -404,7 +404,6 @@ impl DeckReader {
         let mut steps = self.history.finish().map_err(Error::Model)?;
         drop_equivalent_plastic_strain(&self.model, &mut steps, &self.diagnostics);
         requests::check_energy_requested_from_start(&steps)?;
-        requests::check_energy_density_in_linear_steps(&steps)?;
         if let Some(error) = self.nonlinear_only
             && steps.iter().any(Step::nonlinear)
         {

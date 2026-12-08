@@ -5,10 +5,13 @@ use super::cards::{Card, DataLine, parse_fortran_real};
 use super::history::Definitions;
 use super::steps::op_param;
 use super::{DeckReader, positive_id};
-use crate::constraints::{couple_mean_displacement, fix_mean_rotation, fix_to_rigid_body};
+use crate::constraints::{
+    Equations, couple_mean_displacement, fix_mean_rotation, fix_to_rigid_body, keep_distance,
+    keep_in_plane, keep_on_line,
+};
 use crate::elements::COUPLING_ELEMENT_LABEL;
 use crate::error::Result;
-use crate::model::{Dof, EquationTerm, MeanRotation, NodeId, RigidBody, Tie};
+use crate::model::{Dof, EquationTerm, MeanRotation, Model, NodeId, RigidBody, Tie};
 
 impl DeckReader {
     pub(super) fn read_boundary(&mut self, card: &Card) -> Result<()> {
@@ -206,8 +209,54 @@ impl DeckReader {
         let fields: Vec<_> = fields.collect();
         match first.field(0) {
             "MEANROT" => self.read_mean_rotation(card, &fields),
+            "BEAM" => self.read_geometric_mpc(card, &fields, "BEAM", keep_distance),
+            "STRAIGHT" => self.read_geometric_mpc(card, &fields, "STRAIGHT", keep_on_line),
+            "PLANE" => self.read_geometric_mpc(card, &fields, "PLANE", keep_in_plane),
             kind => Err(first.error(format!("unsupported *MPC type {kind}"))),
         }
+    }
+
+    /// `BEAM`, `STRAIGHT` or `PLANE` and its nodes (ccx mpcs.f): each field is a node or a
+    /// node set, whose nodes ccx takes in the order of its card. `keep` makes the MPCs of the
+    /// type. The card makes every step of the deck iterate with NLGEOM.
+    fn read_geometric_mpc(
+        &mut self,
+        card: &Card,
+        fields: &[(&DataLine, usize)],
+        kind: &str,
+        keep: fn(&Model, &mut Equations, &[NodeId]) -> std::result::Result<(), String>,
+    ) -> Result<()> {
+        let mut nodes = Vec::with_capacity(fields.len());
+        for &(data, index) in fields {
+            let field = data.field(index);
+            if field.is_empty() {
+                continue;
+            }
+            let of_field = match field.parse::<NodeId>() {
+                Ok(_) => vec![positive_id(data, index)?],
+                Err(_) => {
+                    let set = self.model.node_sets.get(field);
+                    set.ok_or_else(|| data.error(format!("node set {field} is not defined")))?
+                        .clone()
+                }
+            };
+            for node in of_field {
+                if self.model.node(node).is_none() {
+                    return Err(data.error(format!("node {node} is not defined")));
+                }
+                if self.model.node_transforms.contains_key(&node) {
+                    return Err(data.error(format!(
+                        "node {node} of the *MPC has a *TRANSFORM, which is not supported"
+                    )));
+                }
+                nodes.push(node);
+            }
+        }
+        keep(&self.model, &mut self.equations, &nodes).map_err(|message| card.error(message))?;
+        self.history.nonlinear_mpc();
+        let message = format!("*MPC {kind} is not supported in a deck with a *CONTACT PAIR");
+        self.without_contact.get_or_insert(card.error(message));
+        Ok(())
     }
 
     /// `MEANROT, n1,n1,n1, n2,n2,n2, ..., axis node` (ccx usermpc.f): each node stands three

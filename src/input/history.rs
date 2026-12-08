@@ -334,8 +334,8 @@ impl StepHistory {
             // ccx then still runs its nonlinear procedure, with small-strain elements.
             Some(false) if self.nonlinear_geometry => {
                 return Err(
-                    "unsupported NLGEOM=NO after a step with NLGEOM or a material \
-                            card that switches NLGEOM on"
+                    "unsupported NLGEOM=NO after a step with NLGEOM or a card that \
+                            switches NLGEOM on"
                         .into(),
                 );
             }
@@ -389,6 +389,13 @@ impl StepHistory {
         if let Some(nlgeom) = nlgeom {
             self.nonlinear_geometry = nlgeom;
         }
+    }
+
+    /// An `*MPC` card of a type that is nonlinear in every step (ccx mpcs.f, usermpc.f set
+    /// `iperturb(2)=1` and `iperturb(1)=2`): every step of the deck is solved by the
+    /// nonlinear procedure with NLGEOM. The card is read before the first step.
+    pub fn nonlinear_mpc(&mut self) {
+        self.nonlinear_geometry = true;
     }
 
     /// `*STATIC` with ccx's defaults and checks (statics.f). Returns ccx's warnings.
