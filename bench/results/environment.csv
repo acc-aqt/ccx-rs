@@ -1,10 +1,10 @@
 key,value
-measured (date),2026-12-08T06:58:57+00:00
-ccx-rs commit,07b2051
+measured (date),2026-12-08T18:09:43+00:00
+ccx-rs commit,d8a8533
 ccx version,CalculiX 2.24 (/Users/alexandercarrels/micromamba/envs/calculix-bench/bin/ccx)
 machine,Apple M2 Pro
 os,Darwin 27.2.0 (arm64)
 cores,10
 memory,16 GB
-"load average (1, 5, 15 min)",5.40 3.59 2.69
+"load average (1, 5, 15 min)",13.83 17.39 13.69
 rustc,rustc 1.100.0 (0ef1bc386 2026-11-09)
