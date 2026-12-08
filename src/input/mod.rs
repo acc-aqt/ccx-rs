@@ -390,6 +390,7 @@ impl DeckReader {
         drop_equivalent_plastic_strain(&self.model, &mut steps, &self.diagnostics);
         requests::check_energy_requested_from_start(&steps)?;
         if let Some(error) = self.nonlinear_only
+        requests::check_energy_density_in_linear_steps(&steps)?;
             && steps.iter().any(Step::nonlinear)
         {
             return Err(error);

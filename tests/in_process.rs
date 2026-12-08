@@ -82,6 +82,20 @@ fn the_internal_energy_of_a_uniaxially_stretched_block_is_its_closed_form_value(
 }
 
 #[test]
+fn the_internal_energy_density_of_a_uniaxially_stretched_block_is_its_closed_form_value() {
+    let analysis = ccx_rs::analyze(&source(MAIN), "job.inp").expect("deck runs");
+
+    // Unit stress: sigma^2 / (2 E) at every integration point.
+    let exact = 1.0 / (2.0 * 210000.0);
+    let points = &analysis.steps[0].result.integration_points[0];
+    assert_eq!(points.len(), 8);
+    for point in points {
+        let density = point.energy;
+        assert!((density - exact).abs() <= 1e-12 * exact, "{density:e}");
+    }
+}
+
+#[test]
 fn a_missing_include_is_an_input_error_naming_file_and_line() {
     let source = DeckSource::in_memory([("job.inp", MAIN)]);
 

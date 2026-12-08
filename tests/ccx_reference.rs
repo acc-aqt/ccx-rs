@@ -1073,3 +1073,8 @@ fn benchmark_rigid_end_moment_matches_ccx() {
     common::assert_deck_matches_ccx("rigid_end_moment_c3d20r_n2");
     common::assert_deck_matches_ccx("rigid_end_moment_c3d8_n4");
 }
+
+#[test]
+fn internal_energy_density_of_isotropic_and_orthotropic_elastic_elements_matches_ccx() {
+    common::assert_deck_matches_ccx("el_print_ener");
+}

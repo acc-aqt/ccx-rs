@@ -527,6 +527,8 @@ pub struct ElementPrint {
     /// same whatever the value (printout.f).
     pub totals: Totals,
     /// `GLOBAL=YES`; otherwise elements with an orientation print in their material axes.
+    /// ENER: the internal energy per reference volume at the integration points.
+    EnergyDensity,
     pub global: bool,
 }
 
