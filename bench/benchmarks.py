@@ -78,7 +78,7 @@ def _close(a, b):
 
 # FREQUENCY of a print or file card that writes the last increment of a step only: a step
 # whose first attempt is cut back has more than one.
-STEP_END = 1000
+LAST_INCREMENT_ONLY = 1000
 
 
 class Cantilever(Benchmark):
@@ -355,7 +355,7 @@ class CantileverCircle(Benchmark):
     def arc(s, kappa):
         """(x, y) of the point at arc length s on the circle of curvature kappa that leaves
         the origin along +x and bends towards +y: its tangent is (cos kappa s, sin kappa s)."""
-        return (math.sin(kappa * s) / kappa, (1 - math.cos(kappa * s)) / kappa) if s else (0.0, 0.0)
+        return (math.sin(kappa * s) / kappa, (1 - math.cos(kappa * s)) / kappa)
 
     def exact(self):
         stiffness = self.E * self.H**4 / 12
@@ -396,9 +396,9 @@ class CantileverCircle(Benchmark):
                         f"{n},3,3,0.",
                     ]
                 lines += [
-                    f"*NODE PRINT,NSET=MID,FREQUENCY={STEP_END}",
+                    f"*NODE PRINT,NSET=MID,FREQUENCY={LAST_INCREMENT_ONLY}",
                     "U",
-                    f"*NODE PRINT,NSET=ROOT,FREQUENCY={STEP_END}",
+                    f"*NODE PRINT,NSET=ROOT,FREQUENCY={LAST_INCREMENT_ONLY}",
                     "RF",
                     "*END STEP",
                 ]
@@ -1870,7 +1870,8 @@ def rigid_rotation(kind):
     This is not a `Benchmark`: its exact values are zero, so it has no relative error and
     no refinement series. tests/analytical_benchmarks.rs checks the decks
     (scripts/gen_benchmark_decks.py) against the rotation. Printed after every step: U of all
-    nodes and RF of the held nodes; after the last one also S and E of all integration points.
+    nodes (.dat and .frd) and RF of the held nodes; after the last one also S and E of all
+    integration points.
     """
     level = 2
     m = meshing.block(kind, (level, level, level), (2.0, 1.0, 1.0))
@@ -1891,15 +1892,15 @@ def rigid_rotation(kind):
             to = rotate_about_axis(at, RIGID_ROTATION_AXIS, angle)
             lines += [f"{n},{d + 1},{d + 1},{to[d] - at[d]:.12g}" for d in range(3)]
         lines += [
-            f"*NODE PRINT,NSET=NALL,FREQUENCY={STEP_END}",
+            f"*NODE PRINT,NSET=NALL,FREQUENCY={LAST_INCREMENT_ONLY}",
             "U",
-            f"*NODE PRINT,NSET=HELD,FREQUENCY={STEP_END}",
+            f"*NODE PRINT,NSET=HELD,FREQUENCY={LAST_INCREMENT_ONLY}",
             "RF",
-            f"*NODE FILE,FREQUENCY={STEP_END}",
+            f"*NODE FILE,FREQUENCY={LAST_INCREMENT_ONLY}",
             "U",
         ]
         if step > RIGID_ROTATION_STEPS:
-            lines += [f"*EL PRINT,ELSET=EALL,FREQUENCY={STEP_END}", "S,E"]
+            lines += [f"*EL PRINT,ELSET=EALL,FREQUENCY={LAST_INCREMENT_ONLY}", "S,E"]
         lines.append("*END STEP")
     return Case("rigid_rotation", kind, level, 1.0 / level, m.dof, "\n".join(lines + [""]), {})
 
