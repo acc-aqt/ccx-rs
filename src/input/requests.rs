@@ -85,8 +85,8 @@ impl DeckReader {
         self.add_request(card, Request::ElementPrint(prints))
     }
 
-    /// ENER on `*EL PRINT` for the element set `set` is written for linear elastic material
-    /// in a step that does not iterate; the error is the message for the card.
+    /// ENER on `*EL PRINT` for the element set `set` is written for linear elastic material;
+    /// the error is the message for the card.
     fn check_energy_density(&self, set: &str) -> std::result::Result<(), String> {
         for id in &self.model.element_sets[set] {
             let element = &self.model.elements[self.model.element_index[id]];
@@ -105,9 +105,6 @@ impl DeckReader {
                     ));
                 }
             }
-        }
-        if self.history.nonlinear() {
-            return Err(format!("{ENERGY_DENSITY} {IN_A_NONLINEAR_STEP}"));
         }
         Ok(())
     }
@@ -358,29 +355,6 @@ fn global_param(card: &Card, default: bool) -> Result<bool> {
 }
 
 const ENERGY_DENSITY: &str = "*EL PRINT output ENER";
-const IN_A_NONLINEAR_STEP: &str = "is not supported in a nonlinear step";
-
-/// An ENER request that an earlier step left standing meets no card in a later nonlinear
-/// step, so it is looked for once the steps are known.
-pub(super) fn check_energy_density_in_linear_steps(steps: &[Step]) -> Result<()> {
-    let requested = |step: &Step| {
-        step.prints.iter().any(|print| {
-            matches!(print, PrintRequest::Element(print)
-                if print.output == ElementOutput::EnergyDensity)
-        })
-    };
-    let first = steps
-        .iter()
-        .position(|step| step.nonlinear() && requested(step));
-    match first {
-        Some(index) => Err(Error::Model(format!(
-            "{ENERGY_DENSITY} {IN_A_NONLINEAR_STEP} (step {})",
-            index + 1
-        ))),
-        None => Ok(()),
-    }
-}
-
 /// ccx CalculiX.c: the internal energy sums the work of every increment, so a nonlinear step
 /// cannot be the first to ask for an energy after an earlier step. ccx stops there with an
 /// error.
@@ -389,6 +363,9 @@ pub(super) fn check_energy_requested_from_start(steps: &[Step]) -> Result<()> {
         step.prints.iter().find_map(|print| match print {
             PrintRequest::Element(print) if print.output == ElementOutput::InternalEnergy => {
                 Some("ELSE on *EL PRINT")
+            }
+            PrintRequest::Element(print) if print.output == ElementOutput::EnergyDensity => {
+                Some("ENER on *EL PRINT")
             }
             PrintRequest::Contact(print) if print.output == ContactOutput::SpringEnergy => {
                 Some("CELS on *CONTACT PRINT")

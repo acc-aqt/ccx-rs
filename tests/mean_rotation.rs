@@ -1,5 +1,5 @@
-//! `*MPC` MEANROT in a step that does not iterate: known answers through the in-process
-//! entry point, and the card in the reader. What ccx-rs does not handle is an error naming
+//! `*MPC` MEANROT, in a step that does not iterate and under NLGEOM: known answers through
+//! the in-process entry point, and the card in the reader. What ccx-rs does not handle is an error naming
 //! it (ADR 0002).
 
 mod common;
@@ -106,17 +106,52 @@ fn a_moment_on_the_axis_node_is_carried_by_the_supports_as_that_moment() {
     assert!(mean_rotation_of_the_top(&result.displacements) > 1e-6);
 }
 
+/// The mean of the angles the nodes 5 to 8 have turned by about the z axis through their
+/// centre: the angle between where a node was and where it is from that axis.
+fn mean_finite_rotation_of_the_top(displacements: &[[f64; 3]]) -> f64 {
+    let top = &displacements[5..=8];
+    let mean: [f64; 2] = std::array::from_fn(|i| top.iter().map(|u| u[i]).sum::<f64>() / 4.0);
+    let turn = |(u, p): (&[f64; 3], &[f64; 2])| {
+        let x = [p[0] + u[0] - mean[0], p[1] + u[1] - mean[1]];
+        (p[0] * x[1] - p[1] * x[0]).atan2(p[0] * x[0] + p[1] * x[1])
+    };
+    top.iter().zip(&ARMS).map(turn).sum::<f64>() / 4.0
+}
+
 #[test]
-fn an_mpc_in_a_deck_with_a_nonlinear_step_is_an_error() {
-    let deck = cube(&format!("{TOP_TURNS_ABOUT_Z}{BOTTOM_IS_FIXED}"), "");
+fn a_prescribed_mean_rotation_under_nlgeom_turns_the_top_by_that_finite_angle() {
+    let angle = 0.5;
+    let deck = cube(
+        &format!("{BOTTOM_IS_FIXED}{TOP_TURNS_ABOUT_Z}"),
+        "*BOUNDARY\n9,1,1,0.5\n",
+    )
+    .replace("*STEP\n", "*STEP,NLGEOM\n");
+
+    let analysis = succeeded(solve_text("twist.inp", &deck));
+
+    let result = &analysis.steps[0].result;
+    let actual = mean_finite_rotation_of_the_top(&result.displacements);
+    assert!((actual - angle).abs() < 1e-6 * angle, "{actual:e}");
+    // The MPC of the step that does not iterate counts the displacement across the arm,
+    // which is the sine of the angle for a node that keeps its distance from the axis.
+    let linear = mean_rotation_of_the_top(&result.displacements);
+    assert!((linear - angle).abs() > 1e-2 * angle, "{linear:e}");
+}
+
+#[test]
+fn a_mean_rotation_under_nlgeom_that_shares_a_dof_with_another_mpc_is_an_error() {
+    let equation = "*EQUATION\n2\n6,1,1.,2,1,-1.\n";
+    let deck = cube(
+        &format!("{BOTTOM_IS_FIXED}{equation}{TOP_TURNS_ABOUT_Z}"),
+        "*BOUNDARY\n9,1,1,0.5\n",
+    );
+    succeeded(solve_text("linear.inp", &deck));
+
     let nonlinear = deck.replace("*STEP\n", "*STEP,NLGEOM\n");
-    assert_ne!(nonlinear, deck);
+
     assert_fails_with(
         solve_text("nlgeom.inp", &nonlinear),
-        &[
-            "*MPC MEANROT is not supported in a deck with a nonlinear step",
-            &format!("line {BEFORE_LINE}"),
-        ],
+        &["node 6 in direction 1", "nonlinear MPC", "another MPC"],
     );
 }
 

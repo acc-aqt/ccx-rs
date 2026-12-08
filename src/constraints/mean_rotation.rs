@@ -1,7 +1,8 @@
-//! `*MPC` MEANROT (ccx usermpc.f): the mean rotation of a cloud of nodes about an axis is
-//! the value of DOF 1 of the axis node.
+//! `*MPC` MEANROT (ccx usermpc.f, umpc_mean_rot.f): the mean rotation of a cloud of nodes
+//! about an axis is the value of DOF 1 of the axis node.
 
 use super::Equations;
+use super::nonlinear::{Linearisation, NonlinearMpc};
 use crate::material::{cross, dot};
 use crate::model::{Dof, Equation, EquationTerm, MeanRotation, Model, NodeId};
 
@@ -63,8 +64,137 @@ pub(crate) fn fix_mean_rotation(
         terms.extend(dofs.map(|dof| term(nodes[index], dof, coefficients[index][dof - 1])));
     }
     terms.push(term(rotation.axis_node, 1, -(nodes.len() as f64)));
-    equations.push(Equation::homogeneous(terms));
+    equations.push_nonlinear(Equation::homogeneous(terms), NonlinearMpc::MeanRotation);
     Ok(())
+}
+
+/// The mean rotation for finite angles (ccx umpc_mean_rot.f), at `displacements` (by node
+/// id): g = Σ asin(a · (pᵢ × xᵢ) / (|pᵢ|·|xᵢ|)) − n·θ, with pᵢ and xᵢ where node i was and
+/// is from the axis through the centre of the nodes, so that each node counts with the
+/// angle it has turned by, up to a quarter turn.
+///
+/// `terms` are those of the MPC as it was linearised last, or as [`fix_mean_rotation`] made
+/// it: they give the nodes and the dependent DOF. The dependent DOF stays while its
+/// coefficient is not small. Else the largest coefficient on a DOF that is not `taken`
+/// (the dependent DOF of an MPC or one with a boundary condition) names the new one, which
+/// then changes places with the first term. The error is a message.
+pub(super) fn linearised(
+    model: &Model,
+    displacements: &[[f64; 3]],
+    terms: &[EquationTerm],
+    taken: &dyn Fn(NodeId, Dof) -> bool,
+) -> Result<Linearisation, String> {
+    let (angle, of_nodes) = terms.split_last().expect("an MPC has terms");
+    let nodes: Vec<NodeId> = of_nodes.iter().step_by(3).map(|term| term.node).collect();
+    let count = nodes.len() as f64;
+    let position = |node: NodeId| model.node(node).expect("validated node");
+    let axis = position(angle.node);
+    let length = dot(axis, axis).sqrt();
+    let axis = axis.map(|component| component / length);
+    let mean = |of: &dyn Fn(NodeId) -> [f64; 3]| -> [f64; 3] {
+        let sum = nodes.iter().fold([0.0; 3], |sum, &node| {
+            let value = of(node);
+            std::array::from_fn(|i| sum[i] + value[i])
+        });
+        sum.map(|component| component / count)
+    };
+    let centre = mean(&position);
+    let shift = mean(&|node| displacements[node]);
+    let from_axis = |arm: [f64; 3]| -> [f64; 3] {
+        let along = dot(arm, axis);
+        std::array::from_fn(|i| arm[i] - along * axis[i])
+    };
+    let spread: f64 = nodes
+        .iter()
+        .flat_map(|&node| (0..3).map(move |i| (node, i)))
+        .map(|(node, i)| (position(node)[i] - centre[i]).powi(2))
+        .sum();
+    // Unlike usermpc.f, umpc_mean_rot.f compares with the mean squared distance.
+    let close = spread / count * 1e-10;
+    let mut coefficients = vec![[0.0; 3]; nodes.len()];
+    let mut turned = 0.0;
+    for (index, &node) in nodes.iter().enumerate() {
+        let at = position(node);
+        let was: [f64; 3] = std::array::from_fn(|i| at[i] - centre[i]);
+        let is: [f64; 3] = std::array::from_fn(|i| displacements[node][i] - shift[i] + was[i]);
+        let (was, is) = (from_axis(was), from_axis(is));
+        let was_squared = dot(was, was);
+        if was_squared < close {
+            return Err(format!(
+                "node {node} of a mean rotation lies on the rotation axis through the centre \
+                 of the nodes, which is not supported"
+            ));
+        }
+        let is_squared = dot(is, is);
+        let lengths = (was_squared * is_squared).sqrt();
+        let sine = dot(axis, cross(was, is)) / lengths;
+        turned += sine.asin();
+        let about = cross(axis, was);
+        for direction in 0..3 {
+            let slope = (about[direction] / lengths - sine * is[direction] / is_squared)
+                / (1.0 - sine * sine).sqrt();
+            // The mean displacement of the nodes is taken off each.
+            for (other, coefficient) in coefficients.iter_mut().enumerate() {
+                coefficient[direction] += if other == index {
+                    slope * (1.0 - 1.0 / count)
+                } else {
+                    -slope / count
+                };
+            }
+        }
+    }
+    let mut terms = terms.to_vec();
+    for (place, term) in terms[..3 * nodes.len()].iter_mut().enumerate() {
+        term.coefficient = coefficients[place / 3][term.dof - 1];
+    }
+    let last = terms.len() - 1;
+    terms[last].coefficient = -count;
+    if terms[0].coefficient.abs() < SMALL_DEPENDENT_COEFFICIENT {
+        let place = new_dependent(&terms[..last], taken)?;
+        terms.swap(0, place);
+    }
+    Ok(Linearisation {
+        terms,
+        residual: turned - count * displacements[angle.node][0],
+    })
+}
+
+/// The place among the `terms` of the nodes of a mean rotation of the one that becomes the
+/// dependent DOF when the first term cannot stay it: that of the largest coefficient on a
+/// DOF that is not `taken`. ccx 2.24 takes it on any node, but then leaves the nodes of the
+/// terms as they were and gives them the coefficients of each other (nonlinmpc.f), so here
+/// it has to be on the node of the first term.
+fn new_dependent(
+    terms: &[EquationTerm],
+    taken: &dyn Fn(NodeId, Dof) -> bool,
+) -> Result<usize, String> {
+    let first = terms[0];
+    let mut largest = SMALL_DEPENDENT_COEFFICIENT;
+    let mut place = None;
+    for (index, term) in terms.iter().enumerate().skip(1) {
+        if term.coefficient.abs() > largest && !taken(term.node, term.dof) {
+            largest = term.coefficient.abs();
+            place = Some(index);
+        }
+    }
+    let place = place.ok_or_else(|| {
+        format!(
+            "no DOF of the nodes of the mean rotation with node {} can be the dependent DOF \
+             at the displacements reached: each has a boundary condition, is the dependent \
+             DOF of an MPC or has too small a coefficient",
+            first.node
+        )
+    })?;
+    let now = terms[place];
+    if now.node != first.node {
+        return Err(format!(
+            "the dependent DOF of a mean rotation would change from node {} to node {} (the \
+             coefficient of direction {} of node {} became too small), which is not \
+             supported: only another direction of the same node is",
+            first.node, now.node, first.dof, first.node
+        ));
+    }
+    Ok(place)
 }
 
 /// The coefficients of the three DOFs of each node of `rotation`.
@@ -120,7 +250,9 @@ fn coefficients(model: &Model, rotation: &MeanRotation) -> Result<Vec<[f64; 3]>,
 
 #[cfg(test)]
 mod tests {
+    use super::linearised;
     use crate::input::{Deck, DeckSource, read_deck};
+    use crate::model::{Dof, EquationTerm, NodeId};
 
     /// A unit cube of one C3D8 element. The coordinates of the nodes 9 and 10 are axes: z,
     /// and x with the length 2. `cards` stand before the step.
@@ -162,6 +294,11 @@ mod tests {
             panic!("{:?}", deck.equations.as_slice());
         };
         let terms = equation.terms.iter();
+        terms.map(|t| (t.node, t.dof, t.coefficient)).collect()
+    }
+
+    fn terms_of(terms: &[EquationTerm]) -> Vec<(usize, usize, f64)> {
+        let terms = terms.iter();
         terms.map(|t| (t.node, t.dof, t.coefficient)).collect()
     }
 
@@ -289,5 +426,170 @@ mod tests {
         };
         assert_eq!(rotation.nodes, [5, 6, 7, 8]);
         assert_eq!(rotation.axis_node, 9);
+    }
+
+    const TOP_FACE_ABOUT_Z: &str = "*MPC\nMEANROT,5,5,5,6,6,6,7,7,7,8,8,8,9\n";
+
+    fn free(_: NodeId, _: Dof) -> bool {
+        false
+    }
+
+    /// The displacements that turn the top face of the cube by `angle` about the z axis
+    /// through its centre and move it by `shift`, with `angle` on DOF 1 of node 9.
+    fn top_face_turned(deck: &Deck, angle: f64, shift: [f64; 3]) -> Vec<[f64; 3]> {
+        let mut displacements = vec![[0.0; 3]; deck.model.nodes.len()];
+        let (sin, cos) = angle.sin_cos();
+        for (node, displacement) in displacements.iter_mut().enumerate().skip(5).take(4) {
+            let at = deck.model.node(node).unwrap();
+            let (x, y) = (at[0] - 0.5, at[1] - 0.5);
+            let turned = [cos * x - sin * y, sin * x + cos * y];
+            *displacement = [turned[0] - x + shift[0], turned[1] - y + shift[1], shift[2]];
+        }
+        displacements[9][0] = angle;
+        displacements
+    }
+
+    #[test]
+    fn the_residual_of_a_mean_rotation_vanishes_when_the_nodes_turn_by_the_angle() {
+        let deck = read(&cube(TOP_FACE_ABOUT_Z));
+        let terms = &deck.equations.as_slice()[0].terms;
+        let displacements = top_face_turned(&deck, 0.8, [0.3, -0.2, 0.1]);
+
+        let residual = linearised(&deck.model, &displacements, terms, &free)
+            .unwrap()
+            .residual;
+
+        assert!(residual.abs() < 1e-14, "{residual}");
+    }
+
+    #[test]
+    fn the_residual_of_a_mean_rotation_is_the_sum_of_the_angles_the_nodes_are_ahead_by() {
+        let deck = read(&cube(TOP_FACE_ABOUT_Z));
+        let terms = &deck.equations.as_slice()[0].terms;
+        let mut displacements = top_face_turned(&deck, 0.8, [0.0; 3]);
+        displacements[9][0] = 0.5;
+
+        let residual = linearised(&deck.model, &displacements, terms, &free)
+            .unwrap()
+            .residual;
+
+        // Four nodes, each 0.3 ahead of the angle of the axis node.
+        assert!((residual - 1.2).abs() < 1e-14, "{residual}");
+    }
+
+    #[test]
+    fn at_zero_displacements_a_mean_rotation_is_linearised_as_in_a_step_that_does_not_iterate() {
+        let cards = "*MPC\nMEANROT,5,5,5,6,6,6,7,7,7,10\n";
+        let deck = read(&cube(cards));
+        let linear = &deck.equations.as_slice()[0].terms;
+        let at_rest = vec![[0.0; 3]; deck.model.nodes.len()];
+
+        let linearisation = linearised(&deck.model, &at_rest, linear, &free).unwrap();
+
+        assert_terms(&terms_of(&linearisation.terms), &terms_of(linear));
+        assert_eq!(linearisation.residual, 0.0);
+    }
+
+    #[test]
+    fn the_coefficients_of_a_mean_rotation_are_the_derivatives_of_its_residual() {
+        // A skew axis, and the second direction of node 5 as the dependent DOF.
+        let cards = "*NODE\n11,1.,2.,3.\n*MPC\nMEANROT,5,5,5,6,6,6,7,7,7,8,8,8,11\n";
+        let deck = read(&cube(cards));
+        let terms = &deck.equations.as_slice()[0].terms;
+        // Far from a rotation of the nodes as one.
+        let mut displacements = top_face_turned(&deck, 0.6, [0.1, 0.0, -0.2]);
+        displacements[5] = [0.11, -0.07, 0.2];
+        displacements[7][2] += 0.3;
+        displacements[11] = [0.4, 0.0, 0.0];
+        let residual_at = |node: NodeId, dof: Dof, shift: f64| {
+            let mut moved = displacements.clone();
+            moved[node][dof - 1] += shift;
+            let linearisation = linearised(&deck.model, &moved, terms, &free);
+            linearisation.unwrap().residual
+        };
+        let step = 1e-6;
+
+        let linearisation = linearised(&deck.model, &displacements, terms, &free).unwrap();
+
+        let dofs = |terms: &[EquationTerm]| -> Vec<_> {
+            terms.iter().map(|term| (term.node, term.dof)).collect()
+        };
+        assert_eq!(dofs(&linearisation.terms), dofs(terms));
+        for term in linearisation.terms {
+            let ahead = residual_at(term.node, term.dof, step);
+            let behind = residual_at(term.node, term.dof, -step);
+            let difference = (ahead - behind) / (2.0 * step);
+            assert!(
+                (difference - term.coefficient).abs() < 1e-8,
+                "node {} direction {}: {difference} by differences, coefficient {}",
+                term.node,
+                term.dof,
+                term.coefficient
+            );
+        }
+    }
+
+    /// Whether a DOF of the nodes 6 to 8 is asked for.
+    fn of_another_node(node: NodeId, _: Dof) -> bool {
+        node != 5
+    }
+
+    #[test]
+    fn a_mean_rotation_whose_dependent_dof_loses_its_coefficient_takes_another_dof_of_the_node() {
+        let deck = read(&cube(TOP_FACE_ABOUT_Z));
+        let terms = &deck.equations.as_slice()[0].terms;
+        assert_eq!((terms[0].node, terms[0].dof), (5, 1));
+        // Turned back by an eighth of a turn, node 5 stands at (−1/√2, 0) from the centre and
+        // turns about z by its displacement in direction 1 no more.
+        let displacements = top_face_turned(&deck, -std::f64::consts::FRAC_PI_4, [0.0; 3]);
+
+        let turned = linearised(&deck.model, &displacements, terms, &of_another_node).unwrap();
+
+        let dofs: Vec<_> = turned.terms.iter().map(|t| (t.node, t.dof)).collect();
+        assert_eq!(dofs[..4], [(5, 2), (5, 1), (5, 3), (6, 1)]);
+        assert!((turned.terms[0].coefficient + 2f64.sqrt()).abs() < 1e-12);
+        assert!(turned.terms[1].coefficient.abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_mean_rotation_keeps_the_dependent_dof_it_has_while_its_coefficient_is_large_enough() {
+        let deck = read(&cube(TOP_FACE_ABOUT_Z));
+        let mut terms = deck.equations.as_slice()[0].terms.clone();
+        // As the last linearisation left them: direction 2 of node 5 first.
+        terms.swap(0, 1);
+        let at_rest = vec![[0.0; 3]; deck.model.nodes.len()];
+
+        let linearisation = linearised(&deck.model, &at_rest, &terms, &free).unwrap();
+
+        let first = linearisation.terms[..2].iter();
+        let first: Vec<_> = first.map(|t| (t.node, t.dof, t.coefficient)).collect();
+        assert_terms(&first, &[(5, 2, -1.0), (5, 1, 1.0)]);
+    }
+
+    #[test]
+    fn a_mean_rotation_that_would_take_its_dependent_dof_on_another_node_is_an_error() {
+        let deck = read(&cube(TOP_FACE_ABOUT_Z));
+        let terms = &deck.equations.as_slice()[0].terms;
+        let displacements = top_face_turned(&deck, -std::f64::consts::FRAC_PI_4, [0.0; 3]);
+        let taken = |node: NodeId, _: Dof| node == 5;
+
+        let error = linearised(&deck.model, &displacements, terms, &taken).unwrap_err();
+
+        assert!(
+            error.contains("from node 5 to node") && error.contains("not supported"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_mean_rotation_without_a_dof_left_to_depend_on_is_an_error() {
+        let deck = read(&cube(TOP_FACE_ABOUT_Z));
+        let terms = &deck.equations.as_slice()[0].terms;
+        let displacements = top_face_turned(&deck, -std::f64::consts::FRAC_PI_4, [0.0; 3]);
+        let taken = |_: NodeId, _: Dof| true;
+
+        let error = linearised(&deck.model, &displacements, terms, &taken).unwrap_err();
+
+        assert!(error.contains("no DOF"), "{error}");
     }
 }

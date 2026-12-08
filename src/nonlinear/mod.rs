@@ -17,11 +17,12 @@
 //! material law is evaluated from them in every iteration, so an attempt that is cut back
 //! leaves nothing behind.
 //!
-//! The nonlinear MPCs of the deck (rigid bodies, kinematic couplings) are linearised at the
-//! displacements of the start of every attempt and of every iteration from the second on,
-//! each with what it is violated by as its constant (ccx nonlinmpc.f), and the constraint
-//! elimination is made anew from them. The displacements of an iteration satisfy the
-//! constraints as linearised before it; the convergence check has no term for them.
+//! The nonlinear MPCs of the deck (rigid bodies, kinematic couplings, mean rotations) are
+//! linearised at the displacements of the start of every attempt and of every iteration from
+//! the second on, each with what it is violated by as its constant (ccx nonlinmpc.f), and
+//! the constraint elimination is made anew from them. The displacements of an iteration
+//! satisfy the constraints as linearised before it; the convergence check has no term for
+//! them. An MPC that changes its dependent DOF keeps it from then on.
 //!
 //! With a contact pair the contact elements join the element states: made at the start of
 //! every increment and anew in every iteration from the second on, with ccx's line search on
@@ -38,7 +39,7 @@ use std::collections::BTreeMap;
 use control::{ContactChange, Convergence, StepSize, Verdict};
 
 use crate::analysis::{self, Attempt, Iterate, StepResult};
-use crate::constraints::DofMap;
+use crate::constraints::{DofMap, Equations};
 use crate::contact::{self, Contact, ContactElement, IncrementTime};
 use crate::elements::{ElementState, Kinematics, PointState};
 use crate::error::{Error, Result};
@@ -76,6 +77,9 @@ pub struct Carry {
     points: Option<Vec<Vec<PointState>>>,
     /// The contact points at the end of the last nonlinear step and their state.
     contact: contact::Committed,
+    /// With nonlinear MPCs: the MPCs as the last nonlinear step linearised them last, which
+    /// keeps the dependent DOFs they have changed to (ccx keeps its MPCs as they are).
+    equations: Option<Equations>,
 }
 
 impl Carry {
@@ -161,7 +165,10 @@ pub fn solve_step(
     } else {
         Kinematics::Small
     };
-    let nonlinear_mpcs = deck.equations.has_nonlinear();
+    // The MPCs as they were linearised last, over attempts, increments and steps.
+    let mut mpcs = (deck.equations.has_nonlinear())
+        .then(|| carry.equations.take())
+        .map(|carried| carried.unwrap_or_else(|| deck.equations.clone()));
     let mut committed = carry.points.take();
     let mut increment = 0;
     let mut unwritten = 0;
@@ -185,11 +192,13 @@ pub fn solve_step(
         let mut step_at = step.clone();
         step_at.prescribed_displacements = prescribed;
         // ccx nonlingeo.c: the nonlinear MPCs are linearised at the start of every attempt.
-        let linearised = nonlinear_mpcs
-            .then(|| deck.equations.linearised_at(model, &u))
-            .transpose()?;
-        let equations = linearised.as_ref().map(|at| &at.equations);
-        let dofs = DofMap::new(model, equations.unwrap_or(&deck.equations), &step_at)?;
+        let mut violation = 0.0;
+        if let Some(mpcs) = &mut mpcs {
+            let linearised = mpcs.linearised_at(model, &u, &step_at)?;
+            violation = linearised.largest_residual;
+            *mpcs = linearised.equations;
+        }
+        let dofs = DofMap::new(model, mpcs.as_ref().unwrap_or(&deck.equations), &step_at)?;
 
         let contact_time = IncrementTime {
             first_step: start.number == 1,
@@ -214,7 +223,6 @@ pub fn solve_step(
         // `Evaluation::linear_from` in the elements).
         // The value ccx keeps on the extra node of a nonlinear MPC is what the MPC is
         // violated by, so that counts as a prescribed displacement that changes.
-        let violation = linearised.as_ref().map_or(0.0, |at| at.largest_residual);
         let prescribed_change = ramp.prescribed_change(fraction).max(violation);
         let linear_start = increment == 1 && prescribed_change > 1e-5;
         let iterate = Iterate {
@@ -238,7 +246,7 @@ pub fn solve_step(
         let equilibrium = Equilibrium {
             deck,
             dofs: &dofs,
-            prescribed: nonlinear_mpcs.then_some(&step_at),
+            prescribed: &step_at,
             ramp: &ramp,
             solver,
             iterate: &iterate,
@@ -259,7 +267,7 @@ pub fn solve_step(
             dofs: renewed,
         } = equilibrium.iterate(
             (unknowns, trial, states),
-            contact.as_mut(),
+            (mpcs.as_mut(), contact.as_mut()),
             times,
             &mut carry.average_force,
             &mut convergence,
@@ -321,6 +329,7 @@ pub fn solve_step(
         committed = Some(states.into_iter().map(|state| state.points).collect());
     }
     carry.points = committed;
+    carry.equations = mpcs;
     if let Some(ContactStep { contact, .. }) = contact {
         carry.contact = contact.into_committed();
     }
@@ -457,9 +466,9 @@ struct Equilibrium<'a> {
     deck: &'a Deck,
     /// The constraint elimination of the start of the attempt.
     dofs: &'a DofMap,
-    /// With nonlinear MPCs: the step with the prescribed displacements of the end of the
-    /// increment, which the elimination is made anew from in every iteration.
-    prescribed: Option<&'a Step>,
+    /// The step with the prescribed displacements of the end of the increment, which the
+    /// elimination is made anew from in every iteration with nonlinear MPCs.
+    prescribed: &'a Step,
     ramp: &'a Ramp,
     solver: &'a dyn LinearSolver,
     iterate: &'a Iterate<'a>,
@@ -494,11 +503,13 @@ struct Iterated {
 impl Equilibrium<'_> {
     /// Newton-Raphson iterations from the free values, displacements and element states of the
     /// start of the attempt until the convergence check decides. `carried_force` takes the
-    /// average element force of the last iteration.
+    /// average element force of the last iteration. `mpcs` are the MPCs of a deck with
+    /// nonlinear ones as they were linearised for the start of the attempt; they are left as
+    /// the last iteration linearised them.
     fn iterate(
         &self,
         (mut unknowns, mut trial, mut states): (Vec<f64>, Vec<[f64; 3]>, Vec<ElementState>),
-        mut contact: Option<&mut ContactStep>,
+        (mut mpcs, mut contact): (Option<&mut Equations>, Option<&mut ContactStep>),
         times: &mut PhaseTimes,
         carried_force: &mut f64,
         convergence: &mut Convergence,
@@ -537,10 +548,12 @@ impl Equilibrium<'_> {
             // at the displacements reached. The residual the iteration is solved from still
             // has the internal forces as the last iteration reduced them (ccx `f`).
             let mut internal = None;
-            if let (Some(prescribed), true) = (self.prescribed, iteration > 1) {
+            if let (Some(mpcs), true) = (mpcs.as_deref_mut(), iteration > 1) {
                 let previous = renewed.as_ref().unwrap_or(self.dofs);
-                let equations = deck.equations.linearised_at(model, &trial)?.equations;
-                let dofs = DofMap::new(model, &equations, prescribed)?;
+                *mpcs = mpcs
+                    .linearised_at(model, &trial, self.prescribed)?
+                    .equations;
+                let dofs = DofMap::new(model, mpcs, self.prescribed)?;
                 if dofs.same_unknowns(previous) {
                     let unloaded = vec![[0.0; 3]; model.nodes.len()];
                     let reduced =

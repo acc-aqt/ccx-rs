@@ -3,7 +3,6 @@
 # once they come into scope. Remove a deck when it is in scope; the list is empty between epics.
 # Format: <deck name> <reason>. Read by scripts/classify_test_suite.py and tests/ccx_test_suite.rs.
 beammpc spec #167: *MPC BEAM (#177)
-beammr spec #167: *MPC MEANROT with NLGEOM (#176)
 beamplane spec #167: *MPC PLANE, with a cutback (#177)
 beamstraight spec #167: *MPC STRAIGHT (#177)
 dist spec #167: *MPC DIST (#178)

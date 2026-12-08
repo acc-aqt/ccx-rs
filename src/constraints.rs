@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, Step};
-use nonlinear::NonlinearMpc;
+use nonlinear::{Before, NonlinearMpc};
 
 /// Independent terms with a smaller coefficient are dropped after cascading (cascade.c).
 const ZERO_COEFFICIENT: f64 = 1e-10;
@@ -342,8 +342,8 @@ impl Equations {
                 };
                 if nonlinear[index] || nonlinear[other] {
                     return Err(format!(
-                        "node {} in direction {} joins a nonlinear MPC (of a rigid body or a \
-                         kinematic coupling) and another MPC, so that they depend on each \
+                        "node {} in direction {} joins a nonlinear MPC (of a rigid body, a \
+                         kinematic coupling or a mean rotation) and another MPC, so that they depend on each \
                          other, which is not supported in a deck with a nonlinear step",
                         term.node, term.dof
                     ));
@@ -358,14 +358,30 @@ impl Equations {
     /// as its constant, so that the displacements that follow satisfy the linearised
     /// constraint. The linear MPCs are as they are.
     ///
-    /// A nonlinear MPC may come back with another dependent DOF; that it is the dependent
-    /// DOF of another MPC already is an error, as in ccx (changedepterm.f).
-    pub fn linearised_at(&self, model: &Model, displacements: &[[f64; 3]]) -> Result<Linearised> {
+    /// A nonlinear MPC is linearised from what it is in `self`, so the MPCs of an iteration
+    /// are made from those of the iteration before. It may come back with another dependent
+    /// DOF, which is none with a boundary condition in `step`; that it is the dependent DOF
+    /// of another MPC already is an error, as in ccx (changedepterm.f).
+    pub fn linearised_at(
+        &self,
+        model: &Model,
+        displacements: &[[f64; 3]],
+        step: &Step,
+    ) -> Result<Linearised> {
         let mut equations = self.clone();
         let mut largest_residual: f64 = 0.0;
         let dof_of = |equation: &Equation| (equation.dependent().node, equation.dependent().dof);
         for &(index, mpc) in &self.nonlinear {
-            let linearisation = mpc.linearised(model, displacements);
+            let taken = |node, dof| {
+                equations.is_dependent(node, dof)
+                    || step.prescribed_displacements.contains_key(&(node, dof))
+            };
+            let before = Before {
+                terms: &equations.list[index].terms,
+                taken: &taken,
+            };
+            let linearisation =
+                (mpc.linearised(model, displacements, before)).map_err(Error::Model)?;
             largest_residual = largest_residual.max(linearisation.residual.abs());
             let equation = linearisation.equation(displacements);
             let (before, now) = (dof_of(&equations.list[index]), dof_of(&equation));
@@ -877,7 +893,9 @@ mod tests {
         let mut reached = vec![[0.0; 3]; model.nodes.len()];
         (reached[1][0], reached[2][0]) = (0.2, 0.1);
 
-        let linearised = equations.linearised_at(&model, &reached).unwrap();
+        let linearised = equations
+            .linearised_at(&model, &reached, &Step::default())
+            .unwrap();
 
         assert_eq!(linearised.largest_residual, 0.5);
         // 0.5 + 2·(u1 − 0.2) − 2·(u2 − 0.1) = 0.
@@ -896,7 +914,10 @@ mod tests {
         let at_rest = vec![[0.0; 3]; model.nodes.len()];
         let before = DofMap::new(&model, &equations, &Step::default()).unwrap();
 
-        let linearised = equations.linearised_at(&model, &at_rest).unwrap().equations;
+        let linearised = equations
+            .linearised_at(&model, &at_rest, &Step::default())
+            .unwrap()
+            .equations;
 
         assert!(linearised.is_dependent(2, 1) && !linearised.is_dependent(1, 1));
         let map = DofMap::new(&model, &linearised, &Step::default()).unwrap();
@@ -920,7 +941,7 @@ mod tests {
         equations.push_nonlinear(at_input, NonlinearMpc::Given(linearised));
         let at_rest = vec![[0.0; 3]; model.nodes.len()];
 
-        let Err(error) = equations.linearised_at(&model, &at_rest) else {
+        let Err(error) = equations.linearised_at(&model, &at_rest, &Step::default()) else {
             panic!("expected an error");
         };
 

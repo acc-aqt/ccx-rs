@@ -1,0 +1,78 @@
+** One C3D8 brick of 80000 x 60000 x 100000, clamped at the bottom, under NLGEOM. A mean
+** rotation about z is prescribed for the four nodes of its top face, of which three are
+** moved to where a turn by that angle puts them, so that node 5 alone can hold the dependent
+** DOF of the MPC. At this size the coefficients are of the order 1e-5, ccx's limit for a
+** dependent DOF (umpc_mean_rot.f), so the MPC changes its dependent DOF as the face turns:
+** step 1, to 0.5 rad: direction 2 of node 5 falls below the limit in the second iteration
+**   and the MPC takes direction 1;
+** step 2, back to 0.2 rad, where both coefficients are above the limit: it keeps direction 1;
+** step 3, to -0.5 rad in two fixed increments: it goes back to direction 2 in the first.
+** ENER is printed in every step.
+*NODE,NSET=NALL
+1,0.,0.,0.
+2,80000.,0.,0.
+3,80000.,60000.,0.
+4,0.,60000.,0.
+5,0.,0.,100000.
+6,80000.,0.,100000.
+7,80000.,60000.,100000.
+8,0.,60000.,100000.
+9,0.,0.,1.
+*ELEMENT,TYPE=C3D8,ELSET=EALL
+1,1,2,3,4,5,6,7,8
+*NSET,NSET=BOTTOM
+1,2,3,4
+*MATERIAL,NAME=EL
+*ELASTIC
+210000.,.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=EL
+*BOUNDARY
+BOTTOM,1,3
+*MPC
+MEANROT,5,5,5,6,6,6,7,7,7,8,8,8,9
+*STEP,NLGEOM
+*STATIC
+*BOUNDARY
+9,1,1,0.5
+6,1,1,9486.0686
+6,2,2,22849.5447
+7,1,1,-19279.4637
+7,2,2,15504.4984
+8,1,1,-9486.0686
+8,2,2,-22849.5447
+*NODE PRINT,NSET=NALL
+U,RF
+*EL PRINT,ELSET=EALL
+S,E,ENER
+*END STEP
+*STEP,NLGEOM
+*STATIC
+*BOUNDARY
+9,1,1,0.2
+6,1,1,5162.7430
+6,2,2,8544.7759
+7,1,1,-6757.4168
+7,2,2,7348.7706
+8,1,1,-5162.7430
+8,2,2,-8544.7759
+*NODE PRINT,NSET=NALL
+U,RF
+*EL PRINT,ELSET=EALL
+S,E,ENER
+*END STEP
+*STEP,NLGEOM,INC=20
+*STATIC,DIRECT
+0.5,1.
+*BOUNDARY
+9,1,1,-0.5
+6,1,1,-19279.4637
+6,2,2,-15504.4984
+7,1,1,9486.0686
+7,2,2,-22849.5447
+8,1,1,19279.4637
+8,2,2,15504.4984
+*NODE PRINT,NSET=NALL
+U,RF
+*EL PRINT,ELSET=EALL
+S,E,ENER
+*END STEP

@@ -1,0 +1,63 @@
+
+                        S T E P       1
+
+
+                                INCREMENT     1
+
+
+ internal energy density (elem, integ.pnt.,energy) for set EALL and time  0.1000000E+01
+
+         1   1  4.596885E+01
+         1   2  1.590486E+02
+         1   3  4.919321E+00
+         1   4  1.512459E+01
+         1   5  1.494617E+02
+         1   6  2.021663E+02
+         1   7  1.173262E+01
+         1   8  2.587062E+01
+
+ internal energy (element, energy) for set EALL and time  0.1000000E+01
+
+         1  7.678656E+01
+
+                        S T E P       2
+
+
+                                INCREMENT     1
+
+
+ internal energy density (elem, integ.pnt.,energy) for set EALL and time  0.2000000E+01
+
+         1   1  2.282846E+02
+         1   2  5.856426E+02
+         1   3  8.201409E+01
+         1   4  5.473771E+02
+         1   5  3.568744E+02
+         1   6  5.365380E+02
+         1   7  1.216957E+02
+         1   8  3.670007E+02
+
+ internal energy (element, energy) for set EALL and time  0.2000000E+01
+
+         1  3.531784E+02
+
+                        S T E P       3
+
+
+                                INCREMENT     1
+
+
+ internal energy density (elem, integ.pnt.,energy) for set EALL and time  0.3000000E+01
+
+         1   1  1.480912E+01
+         1   2  1.002242E+02
+         1   3  3.996615E+00
+         1   4  1.480160E+01
+         1   5  9.371609E+01
+         1   6  1.842026E+02
+         1   7  2.474047E+01
+         1   8  9.369639E+01
+
+ internal energy (element, energy) for set EALL and time  0.3000000E+01
+
+         1  6.627339E+01

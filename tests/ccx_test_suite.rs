@@ -543,11 +543,12 @@ fn beamcr_takes_the_attempts_and_iterations_of_ccx() {
 }
 
 /// The decks with nonlinear MPCs in an NLGEOM step (spec #167): the rigid body turned and
-/// moved through its two nodes, and the kinematic coupling that swings a beam by 1.57 rad,
-/// whose first attempt diverges and is cut back to four increments of a quarter.
+/// moved through its two nodes, the kinematic coupling that swings a beam by 1.57 rad, whose
+/// first attempt diverges and is cut back to four increments of a quarter, and the mean
+/// rotation of 0.5 rad that twists a beam.
 #[test]
 fn nonlinear_mpc_decks_take_the_attempts_and_iterations_of_ccx() {
-    for name in ["beamrb", "beamrb2", "hinge"] {
+    for name in ["beamrb", "beamrb2", "hinge", "beammr"] {
         let run = common::run_suite_deck(name);
         let actual = common::sta::parse(&run.sta_text())
             .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
