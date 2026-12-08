@@ -145,6 +145,14 @@ An MPC whose coefficients depend on the current geometry.
 The DOF an MPC removes from the unknowns.
 _Avoid_: slave DOF, eliminated DOF
 
+**Linearisation**:
+A nonlinear MPC at the displacements of an iteration: its coefficients there and what it is
+violated by.
+
+**Geometric MPC**:
+An `*MPC` of type BEAM, STRAIGHT or PLANE: it keeps nodes at their distance, on a line or in a
+plane.
+
 **Tie**:
 A `*TIE` card: it fixes the nodes of a slave surface to a master surface by MPCs.
 _Avoid_: tied contact, Tied (which is a surface interaction)
@@ -179,6 +187,16 @@ node.
 **Axis node**:
 The last node of a mean rotation: its coordinates are the direction of the axis and its DOF 1
 holds the angle.
+
+**Distance limit**:
+The `*MPC` DIST: it keeps two nodes from coming farther apart than a distance.
+
+**Limit node**:
+The last node of a distance limit: its first coordinate is the distance.
+
+**Linked**:
+A distance limit that holds its nodes at the distance. Below the distance it is free.
+_Avoid_: active, closed, tied
 
 ## Coverage
 
