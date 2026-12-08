@@ -433,6 +433,31 @@ fn two_concentric_cylinders_in_contact_have_the_stresses_of_one_lame_cylinder() 
     }
 }
 
+/// The two cylinders joined by a tie, the outer one as the slave: the same Lamé cylinder,
+/// with the radial stress sr(1.5) = A - B/2.25 at the interface. The curved faces of the
+/// quadratic elements keep the slave nodes within ccx's default tolerance; on the flat faces
+/// of the linear ones they are tied through the POSITION TOLERANCE of the deck.
+#[test]
+fn two_tied_cylinders_have_the_stresses_of_one_lame_cylinder() {
+    let radial_interface = CYLINDERS_A * (1.0 - 4.0 / 2.25);
+
+    let out = run("tied_cylinders_c3d20_n4");
+    let (_, _, hoop) = polar_means(&out, 1.0);
+    let (_, radial, _) = polar_means(&out, 1.5);
+    let (ur, _, _) = polar_means(&out, 2.0);
+    let hoop = relative_error(hoop, CYLINDERS_HOOP_BORE);
+    let radial = relative_error(radial, radial_interface);
+    let ur = relative_error(ur, CYLINDERS_UR_OUTER);
+    assert!(hoop.abs() < 0.005, "hoop stress error {hoop}");
+    assert!(radial.abs() < 0.02, "interface stress error {radial}");
+    assert!(ur.abs() < 2e-4, "displacement error {ur}");
+
+    let out = run("tied_cylinders_c3d8_n4");
+    let (ur, _, _) = polar_means(&out, 2.0);
+    let ur = relative_error(ur, CYLINDERS_UR_OUTER);
+    assert!(ur.abs() < 0.01, "C3D8 displacement error {ur}");
+}
+
 /// Hertz contact of a sphere (R = 10) on a flat of the same material (E = 210000, nu = 0.3)
 /// under F = 15: with E* = E / (2 (1 - nu^2)), a^3 = 3 F R / (4 E*) and
 /// p0 = 3 F / (2 pi a^2).

@@ -1002,6 +1002,7 @@ class ConcentricCylinders(Benchmark):
     E, NU, P = 210000.0, 0.3, 2000.0
     SLOPE = 1.0e9
     SLAVE = "inner"
+    JOINT = "surface-to-surface penalty contact"
     INNER_ARC, OUTER_ARC = 4, 5
     rate_criterion = False
 
@@ -1057,8 +1058,7 @@ class ConcentricCylinders(Benchmark):
         rim = [n + offset for n in outer.nodes_where(at(c))]
         lines = [
             f"** Two concentric cylinders (plane strain quarter), {kind}, level {level}: "
-            f"internal pressure {self.P:g}, surface-to-surface penalty contact, the "
-            f"{self.SLAVE} cylinder is the slave"
+            f"internal pressure {self.P:g}, {self.JOINT}, the {self.SLAVE} cylinder is the slave"
         ]
         lines += m.inp_lines()
         lines += _nset("YSYM", both(lambda x, y, z: _close(y, 0)))
@@ -1074,12 +1074,8 @@ class ConcentricCylinders(Benchmark):
         lines += _material(self.E, self.NU)
         lines += surface(inner_names, inner.faces_where(at(b)))
         lines += surface(outer_names, outer.faces_where(at(b)), element_offset)
+        lines += self._joint(level)
         lines += [
-            "*SURFACE INTERACTION,NAME=SI",
-            "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR",
-            f"{self.SLOPE:.12g}",
-            "*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE",
-            "SLAVE,MASTER",
             "*BOUNDARY",
             "YSYM,2,2",
             "XSYM,1,1",
@@ -1090,9 +1086,7 @@ class ConcentricCylinders(Benchmark):
         ]
         lines += [f"{f.element},P{f.number},{self.P:.12g}" for f in inner.faces_where(at(a))]
         lines += ["*NODE PRINT,NSET=RIM", "U"]
-        lines += ["*NODE PRINT,NSET=OUTERX0,TOTALS=ONLY", "RF"]
-        lines += ["*NODE PRINT,NSET=OUTERY0,TOTALS=ONLY", "RF"]
-        lines += ["*CONTACT PRINT", "CSTR"]
+        lines += self._joint_output()
         lines += ["*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
 
         def angles(nodes):
@@ -1105,8 +1099,34 @@ class ConcentricCylinders(Benchmark):
             (b - a) / level,
             m.dof,
             "\n".join(lines),
-            {"bore": angles(bore), "rim": angles(rim), "thickness": thickness},
+            {
+                "bore": angles(bore),
+                "rim": angles(rim),
+                "interface": angles(inner.nodes_where(at(b))),
+                "thickness": thickness,
+            },
         )
+
+    def _joint(self, level):
+        """The cards that join the surfaces SLAVE and MASTER."""
+        return [
+            "*SURFACE INTERACTION,NAME=SI",
+            "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR",
+            f"{self.SLOPE:.12g}",
+            "*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE",
+            "SLAVE,MASTER",
+        ]
+
+    def _joint_output(self):
+        """The output requests of the joint, next to the displacement of the rim."""
+        return [
+            "*NODE PRINT,NSET=OUTERX0,TOTALS=ONLY",
+            "RF",
+            "*NODE PRINT,NSET=OUTERY0,TOTALS=ONLY",
+            "RF",
+            "*CONTACT PRINT",
+            "CSTR",
+        ]
 
     def extract(self, case, dat, frd):
         contact = outputs.dat_block(dat, "contact stress (slave element+face,press,tang1,tang2)")
@@ -1135,6 +1155,71 @@ class ConcentricCylindersOuterSlave(ConcentricCylinders):
 
     name = "concentric_cylinders_outer_slave"
     SLAVE = "outer"
+
+
+class TiedCylinders(ConcentricCylinders):
+    """The two cylinders of `ConcentricCylinders` joined by a tie (*TIE) instead of contact.
+
+    Same quarter model, meshes and load. The outer cylinder, with 5n elements around the
+    quarter against the 4n of the inner one, has the slave surface: each of its nodes on
+    r = b is fixed to the face of the inner cylinder it is projected onto, by one MPC per
+    direction. The pair is then one cylinder a <= r <= c (Lamé), as in `ConcentricCylinders`,
+    without the overlap of a penalty.
+
+    The slave nodes lie on the circle r = b, the flat faces of the linear elements on the
+    chords of a polygon of 4n sides, up to b (pi/16n)^2 / 2 away from it (1.8e-3 at n = 4).
+    ccx's default tolerance, 2.5% of a mean size of the master triangles (about 1e-3 at
+    n = 4), would leave those nodes untied, so the deck gives POSITION TOLERANCE as a
+    twentieth of the radial element size. The tie moves the slave nodes onto the master
+    faces (ADJUST is on by default).
+
+    Quantities: the hoop stress at the bore and the radial stress at the interface, from the
+    .frd nodal stress of the inner cylinder, and the radial displacement of the outer
+    surface from the .dat file, all as means over the nodes there.
+
+    The MPCs fix the slave nodes to the master faces, but a master node between two slave
+    nodes is free to leave the slave face: the two meshes are not conforming at r = b. The
+    rates are therefore only reported; the criterion is the finest mesh within 1%.
+    """
+
+    name = "tied_cylinders"
+    quantities = {
+        "bore_hoop_stress": "stress",
+        "interface_radial_stress": "stress",
+        "outer_radial_displacement": "displacement",
+    }
+    SLAVE = "outer"
+    JOINT = "tied (*TIE)"
+
+    def exact(self):
+        a, b, c = self.A_IN, self.B_MID, self.C_OUT
+        A = self.P * a * a / (c * c - a * a)
+        return {
+            "bore_hoop_stress": A * (1 + c * c / (a * a)),
+            "interface_radial_stress": A * (1 - c * c / (b * b)),
+            "outer_radial_displacement": 2 * (1 - self.NU**2) * A * c / self.E,
+        }
+
+    def _joint(self, level):
+        tolerance = (self.B_MID - self.A_IN) / (20 * level)
+        return [f"*TIE,NAME=JOINT,POSITION TOLERANCE={tolerance:.12g}", "SLAVE,MASTER"]
+
+    def _joint_output(self):
+        return []
+
+    def extract(self, case, dat, frd):
+        disp = outputs.dat_block(dat, "displacements (vx,vy,vz) for set RIM")
+        rim = case.probes["rim"]
+        ur = sum(
+            row[0] * math.cos(rim[n]) + row[1] * math.sin(rim[n])
+            for (n,), row in zip(disp.ids, disp.rows, strict=True)
+        )
+        stress = outputs.frd_field(frd, "STRESS")
+        return {
+            "bore_hoop_stress": _mean_polar_stress(stress, case.probes["bore"])[1],
+            "interface_radial_stress": _mean_polar_stress(stress, case.probes["interface"])[0],
+            "outer_radial_displacement": ur / len(disp.rows),
+        }
 
 
 def inflated_cylinder(a, b, E, nu, p, steps=2000):
@@ -1713,6 +1798,7 @@ BENCHMARKS = {
         NafemsR0031_1(),
         RotatingBar(),
         RotatingDisk(),
+        TiedCylinders(),
         Torsion(),
     )
 }

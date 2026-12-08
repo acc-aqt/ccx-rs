@@ -1028,3 +1028,11 @@ fn two_ties_on_cube_and_wedge_faces_match_ccx() {
 fn a_tie_onto_a_curved_face_of_six_nodes_matches_ccx() {
     common::assert_deck_matches_ccx("tie_c3d10_master");
 }
+
+/// Two concentric cylinders tied on a curved interface, with meshes that do not match
+/// around it; on C3D8 through `POSITION TOLERANCE`.
+#[test]
+fn benchmark_tied_cylinders_match_ccx() {
+    common::assert_deck_matches_ccx("tied_cylinders_c3d20_n4");
+    common::assert_deck_matches_ccx("tied_cylinders_c3d8_n4");
+}

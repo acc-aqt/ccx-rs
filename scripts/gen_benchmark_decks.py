@@ -39,6 +39,8 @@ DECKS = [
     ("rotating_disk", "C3D8", 4),
     ("rotating_disk", "C3D8", 8),
     ("rotating_disk", "C3D10", 2),
+    ("tied_cylinders", "C3D20", 4),
+    ("tied_cylinders", "C3D8", 4),
     ("torsion", "C3D20", 4),
 ]
 

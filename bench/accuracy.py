@@ -55,6 +55,13 @@ _CONTACT_SURFACE_STRESS = (
     "{1} (30k DOF, the finest level). ccx 2.24 gives the same values, and the quadratic "
     "elements meet the limit"
 )
+_TIED_INTERFACE = (
+    "linear {0}: the radial stress at the tied interface is a first-order nodal value of a "
+    "stress with the gradient 2 B / b^3 = 0.8 p per unit radius; the error halves every level "
+    "(rate {1}) to {2} at n=64 (the finest level), 1% needs n of about {3}. ccx 2.24 gives "
+    "the same values; the hoop stress at the bore and the displacement of the outer surface "
+    "meet the limit"
+)
 _SPOT_CONTACT = (
     "linear {0}: flat faces, so a polygon of 4n sides lies in one of 5n and the two touch near "
     "the corners only. The contact stress has rows for the points in contact alone, which carry "
@@ -161,6 +168,17 @@ EXCEPTIONS = {
         (benchmark, kind, "contact_pressure"): _SPOT_CONTACT.format(kind, high)
         for benchmark in ("concentric_cylinders", "concentric_cylinders_outer_slave")
         for kind, high in (("C3D8", "227%"), ("C3D8R", "188%"), ("C3D4", "230%"), ("C3D6", "227%"))
+    },
+    **{
+        ("tied_cylinders", kind, "interface_radial_stress"): _TIED_INTERFACE.format(
+            kind, rate, finest, needed
+        )
+        for kind, rate, finest, needed in (
+            ("C3D8", "1.01", "2.12%", 140),
+            ("C3D8R", "1.00", "1.20%", 80),
+            ("C3D4", "1.00", "1.53%", 100),
+            ("C3D6", "1.00", "1.50%", 100),
+        )
     },
     **{
         ("hertz", kind, quantity): _CONTACT_SURFACE_STRESS.format(kind, what)
