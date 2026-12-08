@@ -96,6 +96,60 @@ fn the_internal_energy_density_of_a_uniaxially_stretched_block_is_its_closed_for
 }
 
 #[test]
+fn the_internal_energy_density_of_a_block_stretched_under_nlgeom_is_its_closed_form_value() {
+    // The block is held in its cross-section and stretched to 1.2 times its length in two
+    // increments.
+    let deck = "*NODE,NSET=NALL
+1,0,0,0
+2,1,0,0
+3,1,1,0
+4,0,1,0
+5,0,0,1
+6,1,0,1
+7,1,1,1
+8,0,1,1
+*ELEMENT,TYPE=C3D8,ELSET=EALL
+1,1,2,3,4,5,6,7,8
+*MATERIAL,NAME=STEEL
+*ELASTIC
+210000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL
+*BOUNDARY
+NALL,1,2
+1,3,3
+2,3,3
+3,3,3
+4,3,3
+*STEP,NLGEOM
+*STATIC,DIRECT
+0.5,1.
+*BOUNDARY
+5,3,3,0.2
+6,3,3,0.2
+7,3,3,0.2
+8,3,3,0.2
+*EL PRINT,ELSET=EALL
+ENER
+*END STEP
+";
+    let source = DeckSource::in_memory([("job.inp", deck)]);
+
+    let analysis = ccx_rs::analyze(&source, "job.inp").expect("deck runs");
+
+    // Green-Lagrange strain E = (1.2² − 1)/2 along the block, none across; the second
+    // Piola-Kirchhoff stress is (λ + 2μ)·E, linear in E, and the energy density S·E/2.
+    let strain = (1.2f64 * 1.2 - 1.0) / 2.0;
+    let modulus = 210000.0 * (1.0 - 0.3) / ((1.0 + 0.3) * (1.0 - 2.0 * 0.3));
+    let exact = modulus * strain * strain / 2.0;
+    let points = &analysis.steps[0].result.integration_points[0];
+    assert_eq!(points.len(), 8);
+    for point in points {
+        let density = point.energy;
+        assert!((density - exact).abs() <= 1e-10 * exact, "{density:e}");
+    }
+}
+
+#[test]
 fn a_missing_include_is_an_input_error_naming_file_and_line() {
     let source = DeckSource::in_memory([("job.inp", MAIN)]);
 

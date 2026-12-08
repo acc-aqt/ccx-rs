@@ -355,7 +355,6 @@ fn global_param(card: &Card, default: bool) -> Result<bool> {
 }
 
 const ENERGY_DENSITY: &str = "*EL PRINT output ENER";
-
 /// ccx CalculiX.c: the internal energy sums the work of every increment, so a nonlinear step
 /// cannot be the first to ask for an energy after an earlier step. ccx stops there with an
 /// error.

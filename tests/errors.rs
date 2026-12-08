@@ -203,7 +203,7 @@ fn el_print_ener_first_asked_for_in_a_later_step_that_iterates_is_reported() {
     assert_fails_with(
         solve_text("ener.inp", &deck),
         &[
-            "in nonlinear calculations energy output requests must be specified in the first step",
+            "energy output requests must be specified in the first step",
             "step 2 is the first with ENER on *EL PRINT",
         ],
     );

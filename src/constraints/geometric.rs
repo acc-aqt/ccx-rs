@@ -4,7 +4,7 @@
 //! nonlinear MPCs in every step, which the card makes iterate with NLGEOM.
 
 use super::Equations;
-use super::nonlinear::{Linearisation, NonlinearMpc, StepPoint};
+use super::nonlinear::{Before, Linearisation, NonlinearMpc, StepPoint};
 use crate::model::{Dof, EquationTerm, Model, NodeId};
 
 /// Where the nodes are in the input.
@@ -163,7 +163,12 @@ fn check_each_once(nodes: &[NodeId]) -> Result<(), String> {
 /// warning; here that is an error.
 fn push(model: &Model, equations: &mut Equations, mut mpc: NonlinearMpc) -> Result<(), String> {
     let at_rest = vec![[0.0; 3]; model.nodes.len()];
-    let linearised = mpc.linearised(model, &at_rest, StepPoint::END)?;
+    let before = Before {
+        terms: &[],
+        taken: &|_, _| false,
+        point: StepPoint::END,
+    };
+    let linearised = mpc.linearised(model, &at_rest, before)?;
     let equation = linearised.equation(&at_rest);
     let dependent = equation.dependent();
     if equations.is_dependent(dependent.node, dependent.dof) {

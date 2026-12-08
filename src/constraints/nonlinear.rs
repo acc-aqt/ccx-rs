@@ -4,8 +4,9 @@
 //! they are at the input coordinates.
 
 use super::geometric::{BeamMpc, PlaneMpc, StraightMpc};
+use super::mean_rotation;
 use super::rigid::RigidMpc;
-use crate::model::{Equation, EquationTerm, Model};
+use crate::model::{Dof, Equation, EquationTerm, Model, NodeId};
 
 /// What makes an MPC of the deck nonlinear, by its kind (ccx `labmpc`), with what the kind
 /// keeps from one linearisation to the next.
@@ -19,6 +20,8 @@ pub(crate) enum NonlinearMpc {
     Straight(StraightMpc),
     /// A node in the plane of three nodes (ccx PLANE).
     Plane(PlaneMpc),
+    /// `*MPC` MEANROT. What there is to know of it is in the terms of its MPC.
+    MeanRotation,
     /// A constraint given by what it is at some displacements, for the tests of what all
     /// kinds share.
     #[cfg(test)]
@@ -26,22 +29,26 @@ pub(crate) enum NonlinearMpc {
 }
 
 impl NonlinearMpc {
-    /// The constraint at `displacements` (by node id), for the increment that ends at
-    /// `point` of the step. The error is what the kind cannot follow the displacements in.
+    /// The constraint at `displacements` (by node id). `before` is the MPC as it was
+    /// linearised last (at first: as the deck gave it) and where in the step the increment
+    /// ends. The error is what the kind cannot follow the displacements in.
     pub(crate) fn linearised(
         &mut self,
         model: &Model,
         displacements: &[[f64; 3]],
-        point: StepPoint,
+        before: Before<'_>,
     ) -> Result<Linearisation, String> {
-        Ok(match self {
-            NonlinearMpc::Rigid(mpc) => mpc.linearised(model, displacements),
-            NonlinearMpc::Beam(mpc) => mpc.linearised(model, displacements)?,
-            NonlinearMpc::Straight(mpc) => mpc.linearised(model, displacements, point)?,
-            NonlinearMpc::Plane(mpc) => mpc.linearised(model, displacements),
+        match self {
+            NonlinearMpc::Rigid(mpc) => Ok(mpc.linearised(model, displacements)),
+            NonlinearMpc::Beam(mpc) => mpc.linearised(model, displacements),
+            NonlinearMpc::Straight(mpc) => mpc.linearised(model, displacements, before.point),
+            NonlinearMpc::Plane(mpc) => Ok(mpc.linearised(model, displacements)),
+            NonlinearMpc::MeanRotation => {
+                mean_rotation::linearised(model, displacements, before.terms, before.taken)
+            }
             #[cfg(test)]
-            NonlinearMpc::Given(linearised) => linearised(displacements),
-        })
+            NonlinearMpc::Given(linearised) => Ok(linearised(displacements)),
+        }
     }
 }
 
@@ -61,6 +68,17 @@ impl StepPoint {
         fraction: 1.0,
         new_step: false,
     };
+}
+
+/// What a nonlinear MPC is linearised from, besides the displacements.
+#[derive(Clone, Copy)]
+pub(crate) struct Before<'a> {
+    /// The terms of the MPC, the dependent DOF first.
+    pub terms: &'a [EquationTerm],
+    /// Whether a DOF cannot become the dependent one: it is the dependent DOF of an MPC or
+    /// has a boundary condition in the step.
+    pub taken: &'a dyn Fn(NodeId, Dof) -> bool,
+    pub point: StepPoint,
 }
 
 /// A nonlinear MPC g(u) = 0 at some displacements ū.

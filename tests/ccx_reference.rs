@@ -1135,6 +1135,26 @@ fn mean_rotations_about_three_axes_prescribed_loaded_and_measured_match_ccx() {
     common::assert_deck_matches_ccx("meanrot_three_axes");
 }
 
+/// ENER (and ELSE) in a step with NLGEOM between two steps that do not iterate.
+#[test]
+fn internal_energy_density_under_nlgeom_matches_ccx() {
+    common::assert_deck_matches_ccx("el_print_ener_nlgeom");
+}
+
+/// Mean rotations under NLGEOM: one loaded by a moment, one measuring and then prescribed,
+/// after a step that does not iterate.
+#[test]
+fn mean_rotations_loaded_measured_and_prescribed_under_nlgeom_match_ccx() {
+    common::assert_deck_matches_ccx("meanrot_nlgeom_moment");
+}
+
+/// A mean rotation whose dependent DOF loses its coefficient as the nodes turn takes the
+/// other direction of its node, keeps it while it can, and goes back.
+#[test]
+fn a_mean_rotation_that_changes_its_dependent_dof_under_nlgeom_matches_ccx() {
+    common::assert_deck_matches_ccx("meanrot_nlgeom_dependent_change");
+}
+
 /// The mean rotation of a cross section of a bent cantilever (bench/benchmarks.py).
 #[test]
 fn benchmark_mean_rotation_bending_matches_ccx() {
@@ -1192,6 +1212,13 @@ fn a_straight_mpc_whose_line_turns_across_its_direction_stops_like_ccx() {
 fn benchmark_rigid_end_roll_matches_ccx() {
     common::assert_deck_matches_ccx("rigid_end_roll_c3d20r_n2");
     common::assert_deck_matches_ccx("rigid_end_roll_c3d10_n1");
+}
+
+/// The mean rotation of the middle section of that cantilever (bench/benchmarks.py).
+#[test]
+fn benchmark_mean_rotation_roll_matches_ccx() {
+    common::assert_deck_matches_ccx("mean_rotation_roll_c3d20r_n2");
+    common::assert_deck_matches_ccx("mean_rotation_roll_c3d10_n1");
 }
 
 #[test]

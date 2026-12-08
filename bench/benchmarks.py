@@ -530,6 +530,15 @@ class DistributingEndMoment(CouplingEndMoment):
         }
 
 
+def _mean_rotation_lines(nodes, axis_node):
+    """The data lines of a *MPC MEANROT of `nodes` with the axis node `axis_node`."""
+    fields = [str(n) for node in nodes for n in (node, node, node)] + [str(axis_node)]
+    lines = ["MEANROT," + ",".join(fields[:9]) + ","]
+    lines += [",".join(fields[i : i + 12]) + "," for i in range(9, len(fields), 12)]
+    lines[-1] = lines[-1].rstrip(",")
+    return lines
+
+
 class MeanRotationBending(RigidEndMoment):
     """The mean rotation of a cross section of a bent cantilever (*MPC MEANROT).
 
@@ -551,11 +560,9 @@ class MeanRotationBending(RigidEndMoment):
 
     def section_cards(self, m, free_node):
         section = sorted(m.nodes_where(lambda x, y, z: _close(x, self.S) and not _close(y, 0)))
-        fields = [str(n) for node in section for n in (node, node, node)] + [str(free_node)]
-        mpc = ["MEANROT," + ",".join(fields[:9]) + ","]
-        mpc += [",".join(fields[i : i + 12]) + "," for i in range(9, len(fields), 12)]
-        mpc[-1] = mpc[-1].rstrip(",")
-        return ["*NODE,NSET=AXIS", f"{free_node},0,0,1", "*MPC"] + mpc
+        return ["*NODE,NSET=AXIS", f"{free_node},0,0,1", "*MPC"] + _mean_rotation_lines(
+            section, free_node
+        )
 
     def step_extras(self):
         return ["*NODE PRINT,NSET=AXIS", "U"]
@@ -692,6 +699,9 @@ class RigidEndRoll(Benchmark):
             "ROOT,1,3",
             f"{rotation},1,2",
             f"*RIGID BODY,NSET=END,REF NODE={reference},ROT NODE={rotation}",
+        ]
+        lines += self.section_cards(m, rotation + 1)
+        lines += [
             "*STEP,NLGEOM,INC=100",
             "*STATIC",
             "0.1,1.",
@@ -699,10 +709,18 @@ class RigidEndRoll(Benchmark):
             f"{rotation},3,3,{self.THETA:.12g}",
             "*NODE PRINT,NSET=HANDLES,FREQUENCY=100",
             "U,RF",
-            "*END STEP",
-            "",
         ]
+        lines += self.step_extras()
+        lines += ["*END STEP", ""]
         return Case(self.name, kind, level, H / level, m.dof, "\n".join(lines), {})
+
+    def section_cards(self, m, free_node):
+        """Cards before the step for a model that adds to this one; `free_node` is the first
+        unused node number."""
+        return []
+
+    def step_extras(self):
+        return []
 
     def extract(self, case, dat, frd):
         (reference, _) = outputs.dat_block(dat, "displacements (vx,vy,vz) for set HANDLES").rows
@@ -712,6 +730,41 @@ class RigidEndRoll(Benchmark):
             "end_shortening": reference[0],
             "end_moment": rotation[2],
         }
+
+
+class MeanRotationRoll(RigidEndRoll):
+    """The mean rotation of the middle section of the rolled-up cantilever (*MPC MEANROT, NLGEOM).
+
+    The beam, the rigid end face and the quarter turn of `RigidEndRoll`. A *MPC MEANROT about
+    z holds the mean rotation of the nodes of the cross section x = L/2, those on the axis
+    y = 0 left out, on DOF 1 of its axis node. That node is free and not loaded, so the MPC
+    changes nothing in the beam and only measures. On the arc of the inextensible elastica the
+    section at x has turned by theta x / L, here pi/4, an angle at which the MPC of a step
+    that does not iterate, which counts the displacement across the arm of a node, would
+    read sin(pi/4). Quantity: the mean rotation on the axis node, read from the .dat. As in
+    `RigidEndRoll` the criterion is the finest mesh within 1%, and only quadratic elements
+    run.
+    """
+
+    name = "mean_rotation_roll"
+    quantities = {"section_rotation": "displacement"}
+
+    def exact(self):
+        return {"section_rotation": self.THETA / 2}
+
+    def section_cards(self, m, free_node):
+        middle = self.L / 2
+        section = sorted(m.nodes_where(lambda x, y, z: _close(x, middle) and not _close(y, 0)))
+        return ["*NODE,NSET=AXIS", f"{free_node},0,0,1", "*MPC"] + _mean_rotation_lines(
+            section, free_node
+        )
+
+    def step_extras(self):
+        return ["*NODE PRINT,NSET=AXIS,FREQUENCY=100", "U"]
+
+    def extract(self, case, dat, frd):
+        (axis,) = outputs.dat_block(dat, "displacements (vx,vy,vz) for set AXIS").rows
+        return {"section_rotation": axis[0]}
 
 
 class GravityBar(Benchmark):
@@ -2231,6 +2284,7 @@ BENCHMARKS = {
         Lame(),
         LameSphere(),
         MeanRotationBending(),
+        MeanRotationRoll(),
         NafemsLE1(),
         NafemsLE10(),
         NafemsR0031_1(),
