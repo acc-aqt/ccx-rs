@@ -548,3 +548,160 @@ def test_a_passing_suite_deck_has_no_iteration_table_and_the_same_row(tmp_path):
     row, table = suite_deck_run(tmp_path, "1.000000E+00", iterations=5, reference_iterations=4)
     assert (row["status"], row["gate_ratio"], table) == ("pass", "0", None)
     assert list(row) == ["deck", "status", "gate_ratio", "seconds"]
+
+
+def ratio_rows(benchmark, element, quantity, ratios, exact=2.0, ccx_ratios=None):
+    """accuracy.csv rows (as read back: strings) of one series, level 1, 2, ... per ratio."""
+    return [
+        {
+            "benchmark": benchmark,
+            "element": element,
+            "level": str(level),
+            "h": str(1 / level),
+            "quantity": quantity,
+            "exact": str(exact),
+            "ccx_rs": str(exact * ratio),
+            "ccx": str(exact * ccx),
+            "error_ccx_rs": str(ratio - 1),
+        }
+        for level, (ratio, ccx) in enumerate(zip(ratios, ccx_ratios or ratios, strict=True), 1)
+    ]
+
+
+def reported_summary(benchmark, element, quantity, agree=True):
+    return {
+        "benchmark": benchmark,
+        "element": element,
+        "quantity": quantity,
+        "expected_rate": "",
+        "finest_limit": "",
+        "rate_ok": "True",
+        "finest_ok": "True",
+        "outputs_agree": str(agree),
+        "exception": "",
+    }
+
+
+def test_a_series_without_criteria_is_reported_and_not_called_ok():
+    assert report.verdict(reported_summary("mh_curved_beam", "C3D8", "in_plane_shear")) == (
+        "reported"
+    )
+    disagreeing = reported_summary("mh_curved_beam", "C3D8", "in_plane_shear", agree=False)
+    assert report.verdict(disagreeing) == "FAIL (ccx mismatch)"
+    # a limit without a rate criterion is still a criterion
+    limited = dict(reported_summary("hertz", "C3D20", "peak_pressure"), finest_limit="0.05")
+    assert report.verdict(limited) == "ok"
+
+
+def test_ratio_tables_show_both_solvers_per_element_for_each_case_and_load():
+    rows = ratio_rows("mh_straight_beam_trapezoidal", "C3D8", "in_plane_shear", [0.0256])
+    rows += ratio_rows(
+        "mh_straight_beam_trapezoidal", "C3D20", "in_plane_shear", [0.8856], ccx_ratios=[0.8851]
+    )
+    summary = [
+        reported_summary("mh_straight_beam_trapezoidal", kind, "in_plane_shear")
+        for kind in ("C3D8", "C3D20")
+    ]
+    text = "\n".join(report.locking_section(rows, summary))
+    assert "## Distorted meshes and locking" in text
+    lines = table_rows(text, "trapezoidal")
+    assert len(lines) == 2
+    cells = [[c.strip() for c in line.split("|")[1:-1]] for line in lines]
+    header = [c.strip() for c in text.split("| case ")[1].splitlines()[0].split("|")[:-1]]
+    c3d8, c3d20, c3d20r = (header.index(k) for k in ("C3D8", "C3D20", "C3D20R"))
+    assert cells[0][:3] == ["trapezoidal", "in_plane_shear", "ccx-rs"]
+    assert (cells[0][c3d8], cells[0][c3d20], cells[0][c3d20r]) == ("0.026", "0.886", "-")
+    assert cells[1][:3] == ["trapezoidal", "in_plane_shear", "ccx 2.24"]
+    assert cells[1][c3d20] == "0.885"
+
+
+def test_ratio_tables_have_one_line_per_level_of_a_series_with_several_meshes():
+    rows = ratio_rows("cooks_membrane", "C3D8", "tip_deflection", [0.478, 0.742])
+    text = "\n".join(
+        report.locking_section(rows, [reported_summary("cooks_membrane", "C3D8", "tip_deflection")])
+    )
+    assert [line.split("|")[1].strip() for line in table_rows(text, "n =")] == [
+        "n = 1",
+        "n = 1",
+        "n = 2",
+        "n = 2",
+    ]
+
+
+def test_elements_more_than_ten_percent_off_are_listed_with_their_worst_ratio():
+    rows = ratio_rows("mh_twisted_beam", "C3D8", "in_plane_shear", [0.206])
+    rows += ratio_rows("mh_twisted_beam", "C3D8", "out_of_plane_shear", [0.332])
+    rows += ratio_rows("mh_twisted_beam", "C3D20", "in_plane_shear", [0.991])
+    rows += ratio_rows("cooks_membrane", "C3D4", "tip_deflection", [0.267, 0.965])
+    summary = [
+        reported_summary("mh_twisted_beam", kind, quantity)
+        for kind, quantity in (
+            ("C3D8", "in_plane_shear"),
+            ("C3D8", "out_of_plane_shear"),
+            ("C3D20", "in_plane_shear"),
+        )
+    ]
+    summary.append(reported_summary("cooks_membrane", "C3D4", "tip_deflection"))
+    text = "\n".join(report.locking_section(rows, summary))
+    # a benchmark with several meshes is listed by its coarsest one
+    assert "- **cooks_membrane**: C3D4 (0.267 tip_deflection)" in text
+    line = next(x for x in text.splitlines() if x.startswith("- **mh_twisted_beam**"))
+    assert "C3D8 (0.206 in_plane_shear)" in line
+    assert "C3D20" not in line
+
+
+def test_a_report_without_such_cases_has_no_locking_section(tmp_path):
+    text, _ = generate(tmp_path)
+    assert "## Distorted meshes and locking" not in text
+    assert "reported" not in section(text, "Summary")
+
+
+def test_a_series_on_one_mesh_gets_no_convergence_plot(tmp_path):
+    results, suite = make_results(tmp_path)
+    rows = report.read_csv(results / "accuracy.csv")
+    one_mesh = dict(rows[0], benchmark="mh_curved_beam", quantity="in_plane_shear")
+    summary = report.read_csv(results / "accuracy_summary.csv")
+    summary.append(dict(summary[0], **reported_summary("mh_curved_beam", "C3D8", "in_plane_shear")))
+    plots = tmp_path / "plots"
+    plots.mkdir()
+    text = "\n".join(report.accuracy_section(rows + [one_mesh], summary, plots))
+    assert "convergence_cantilever.png" in text
+    assert "convergence_mh_curved_beam.png" not in text
+    assert not (plots / "convergence_mh_curved_beam.png").exists()
+    line = next(x for x in text.splitlines() if x.startswith("| mh_curved_beam "))
+    assert line.rstrip().endswith("| - | reported |")
+    assert "1 reported" in text
+
+
+def test_locking_section_shows_the_ratio_chart_and_the_model_pictures_that_exist(tmp_path):
+    rows = ratio_rows("mh_straight_beam_trapezoidal", "C3D8", "in_plane_shear", [0.0256])
+    rows += ratio_rows("mh_curved_beam", "C3D8", "in_plane_shear", [0.073])
+    summary = [
+        reported_summary(name, "C3D8", "in_plane_shear")
+        for name in ("mh_straight_beam_trapezoidal", "mh_curved_beam")
+    ]
+    plots = tmp_path / "plots"
+    plots.mkdir()
+    (plots / "model_mh_straight_beam_trapezoidal.png").write_bytes(b"fixture picture")
+    text = "\n".join(report.locking_section(rows, summary, plots))
+    assert (plots / "locking_ratios.png").read_bytes().startswith(b"\x89PNG")
+    assert "(plots/locking_ratios.png)" in text
+    assert "(plots/model_mh_straight_beam_trapezoidal.png)" in text
+    assert "model_mh_curved_beam.png" not in text
+    # the picture's caption names the load of each step, which the legend only numbers
+    caption = next(x for x in text.splitlines() if x.startswith("*Model, trapezoidal:"))
+    assert "C3D8" in caption
+    assert "step 1 extension, step 2 in_plane_shear, step 3 out_of_plane_shear" in caption
+
+
+def test_a_picture_only_benchmark_is_not_linked_again_under_the_convergence_plots(tmp_path):
+    results, _ = make_results(tmp_path)
+    rows = [dict(r, benchmark="cooks_membrane") for r in report.read_csv(results / "accuracy.csv")]
+    summary = [reported_summary("cooks_membrane", "C3D8", "tip_deflection")]
+    summary[0].update(levels="2 4", finest_dof=1, observed_rate="-", finest_error="-0.1")
+    plots = tmp_path / "plots"
+    plots.mkdir()
+    (plots / "model_cooks_membrane.png").write_bytes(b"fixture picture")
+    text = "\n".join(report.accuracy_section(rows, summary, plots))
+    assert "convergence_cooks_membrane.png" in text
+    assert "model_cooks_membrane.png" not in text

@@ -1,5 +1,5 @@
 """Generate the coarse analytical-benchmark decks used by `cargo test` (#16):
-tests/decks/<benchmark>_<type>_n<level>.inp (#16, #17 Lame, #18 NAFEMS), from bench/benchmarks.py.
+tests/decks/<benchmark>_<type>_n<level>.inp (#16, #17 Lame, #18 NAFEMS, #156 distorted meshes and locking), from bench/benchmarks.py.
 
 Usage: python3 scripts/gen_benchmark_decks.py tests/decks   (then scripts/regenerate_references.py)
 """
@@ -19,6 +19,7 @@ DECKS = [
     ("cantilever_sections", "C3D20R", 2),
     ("concentric_cylinders", "C3D20", 4),
     ("concentric_cylinders_outer_slave", "C3D20", 4),
+    ("cooks_membrane", "C3D20", 4),
     ("creep_cylinder", "C3D20R", 4),
     ("creep_relaxation", "C3D8", 1),
     ("cyclic_bar_combined", "C3D8R", 1),
@@ -36,6 +37,11 @@ DECKS = [
     ("lame", "C3D8", 4),
     ("lame", "C3D8", 8),
     ("lame_sphere", "C3D20", 2),
+    ("mh_curved_beam", "C3D20R", 1),
+    ("mh_cylinder_nu4999", "C3D8", 1),
+    ("mh_cylinder_nu4999", "C3D20R", 1),
+    ("mh_straight_beam_trapezoidal", "C3D20", 1),
+    ("mh_twisted_beam", "C3D20", 1),
     ("mohr_coulomb_compression", "C3D8", 1),
     ("nafems_le1", "C3D20", 4),
     ("nafems_le1", "C3D8", 4),

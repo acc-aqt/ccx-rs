@@ -256,8 +256,13 @@ def frd_field(blocks, name, step=1):
     raise KeyError(f"no {name} block for step {step}")
 
 
+def dat_blocks(blocks, prefix):
+    """The .dat blocks whose title starts with `prefix`, in file order (one per step)."""
+    return [b for b in blocks if b.title.startswith(prefix)]
+
+
 def dat_block(blocks, prefix):
-    hits = [b for b in blocks if b.title.startswith(prefix)]
+    hits = dat_blocks(blocks, prefix)
     if len(hits) != 1:
         raise KeyError(f"expected one .dat block starting with {prefix!r}, found {len(hits)}")
     return hits[0]
