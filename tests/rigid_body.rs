@@ -1,5 +1,5 @@
-//! `*RIGID BODY` in a step that does not iterate: known answers through the in-process entry
-//! point, and the card in the reader. What ccx-rs does not handle is an error naming it
+//! `*RIGID BODY`: known answers through the in-process entry point, and the card in the
+//! reader. What ccx-rs does not handle is an error naming it
 //! (ADR 0002).
 
 mod common;
@@ -146,15 +146,96 @@ fn a_rigid_body_may_name_a_node_set_that_is_defined_after_it() {
 }
 
 #[test]
-fn a_rigid_body_in_a_deck_with_a_nonlinear_step_is_an_error() {
-    let deck = cube(&format!("{TOP_IS_RIGID}{BOTTOM_IS_FIXED}"), "");
+fn a_rigid_body_keeps_its_node_distances_after_a_finite_rotation() {
+    // The top face is twisted by 0.4 rad about z against the fixed bottom face. An MPC that
+    // stays linearised at the input coordinates would stretch the diagonals of the top face
+    // by the factor √(1 + 0.4²), 7.7 %.
+    let twist = "*BOUNDARY\n10,1,2\n10,3,3,0.4\n";
+    let deck = cube(&format!("{TOP_IS_RIGID}{BOTTOM_IS_FIXED}"), twist);
+    let deck = deck.replace("*STEP\n", "*STEP,NLGEOM\n");
+
+    let analysis = succeeded(solve_text("twist.inp", &deck));
+
+    let displacements = &analysis.steps[0].result.displacements;
+    let corners = [
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 1.0],
+        [1.0, 1.0, 1.0],
+        [0.0, 1.0, 1.0],
+    ];
+    let moved: Vec<[f64; 3]> = (5..=8)
+        .map(|node| std::array::from_fn(|i| corners[node - 5][i] + displacements[node][i]))
+        .collect();
+    let distance = |a: [f64; 3], b: [f64; 3]| {
+        let squares = (0..3).map(|i| (a[i] - b[i]).powi(2));
+        squares.sum::<f64>().sqrt()
+    };
+    for first in 0..4 {
+        for second in first + 1..4 {
+            let before = distance(corners[first], corners[second]);
+            let after = distance(moved[first], moved[second]);
+            assert!(
+                (after - before).abs() < 1e-12,
+                "nodes {} and {}: {before} apart before, {after} after",
+                first + 5,
+                second + 5
+            );
+        }
+    }
+    // The face has turned by the angle on the rotation node about the reference node,
+    // which stays on the axis above the centre of the face.
+    assert!((displacements[10][2] - 0.4).abs() < 1e-15);
+    let (sin, cos) = 0.4_f64.sin_cos();
+    let centre = [0.5 + displacements[9][0], 0.5 + displacements[9][1]];
+    for (corner, moved) in corners.iter().zip(&moved) {
+        let arm = [corner[0] - 0.5, corner[1] - 0.5];
+        let expected = [
+            centre[0] + cos * arm[0] - sin * arm[1],
+            centre[1] + sin * arm[0] + cos * arm[1],
+        ];
+        assert!((moved[0] - expected[0]).abs() < 1e-12, "{moved:?}");
+        assert!((moved[1] - expected[1]).abs() < 1e-12, "{moved:?}");
+    }
+}
+
+#[test]
+fn a_rigid_body_whose_reference_node_another_mpc_governs_is_an_error_in_a_nonlinear_step() {
+    // ccx makes the MPCs anew in every iteration then (cascade.c, `icascade` 2).
+    let tied = "*EQUATION\n2\n9,1,1.,2,1,-1.\n";
+    let deck = cube(&format!("{TOP_IS_RIGID}{tied}{BOTTOM_IS_FIXED}"), "");
+    assert_check_passes("rigid_tied", &deck);
+
     let nonlinear = deck.replace("*STEP\n", "*STEP,NLGEOM\n");
-    assert_ne!(nonlinear, deck);
     assert_fails_with(
         solve_text("nlgeom.inp", &nonlinear),
         &[
-            "*RIGID BODY is not supported in a deck with a nonlinear step",
-            &format!("line {BEFORE_LINE}"),
+            "node 9 in direction 1",
+            "depend on each other",
+            "nonlinear step",
+        ],
+    );
+}
+
+#[test]
+fn a_rigid_body_in_a_deck_with_a_contact_pair_is_an_error() {
+    let cards = "\
+*SURFACE,NAME=SLAVE
+2,S1
+*SURFACE INTERACTION,NAME=SI
+*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR
+1.e7
+*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE
+SLAVE,MASTER
+*NODE
+20,.5,.5,3
+21,5,5,5
+*RIGID BODY,NSET=UNDER,REF NODE=20,ROT NODE=21
+";
+    assert_fails_with(
+        solve_text("contact.inp", &common::contact::two_cubes(cards, "")),
+        &[
+            "*RIGID BODY is not supported in a deck with a *CONTACT PAIR",
+            &format!("line {}", common::contact::CONTACT_LINE + 10),
         ],
     );
 }

@@ -2,6 +2,7 @@
 //! translation of the reference node and the rotation held on the rotation node.
 
 use super::Equations;
+use super::nonlinear::{Linearisation, NonlinearMpc};
 use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, RigidBody};
 
 /// Makes the MPCs of `body` and appends them to `equations`: three per node of the body, in
@@ -23,10 +24,31 @@ pub(crate) fn fix_to_rigid_body(
     }
     for node in followers {
         for dof in 1..=3 {
-            equations.push(rigid_mpc(model, body.reference, body.rotation, node, dof));
+            fix_rigidly(model, equations, body.reference, body.rotation, node, dof);
         }
     }
     Ok(())
+}
+
+/// Appends the MPC that makes `dof` of `node` follow the rigid body motion of the nodes
+/// `reference` and `rotation`: [`rigid_mpc`] in a step that does not iterate, [`RigidMpc`]
+/// in one that does.
+pub(super) fn fix_rigidly(
+    model: &Model,
+    equations: &mut Equations,
+    reference: NodeId,
+    rotation: NodeId,
+    node: NodeId,
+    dof: Dof,
+) {
+    let mpc = RigidMpc {
+        reference,
+        rotation,
+        node,
+        dof,
+    };
+    let linear = rigid_mpc(model, reference, rotation, node, dof);
+    equations.push_nonlinear(linear, NonlinearMpc::Rigid(mpc));
 }
 
 /// The MPC that makes `dof` of `node`, as the dependent DOF, follow a rigid body motion: the
@@ -59,13 +81,125 @@ pub(crate) fn rigid_mpc(
     };
     let rotations = (1..=3).map(|axis| term(rotation, axis, about[axis - 1]));
     let translations = [term(node, dof, 1.0), term(reference, dof, -1.0)];
-    Equation {
-        terms: translations.into_iter().chain(rotations).collect(),
+    Equation::homogeneous(translations.into_iter().chain(rotations).collect())
+}
+
+/// The constraint of [`rigid_mpc`] for finite rotations (ccx nonlinmpc.f, RIGID):
+/// g = u − u_ref − (R(w) − 1)·(x − x_ref) in the direction `dof`, with R the rotation by the
+/// angle |w| about the rotation vector w held on the DOFs 1 to 3 of the node `rotation`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RigidMpc {
+    pub reference: NodeId,
+    pub rotation: NodeId,
+    pub node: NodeId,
+    pub dof: Dof,
+}
+
+impl RigidMpc {
+    /// The terms are those of [`rigid_mpc`]; the dependent DOF never changes.
+    pub(crate) fn linearised(&self, model: &Model, displacements: &[[f64; 3]]) -> Linearisation {
+        let RigidMpc {
+            reference,
+            rotation,
+            node,
+            dof,
+        } = *self;
+        let position = |node: NodeId| model.node(node).expect("validated node");
+        let (at, origin) = (position(node), position(reference));
+        // ccx has the arm from the node to the reference node.
+        let arm: [f64; 3] = std::array::from_fn(|m| origin[m] - at[m]);
+        let turn = Rotation::new(displacements[rotation]);
+        let row = dof - 1;
+        let about: [f64; 3] = std::array::from_fn(|axis| {
+            (0..3).map(|m| turn.derivative[row][m][axis] * arm[m]).sum()
+        });
+        let turned: f64 = (0..3).map(|m| turn.change[row][m] * arm[m]).sum();
+        let term = |node, dof, coefficient| EquationTerm {
+            node,
+            dof,
+            coefficient,
+        };
+        let rotations = (1..=3).map(|axis| term(rotation, axis, about[axis - 1]));
+        let translations = [term(node, dof, 1.0), term(reference, dof, -1.0)];
+        Linearisation {
+            terms: translations.into_iter().chain(rotations).collect(),
+            residual: turned - displacements[reference][row] + displacements[node][row],
+        }
+    }
+}
+
+/// The rotation by a rotation vector w (ccx nonlinmpc.f).
+struct Rotation {
+    /// R(w) − 1.
+    change: [[f64; 3]; 3],
+    /// ∂R(i, j)/∂w(k) as `derivative[i][j][k]`.
+    derivative: [[[f64; 3]; 3]; 3],
+}
+
+impl Rotation {
+    /// R = cos|w|·1 + (sin|w|/|w|)·[w]× + ((1 − cos|w|)/|w|²)·w⊗w, with ccx's limits of the
+    /// factors and of their derivatives for a small angle.
+    fn new(w: [f64; 3]) -> Self {
+        let angle = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
+        let c1 = angle.cos();
+        let c2 = if angle > 1e-10 {
+            angle.sin() / angle
+        } else {
+            1.0
+        };
+        let c3 = if angle > 1e-5 {
+            (1.0 - c1) / angle.powi(2)
+        } else {
+            0.5
+        };
+        let c4 = -c2;
+        let c5 = if angle > 0.00464159 {
+            (angle * angle.cos() - angle.sin()) / angle.powi(3)
+        } else {
+            -1.0 / 3.0
+        };
+        let c6 = if angle > 0.0031623 {
+            (angle * angle.sin() - 2.0 + 2.0 * angle.cos()) / angle.powi(4)
+        } else {
+            -1.0 / 12.0
+        };
+        let delta = |i: usize, j: usize| if i == j { 1.0 } else { 0.0 };
+        // [w]×(i, j) = Σ_k e(i, k, j)·w(k).
+        let cross = |i: usize, j: usize| (0..3).map(|k| permutation(i, k, j) * w[k]).sum::<f64>();
+        let change = std::array::from_fn(|i| {
+            std::array::from_fn(|j| {
+                c1 * delta(i, j) + c2 * cross(i, j) + c3 * w[i] * w[j] - delta(i, j)
+            })
+        });
+        let derivative = std::array::from_fn(|i| {
+            std::array::from_fn(|j| {
+                std::array::from_fn(|k| {
+                    c4 * w[k] * delta(i, j)
+                        + c5 * w[k] * cross(i, j)
+                        + c2 * permutation(i, k, j)
+                        + c6 * w[k] * w[i] * w[j]
+                        + c3 * (delta(i, k) * w[j] + delta(j, k) * w[i])
+                })
+            })
+        });
+        Rotation { change, derivative }
+    }
+}
+
+/// The permutation symbol e(i, j, k) of the directions 0 to 2.
+fn permutation(i: usize, j: usize, k: usize) -> f64 {
+    if (i + 1) % 3 == j && (j + 1) % 3 == k {
+        1.0
+    } else if (i + 2) % 3 == j && (j + 2) % 3 == k {
+        -1.0
+    } else {
+        0.0
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::RigidMpc;
     use crate::input::{Deck, DeckSource, read_deck};
     use crate::model::{Equation, NodeId};
 
@@ -180,5 +314,100 @@ mod tests {
         };
         assert_eq!(body.nodes, [5, 6, 7, 8]);
         assert_eq!((body.reference, body.rotation), (9, 10));
+    }
+
+    /// Displacements of the cube's nodes with node 7 where the rigid body motion puts it:
+    /// a quarter turn about z (rotation vector (0, 0, π/2) on node 10) about the reference
+    /// node, which itself moves by (0.3, 0.2, −0.1). The arm (1, 1/2, −2) of node 7 turns
+    /// into (−1/2, 1, −2).
+    fn quarter_turn(deck: &Deck) -> Vec<[f64; 3]> {
+        let mut displacements = vec![[0.0; 3]; deck.model.nodes.len()];
+        displacements[10] = [0.0, 0.0, std::f64::consts::FRAC_PI_2];
+        displacements[9] = [0.3, 0.2, -0.1];
+        displacements[7] = [0.3 - 1.5, 0.2 + 0.5, -0.1];
+        displacements
+    }
+
+    fn of_node_7(dof: usize) -> RigidMpc {
+        RigidMpc {
+            reference: 9,
+            rotation: 10,
+            node: 7,
+            dof,
+        }
+    }
+
+    #[test]
+    fn the_residual_of_a_rigid_mpc_vanishes_for_a_finite_rigid_body_motion() {
+        let deck = read(&cube(RIGID_BODY));
+        let displacements = quarter_turn(&deck);
+
+        for dof in 1..=3 {
+            let residual = of_node_7(dof)
+                .linearised(&deck.model, &displacements)
+                .residual;
+            assert!(residual.abs() < 1e-14, "direction {dof}: {residual}");
+        }
+    }
+
+    #[test]
+    fn the_residual_of_a_rigid_mpc_is_how_far_the_node_is_from_its_place_in_the_body() {
+        let deck = read(&cube(RIGID_BODY));
+        let mut displacements = quarter_turn(&deck);
+        displacements[7][1] += 0.25;
+
+        let residuals = [1, 2, 3].map(|dof| {
+            let mpc = of_node_7(dof);
+            mpc.linearised(&deck.model, &displacements).residual
+        });
+
+        for (residual, expected) in residuals.iter().zip([0.0, 0.25, 0.0]) {
+            assert!((residual - expected).abs() < 1e-14, "{residuals:?}");
+        }
+    }
+
+    #[test]
+    fn at_zero_displacements_a_rigid_mpc_is_linearised_as_in_a_step_that_does_not_iterate() {
+        let deck = read(&cube(RIGID_BODY));
+        let at_rest = vec![[0.0; 3]; deck.model.nodes.len()];
+
+        for dof in 1..=3 {
+            let mpc = of_node_7(dof);
+            let linear = super::rigid_mpc(&deck.model, 9, 10, 7, dof);
+            assert_eq!(mpc.linearised(&deck.model, &at_rest).terms, linear.terms);
+        }
+    }
+
+    #[test]
+    fn the_coefficients_of_a_rigid_mpc_are_the_derivatives_of_its_residual() {
+        let deck = read(&cube(RIGID_BODY));
+        // Far from a rigid body motion and from the small-rotation branches of ccx.
+        let mut displacements = vec![[0.0; 3]; deck.model.nodes.len()];
+        displacements[10] = [0.7, -0.4, 1.1];
+        displacements[9] = [0.3, 0.2, -0.1];
+        displacements[7] = [0.05, -0.02, 0.4];
+        let step = 1e-6;
+
+        for dof in 1..=3 {
+            let mpc = of_node_7(dof);
+            let residual_at = |node: NodeId, direction: usize, shift: f64| {
+                let mut moved = displacements.clone();
+                moved[node][direction - 1] += shift;
+                mpc.linearised(&deck.model, &moved).residual
+            };
+            for term in mpc.linearised(&deck.model, &displacements).terms {
+                let ahead = residual_at(term.node, term.dof, step);
+                let behind = residual_at(term.node, term.dof, -step);
+                let difference = (ahead - behind) / (2.0 * step);
+                assert!(
+                    (difference - term.coefficient).abs() < 1e-8,
+                    "MPC of direction {dof}, node {} direction {}: {difference} by \
+                     differences, coefficient {}",
+                    term.node,
+                    term.dof,
+                    term.coefficient
+                );
+            }
+        }
     }
 }

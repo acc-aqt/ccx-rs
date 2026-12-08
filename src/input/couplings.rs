@@ -167,8 +167,8 @@ impl DeckReader {
         }
         couple_kinematically(&mut self.model, &mut self.equations, coupling)
             .map_err(|message| card.error(message))?;
-        let message = "*COUPLING with *KINEMATIC is not supported in a deck with a nonlinear step";
-        self.nonlinear_only.get_or_insert(card.error(message));
+        let message = "*COUPLING with *KINEMATIC is not supported in a deck with a *CONTACT PAIR";
+        self.without_contact.get_or_insert(card.error(message));
         Ok(())
     }
 

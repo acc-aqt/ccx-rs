@@ -2,7 +2,7 @@
 //! the reference node as a rigid body in the chosen DOFs.
 
 use super::Equations;
-use super::rigid::rigid_mpc;
+use super::rigid::fix_rigidly;
 use crate::model::{Dof, Equation, EquationTerm, KinematicCoupling, Model, NodeId};
 
 /// A local direction ties a DOF as dependent DOF only if its component is at least this
@@ -28,7 +28,7 @@ pub(crate) fn couple_kinematically(
         for &node in &nodes {
             let duplicate = new_node(model, position(model, node));
             for dof in 1..=3 {
-                equations.push(rigid_mpc(model, reference, rotation, duplicate, dof));
+                fix_rigidly(model, equations, reference, rotation, duplicate, dof);
             }
             coupling.duplicates.push(duplicate);
         }
@@ -36,23 +36,25 @@ pub(crate) fn couple_kinematically(
     for &(first, last) in &coupling.dofs {
         for (index, &node) in nodes.iter().enumerate() {
             for dof in first..=last {
-                let mpc = match &coupling.orientation {
-                    None if equations.is_dependent(node, dof) => None,
-                    None => Some(rigid_mpc(model, reference, rotation, node, dof)),
-                    Some(orientation) => {
-                        let axes = orientation.axes_at(position(model, node));
-                        let along = axes.map(|row| row[dof - 1]);
-                        local_link(equations, node, coupling.duplicates[index], along)
-                    }
-                };
                 // ccx leaves the constraint out without a word.
-                equations.push(mpc.ok_or_else(|| {
+                let taken = || {
                     format!(
                         "node {node} of the surface cannot follow the reference node in \
                          direction {dof}: its DOFs are already dependent DOFs of equations, \
                          which is not supported"
                     )
-                })?);
+                };
+                match &coupling.orientation {
+                    None if equations.is_dependent(node, dof) => return Err(taken()),
+                    None => fix_rigidly(model, equations, reference, rotation, node, dof),
+                    Some(orientation) => {
+                        let axes = orientation.axes_at(position(model, node));
+                        let along = axes.map(|row| row[dof - 1]);
+                        let duplicate = coupling.duplicates[index];
+                        let link = local_link(equations, node, duplicate, along);
+                        equations.push(link.ok_or_else(taken)?);
+                    }
+                }
             }
         }
     }
@@ -88,9 +90,7 @@ fn local_link(
         };
         [term(node, coefficient), term(duplicate, -coefficient)]
     });
-    Some(Equation {
-        terms: terms.collect(),
-    })
+    Some(Equation::homogeneous(terms.collect()))
 }
 
 /// A node that is not in the deck, with the next free number (ccx: nk+1).

@@ -1113,3 +1113,22 @@ fn benchmark_mean_rotation_bending_matches_ccx() {
     common::assert_deck_matches_ccx("mean_rotation_bending_c3d20r_n2");
     common::assert_deck_matches_ccx("mean_rotation_bending_c3d8_n4");
 }
+
+/// A rigid body under NLGEOM, bent by a moment on its rotation node and then twisted and
+/// pulled through its two nodes: the nonlinear MPCs are linearised anew in every iteration.
+#[test]
+fn a_rigid_body_loaded_and_turned_by_finite_rotations_matches_ccx() {
+    common::assert_deck_matches_ccx("rigid_body_nlgeom");
+}
+
+/// An NLGEOM step after a step that does not iterate starts with the rigid body constraints
+/// violated by what the linear MPCs left out.
+#[test]
+fn a_rigid_body_in_an_nlgeom_step_after_a_linear_step_matches_ccx() {
+    common::assert_deck_matches_ccx("rigid_body_nlgeom_after_linear");
+}
+
+#[test]
+fn a_kinematic_coupling_loaded_and_turned_by_finite_rotations_matches_ccx() {
+    common::assert_deck_matches_ccx("kinematic_coupling_nlgeom");
+}

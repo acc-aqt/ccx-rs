@@ -126,6 +126,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         distributed_elements: HashMap::new(),
         diagnostics: log.clone(),
         nonlinear_only: None,
+        without_contact: None,
         changing: None,
         coupling: None,
     };
@@ -363,6 +364,8 @@ struct DeckReader {
     distributed_elements: HashMap<usize, (usize, usize)>,
     /// The error for the first card that is unsupported only in a deck with a nonlinear step.
     nonlinear_only: Option<Error>,
+    /// The error of the first card that is not handled in a deck with a contact pair.
+    without_contact: Option<Error>,
     /// The surface interaction the last `*CHANGE FRICTION` or `*CHANGE SURFACE BEHAVIOR`
     /// card names, by its index in the model.
     changing: Option<usize>,
@@ -406,6 +409,11 @@ impl DeckReader {
         {
             return Err(error);
         }
+        if let Some(error) = self.without_contact
+            && !self.model.contact_pairs.is_empty()
+        {
+            return Err(error);
+        }
         for element in &self.model.elements {
             let material = element.material.ok_or_else(|| {
                 Error::Model(format!("element {} has no *SOLID SECTION", element.id))
@@ -443,6 +451,9 @@ impl DeckReader {
         // Check mode must see MPCs that cannot be solved for their dependent DOFs: every
         // step meets the same error when it eliminates them.
         cascade(equations.as_slice())?;
+        if steps.iter().any(Step::nonlinear) {
+            equations.check_nonlinear_apart().map_err(Error::Model)?;
+        }
         crate::contact::adjust_slave_nodes(&mut model);
         Ok(Deck {
             model,

@@ -5,6 +5,7 @@
 mod coupling;
 mod mean_displacement;
 mod mean_rotation;
+mod nonlinear;
 mod rigid;
 mod tie;
 
@@ -18,6 +19,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, Step};
+use nonlinear::NonlinearMpc;
 
 /// Independent terms with a smaller coefficient are dropped after cascading (cascade.c).
 const ZERO_COEFFICIENT: f64 = 1e-10;
@@ -141,7 +143,10 @@ impl DofMap {
             DofKind::Dependent(index) => {
                 let equation = &self.equations[index];
                 let scale = -1.0 / equation.dependent().coefficient;
-                let mut result = Affine::default();
+                let mut result = Affine {
+                    terms: Vec::new(),
+                    offset: scale * equation.constant,
+                };
                 for term in equation.independents() {
                     // Cascading guarantees independents are never dependent DOFs.
                     let inner = self.expand(term.node, term.dof - 1);
@@ -154,6 +159,19 @@ impl DofMap {
                 result
             }
         }
+    }
+
+    /// Whether the free unknowns of `other` are the same DOFs with the same numbers, so
+    /// that a reduced vector of one is a reduced vector of the other.
+    pub fn same_unknowns(&self, other: &DofMap) -> bool {
+        let unknown = |kind: &DofKind| match *kind {
+            DofKind::Free(eq) => Some(eq),
+            _ => None,
+        };
+        let unknowns = |map: &DofMap| -> Vec<Option<usize>> {
+            map.kinds.iter().flatten().map(unknown).collect()
+        };
+        self.count == other.count && unknowns(self) == unknowns(other)
     }
 
     /// The node of each free unknown, by unknown index.
@@ -249,6 +267,8 @@ const SMALL_DEPENDENT_COEFFICIENT: f64 = 1e-5;
 pub struct Equations {
     list: Vec<Equation>,
     dependents: HashSet<(NodeId, Dof)>,
+    /// The nonlinear MPCs among them, by their place in the list.
+    nonlinear: Vec<(usize, NonlinearMpc)>,
 }
 
 impl Equations {
@@ -277,7 +297,7 @@ impl Equations {
                 dependent.node, dependent.dof
             ));
         }
-        self.push(Equation { terms });
+        self.push(Equation::homogeneous(terms));
         Ok(())
     }
 
@@ -287,6 +307,83 @@ impl Equations {
         let dependent = equation.dependent();
         self.dependents.insert((dependent.node, dependent.dof));
         self.list.push(equation);
+    }
+
+    /// Adds an MPC that an iterating step linearises anew at its displacements; `equation`
+    /// is what it is at the input coordinates, for a step that does not iterate.
+    pub(crate) fn push_nonlinear(&mut self, equation: Equation, mpc: NonlinearMpc) {
+        self.nonlinear.push((self.list.len(), mpc));
+        self.push(equation);
+    }
+
+    /// Whether an iterating step has MPCs to linearise anew.
+    pub fn has_nonlinear(&self) -> bool {
+        !self.nonlinear.is_empty()
+    }
+
+    /// An iterating step takes its nonlinear MPCs apart from every other MPC: that a
+    /// nonlinear MPC has a dependent DOF of another MPC among its terms, or another MPC its
+    /// dependent DOF, is an error naming the DOF. ccx makes all MPCs anew in every iteration
+    /// then (cascade.c, `icascade` 2).
+    pub fn check_nonlinear_apart(&self) -> std::result::Result<(), String> {
+        let mut nonlinear = vec![false; self.list.len()];
+        for &(index, _) in &self.nonlinear {
+            nonlinear[index] = true;
+        }
+        let dependent_of: HashMap<(NodeId, Dof), usize> = (self.list.iter().enumerate())
+            .map(|(index, e)| ((e.dependent().node, e.dependent().dof), index))
+            .collect();
+        for (index, equation) in self.list.iter().enumerate() {
+            for term in equation.independents() {
+                let Some(&other) = dependent_of.get(&(term.node, term.dof)) else {
+                    continue;
+                };
+                if nonlinear[index] || nonlinear[other] {
+                    return Err(format!(
+                        "node {} in direction {} joins a nonlinear MPC (of a rigid body or a \
+                         kinematic coupling) and another MPC, so that they depend on each \
+                         other, which is not supported in a deck with a nonlinear step",
+                        term.node, term.dof
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The MPCs of an iterating step whose solution so far is `displacements` (by node id),
+    /// ccx nonlinmpc.f: every nonlinear MPC linearised there, with what it is violated by
+    /// as its constant, so that the displacements that follow satisfy the linearised
+    /// constraint. The linear MPCs are as they are.
+    ///
+    /// A nonlinear MPC may come back with another dependent DOF; that it is the dependent
+    /// DOF of another MPC already is an error, as in ccx (changedepterm.f).
+    pub fn linearised_at(&self, model: &Model, displacements: &[[f64; 3]]) -> Result<Linearised> {
+        let mut equations = self.clone();
+        let mut largest_residual: f64 = 0.0;
+        let dof_of = |equation: &Equation| (equation.dependent().node, equation.dependent().dof);
+        for &(index, mpc) in &self.nonlinear {
+            let linearisation = mpc.linearised(model, displacements);
+            largest_residual = largest_residual.max(linearisation.residual.abs());
+            let equation = linearisation.equation(displacements);
+            let (before, now) = (dof_of(&equations.list[index]), dof_of(&equation));
+            if before != now {
+                equations.dependents.remove(&before);
+                if !equations.dependents.insert(now) {
+                    return Err(Error::Model(format!(
+                        "the dependent DOF of a nonlinear MPC cannot be changed from node {} in \
+                         direction {} to node {} in direction {}, which is the dependent DOF of \
+                         another MPC",
+                        before.0, before.1, now.0, now.1
+                    )));
+                }
+            }
+            equations.list[index] = equation;
+        }
+        Ok(Linearised {
+            equations,
+            largest_residual,
+        })
     }
 
     /// ccx equations.f: a term c·u_local(dir) on a transformed node becomes Σ_j c·a(j,dir)·u_j
@@ -335,6 +432,13 @@ impl Equations {
         }
         Ok(expanded)
     }
+}
+
+/// The MPCs of an iterating step at some displacements ([`Equations::linearised_at`]).
+pub struct Linearised {
+    pub equations: Equations,
+    /// The most a nonlinear MPC is violated by at those displacements.
+    pub largest_residual: f64,
 }
 
 /// The step's SPCs with those on transformed nodes rewritten as in ccx bounadd.f: an SPC
@@ -398,7 +502,7 @@ impl SpcSet {
                 dof,
                 coefficient: -1.0,
             });
-            set.equations.push(Equation { terms });
+            set.equations.push(Equation::homogeneous(terms));
             set.prescribed.push(((hidden_node, dof), value));
         }
         Ok(set)
@@ -464,7 +568,10 @@ fn substituted(equation: &Equation, position: usize, source: &Equation) -> Equat
         coefficient: factor * t.coefficient,
         ..*t
     }));
-    merged(&Equation { terms })
+    merged(&Equation {
+        terms,
+        constant: equation.constant + factor * source.constant,
+    })
 }
 
 fn merged(equation: &Equation) -> Equation {
@@ -484,7 +591,10 @@ fn merged(equation: &Equation) -> Equation {
             .into_iter()
             .filter(|t| t.coefficient.abs() >= ZERO_COEFFICIENT),
     );
-    Equation { terms }
+    Equation {
+        terms,
+        constant: equation.constant,
+    }
 }
 
 #[cfg(test)]
@@ -731,5 +841,133 @@ mod tests {
                     .into()
             )
         );
+    }
+
+    /// u2 = u1 as the MPC of the deck, with node 1 as the dependent node. Linearised, it
+    /// is violated by 0.5 and has node 2 as the dependent node.
+    fn with_a_nonlinear_mpc(model: &Model) -> Equations {
+        let mut equations = equations(model, &[]);
+        let at_input = Equation::homogeneous(vec![term(1, 1, 1.0), term(2, 1, -1.0)]);
+        let linearised = |_: &[[f64; 3]]| nonlinear::Linearisation {
+            terms: vec![term(2, 1, -2.0), term(1, 1, 2.0)],
+            residual: 0.5,
+        };
+        equations.push_nonlinear(at_input, NonlinearMpc::Given(linearised));
+        equations
+    }
+
+    #[test]
+    fn a_step_that_does_not_iterate_takes_a_nonlinear_mpc_as_it_is_at_the_input() {
+        let model = tetrahedron();
+        let equations = with_a_nonlinear_mpc(&model);
+
+        let map = DofMap::new(&model, &equations, &Step::default()).unwrap();
+
+        assert!(equations.has_nonlinear());
+        let s = solution(&map);
+        assert_close(map.displacement(1, 0, &s), map.displacement(2, 0, &s));
+    }
+
+    #[test]
+    fn a_linearised_mpc_holds_for_the_changes_with_its_residual_as_inhomogeneous_term() {
+        let model = tetrahedron();
+        let equations = with_a_nonlinear_mpc(&model);
+        let mut reached = vec![[0.0; 3]; model.nodes.len()];
+        (reached[1][0], reached[2][0]) = (0.2, 0.1);
+
+        let linearised = equations.linearised_at(&model, &reached).unwrap();
+
+        assert_eq!(linearised.largest_residual, 0.5);
+        // 0.5 + 2·(u1 − 0.2) − 2·(u2 − 0.1) = 0.
+        let map = DofMap::new(&model, &linearised.equations, &Step::default()).unwrap();
+        let s = solution(&map);
+        assert_close(
+            map.displacement(2, 0, &s),
+            map.displacement(1, 0, &s) + 0.15,
+        );
+    }
+
+    #[test]
+    fn a_nonlinear_mpc_that_changes_its_dependent_dof_is_eliminated_for_the_new_one() {
+        let model = tetrahedron();
+        let equations = with_a_nonlinear_mpc(&model);
+        let at_rest = vec![[0.0; 3]; model.nodes.len()];
+        let before = DofMap::new(&model, &equations, &Step::default()).unwrap();
+
+        let linearised = equations.linearised_at(&model, &at_rest).unwrap().equations;
+
+        assert!(linearised.is_dependent(2, 1) && !linearised.is_dependent(1, 1));
+        let map = DofMap::new(&model, &linearised, &Step::default()).unwrap();
+        assert!(!map.same_unknowns(&before));
+        // Node 1 is an unknown now: its value is free, and node 2 follows it.
+        let mut step = Step::default();
+        step.prescribed_displacements.insert((1, 1), 3.0);
+        let map = DofMap::new(&model, &linearised, &step).unwrap();
+        assert_close(map.displacement(2, 0, &solution(&map)), 3.25);
+    }
+
+    #[test]
+    fn a_nonlinear_mpc_cannot_take_the_dependent_dof_of_another_mpc() {
+        let model = tetrahedron();
+        let mut equations = equations(&model, &[&[term(2, 1, 1.0), term(3, 1, -1.0)]]);
+        let at_input = Equation::homogeneous(vec![term(1, 1, 1.0), term(2, 1, -1.0)]);
+        let linearised = |_: &[[f64; 3]]| nonlinear::Linearisation {
+            terms: vec![term(2, 1, -1.0), term(1, 1, 1.0)],
+            residual: 0.0,
+        };
+        equations.push_nonlinear(at_input, NonlinearMpc::Given(linearised));
+        let at_rest = vec![[0.0; 3]; model.nodes.len()];
+
+        let Err(error) = equations.linearised_at(&model, &at_rest) else {
+            panic!("expected an error");
+        };
+
+        let message = error.to_string();
+        assert!(message.contains("node 1 in direction 1 to node 2 in direction 1"));
+        assert!(
+            message.contains("dependent DOF of another MPC"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn nonlinear_mpcs_that_other_mpcs_depend_on_are_named() {
+        let model = tetrahedron();
+        let mut apart = with_a_nonlinear_mpc(&model);
+        apart
+            .add(&model, &[term(3, 1, 1.0), term(4, 1, -1.0)])
+            .unwrap();
+        assert_eq!(apart.check_nonlinear_apart(), Ok(()));
+
+        let mut joined = with_a_nonlinear_mpc(&model);
+        joined
+            .add(&model, &[term(3, 1, 1.0), term(1, 1, -1.0)])
+            .unwrap();
+        let message = joined.check_nonlinear_apart().unwrap_err();
+        assert!(message.contains("node 1 in direction 1"), "{message}");
+
+        let mut linear = equations(&model, &[&[term(1, 1, 1.0), term(2, 1, -1.0)]]);
+        linear
+            .add(&model, &[term(3, 1, 1.0), term(1, 1, -1.0)])
+            .unwrap();
+        assert_eq!(linear.check_nonlinear_apart(), Ok(()));
+    }
+
+    #[test]
+    fn a_cascade_carries_the_constants_of_the_equations_it_substitutes() {
+        // u1 = u2 + 1 and u2 = u3 + 2, so u1 = u3 + 3.
+        let first = Equation {
+            terms: vec![term(1, 1, 1.0), term(2, 1, -1.0)],
+            constant: -1.0,
+        };
+        let second = Equation {
+            terms: vec![term(2, 1, 2.0), term(3, 1, -2.0)],
+            constant: -4.0,
+        };
+
+        let cascaded = cascade(&[first, second]).unwrap();
+
+        assert_eq!(cascaded[0].terms, [term(1, 1, 1.0), term(3, 1, -1.0)]);
+        assert_close(cascaded[0].constant, -3.0);
     }
 }

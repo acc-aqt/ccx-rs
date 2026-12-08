@@ -17,6 +17,12 @@
 //! material law is evaluated from them in every iteration, so an attempt that is cut back
 //! leaves nothing behind.
 //!
+//! The nonlinear MPCs of the deck (rigid bodies, kinematic couplings) are linearised at the
+//! displacements of the start of every attempt and of every iteration from the second on,
+//! each with what it is violated by as its constant (ccx nonlinmpc.f), and the constraint
+//! elimination is made anew from them. The displacements of an iteration satisfy the
+//! constraints as linearised before it; the convergence check has no term for them.
+//!
 //! With a contact pair the contact elements join the element states: made at the start of
 //! every increment and anew in every iteration from the second on, with ccx's line search on
 //! the correction and its convergence rules for surface-to-surface contact: a reattempt
@@ -155,6 +161,7 @@ pub fn solve_step(
     } else {
         Kinematics::Small
     };
+    let nonlinear_mpcs = deck.equations.has_nonlinear();
     let mut committed = carry.points.take();
     let mut increment = 0;
     let mut unwritten = 0;
@@ -177,7 +184,12 @@ pub fn solve_step(
         let prescribed = ramp.prescribed_at(fraction);
         let mut step_at = step.clone();
         step_at.prescribed_displacements = prescribed;
-        let dofs = DofMap::new(model, &deck.equations, &step_at)?;
+        // ccx nonlingeo.c: the nonlinear MPCs are linearised at the start of every attempt.
+        let linearised = nonlinear_mpcs
+            .then(|| deck.equations.linearised_at(model, &u))
+            .transpose()?;
+        let equations = linearised.as_ref().map(|at| &at.equations);
+        let dofs = DofMap::new(model, equations.unwrap_or(&deck.equations), &step_at)?;
 
         let contact_time = IncrementTime {
             first_step: start.number == 1,
@@ -200,7 +212,11 @@ pub fn solve_step(
         // the strain of the start of the increment, and takes its tangent times the linear
         // strain of the change as the stress (resultsmech.f, `iperturb(1)=-1`;
         // `Evaluation::linear_from` in the elements).
-        let linear_start = increment == 1 && ramp.prescribed_change(fraction) > 1e-5;
+        // The value ccx keeps on the extra node of a nonlinear MPC is what the MPC is
+        // violated by, so that counts as a prescribed displacement that changes.
+        let violation = linearised.as_ref().map_or(0.0, |at| at.largest_residual);
+        let prescribed_change = ramp.prescribed_change(fraction).max(violation);
+        let linear_start = increment == 1 && prescribed_change > 1e-5;
         let iterate = Iterate {
             kinematics,
             response: Response::Full,
@@ -222,6 +238,7 @@ pub fn solve_step(
         let equilibrium = Equilibrium {
             deck,
             dofs: &dofs,
+            prescribed: nonlinear_mpcs.then_some(&step_at),
             ramp: &ramp,
             solver,
             iterate: &iterate,
@@ -239,6 +256,7 @@ pub fn solve_step(
             trial,
             states,
             contact: contact_elements,
+            dofs: renewed,
         } = equilibrium.iterate(
             (unknowns, trial, states),
             contact.as_mut(),
@@ -262,6 +280,7 @@ pub fn solve_step(
             // The increment is reattempted from the same start, smaller.
             Outcome::CutBack => continue,
             Outcome::Failed(message, residual) => {
+                let dofs = renewed.as_ref().unwrap_or(&dofs);
                 on_output(Output::Unconverged(Unconverged {
                     number: increment,
                     total_time,
@@ -291,7 +310,7 @@ pub fn solve_step(
                 total_time,
                 result: analysis::result_from_states(
                     model,
-                    &dofs,
+                    renewed.as_ref().unwrap_or(&dofs),
                     trial,
                     &states,
                     &contact_elements,
@@ -436,7 +455,11 @@ fn linear_states(
 /// What the equilibrium iterations of one attempt of an increment are run with.
 struct Equilibrium<'a> {
     deck: &'a Deck,
+    /// The constraint elimination of the start of the attempt.
     dofs: &'a DofMap,
+    /// With nonlinear MPCs: the step with the prescribed displacements of the end of the
+    /// increment, which the elimination is made anew from in every iteration.
+    prescribed: Option<&'a Step>,
     ramp: &'a Ramp,
     solver: &'a dyn LinearSolver,
     iterate: &'a Iterate<'a>,
@@ -463,6 +486,9 @@ struct Iterated {
     trial: Vec<[f64; 3]>,
     states: Vec<ElementState>,
     contact: Vec<ContactElement>,
+    /// The constraint elimination of the last iteration, if it is not that of the start of
+    /// the attempt.
+    dofs: Option<DofMap>,
 }
 
 impl Equilibrium<'_> {
@@ -478,12 +504,7 @@ impl Equilibrium<'_> {
         convergence: &mut Convergence,
         sizes: &mut StepSize,
     ) -> Result<Iterated> {
-        let Equilibrium {
-            deck,
-            dofs,
-            iterate,
-            ..
-        } = *self;
+        let Equilibrium { deck, iterate, .. } = *self;
         let model = &deck.model;
         let time = self.contact_time;
         let formulation = contact.as_ref().map(|c| c.contact.formulation());
@@ -496,6 +517,7 @@ impl Equilibrium<'_> {
                     .unwrap_or_default()
             };
         let mut elements;
+        let mut renewed: Option<DofMap> = None;
         let mut iteration = 1;
         let outcome = loop {
             let contact_change = contact
@@ -511,6 +533,32 @@ impl Equilibrium<'_> {
                     element.forces.fill(0.0);
                 }
             }
+            // ccx nonlingeo.c: from the second iteration on the nonlinear MPCs are linearised
+            // at the displacements reached. The residual the iteration is solved from still
+            // has the internal forces as the last iteration reduced them (ccx `f`).
+            let mut internal = None;
+            if let (Some(prescribed), true) = (self.prescribed, iteration > 1) {
+                let previous = renewed.as_ref().unwrap_or(self.dofs);
+                let equations = deck.equations.linearised_at(model, &trial)?.equations;
+                let dofs = DofMap::new(model, &equations, prescribed)?;
+                if dofs.same_unknowns(previous) {
+                    let unloaded = vec![[0.0; 3]; model.nodes.len()];
+                    let reduced =
+                        analysis::residual(model, previous, &states, &elements, &unloaded);
+                    internal = Some(reduced);
+                } else {
+                    // A dependent DOF has changed (ccx `icascade`, remastruct.c): ccx puts
+                    // the displacements on the constraints as they are linearised now and
+                    // takes the internal forces there.
+                    unknowns = dofs.free_values(&trial);
+                    trial = dofs.displacements(&unknowns, model.nodes.len());
+                    states = timed(&mut times.recovery, || {
+                        element_states(deck, &trial, iterate, self.committed)
+                    })?;
+                }
+                renewed = Some(dofs);
+            }
+            let dofs = renewed.as_ref().unwrap_or(self.dofs);
             // ccx e_c3d.f: under NLGEOM pressures act on the geometry the tangent is assembled
             // at, so they lag one iteration and add no load stiffness; on the reference
             // geometry in the linear first iteration and without NLGEOM.
@@ -520,12 +568,18 @@ impl Equilibrium<'_> {
             let external = self.ramp.external_at(model, self.fraction, geometry);
             // ccx nonlingeo.c (`nasym`): friction makes the tangent unsymmetric.
             let unsymmetric = contact.as_ref().is_some_and(|c| c.contact.unsymmetric());
+            let forces = Forces {
+                states: &states,
+                contact: &elements,
+                external: &external,
+                internal: internal.as_deref(),
+            };
             let (mut correction, rhs) = if unsymmetric {
                 let solve = analysis::solve_unsymmetric;
-                self.correction(&states, &elements, &external, solve, times)?
+                self.correction(dofs, forces, solve, times)?
             } else {
                 let solve = analysis::solve_tangent;
-                self.correction(&states, &elements, &external, solve, times)?
+                self.correction(dofs, forces, solve, times)?
             };
             let at = |unknowns: &[f64], times: &mut PhaseTimes| -> Result<_> {
                 let trial = dofs.displacements(unknowns, model.nodes.len());
@@ -605,8 +659,20 @@ impl Equilibrium<'_> {
             trial,
             states,
             contact: elements,
+            dofs: renewed,
         })
     }
+}
+
+/// What the correction of an iteration is solved from.
+#[derive(Clone, Copy)]
+struct Forces<'a> {
+    states: &'a [ElementState],
+    contact: &'a [ContactElement],
+    external: &'a [[f64; 3]],
+    /// The reduced internal forces, negative, where they are not those of `states` and
+    /// `contact` reduced with the constraint elimination of the iteration.
+    internal: Option<&'a [f64]>,
 }
 
 /// How a tangent assembled as a matrix `M` is solved.
@@ -617,15 +683,26 @@ impl Equilibrium<'_> {
     /// assembled as the matrix `solve` takes.
     fn correction<M: BlockMatrix>(
         &self,
-        states: &[ElementState],
-        contact: &[ContactElement],
-        external: &[[f64; 3]],
+        dofs: &DofMap,
+        forces: Forces<'_>,
         solve: Solve<M>,
         times: &mut PhaseTimes,
     ) -> Result<(Vec<f64>, Vec<f64>)> {
-        let (matrix, rhs) = timed(&mut times.assemble, || {
-            analysis::assemble_states(&self.deck.model, self.dofs, states, contact, external)
+        let Forces {
+            states,
+            contact,
+            external,
+            internal,
+        } = forces;
+        let (matrix, mut rhs) = timed(&mut times.assemble, || {
+            analysis::assemble_states(&self.deck.model, dofs, states, contact, external)
         })?;
+        if let Some(internal) = internal {
+            rhs = analysis::reduced(dofs, external);
+            for (r, f) in rhs.iter_mut().zip(internal) {
+                *r += f;
+            }
+        }
         Ok((solve(self.solver, matrix, &rhs, times)?, rhs))
     }
 }

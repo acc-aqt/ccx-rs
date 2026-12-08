@@ -395,6 +395,13 @@ pub(crate) fn residual(
     rhs
 }
 
+/// The reduced vector Tᵀ·f of the nodal vector `nodal` (by node id).
+pub(crate) fn reduced(dofs: &DofMap, nodal: &[[f64; 3]]) -> Vec<f64> {
+    let mut rhs = vec![0.0; dofs.count];
+    add_nodal(dofs, &mut rhs, nodal);
+    rhs
+}
+
 /// TᵀKT over the elements in model order, with K from `element_matrix`, and then over the
 /// contact elements, each one more group of unknowns; with `offsets`, also subtracts Tᵀ·K·u_p
 /// from it.

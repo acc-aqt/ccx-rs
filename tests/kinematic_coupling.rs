@@ -1,5 +1,5 @@
-//! `*COUPLING` with `*KINEMATIC` in a step that does not iterate: known answers through the
-//! in-process entry point, and the cards in the reader. What ccx-rs does not handle is an
+//! `*COUPLING` with `*KINEMATIC`: known answers through the in-process entry point, and the
+//! cards in the reader. What ccx-rs does not handle is an
 //! error naming it (ADR 0002).
 
 mod common;
@@ -220,16 +220,46 @@ fn a_coupling_may_stand_after_the_cards_that_load_its_reference_node() {
 }
 
 #[test]
-fn a_kinematic_coupling_in_a_deck_with_a_nonlinear_step_is_an_error() {
-    let deck = cube(&format!("{TOP_FOLLOWS}{BOTTOM_IS_FIXED}"), "");
+fn a_kinematic_coupling_swings_a_body_about_its_reference_node_by_a_finite_angle() {
+    // Nothing but the coupling holds the cube, so it follows the surface without stress: a
+    // rotation by half a radian about the axis z through the reference node. A coupling
+    // that stays linearised at the input coordinates would stretch the surface by 12 %.
+    let swung = "*BOUNDARY\n9,1,5\n9,6,6,0.5\n";
+    let deck = cube(TOP_FOLLOWS, swung).replace("*STEP\n", "*STEP,NLGEOM\n");
+
+    let analysis = succeeded(solve_text("swung.inp", &deck));
+
+    let result = &analysis.steps[0].result;
+    let (sin, cos) = 0.5_f64.sin_cos();
+    for (index, at) in CORNERS.iter().enumerate() {
+        let arm = [at[0] - 0.5, at[1] - 0.5];
+        let expected = [
+            cos * arm[0] - sin * arm[1] - arm[0],
+            sin * arm[0] + cos * arm[1] - arm[1],
+            0.0,
+        ];
+        let actual = result.displacements[index + 1];
+        for i in 0..3 {
+            let error = (actual[i] - expected[i]).abs();
+            assert!(error < 1e-9, "node {}: {actual:?}", index + 1);
+        }
+    }
+    for point in result.integration_points.iter().flatten() {
+        assert!(point.stress.iter().all(|s| s.abs() < 1e-3), "{point:?}");
+    }
+}
+
+#[test]
+fn a_kinematic_coupling_with_an_orientation_is_an_error_in_a_nonlinear_step() {
+    // Its MPCs along the local directions depend on the rigid body MPCs of the duplicates.
+    let coupling = "*ORIENTATION,NAME=OR\n3,2,2,4,-3.5,-2.5\n\
+                    *COUPLING,REF NODE=9,SURFACE=TOP,ORIENTATION=OR,CONSTRAINT NAME=C1\n\
+                    *KINEMATIC\n1,3\n";
+    let deck = cube(&format!("{coupling}{BOTTOM_IS_FIXED}"), "");
     let nonlinear = deck.replace("*STEP\n", "*STEP,NLGEOM\n");
-    assert_ne!(nonlinear, deck);
     assert_fails_with(
         solve_text("nlgeom.inp", &nonlinear),
-        &[
-            "*COUPLING with *KINEMATIC is not supported in a deck with a nonlinear step",
-            &format!("line {}", BEFORE_LINE + 1),
-        ],
+        &["depend on each other", "nonlinear step"],
     );
 }
 

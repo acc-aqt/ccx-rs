@@ -466,14 +466,27 @@ pub struct EquationTerm {
     pub coefficient: f64,
 }
 
-/// Homogeneous linear multi-point constraint Σ cᵢ·uᵢ = 0. The first term is the
+/// Linear multi-point constraint Σ cᵢ·uᵢ + constant = 0. The first term is the
 /// dependent DOF, which is eliminated from the system (ccx convention).
+///
+/// The constant is zero for every MPC of the deck. A nonlinear MPC that an iterating step
+/// linearises at its current displacements has one: ccx holds it as the value of an extra
+/// node at the end of the MPC (nonlinmpc.f).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Equation {
     pub terms: Vec<EquationTerm>,
+    pub constant: f64,
 }
 
 impl Equation {
+    /// Σ cᵢ·uᵢ = 0.
+    pub fn homogeneous(terms: Vec<EquationTerm>) -> Self {
+        Equation {
+            terms,
+            constant: 0.0,
+        }
+    }
+
     pub fn dependent(&self) -> &EquationTerm {
         &self.terms[0]
     }

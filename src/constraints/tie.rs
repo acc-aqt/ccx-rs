@@ -114,9 +114,7 @@ fn mpc(node: NodeId, dof: Dof, face_nodes: &[NodeId], weights: &[f64]) -> Equati
         dof,
         coefficient: -weight,
     });
-    Equation {
-        terms: std::iter::once(slave).chain(master).collect(),
-    }
+    Equation::homogeneous(std::iter::once(slave).chain(master).collect())
 }
 
 /// The slave nodes of a tie in the order ccx ties them: those of a surface of faces by

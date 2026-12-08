@@ -47,9 +47,7 @@ pub(crate) fn couple_mean_displacement(
             coefficient,
         };
         let terms = nodes.iter().copied().chain([(reference, -total)]);
-        equations.push(Equation {
-            terms: terms.map(term).collect(),
-        });
+        equations.push(Equation::homogeneous(terms.map(term).collect()));
     }
     Ok(())
 }

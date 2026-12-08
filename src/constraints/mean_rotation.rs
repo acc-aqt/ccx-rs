@@ -63,7 +63,7 @@ pub(crate) fn fix_mean_rotation(
         terms.extend(dofs.map(|dof| term(nodes[index], dof, coefficients[index][dof - 1])));
     }
     terms.push(term(rotation.axis_node, 1, -(nodes.len() as f64)));
-    equations.push(Equation { terms });
+    equations.push(Equation::homogeneous(terms));
     Ok(())
 }
 
