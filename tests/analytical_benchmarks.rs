@@ -588,6 +588,44 @@ fn a_bar_pulled_through_a_link_that_swings_stretches_as_the_closed_form_says() {
     }
 }
 
+/// A bar of unit section and length 4 without lateral contraction, pulled by the traction
+/// 30000 on its end face, whose middle half a `*MPC` DIST on every node of the section x = 3
+/// keeps from stretching by more than 0.1: uniaxial stress in each part, the middle half
+/// with the stretch 1.05 and the stress E·(λ² − 1)/2·λ of the St. Venant-Kirchhoff law, the
+/// quarters outside with the stretch of that law under the traction.
+#[test]
+fn a_bar_whose_middle_half_is_kept_from_stretching_is_stressed_as_the_closed_form_says() {
+    let (youngs_modulus, traction): (f64, f64) = (210_000.0, 30_000.0);
+    let stress_at = |stretch: f64| youngs_modulus * (stretch * stretch - 1.0) / 2.0 * stretch;
+    let mut stretch: f64 = 1.0;
+    for _ in 0..50 {
+        let slope = youngs_modulus * (3.0 * stretch * stretch - 1.0) / 2.0;
+        stretch -= (stress_at(stretch) - traction) / slope;
+    }
+    let end = (stretch - 1.0) * 2.0 + 0.1;
+    let limited = stress_at(1.05);
+    for name in ["limited_bar_c3d8_n2", "limited_bar_c3d6_n1"] {
+        let out = run(name);
+        let moved = &out.dat.block(0, "displacements (vx,vy,vz)", "END").rows;
+        let points = &out
+            .dat
+            .block(
+                0,
+                "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
+                "MIDDLE",
+            )
+            .rows;
+        let moved = moved.iter().map(|node| relative_error(node.values[0], end));
+        let points = points
+            .iter()
+            .map(|point| relative_error(point.values[0], limited));
+        let largest = moved
+            .chain(points)
+            .fold(0.0, |largest: f64, e| largest.max(e.abs()));
+        assert!(largest < 1e-5, "{name}: {largest:e}");
+    }
+}
+
 #[test]
 fn a_moment_on_the_rotation_node_of_a_rigid_end_face_bends_a_cantilever_as_beam_theory_says() {
     // Quadratic elements hold the quadratic displacement of pure bending: print precision.

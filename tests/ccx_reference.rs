@@ -1241,6 +1241,13 @@ fn a_dist_mpc_linked_in_an_increment_that_is_cut_back_matches_ccx() {
     common::assert_deck_matches_ccx("mpc_dist_cut_back");
 }
 
+/// A bar whose middle half `*MPC` DIST keeps from stretching (bench/benchmarks.py).
+#[test]
+fn benchmark_limited_bar_matches_ccx() {
+    common::assert_deck_matches_ccx("limited_bar_c3d8_n2");
+    common::assert_deck_matches_ccx("limited_bar_c3d6_n1");
+}
+
 /// A cantilever rolled into a quarter circle by its rigid end face (bench/benchmarks.py).
 #[test]
 fn benchmark_rigid_end_roll_matches_ccx() {

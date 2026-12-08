@@ -880,6 +880,113 @@ class LinkedBar(Benchmark):
         }
 
 
+class LimitedBar(Benchmark):
+    """A bar whose middle half is kept from stretching beyond a distance by *MPC DIST.
+
+    A bar of square section, x in [0, L], y and z in [-A/2, A/2], nu = 0, with u = 0 on its
+    face x = 0 and its axis held against moving across, pulled by the traction P on its end
+    face in ten fixed increments. Every node of the section x = 3L/4 has a *MPC DIST to the
+    node of the section x = L/4 it lies opposite, with the distance L/2 + G on a node of
+    its own outside the mesh: the middle half may stretch by G, which P would stretch it
+    well beyond. The *STEP card has no NLGEOM, the *MPC cards switch it on. The MPCs are
+    free until the middle half has reached its distance and linked from the increment after;
+    then they take what of the pull the middle half does not. Without lateral contraction
+    the three parts are each in uniaxial stress: the middle half with the stretch
+    1 + 2G/L and the Cauchy stress E (l^2 - 1) l / 2 of the St. Venant-Kirchhoff law, the
+    two quarters outside with the stretch l of that law under P, E (l^2 - 1) l / 2 = P. The
+    end face moves by (l - 1) L/2 + G. Values: the mean displacement of the end face along
+    the bar and the mean of sxx over the integration points of the middle half, both from
+    the .dat. The stretch is homogeneous in each part and in every element type, so every
+    mesh is exact to the convergence of the iterations: the criterion is 1e-4 on every mesh,
+    with no rate.
+
+    Only the element types with linear shape functions have a series. The force of an MPC is
+    the internal force at its node, the share of the node in the stress of the section; on
+    a quadratic face the corner nodes of the hexahedra have a share of the other sign and
+    those of the tetrahedra none, and ccx frees a linked MPC that does not pull.
+    """
+
+    name = "limited_bar"
+    quantities = {"end_displacement": "displacement", "limited_stress": "stress"}
+    L, A = 4.0, 1.0
+    E, NU = 210000.0, 0.0
+    G = 0.1
+    P = 30000.0
+    finest_limit = 1e-4
+    rate_criterion = False
+
+    def levels(self, kind):
+        return [] if kind in meshing.QUADRATIC else [1, 2]
+
+    def exact(self):
+        stretch = 1.0
+        for _ in range(50):
+            stress = self.E * (stretch**2 - 1) / 2 * stretch
+            slope = self.E * (3 * stretch**2 - 1) / 2
+            stretch -= (stress - self.P) / slope
+        limited = 1 + 2 * self.G / self.L
+        return {
+            "end_displacement": (stretch - 1) * self.L / 2 + self.G,
+            "limited_stress": self.E * (limited**2 - 1) / 2 * limited,
+        }
+
+    def case(self, kind, level):
+        L, A = self.L, self.A
+        divisions = (4 * level, 2 * level, 2 * level)
+        m = meshing.block(kind, divisions, (L, A, A), origin=(0.0, -A / 2, -A / 2))
+        end = m.nodes_where(lambda x, y, z: _close(x, L))
+        held = sorted(m.nodes_where(lambda x, y, z: _close(x, 3 * L / 4)))
+        root, beside = (m.node_at(point) for point in ((0, 0, 0), (0, A / 2, 0)))
+        faces = m.faces_where(lambda x, y, z: _close(x, L))
+        middle = [
+            e
+            for e, element in enumerate(m.elements, 1)
+            if all(L / 4 - 1e-9 < m.nodes[n][0] < 3 * L / 4 + 1e-9 for n in element)
+        ]
+        first_limit = max(m.nodes) + 1
+        limits = range(first_limit, first_limit + len(held))
+        lines = [
+            f"** Bar whose middle half is kept from stretching, {kind}, level {level}: a *MPC "
+            "DIST from every node of the section x = 3 to the node opposite at x = 1"
+        ]
+        lines += m.inp_lines()
+        lines += ["*NODE,NSET=LIMITS"]
+        lines += [f"{limit},{L / 2 + self.G:.12g},0,0" for limit in limits]
+        lines += _nset("FIXX", m.nodes_where(lambda x, y, z: _close(x, 0)))
+        lines += _nset("END", end)
+        lines += ["*ELSET,ELSET=MIDDLE"] + meshing.id_lines(middle)
+        lines += _material(self.E, self.NU)
+        lines += ["*BOUNDARY", "FIXX,1,1", f"{root},2,3", f"{beside},3,3"]
+        for node, limit in zip(held, limits, strict=True):
+            _, y, z = m.nodes[node]
+            opposite = m.node_at((L / 4, y, z))
+            lines += ["*MPC", f"DIST,{node},{node},{node},{opposite},{opposite},{opposite},{limit}"]
+        lines += [
+            "*STEP,INC=100",
+            "*STATIC,DIRECT",
+            "0.1,1.",
+            "*BOUNDARY",
+            "LIMITS,1,1,0.",
+            "*DLOAD",
+            *(f"{f.element},P{f.number},{-self.P:.12g}" for f in faces),
+            "*NODE PRINT,NSET=END,FREQUENCY=100",
+            "U",
+            "*EL PRINT,ELSET=MIDDLE,FREQUENCY=100",
+            "S",
+            "*END STEP",
+            "",
+        ]
+        return Case(self.name, kind, level, A / (2 * level), m.dof, "\n".join(lines), {})
+
+    def extract(self, case, dat, frd):
+        moved = outputs.dat_block(dat, "displacements (vx,vy,vz) for set END").rows
+        stresses = outputs.dat_block(dat, "stresses (elem, integ.pnt.,sxx").rows
+        return {
+            "end_displacement": sum(row[0] for row in moved) / len(moved),
+            "limited_stress": sum(row[0] for row in stresses) / len(stresses),
+        }
+
+
 class GravityBar(Benchmark):
     """Prismatic bar under self-weight, hanging from its x = L face, gravity along -x.
 
@@ -2397,6 +2504,7 @@ BENCHMARKS = {
         Lame(),
         LameSphere(),
         MeanRotationBending(),
+        LimitedBar(),
         LinkedBar(),
         MeanRotationRoll(),
         NafemsLE1(),
