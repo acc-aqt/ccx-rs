@@ -414,11 +414,10 @@ class CouplingEndMoment(Benchmark):
         axis = [m.node_at((0.0, 0.0, z)) for z in (0.0, B)]
         end = m.faces_where(lambda x, y, z: _close(x, L))
         top_root = m.nodes_where(lambda x, y, z: _close(x, 0) and _close(y, H / 2))
-        top_end = m.nodes_where(lambda x, y, z: _close(x, L) and _close(y, H / 2))
         reference = max(m.nodes) + 1
         lines = [
-            f"** Beam with a kinematic coupling on its end face, {kind}, level {level}: moment "
-            f"M={self.M:g} about z on DOF 6 of the reference node"
+            f"** Beam with a {self.coupling} coupling on its end face, {kind}, level {level}: "
+            f"moment M={self.M:g} about z on DOF 6 of the reference node"
         ]
         lines += m.inp_lines()
         lines += ["*NODE", f"{reference},{L:.12g},0,{B / 2:.12g}"]
@@ -429,10 +428,9 @@ class CouplingEndMoment(Benchmark):
             "*BOUNDARY",
             "ROOT,1,1",
             "AXIS,2,3",
-            f"{reference},4,4",
-            f"*COUPLING,REF NODE={reference},SURFACE=END,CONSTRAINT NAME=PLANE",
-            "*KINEMATIC",
-            "1",
+        ]
+        lines += self.coupling_cards(reference)
+        lines += [
             "*STEP",
             "*STATIC",
             "*CLOAD",
@@ -444,8 +442,24 @@ class CouplingEndMoment(Benchmark):
             "*END STEP",
             "",
         ]
-        probes = {"top_root": top_root, "top_end": top_end, "axis_end": m.node_at((L, 0.0, 0.0))}
+        probes = {"top_root": top_root, **self.section_probes(m)}
         return Case(self.name, kind, level, H / level, m.dof, "\n".join(lines), probes)
+
+    coupling = "kinematic"
+
+    def coupling_cards(self, reference):
+        """The rest of the *BOUNDARY card and the coupling of the end face."""
+        return [
+            f"{reference},4,4",
+            f"*COUPLING,REF NODE={reference},SURFACE=END,CONSTRAINT NAME=PLANE",
+            "*KINEMATIC",
+            "1",
+        ]
+
+    def section_probes(self, m):
+        """The nodes of the cross section whose rotation and deflection are compared."""
+        top_end = m.nodes_where(lambda x, y, z: _close(x, self.L) and _close(y, self.H / 2))
+        return {"top_end": top_end, "axis_end": m.node_at((self.L, 0.0, 0.0))}
 
     def extract(self, case, dat, frd):
         displacement = outputs.frd_field(frd, "DISP")
@@ -455,6 +469,63 @@ class CouplingEndMoment(Benchmark):
         return {
             "end_rotation": -along / (self.H / 2),
             "end_deflection": displacement[case.probes["axis_end"]][1],
+            "fibre_stress": sum(stress[n][0] for n in top_root) / len(top_root),
+        }
+
+
+class DistributingEndMoment(CouplingEndMoment):
+    """Beam bent by a moment on DOF 6 of the reference node of a distributing coupling.
+
+    The beam, the supports and the moment M of `CouplingEndMoment`, but the end face x = L is
+    the surface of a *COUPLING with *DISTRIBUTING (one line `6,6`): nothing is constrained, and
+    the moment on the reference node at the centre of the face becomes the forces
+      f_i = -M y_i w_i / sum_j(w_j y_j^2)  along x
+    on its nodes, with w_i the share of node i of the area of the face. Their sum is zero
+    and their moment is M, but they are not the consistent nodal loads of the bending stress
+    -M y / I (y_i w_i A is not the integral of N_i y over the face), and the end face is not
+    kept plane: near it the stress is not that of pure bending. By Saint-Venant the
+    difference, a load without resultant, dies out within about the depth H, so the
+    quantities are taken away from the end: the rotation of the cross section x = S from the
+    mean .frd u of its top fibre, k S = -u / (H/2); the deflection of the neutral axis there,
+    k S^2 / 2; the mean .frd nodal sxx on the top fibre of the root, -M H / (2 I).
+    """
+
+    name = "distributing_end_moment"
+    quantities = {
+        "section_rotation": "displacement",
+        "section_deflection": "displacement",
+        "fibre_stress": "stress",
+    }
+    coupling = "distributing"
+    S = 3.0
+
+    def exact(self):
+        curvature = self.M / (self.E * self.B * self.H**3 / 12)
+        return {
+            "section_rotation": curvature * self.S,
+            "section_deflection": curvature * self.S**2 / 2,
+            "fibre_stress": -self.E * curvature * self.H / 2,
+        }
+
+    def coupling_cards(self, reference):
+        return [
+            f"*COUPLING,REF NODE={reference},SURFACE=END,CONSTRAINT NAME=SPREAD",
+            "*DISTRIBUTING",
+            "6,6",
+        ]
+
+    def section_probes(self, m):
+        top = m.nodes_where(lambda x, y, z: _close(x, self.S) and _close(y, self.H / 2))
+        return {"top_section": top, "axis_section": m.node_at((self.S, 0.0, 0.0))}
+
+    def extract(self, case, dat, frd):
+        displacement = outputs.frd_field(frd, "DISP")
+        stress = outputs.frd_field(frd, "STRESS")
+        top_root, top_section = case.probes["top_root"], case.probes["top_section"]
+        along = sum(displacement[n][0] for n in top_section) / len(top_section)
+        return {
+            "section_rotation": -along / (self.H / 2),
+            "section_deflection": displacement[case.probes["axis_section"]][1],
             "fibre_stress": sum(stress[n][0] for n in top_root) / len(top_root),
         }
 
@@ -2066,6 +2137,7 @@ BENCHMARKS = {
         ConcentricCylindersOuterSlave(),
         CoupledCantilever(),
         CouplingEndMoment(),
+        DistributingEndMoment(),
         ElasticaCantilever(),
         GravityBar(),
         Hertz(),

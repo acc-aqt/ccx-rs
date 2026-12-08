@@ -1118,6 +1118,13 @@ fn benchmark_coupling_end_moment_matches_ccx() {
     common::assert_deck_matches_ccx("coupling_end_moment_c3d8_n4");
 }
 
+/// A beam bent through a distributing coupling on its end face (bench/benchmarks.py).
+#[test]
+fn benchmark_distributing_end_moment_matches_ccx() {
+    common::assert_deck_matches_ccx("distributing_end_moment_c3d20r_n2");
+    common::assert_deck_matches_ccx("distributing_end_moment_c3d8_n4");
+}
+
 #[test]
 fn internal_energy_density_of_isotropic_and_orthotropic_elastic_elements_matches_ccx() {
     common::assert_deck_matches_ccx("el_print_ener");
