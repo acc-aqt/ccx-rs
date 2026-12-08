@@ -3,11 +3,27 @@
 //! iteration from the second on. A step that does not iterate takes them as the linear MPCs
 //! they are at the input coordinates.
 
+use super::coordinates;
 use super::distance::DistMpc;
 use super::geometric::{BeamMpc, PlaneMpc, StraightMpc};
 use super::mean_rotation;
 use super::rigid::RigidMpc;
 use crate::model::{Dof, Equation, EquationTerm, Model, NodeId};
+
+/// Where the nodes are now: their coordinates plus `displacements`.
+pub(super) fn positions<const N: usize>(
+    model: &Model,
+    displacements: &[[f64; 3]],
+    nodes: [NodeId; N],
+) -> [[f64; 3]; N] {
+    let from = coordinates(model, nodes);
+    std::array::from_fn(|n| std::array::from_fn(|i| from[n][i] + displacements[nodes[n]][i]))
+}
+
+/// The direction after `dof`, cyclically.
+pub(super) fn next(dof: Dof) -> Dof {
+    dof % 3 + 1
+}
 
 /// What makes an MPC of the deck nonlinear, by its kind (ccx `labmpc`), with what the kind
 /// keeps from one linearisation to the next.
@@ -109,7 +125,8 @@ impl StepPoint {
 /// What a nonlinear MPC is linearised from, besides the displacements.
 #[derive(Clone, Copy)]
 pub(crate) struct Before<'a> {
-    /// The terms of the MPC, the dependent DOF first.
+    /// The terms of the MPC, the dependent DOF first; none when the card makes the MPC,
+    /// before any step.
     pub terms: &'a [EquationTerm],
     /// Whether a DOF cannot become the dependent one: it is the dependent DOF of an MPC or
     /// has a boundary condition in the step.

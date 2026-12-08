@@ -124,8 +124,7 @@ fn dependent_dof_used_by_two_equations_is_reported() {
     assert_fails_with(
         solve_text("eqtwice.inp", &deck),
         &[
-            "node 7 in direction 3",
-            "two different equations",
+            "DOF 3 of node 7 is already the dependent DOF of an MPC",
             "line 21 of eqtwice.inp",
         ],
     );

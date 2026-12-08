@@ -1,13 +1,10 @@
 //! `*MPC` MEANROT (ccx usermpc.f, umpc_mean_rot.f): the mean rotation of a cloud of nodes
 //! about an axis is the value of DOF 1 of the axis node.
 
-use super::Equations;
 use super::nonlinear::{Linearisation, NonlinearMpc};
+use super::{Equations, SMALL_DEPENDENT_COEFFICIENT, input_position, term};
 use crate::material::{cross, dot};
 use crate::model::{Dof, Equation, EquationTerm, MeanRotation, Model, NodeId};
-
-/// A coefficient must be larger than this for its DOF to become the dependent one.
-const SMALL_DEPENDENT_COEFFICIENT: f64 = 1e-5;
 
 /// Makes the MPC of `rotation` and appends it to `equations`. With the axis a through the
 /// centre of the nodes and pᵢ the position of node i from that axis, the node turns by
@@ -53,19 +50,13 @@ pub(crate) fn fix_mean_rotation(
     order.swap(0, first);
     let mut dofs = [1, 2, 3];
     dofs.swap(0, dependent - 1);
-    let term = |node, dof, coefficient| EquationTerm {
-        node,
-        dof,
-        coefficient,
-    };
     let mut terms = Vec::with_capacity(3 * nodes.len() + 1);
     for (place, &index) in order.iter().enumerate() {
         let dofs = if place == 0 { dofs } else { [1, 2, 3] };
         terms.extend(dofs.map(|dof| term(nodes[index], dof, coefficients[index][dof - 1])));
     }
     terms.push(term(rotation.axis_node, 1, -(nodes.len() as f64)));
-    equations.push_nonlinear(Equation::homogeneous(terms), NonlinearMpc::MeanRotation);
-    Ok(())
+    equations.push_nonlinear(Equation::homogeneous(terms), NonlinearMpc::MeanRotation)
 }
 
 /// The mean rotation for finite angles (ccx umpc_mean_rot.f), at `displacements` (by node
@@ -87,7 +78,7 @@ pub(super) fn linearised(
     let (angle, of_nodes) = terms.split_last().expect("an MPC has terms");
     let nodes: Vec<NodeId> = of_nodes.iter().step_by(3).map(|term| term.node).collect();
     let count = nodes.len() as f64;
-    let position = |node: NodeId| model.node(node).expect("validated node");
+    let position = |node: NodeId| input_position(model, node);
     let axis = position(angle.node);
     let length = dot(axis, axis).sqrt();
     let axis = axis.map(|component| component / length);
@@ -199,7 +190,7 @@ fn new_dependent(
 
 /// The coefficients of the three DOFs of each node of `rotation`.
 fn coefficients(model: &Model, rotation: &MeanRotation) -> Result<Vec<[f64; 3]>, String> {
-    let position = |node: NodeId| model.node(node).expect("validated node");
+    let position = |node: NodeId| input_position(model, node);
     let axis = position(rotation.axis_node);
     let length = dot(axis, axis).sqrt();
     if length < 1e-10 {

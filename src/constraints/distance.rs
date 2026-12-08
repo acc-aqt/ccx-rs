@@ -3,9 +3,8 @@
 //! is linked and keeps the nodes at that distance for as long as it has to pull them
 //! together. It is a nonlinear MPC in every step, which the card makes iterate with NLGEOM.
 
-use super::Equations;
-use super::geometric::{coordinates, next, positions, push, term};
-use super::nonlinear::{Before, Linearisation, NonlinearMpc};
+use super::nonlinear::{Before, Linearisation, NonlinearMpc, next, positions};
+use super::{Equations, coordinates, term};
 use crate::model::{Dof, Model, NodeId};
 
 /// The place of the term of the limit node among the terms of the MPC.
@@ -39,11 +38,7 @@ pub(crate) fn limit_distance(
              the two nodes it keeps together"
         ));
     }
-    push(
-        model,
-        equations,
-        NonlinearMpc::Dist(DistMpc::new(a, b, limit)),
-    )
+    equations.push_at_input(model, NonlinearMpc::Dist(DistMpc::new(a, b, limit)))
 }
 
 /// `DIST, a,a,a, b,b,b, c`: g = |x_a − x_b|² − d² ≤ 0 with x the positions now and d the

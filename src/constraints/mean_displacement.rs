@@ -3,8 +3,8 @@
 
 use std::collections::HashSet;
 
-use super::{Equations, ZERO_COEFFICIENT};
-use crate::model::{Equation, EquationTerm, NodeId};
+use super::{Equations, ZERO_COEFFICIENT, term};
+use crate::model::{Equation, NodeId};
 
 /// Adds the three MPCs of a mean-displacement coupling to `equations`: per direction,
 /// Σ wᵢ·uᵢ − (Σ wᵢ)·u(reference) = 0 over the coupled `nodes` with their weights. The first
@@ -35,19 +35,9 @@ pub(crate) fn couple_mean_displacement(
     }
     let total: f64 = nodes.iter().map(|&(_, weight)| weight).sum();
     for dof in 1..=3 {
-        if equations.is_dependent(dependent, dof) {
-            return Err(format!(
-                "DOF {dof} of node {dependent}, the first coupled node, is already the dependent \
-                 DOF of an MPC"
-            ));
-        }
-        let term = |(node, coefficient)| EquationTerm {
-            node,
-            dof,
-            coefficient,
-        };
         let terms = nodes.iter().copied().chain([(reference, -total)]);
-        equations.push(Equation::homogeneous(terms.map(term).collect()));
+        let terms = terms.map(|(node, coefficient)| term(node, dof, coefficient));
+        equations.push(Equation::homogeneous(terms.collect()))?;
     }
     Ok(())
 }

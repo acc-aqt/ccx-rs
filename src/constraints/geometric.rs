@@ -3,37 +3,9 @@
 //! however far they move. ccx gives them no coefficients when it reads the card: they are
 //! nonlinear MPCs in every step, which the card makes iterate with NLGEOM.
 
-use super::Equations;
-use super::nonlinear::{Before, Linearisation, NonlinearMpc, StepPoint};
-use crate::model::{Dof, EquationTerm, Model, NodeId};
-
-/// Where the nodes are in the input.
-pub(super) fn coordinates<const N: usize>(model: &Model, nodes: [NodeId; N]) -> [[f64; 3]; N] {
-    nodes.map(|node| model.node(node).expect("validated node"))
-}
-
-/// Where the nodes are now: their coordinates plus `displacements`.
-pub(super) fn positions<const N: usize>(
-    model: &Model,
-    displacements: &[[f64; 3]],
-    nodes: [NodeId; N],
-) -> [[f64; 3]; N] {
-    let from = coordinates(model, nodes);
-    std::array::from_fn(|n| std::array::from_fn(|i| from[n][i] + displacements[nodes[n]][i]))
-}
-
-pub(super) fn term(node: NodeId, dof: Dof, coefficient: f64) -> EquationTerm {
-    EquationTerm {
-        node,
-        dof,
-        coefficient,
-    }
-}
-
-/// The direction after `dof`, cyclically.
-pub(super) fn next(dof: Dof) -> Dof {
-    dof % 3 + 1
-}
+use super::nonlinear::{Linearisation, NonlinearMpc, StepPoint, next, positions};
+use super::{Equations, SMALL_DEPENDENT_COEFFICIENT, coordinates, term};
+use crate::model::{Dof, Model, NodeId};
 
 /// The first direction in which `a` and `b` are farthest apart.
 fn farthest_apart(a: [f64; 3], b: [f64; 3]) -> Dof {
@@ -62,11 +34,7 @@ pub(crate) fn keep_distance(
     if at_a == at_b {
         return Err(format!("the nodes {a} and {b} lie at one place"));
     }
-    push(
-        model,
-        equations,
-        NonlinearMpc::Beam(BeamMpc::new(model, a, b)),
-    )
+    equations.push_at_input(model, NonlinearMpc::Beam(BeamMpc::new(model, a, b)))
 }
 
 /// `STRAIGHT, a, b, nodes` (ccx straightmpc.f): appends the MPCs that keep every further
@@ -92,7 +60,7 @@ pub(crate) fn keep_on_line(
     for &node in others {
         for dependent in (1..=3).filter(|&dof| dof != along) {
             let mpc = StraightMpc::new(node, *a, *b, dependent, along);
-            push(model, equations, NonlinearMpc::Straight(mpc))?;
+            equations.push_at_input(model, NonlinearMpc::Straight(mpc))?;
         }
     }
     Ok(())
@@ -140,7 +108,7 @@ pub(crate) fn keep_in_plane(
     }
     for &node in others {
         let mpc = PlaneMpc::new(node, [*a, *b, *c], steepest + 1);
-        push(model, equations, NonlinearMpc::Plane(mpc))?;
+        equations.push_at_input(model, NonlinearMpc::Plane(mpc))?;
     }
     Ok(())
 }
@@ -155,34 +123,6 @@ fn check_each_once(nodes: &[NodeId]) -> Result<(), String> {
         Some((_, node)) => Err(format!("node {node} is listed twice in the *MPC")),
         None => Ok(()),
     }
-}
-
-/// Appends `mpc` with what it is at the input coordinates as its equation. ccx writes no
-/// coefficients when it reads the card; the equation gives the MPC its dependent DOF for
-/// the cards that follow. ccx leaves out an MPC whose dependent DOF another MPC has, with a
-/// warning; here that is an error.
-pub(super) fn push(
-    model: &Model,
-    equations: &mut Equations,
-    mut mpc: NonlinearMpc,
-) -> Result<(), String> {
-    let at_rest = vec![[0.0; 3]; model.nodes.len()];
-    let before = Before {
-        terms: &[],
-        taken: &|_, _| false,
-        point: StepPoint::END,
-    };
-    let linearised = mpc.linearised(model, &at_rest, before)?;
-    let equation = linearised.equation(&at_rest);
-    let dependent = equation.dependent();
-    if equations.is_dependent(dependent.node, dependent.dof) {
-        return Err(format!(
-            "node {} in direction {} is the dependent DOF of another MPC already",
-            dependent.node, dependent.dof
-        ));
-    }
-    equations.push_nonlinear(equation, mpc);
-    Ok(())
 }
 
 /// `BEAM, a, b`: the nodes `a` and `b` keep their distance, g = |x_a − x_b|² − |X_a − X_b|²
@@ -241,10 +181,6 @@ impl BeamMpc {
     }
 }
 
-/// ccx nonlinmpc.f: a dependent coefficient below this makes the MPC take another dependent
-/// direction.
-const SMALL_COEFFICIENT: f64 = 1e-5;
-
 /// One of the two MPCs that keep `node` on the straight line through the nodes `a` and `b`
 /// (`STRAIGHT, a, b, node, ...`), for the direction `dependent` (j) and the direction
 /// `along` (i), which the line is not at right angles to:
@@ -299,7 +235,7 @@ impl StraightMpc {
         let c4 = p[i] - at_a[i];
         let c5 = at_b[i] - p[i];
         let c6 = p[j] - at_b[j];
-        if c2.abs() < SMALL_COEFFICIENT {
+        if c2.abs() < SMALL_DEPENDENT_COEFFICIENT {
             return Err(format!(
                 "the line through the nodes {a} and {b} of an *MPC STRAIGHT has turned across \
                  direction {along}, in which they were farthest apart in the input: ccx 2.24 \
@@ -383,7 +319,7 @@ impl PlaneMpc {
         // The order the directions are written in: as they are, or with the first swapped
         // with the second or the third, whichever has the larger coefficient.
         let mut order = [0, 1, 2];
-        if cofactors[0][0].abs() < SMALL_COEFFICIENT {
+        if cofactors[0][0].abs() < SMALL_DEPENDENT_COEFFICIENT {
             let swapped = if cofactors[0][1].abs() > cofactors[0][2].abs() {
                 1
             } else {

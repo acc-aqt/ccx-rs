@@ -1,9 +1,9 @@
 //! `*RIGID BODY` (ccx rigidbodys.f, rigidmpc.f): every node of the body follows the
 //! translation of the reference node and the rotation held on the rotation node.
 
-use super::Equations;
 use super::nonlinear::{Linearisation, NonlinearMpc};
-use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, RigidBody};
+use super::{Equations, coordinates, term};
+use crate::model::{Dof, Model, NodeId, RigidBody};
 
 /// Makes the MPCs of `body` and appends them to `equations`: three per node of the body, in
 /// the order of its nodes. The reference node and the rotation node get none. The error is
@@ -13,80 +13,36 @@ pub(crate) fn fix_to_rigid_body(
     equations: &mut Equations,
     body: &RigidBody,
 ) -> Result<(), String> {
-    let followers = body.followers().collect::<Vec<_>>();
-    for &node in &followers {
-        if let Some(dof) = (1..=3).find(|&dof| equations.is_dependent(node, dof)) {
-            return Err(format!(
-                "node {node} of the rigid body is the dependent DOF of an MPC in \
-                 direction {dof}, which is not supported"
-            ));
-        }
-    }
-    for node in followers {
+    for node in body.followers() {
         for dof in 1..=3 {
-            fix_rigidly(model, equations, body.reference, body.rotation, node, dof);
+            let mpc = RigidMpc {
+                reference: body.reference,
+                rotation: body.rotation,
+                node,
+                dof,
+            };
+            fix_rigidly(model, equations, mpc)?;
         }
     }
     Ok(())
 }
 
-/// Appends the MPC that makes `dof` of `node` follow the rigid body motion of the nodes
-/// `reference` and `rotation`: [`rigid_mpc`] in a step that does not iterate, [`RigidMpc`]
-/// in one that does.
+/// Appends `mpc`. A step that does not iterate takes it as it is linearised at the input
+/// coordinates: u = u_ref + w × (x − x_ref) (ccx rigidmpc.f). The error is the message for
+/// the card.
 pub(super) fn fix_rigidly(
     model: &Model,
     equations: &mut Equations,
-    reference: NodeId,
-    rotation: NodeId,
-    node: NodeId,
-    dof: Dof,
-) {
-    let mpc = RigidMpc {
-        reference,
-        rotation,
-        node,
-        dof,
-    };
-    let linear = rigid_mpc(model, reference, rotation, node, dof);
-    equations.push_nonlinear(linear, NonlinearMpc::Rigid(mpc));
+    mpc: RigidMpc,
+) -> Result<(), String> {
+    equations.push_at_input(model, NonlinearMpc::Rigid(mpc))
 }
 
 /// The MPC that makes `dof` of `node`, as the dependent DOF, follow a rigid body motion: the
-/// translation u_ref of the node `reference` and the rotation w held on the DOFs 1 to 3 of
-/// the node `rotation`. It is u = u_ref + w × (x − x_ref), the rigid body motion linearised
-/// at the initial positions x of the node and x_ref of the reference node.
-///
-/// The terms are those of ccx, in its order: the dependent DOF, `dof` of the reference node,
-/// then the DOFs 1 to 3 of the rotation node, of which the one about `dof` has the
-/// coefficient zero.
-pub(crate) fn rigid_mpc(
-    model: &Model,
-    reference: NodeId,
-    rotation: NodeId,
-    node: NodeId,
-    dof: Dof,
-) -> Equation {
-    let position = |node: NodeId| model.node(node).expect("validated node");
-    let (at, origin) = (position(node), position(reference));
-    let arm: [f64; 3] = std::array::from_fn(|i| at[i] - origin[i]);
-    // −(w × arm) in direction `dof`, as coefficients of w.
-    let (next, last) = (dof % 3, (dof + 1) % 3);
-    let mut about = [0.0; 3];
-    about[next] = -arm[last];
-    about[last] = arm[next];
-    let term = |node, dof, coefficient| EquationTerm {
-        node,
-        dof,
-        coefficient,
-    };
-    let rotations = (1..=3).map(|axis| term(rotation, axis, about[axis - 1]));
-    let translations = [term(node, dof, 1.0), term(reference, dof, -1.0)];
-    Equation::homogeneous(translations.into_iter().chain(rotations).collect())
-}
-
-/// The constraint of [`rigid_mpc`] for finite rotations (ccx nonlinmpc.f, RIGID):
+/// translation u_ref of the node `reference` and the rotation by the rotation vector w held
+/// on the DOFs 1 to 3 of the node `rotation` (ccx nonlinmpc.f, RIGID):
 /// g = u − u_ref − (R(w) − 1)·(x − x_ref) in the direction `dof`, with R the rotation by the
-/// angle |w| about the rotation vector w held on the DOFs 1 to 3 of the node `rotation`.
+/// angle |w| about w and x, x_ref the initial positions of the node and the reference node.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct RigidMpc {
     pub reference: NodeId,
@@ -96,7 +52,8 @@ pub(crate) struct RigidMpc {
 }
 
 impl RigidMpc {
-    /// The terms are those of [`rigid_mpc`]; the dependent DOF never changes.
+    /// The terms are those of ccx, in its order: the dependent DOF, `dof` of the reference
+    /// node, then the DOFs 1 to 3 of the rotation node. The dependent DOF never changes.
     pub(crate) fn linearised(&self, model: &Model, displacements: &[[f64; 3]]) -> Linearisation {
         let RigidMpc {
             reference,
@@ -104,8 +61,7 @@ impl RigidMpc {
             node,
             dof,
         } = *self;
-        let position = |node: NodeId| model.node(node).expect("validated node");
-        let (at, origin) = (position(node), position(reference));
+        let [at, origin] = coordinates(model, [node, reference]);
         // ccx has the arm from the node to the reference node.
         let arm: [f64; 3] = std::array::from_fn(|m| origin[m] - at[m]);
         let turn = Rotation::new(displacements[rotation]);
@@ -114,11 +70,6 @@ impl RigidMpc {
             (0..3).map(|m| turn.derivative[row][m][axis] * arm[m]).sum()
         });
         let turned: f64 = (0..3).map(|m| turn.change[row][m] * arm[m]).sum();
-        let term = |node, dof, coefficient| EquationTerm {
-            node,
-            dof,
-            coefficient,
-        };
         let rotations = (1..=3).map(|axis| term(rotation, axis, about[axis - 1]));
         let translations = [term(node, dof, 1.0), term(reference, dof, -1.0)];
         Linearisation {
@@ -363,18 +314,6 @@ mod tests {
 
         for (residual, expected) in residuals.iter().zip([0.0, 0.25, 0.0]) {
             assert!((residual - expected).abs() < 1e-14, "{residuals:?}");
-        }
-    }
-
-    #[test]
-    fn at_zero_displacements_a_rigid_mpc_is_linearised_as_in_a_step_that_does_not_iterate() {
-        let deck = read(&cube(RIGID_BODY));
-        let at_rest = vec![[0.0; 3]; deck.model.nodes.len()];
-
-        for dof in 1..=3 {
-            let mpc = of_node_7(dof);
-            let linear = super::rigid_mpc(&deck.model, 9, 10, 7, dof);
-            assert_eq!(mpc.linearised(&deck.model, &at_rest).terms, linear.terms);
         }
     }
 

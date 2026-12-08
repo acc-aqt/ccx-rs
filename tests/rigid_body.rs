@@ -319,7 +319,7 @@ fn a_rigid_body_node_that_another_constraint_card_already_governs_is_an_error() 
     assert_fails_with(
         solve_text("taken.inp", &cube(&format!("{equation}{TOP_IS_RIGID}"), "")),
         &[
-            "node 7 of the rigid body is the dependent DOF of an MPC in direction 2",
+            "DOF 2 of node 7 is already the dependent DOF of an MPC",
             &format!("line {}", BEFORE_LINE + 3),
         ],
     );

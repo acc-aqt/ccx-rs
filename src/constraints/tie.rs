@@ -3,10 +3,10 @@
 
 use std::collections::HashSet;
 
-use super::Equations;
+use super::{Equations, input_position, term};
 use crate::contact::{Master, project, surface_faces};
 use crate::error::{Error, Result};
-use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, Tie};
+use crate::model::{Dof, Equation, Model, NodeId, Tie};
 
 /// The in-face tolerance is this fraction of the mean distance from the centre of a master
 /// triangle to its first edge.
@@ -33,7 +33,7 @@ pub(crate) fn tie_slave_nodes(
     if model.ties.is_empty() {
         return Ok(Vec::new());
     }
-    let position = |node: NodeId| model.node(node).expect("validated node");
+    let position = |node: NodeId| input_position(model, node);
     let searches: Vec<_> = model
         .ties
         .iter()
@@ -59,7 +59,7 @@ pub(crate) fn tie_slave_nodes(
             .unwrap_or(in_face);
         let mut left_out = LeftOut::default();
         for node in slave_nodes {
-            let at = model.node(node).expect("validated node");
+            let at = input_position(model, node);
             let Some(triangle) = planes.facing(&master, at, in_face) else {
                 left_out.beside.push(node);
                 continue;
@@ -71,7 +71,7 @@ pub(crate) fn tie_slave_nodes(
             }
             let face = &master.faces[master.triangles[triangle].face];
             let corners: Vec<[f64; 3]> = (face.nodes.iter())
-                .map(|&n| model.node(n).expect("validated node"))
+                .map(|&n| input_position(model, n))
                 .collect();
             let foot = project(face.shape, &corners, at);
             if tie.adjust {
@@ -92,7 +92,8 @@ pub(crate) fn tie_slave_nodes(
                     left_out.taken.push((node, dof));
                     continue;
                 }
-                equations.push(mpc(node, dof, &face.nodes, &foot.weights));
+                let tied = equations.push(mpc(node, dof, &face.nodes, &foot.weights));
+                tied.map_err(Error::Model)?;
             }
         }
         warnings.extend(left_out.warnings(&tie, in_face, tolerance));
@@ -103,18 +104,13 @@ pub(crate) fn tie_slave_nodes(
 /// The MPC that fixes `dof` of the slave node `node`, as the dependent DOF, to the nodes of
 /// its master face with their shape functions `weights` at the projection of the node.
 fn mpc(node: NodeId, dof: Dof, face_nodes: &[NodeId], weights: &[f64]) -> Equation {
-    let slave = EquationTerm {
-        node,
-        dof,
-        coefficient: 1.0,
-    };
     let master = face_nodes.iter().zip(weights);
-    let master = master.map(|(&node, &weight)| EquationTerm {
-        node,
-        dof,
-        coefficient: -weight,
-    });
-    Equation::homogeneous(std::iter::once(slave).chain(master).collect())
+    let master = master.map(|(&node, &weight)| term(node, dof, -weight));
+    Equation::homogeneous(
+        std::iter::once(term(node, dof, 1.0))
+            .chain(master)
+            .collect(),
+    )
 }
 
 /// The slave nodes of a tie in the order ccx ties them: those of a surface of faces by

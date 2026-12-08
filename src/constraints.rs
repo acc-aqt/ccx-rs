@@ -31,6 +31,29 @@ use nonlinear::{Before, NonlinearMpc};
 /// Independent terms with a smaller coefficient are dropped after cascading (cascade.c).
 const ZERO_COEFFICIENT: f64 = 1e-10;
 
+/// The smallest coefficient ccx lets a dependent DOF have when it picks one (equations.f,
+/// bounadd.f, mpcadd.f, usermpc.f) or keeps one (nonlinmpc.f). A transformed term's
+/// coefficient below this is also dropped from an `*EQUATION`.
+const SMALL_DEPENDENT_COEFFICIENT: f64 = 1e-5;
+
+fn term(node: NodeId, dof: Dof, coefficient: f64) -> EquationTerm {
+    EquationTerm {
+        node,
+        dof,
+        coefficient,
+    }
+}
+
+/// Where `node` is in the input. The cards have checked that it is defined.
+fn input_position(model: &Model, node: NodeId) -> [f64; 3] {
+    model.node(node).expect("validated node")
+}
+
+/// Where the nodes are in the input.
+fn coordinates<const N: usize>(model: &Model, nodes: [NodeId; N]) -> [[f64; 3]; N] {
+    nodes.map(|node| input_position(model, node))
+}
+
 /// u = Σ coefficient·u_free[equation] + offset.
 #[derive(Debug, Clone, Default)]
 pub struct Affine {
@@ -283,13 +306,9 @@ impl DofMap {
     }
 }
 
-/// A transformed term's coefficient below this is dropped from an `*EQUATION`, and is not
-/// eligible for the dependent side of an `*EQUATION` or a transformed SPC.
-const SMALL_DEPENDENT_COEFFICIENT: f64 = 1e-5;
-
 /// The deck's MPCs in the order ccx makes them, every term in global DOFs: the `*EQUATION`
 /// constraints, added through `add`, which does the rewrite of transformed-node terms, and
-/// the MPCs the other constraint cards generate, added through `push`.
+/// the MPCs the other constraint cards generate, added through `push` and `push_at_input`.
 #[derive(Debug, Clone, Default)]
 pub struct Equations {
     list: Vec<Equation>,
@@ -320,31 +339,54 @@ impl Equations {
         terms: &[EquationTerm],
     ) -> std::result::Result<(), String> {
         let terms = self.expand_transformed_terms(model, terms)?;
-        let dependent = terms[0];
-        if self.is_dependent(dependent.node, dependent.dof) {
-            return Err(format!(
-                "node {} in direction {} is the dependent DOF of two different equations",
-                dependent.node, dependent.dof
-            ));
-        }
-        self.push(Equation::homogeneous(terms));
-        Ok(())
+        self.push(Equation::homogeneous(terms))
     }
 
-    /// Adds an MPC as it is: its terms in global DOFs, the dependent DOF first. The caller
-    /// sees to it that no earlier MPC has that dependent DOF.
-    pub fn push(&mut self, equation: Equation) {
+    /// Adds an MPC as it is: its terms in global DOFs, the dependent DOF first. That an
+    /// earlier MPC has that dependent DOF is an error; ccx leaves such an MPC out, with a
+    /// warning or without one. The error is the message for the card.
+    pub fn push(&mut self, equation: Equation) -> std::result::Result<(), String> {
         let dependent = equation.dependent();
-        self.dependents.insert((dependent.node, dependent.dof));
+        if !self.dependents.insert((dependent.node, dependent.dof)) {
+            return Err(format!(
+                "DOF {} of node {} is already the dependent DOF of an MPC",
+                dependent.dof, dependent.node
+            ));
+        }
         self.list.push(equation);
+        Ok(())
     }
 
     /// Adds an MPC that an iterating step linearises anew at its displacements; `equation`
     /// is what it is at the input coordinates, for a step that does not iterate.
-    pub(crate) fn push_nonlinear(&mut self, equation: Equation, mpc: NonlinearMpc) {
-        self.nonlinear.push((self.list.len(), mpc));
+    pub(crate) fn push_nonlinear(
+        &mut self,
+        equation: Equation,
+        mpc: NonlinearMpc,
+    ) -> std::result::Result<(), String> {
+        let index = self.list.len();
+        self.push(equation)?;
+        self.nonlinear.push((index, mpc));
         self.residuals.push(0.0);
-        self.push(equation);
+        Ok(())
+    }
+
+    /// Adds a nonlinear MPC with its linearisation at the input coordinates as its equation
+    /// there: what a step that does not iterate solves with, and what gives the MPC its
+    /// dependent DOF for the cards that follow.
+    pub(crate) fn push_at_input(
+        &mut self,
+        model: &Model,
+        mut mpc: NonlinearMpc,
+    ) -> std::result::Result<(), String> {
+        let at_rest = vec![[0.0; 3]; model.nodes.len()];
+        let before = Before {
+            terms: &[],
+            taken: &|_, _| false,
+            point: StepPoint::END,
+        };
+        let linearisation = mpc.linearised(model, &at_rest, before)?;
+        self.push_nonlinear(linearisation.equation(&at_rest), mpc)
     }
 
     /// What each nonlinear MPC was violated by when it was linearised last, in their order.
@@ -586,7 +628,8 @@ impl SpcSet {
                 dof,
                 coefficient: -1.0,
             });
-            set.equations.push(Equation::homogeneous(terms));
+            let pushed = set.equations.push(Equation::homogeneous(terms));
+            pushed.map_err(Error::Model)?;
             set.prescribed.push(((hidden_node, dof), value));
         }
         Ok(set)
@@ -726,14 +769,6 @@ mod tests {
             [1.0, 1.0, 0.0],
             [-1.0, 1.0, 0.0],
         );
-    }
-
-    fn term(node: NodeId, dof: Dof, coefficient: f64) -> EquationTerm {
-        EquationTerm {
-            node,
-            dof,
-            coefficient,
-        }
     }
 
     /// The equations of `model`, each added as written.
@@ -884,7 +919,7 @@ mod tests {
 
         assert_eq!(
             equations.add(&model, &[term(1, 1, 2.0), term(3, 1, -1.0)]),
-            Err("node 1 in direction 1 is the dependent DOF of two different equations".into())
+            Err("DOF 1 of node 1 is already the dependent DOF of an MPC".into())
         );
         let map = DofMap::new(&model, &equations, &Step::default()).unwrap();
         let s = solution(&map);
@@ -936,7 +971,8 @@ mod tests {
             terms: vec![term(2, 1, -2.0), term(1, 1, 2.0)],
             residual: 0.5,
         };
-        equations.push_nonlinear(at_input, NonlinearMpc::Given(linearised));
+        let pushed = equations.push_nonlinear(at_input, NonlinearMpc::Given(linearised));
+        pushed.unwrap();
         equations
     }
 
@@ -1004,7 +1040,8 @@ mod tests {
             terms: vec![term(2, 1, -1.0), term(1, 1, 1.0)],
             residual: 0.0,
         };
-        equations.push_nonlinear(at_input, NonlinearMpc::Given(linearised));
+        let pushed = equations.push_nonlinear(at_input, NonlinearMpc::Given(linearised));
+        pushed.unwrap();
         let at_rest = vec![[0.0; 3]; model.nodes.len()];
 
         let Err(error) =

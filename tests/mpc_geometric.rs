@@ -240,7 +240,7 @@ fn what_a_geometric_mpc_cannot_be_made_from_is_an_error() {
         ),
         (
             "*EQUATION\n2\n13,2,1.,5,2,-1.\n*MPC\nSTRAIGHT,5,6,13\n",
-            "node 13 in direction 2 is the dependent DOF of another MPC already",
+            "DOF 2 of node 13 is already the dependent DOF of an MPC",
             &format!("line {}", BEFORE_LINE + 3),
         ),
     ];

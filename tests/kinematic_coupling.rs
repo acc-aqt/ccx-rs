@@ -411,7 +411,10 @@ fn a_surface_node_that_another_constraint_card_already_governs_is_an_error() {
     // ccx reads *COUPLING first, so its *EQUATION would be the one to fail; either way the
     // DOF has two constraints.
     let result = solve_text("taken.inp", &cube(&format!("{equation}{TOP_FOLLOWS}"), ""));
-    assert_fails_with(result, &["node 7", "direction 2"]);
+    assert_fails_with(
+        result,
+        &["DOF 2 of node 7 is already the dependent DOF of an MPC"],
+    );
     let transform = "*TRANSFORM,NSET=BOTTOM\n1,1,0,-1,1,0\n*TRANSFORM,NSET=REF\n1,1,0,-1,1,0\n";
     assert_fails_with(
         solve_text(

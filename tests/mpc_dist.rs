@@ -151,7 +151,7 @@ fn what_a_dist_mpc_cannot_be_made_from_is_an_error() {
         ),
         (
             "*EQUATION\n2\n7,3,1.,5,3,-1.\n*MPC\nDIST,7,7,7,3,3,3,9\n",
-            "node 7 in direction 3 is the dependent DOF of another MPC already",
+            "DOF 3 of node 7 is already the dependent DOF of an MPC",
             &format!("line {}", BEFORE_LINE + 3),
         ),
         (

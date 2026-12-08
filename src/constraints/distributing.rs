@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use super::input_position;
 use crate::elements::face_samples;
 use crate::material::{cross, dot, symmetric_eigen};
 use crate::model::{DistributingCoupling, Dof, Model, NodeId, NodeShare, Transform};
@@ -18,7 +19,7 @@ pub(crate) fn distribute_over_surface(
     surface: &str,
     orientation: Option<Transform>,
 ) -> DistributingCoupling {
-    let position = |node: NodeId| model.node(node).expect("validated node");
+    let position = |node: NodeId| input_position(model, node);
     let weights = area_weights(model, surface);
     let mut centre = [0.0; 3];
     for (&node, &weight) in &weights {
@@ -119,7 +120,7 @@ fn area_weights(model: &Model, surface: &str) -> BTreeMap<NodeId, f64> {
         let coords: Vec<[f64; 3]> = element
             .nodes
             .iter()
-            .map(|&node| model.node(node).expect("validated node"))
+            .map(|&node| input_position(model, node))
             .collect();
         let (local, samples) = face_samples(element.kind, &coords, face);
         let mut nodal = vec![0.0; local.len()];

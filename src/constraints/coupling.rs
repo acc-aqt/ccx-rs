@@ -1,13 +1,10 @@
 //! `*COUPLING` with `*KINEMATIC` (ccx couplings.f, mpcadd.f): the nodes of a surface follow
 //! the reference node as a rigid body in the chosen DOFs.
 
-use super::Equations;
-use super::rigid::fix_rigidly;
-use crate::model::{Dof, Equation, EquationTerm, KinematicCoupling, Model, NodeId};
+use super::rigid::{RigidMpc, fix_rigidly};
+use super::{Equations, SMALL_DEPENDENT_COEFFICIENT, input_position, term};
+use crate::model::{Dof, Equation, KinematicCoupling, Model, NodeId};
 
-/// A local direction ties a DOF as dependent DOF only if its component is at least this
-/// (ccx mpcadd.f).
-const SMALLEST_DEPENDENT_COMPONENT: f64 = 1e-5;
 /// Components below this get no term (ccx mpcadd.f).
 const ZERO_COMPONENT: f64 = 1e-30;
 
@@ -21,14 +18,19 @@ pub(crate) fn couple_kinematically(
     mut coupling: KinematicCoupling,
 ) -> Result<(), String> {
     let (reference, nodes) = (coupling.reference, coupling.nodes.clone());
-    let position = |model: &Model, node| model.node(node).expect("validated node");
-    let rotation = new_node(model, position(model, reference));
+    let rotation = new_node(model, input_position(model, reference));
     coupling.rotation = rotation;
+    let follows = |node, dof| RigidMpc {
+        reference,
+        rotation,
+        node,
+        dof,
+    };
     if coupling.orientation.is_some() {
         for &node in &nodes {
-            let duplicate = new_node(model, position(model, node));
+            let duplicate = new_node(model, input_position(model, node));
             for dof in 1..=3 {
-                fix_rigidly(model, equations, reference, rotation, duplicate, dof);
+                fix_rigidly(model, equations, follows(duplicate, dof))?;
             }
             coupling.duplicates.push(duplicate);
         }
@@ -36,23 +38,22 @@ pub(crate) fn couple_kinematically(
     for &(first, last) in &coupling.dofs {
         for (index, &node) in nodes.iter().enumerate() {
             for dof in first..=last {
-                // ccx leaves the constraint out without a word.
-                let taken = || {
-                    format!(
-                        "node {node} of the surface cannot follow the reference node in \
-                         direction {dof}: its DOFs are already dependent DOFs of MPCs, \
-                         which is not supported"
-                    )
-                };
+                // ccx leaves out a constraint that has no dependent DOF left, without a word.
                 match &coupling.orientation {
-                    None if equations.is_dependent(node, dof) => return Err(taken()),
-                    None => fix_rigidly(model, equations, reference, rotation, node, dof),
+                    None => fix_rigidly(model, equations, follows(node, dof))?,
                     Some(orientation) => {
-                        let axes = orientation.axes_at(position(model, node));
+                        let axes = orientation.axes_at(input_position(model, node));
                         let along = axes.map(|row| row[dof - 1]);
                         let duplicate = coupling.duplicates[index];
                         let link = local_link(equations, node, duplicate, along);
-                        equations.push(link.ok_or_else(taken)?);
+                        let link = link.ok_or_else(|| {
+                            format!(
+                                "node {node} of the surface cannot follow the reference node \
+                                 in the local direction {dof}: its DOFs are already dependent \
+                                 DOFs of MPCs, which is not supported"
+                            )
+                        })?;
+                        equations.push(link)?;
                     }
                 }
             }
@@ -77,18 +78,16 @@ fn local_link(
     // another DOF than this, which changes the result by round-off only.
     by_size.sort_by(|&a, &b| along[b - 1].abs().total_cmp(&along[a - 1].abs()));
     let dependent = by_size.iter().position(|&dof| {
-        !equations.is_dependent(node, dof) && along[dof - 1].abs() >= SMALLEST_DEPENDENT_COMPONENT
+        !equations.is_dependent(node, dof) && along[dof - 1].abs() >= SMALL_DEPENDENT_COEFFICIENT
     })?;
     let dofs = (0..3).map(|shift| by_size[(dependent + shift) % 3]);
     let dofs = dofs.filter(|&dof| along[dof - 1].abs() >= ZERO_COMPONENT);
     let terms = dofs.flat_map(|dof| {
         let coefficient = along[dof - 1];
-        let term = |node, coefficient| EquationTerm {
-            node,
-            dof,
-            coefficient,
-        };
-        [term(node, coefficient), term(duplicate, -coefficient)]
+        [
+            term(node, dof, coefficient),
+            term(duplicate, dof, -coefficient),
+        ]
     });
     Some(Equation::homogeneous(terms.collect()))
 }
