@@ -1029,6 +1029,21 @@ fn a_tie_onto_a_curved_face_of_six_nodes_matches_ccx() {
     common::assert_deck_matches_ccx("tie_c3d10_master");
 }
 
+/// A cube loaded through a reference node away from it, coupled by single nodes and a node
+/// set with different weights, one of them negative; the reference node is printed.
+#[test]
+fn a_distributing_coupling_with_unequal_weights_matches_ccx() {
+    common::assert_deck_matches_ccx("distcoup_weights");
+}
+
+/// The cantilever loaded through the reference node of a `*DISTRIBUTING COUPLING`, with
+/// negative weights on the corner nodes of the C3D20R faces.
+#[test]
+fn benchmark_coupled_cantilevers_match_ccx() {
+    common::assert_deck_matches_ccx("coupled_cantilever_c3d20r_n2");
+    common::assert_deck_matches_ccx("coupled_cantilever_c3d8_n4");
+}
+
 /// Two concentric cylinders tied on a curved interface, with meshes that do not match
 /// around it; on C3D8 through `POSITION TOLERANCE`.
 #[test]

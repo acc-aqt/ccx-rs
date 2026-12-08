@@ -293,6 +293,9 @@ pub struct Model {
     pub nodes: Vec<Option<[f64; 3]>>,
     pub elements: Vec<Element>,
     pub element_index: HashMap<ElementId, usize>,
+    /// The `DCOUP3D` elements by their reference node, which is all they are: they have no
+    /// stiffness and no output, so they are kept out of `elements`.
+    pub coupling_elements: HashMap<ElementId, NodeId>,
     pub node_sets: HashMap<String, Vec<NodeId>>,
     pub element_sets: HashMap<String, Vec<ElementId>>,
     /// Element-face surfaces: (element, 1-based face), input order, duplicates kept.
@@ -484,6 +487,11 @@ impl Model {
         let mut couplings = self.kinematic_couplings.iter();
         let coupling = couplings.find(|coupling| coupling.reference == reference)?;
         Some(coupling.rotation)
+    }
+
+    /// Whether `id` is an element of the deck, of any type.
+    pub fn has_element(&self, id: ElementId) -> bool {
+        self.element_index.contains_key(&id) || self.coupling_elements.contains_key(&id)
     }
 
     pub fn node(&self, id: NodeId) -> Option<[f64; 3]> {

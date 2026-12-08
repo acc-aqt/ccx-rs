@@ -389,10 +389,8 @@ impl DeckReader {
             return Ok(vec![*index]);
         }
         let ids = self
-            .model
-            .element_sets
-            .get(field)
-            .ok_or_else(|| data.error(format!("element set {field} is not defined")))?;
+            .solid_element_set(field)
+            .map_err(|message| data.error(message))?;
         Ok(ids.iter().map(|id| self.model.element_index[id]).collect())
     }
 
@@ -517,8 +515,12 @@ impl DeckReader {
             .element_sets
             .get(set)
             .ok_or_else(|| card.error(format!("element set {set} is not defined")))?;
+        // A section on a DCOUP3D element is accepted and has no effect (ccx calinput.f: the
+        // element needs no material).
         for id in ids {
-            let index = self.model.element_index[id];
+            let Some(&index) = self.model.element_index.get(id) else {
+                continue;
+            };
             // solidsections.f: an element listed in the distribution of the section's
             // orientation gets its own entry; every other element the first (default) one.
             let own = orientation.and_then(|default| {

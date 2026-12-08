@@ -19,6 +19,8 @@ DECKS = [
     ("cantilever_sections", "C3D20R", 2),
     ("concentric_cylinders", "C3D20", 4),
     ("concentric_cylinders_outer_slave", "C3D20", 4),
+    ("coupled_cantilever", "C3D20R", 2),
+    ("coupled_cantilever", "C3D8", 4),
     ("coupling_end_moment", "C3D20R", 2),
     ("coupling_end_moment", "C3D8", 4),
     ("elastica_cantilever", "C3D20R", 2),

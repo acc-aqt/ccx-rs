@@ -44,9 +44,8 @@ impl DeckReader {
     pub(super) fn read_element_print(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["ELSET", "TOTALS", "GLOBAL", "FREQUENCY"])?;
         let set = card.required_param("ELSET")?.to_string();
-        if !self.model.element_sets.contains_key(&set) {
-            return Err(card.error(format!("element set {set} is not defined")));
-        }
+        self.solid_element_set(&set)
+            .map_err(|message| card.error(message))?;
         let totals = totals_param(card)?;
         // ccx elprints.f defaults to the material axes of oriented elements.
         let global = global_param(card, false)?;

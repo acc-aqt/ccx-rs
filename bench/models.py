@@ -61,6 +61,7 @@ MEDIA = {
 
 SKIPPED = {
     "cantilever_sections": "same model as cantilever (one extra print request)",
+    "coupled_cantilever": "same model as cantilever (loaded through a reference node)",
     "concentric_cylinders": "same shape as lame, in two bodies",
     "coupling_end_moment": "same shape as cantilever, with one node outside the mesh",
     "concentric_cylinders_outer_slave": "same shape as lame, in two bodies",

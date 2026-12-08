@@ -75,6 +75,10 @@ note = "One constant value (used by GRAV and CENTRIF loads). No temperature depe
 partial = true
 note = "The number of state variables per integration point, one integer on one data line. As in ccx the largest value of the deck is the number of values every integration point and node gets in the SDV output, zeros beyond what its law keeps. A user material that keeps state variables (SINGLE_CRYSTAL 60, SINGLE_CRYSTAL_CREEP 24) needs the card in its own material with at least that value: a smaller value or no card is an error, where ccx does not check. Parameters are errors."
 
+[items."*DISTRIBUTING COUPLING"]
+partial = true
+note = "ELSET=, the set of the one DCOUP3D element whose node is the reference node, and lines of a node or node set with its weight, before the first step. Per direction one MPC makes the weighted mean displacement of the listed nodes the displacement of the reference node, the first listed node being the dependent one (ccx distributingcouplings.f); a force on the reference node so reaches the nodes in proportion to their weights. As in ccx the card may stand before the sets it names. No node listed twice on one card and no reference node among the listed nodes (ccx 2.24 keeps the two terms apart and loses a part of the load), no zero weight on the first node, no card in a step."
+
 [items."*DISTRIBUTION"]
 partial = true
 note = "Rectangular element orientations for an *ORIENTATION used by a *SOLID SECTION, one per element or element set. No TABLE=, LOCATION=, cylindrical systems or per-integration-point orientations."
@@ -102,6 +106,9 @@ note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature;
 [items."*ELEMENT"]
 partial = true
 note = "TYPE= one of the supported element types, with ELSET=. No PARENT=."
+
+[items."DCOUP3D"]
+note = "The one-node element that names the reference node of a *DISTRIBUTING COUPLING: it has no stiffness, needs no *SOLID SECTION (one is accepted) and is not written to the .frd, as in ccx. A set that holds one is taken by *SOLID SECTION and *DISTRIBUTING COUPLING only."
 
 [items."*EQUATION"]
 partial = true
@@ -585,6 +592,11 @@ text = "For surface-to-surface contact ccx fits the contact values of a slave fa
 render = ["report"]
 title = "Hertz contact: radius and peak pressure from the nodal stress"
 text = "The hertz benchmark presses a sphere on a flat of the same material (two meshes that do not match, surface-to-surface penalty contact, slope 1e9) and compares the contact radius and the peak pressure with Hertz's closed form. Both are read from the nodal normal stress of the .frd on the surface of the sphere: p^2 falls linearly in r^2 from p0^2 at the centre to zero at the contact radius, so both follow from the least-squares line through p^2 over r^2 of the nodes with p above half the largest value. A node spacing cannot resolve the edge of the contact area, and no contact output is used. The quadratic elements are within 3 % on the finest mesh (C3D20 within 1 %); the linear ones carry waivers where the nodal stress on the contact surface is too rough. ccx-rs and ccx 2.24 take the same iterations on every deck. On C3D6 at n = 16 the step ends with tension in the contact area and both append the zero-size increment. The limit is 5 % and the rates are only reported: the half-space of the closed form is cut off at 10 contact radii and the penalty leaves a penetration of 0.07 % of the approach."
+
+[[comparison_notes]]
+render = ["report"]
+title = "Coupled cantilever: the end shear through a reference node"
+text = "The coupled_cantilever benchmark is the cantilever benchmark with its end shear P as one force on a reference node, the node of a DCOUP3D element: a *DISTRIBUTING COUPLING lists the nodes of the end face with the consistent nodal loads of the parabolic shear, divided by P, as weights (negative on the corner nodes of the quadratic faces). Its MPCs pass the force on to the nodes in proportion to the weights, so the model has the nodal loads and the solution of the cantilever benchmark. The tip deflection is the displacement of the reference node, the weighted mean of the end face, read from the .dat file; with nu = 0 the exact deflection is the same at every node of the end face, so that mean is the Timoshenko value. ccx-rs and ccx 2.24 agree within the gate on every deck of the eight element types. The root stress equals that of the cantilever benchmark, the deflection differs from its mean over the tip line by less than 2e-5 of the exact value, and the benchmark carries the waivers of the cantilever (linear tetrahedra and wedges, the nodal stress of C3D8R)."
 
 [[comparison_notes]]
 render = ["report"]

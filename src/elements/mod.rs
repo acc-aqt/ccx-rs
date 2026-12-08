@@ -18,7 +18,7 @@ mod tet;
 
 use c3d20::Integration;
 pub use face::{Face, FaceSample, FaceShape, QUAD4_CORNERS, sample as face_sample};
-pub use spec::{ElementType, ErrorHeuristic};
+pub use spec::{COUPLING_ELEMENT_LABEL, ElementType, ErrorHeuristic, supported_element_labels};
 
 pub use crate::material::Kinematics;
 use crate::material::{Axes, ElasticityMatrix, MaterialLaw, Response, Time, dot};
