@@ -272,6 +272,7 @@ fn write_element_print(
         ElementOutput::StateVariables => "internal state variables (elem, integ.pnt.,values)",
         ElementOutput::Coordinates => "global coordinates (elem, integ.pnt.,x,y,z)",
         ElementOutput::Centrifugal => "centrifugal force(element,omega square)",
+        ElementOutput::EnergyDensity => "internal energy density (elem, integ.pnt.,energy)",
         ElementOutput::InternalEnergy => unreachable!("written above"),
     };
     let blank = match request.output {
@@ -294,8 +295,9 @@ fn write_element_print(
             write_point_tensors(out, model, request, ids, result, |p| p.strain)
         }
         ElementOutput::EquivalentPlasticStrain => {
-            write_equivalent_plastic_strains(out, model, ids, result)
+            write_point_scalars(out, model, ids, result, |p| p.equivalent_plastic_strain())
         }
+        ElementOutput::EnergyDensity => write_point_scalars(out, model, ids, result, |p| p.energy),
         ElementOutput::StateVariables => write_state_variables(out, model, ids, result),
         ElementOutput::Coordinates => write_point_coordinates(out, model, ids),
         ElementOutput::Centrifugal => write_centrifugal_speeds(out, step, ids),
@@ -428,17 +430,18 @@ fn write_point_tensors(
     }
 }
 
-/// printoutint.f: the equivalent plastic strain of each integration point.
-fn write_equivalent_plastic_strains(
+/// printoutint.f: one value of each integration point (PEEQ, ENER).
+fn write_point_scalars(
     out: &mut String,
     model: &Model,
     ids: &[usize],
     result: &StepResult,
+    scalar: impl Fn(&IntegrationPointResult) -> f64,
 ) {
     for &id in ids {
         let points = &result.integration_points[model.element_index[&id]];
         for (index, point) in points.iter().enumerate() {
-            let value = point.equivalent_plastic_strain();
+            let value = scalar(point);
             writeln!(out, "{id:>10} {:>3}{}", index + 1, e13_6_columns(&[value])).unwrap();
         }
     }

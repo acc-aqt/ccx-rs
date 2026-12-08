@@ -2,6 +2,7 @@
 
 use super::cards::{Card, DataLine};
 use super::{DeckReader, positive_id};
+use crate::elements::COUPLING_ELEMENT_LABEL;
 use crate::error::Result;
 use crate::model::{Element, ElementType};
 
@@ -30,6 +31,9 @@ impl DeckReader {
     pub(super) fn read_elements(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["TYPE", "ELSET"])?;
         let label = card.required_param("TYPE")?;
+        if label == COUPLING_ELEMENT_LABEL {
+            return self.read_coupling_elements(card);
+        }
         let kind = ElementType::from_label(label)
             .ok_or_else(|| card.error(format!("unsupported element type {label}")))?;
         let set = card.param("ELSET").map(str::to_string);
@@ -54,14 +58,12 @@ impl DeckReader {
                 nodes.push(node);
                 field += 1;
             }
-            if self
-                .model
-                .element_index
-                .insert(id, self.model.elements.len())
-                .is_some()
-            {
+            if self.model.has_element(id) {
                 return Err(first.error(format!("element {id} is defined twice")));
             }
+            self.model
+                .element_index
+                .insert(id, self.model.elements.len());
             self.model.elements.push(Element {
                 id,
                 kind,
@@ -75,6 +77,29 @@ impl DeckReader {
                     .entry(set.clone())
                     .or_default()
                     .push(id);
+            }
+        }
+        Ok(())
+    }
+
+    /// `*ELEMENT, TYPE=DCOUP3D`: one line `element, reference node` per element.
+    fn read_coupling_elements(&mut self, card: &Card) -> Result<()> {
+        for data in &card.data {
+            let id = positive_id(data, 0)?;
+            if data.fields.len() != 2 {
+                return Err(data.error(format!("element {id} needs 1 node")));
+            }
+            let node = positive_id(data, 1)?;
+            if self.model.node(node).is_none() {
+                return Err(data.error(format!("element {id} uses undefined node {node}")));
+            }
+            if self.model.has_element(id) {
+                return Err(data.error(format!("element {id} is defined twice")));
+            }
+            self.model.coupling_elements.insert(id, node);
+            if let Some(set) = card.param("ELSET") {
+                let sets = &mut self.model.element_sets;
+                sets.entry(set.to_string()).or_default().push(id);
             }
         }
         Ok(())
@@ -133,7 +158,7 @@ impl DeckReader {
         let last = usize::try_from(last).unwrap_or(0).min(highest);
         Ok((first..=last)
             .step_by(increment)
-            .filter(|&id| kind == SetKind::Node || self.model.element_index.contains_key(&id))
+            .filter(|&id| kind == SetKind::Node || self.model.has_element(id))
             .collect())
     }
 
@@ -169,7 +194,7 @@ impl DeckReader {
         // them with zero results); element sets only hold defined elements.
         let defined = match kind {
             SetKind::Node => id <= self.highest_id(kind),
-            SetKind::Element => self.model.element_index.contains_key(&id),
+            SetKind::Element => self.model.has_element(id),
         };
         if !defined {
             return Err(data.error(format!("{} {id} in set {set} is not defined", kind.noun())));
@@ -180,7 +205,14 @@ impl DeckReader {
     fn highest_id(&self, kind: SetKind) -> usize {
         match kind {
             SetKind::Node => self.model.nodes.len().saturating_sub(1),
-            SetKind::Element => self.model.element_index.keys().copied().max().unwrap_or(0),
+            SetKind::Element => {
+                let model = &self.model;
+                let ids = model
+                    .element_index
+                    .keys()
+                    .chain(model.coupling_elements.keys());
+                ids.copied().max().unwrap_or(0)
+            }
         }
     }
 

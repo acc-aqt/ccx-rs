@@ -304,11 +304,6 @@ impl StepHistory {
         self.amplitudes.get(name).cloned()
     }
 
-    /// True from the first `*STEP` on.
-    pub fn in_history_part(&self) -> bool {
-        self.open_step.is_some() || !self.finished.is_empty()
-    }
-
     /// Fails with the message for a `keyword` card outside a step.
     pub fn check_in_step(&self, keyword: &str) -> Result<(), String> {
         match self.open_step {
@@ -334,8 +329,8 @@ impl StepHistory {
             // ccx then still runs its nonlinear procedure, with small-strain elements.
             Some(false) if self.nonlinear_geometry => {
                 return Err(
-                    "unsupported NLGEOM=NO after a step with NLGEOM or a material \
-                            card that switches NLGEOM on"
+                    "unsupported NLGEOM=NO after a step with NLGEOM or a card that \
+                            switches NLGEOM on"
                         .into(),
                 );
             }
@@ -389,6 +384,13 @@ impl StepHistory {
         if let Some(nlgeom) = nlgeom {
             self.nonlinear_geometry = nlgeom;
         }
+    }
+
+    /// An `*MPC` card of a type that is nonlinear in every step (ccx mpcs.f, usermpc.f set
+    /// `iperturb(2)=1` and `iperturb(1)=2`): every step of the deck is solved by the
+    /// nonlinear procedure with NLGEOM. The card is read before the first step.
+    pub fn nonlinear_mpc(&mut self) {
+        self.nonlinear_geometry = true;
     }
 
     /// `*STATIC` with ccx's defaults and checks (statics.f). Returns ccx's warnings.
@@ -586,6 +588,11 @@ impl StepHistory {
         open.time_period = 1.0;
         open.procedure = Some(Procedure::NoAnalysis);
         Ok(())
+    }
+
+    /// True if the `*BOUNDARY` cards read so far prescribe `dof` of `node`.
+    pub fn has_boundary(&self, node: NodeId, dof: Dof) -> bool {
+        self.loads.boundaries.contains(&(node, dof))
     }
 
     /// Applies one load or boundary card. Only `*BOUNDARY` is allowed outside a step.

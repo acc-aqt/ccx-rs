@@ -1056,3 +1056,281 @@ fn tied_blocks_sheared_and_lifted_over_two_steps_match_ccx() {
 fn tied_blocks_sheared_under_nlgeom_match_ccx() {
     assert_contact_deck_matches_ccx("contact_tied_nlgeom");
 }
+
+#[test]
+fn a_refined_block_tied_to_a_cube_by_faces_matches_ccx() {
+    common::assert_deck_matches_ccx("tie_c3d8_refined");
+}
+
+/// ccx 2.24 leaves out a slave node beside the master face, one beyond the default
+/// tolerance, a DOF that an `*EQUATION` has as dependent DOF and one with a boundary
+/// condition in the first step.
+#[test]
+fn a_tie_that_leaves_slave_nodes_and_dofs_out_matches_ccx() {
+    common::assert_deck_matches_ccx("tie_left_out");
+}
+
+/// The default tolerance is taken from the master triangles of both ties together.
+#[test]
+fn two_ties_on_cube_and_wedge_faces_match_ccx() {
+    common::assert_deck_matches_ccx("tie_two_ties_wedges");
+}
+
+#[test]
+fn a_tie_onto_a_curved_face_of_six_nodes_matches_ccx() {
+    common::assert_deck_matches_ccx("tie_c3d10_master");
+}
+
+/// A cube loaded through a reference node away from it, coupled by single nodes and a node
+/// set with different weights, one of them negative; the reference node is printed.
+#[test]
+fn a_mean_displacement_coupling_with_unequal_weights_matches_ccx() {
+    common::assert_deck_matches_ccx("distcoup_weights");
+}
+
+/// The cantilever loaded through the reference node of a `*DISTRIBUTING COUPLING`, with
+/// negative weights on the corner nodes of the C3D20R faces.
+#[test]
+fn benchmark_coupled_cantilevers_match_ccx() {
+    common::assert_deck_matches_ccx("coupled_cantilever_c3d20r_n2");
+    common::assert_deck_matches_ccx("coupled_cantilever_c3d8_n4");
+}
+
+/// Two concentric cylinders tied on a curved interface, with meshes that do not match
+/// around it; on C3D8 through `POSITION TOLERANCE`.
+#[test]
+fn benchmark_tied_cylinders_match_ccx() {
+    common::assert_deck_matches_ccx("tied_cylinders_c3d20_n4");
+    common::assert_deck_matches_ccx("tied_cylinders_c3d8_n4");
+}
+
+/// A beam bent by a moment on the rotation node of its rigid end face; the reference and
+/// rotation nodes, which belong to no element, are printed.
+#[test]
+fn a_rigid_body_loaded_by_a_moment_on_its_rotation_node_matches_ccx() {
+    common::assert_deck_matches_ccx("rigid_body_moment");
+}
+
+/// Rotation and translation of a rigid body prescribed on its two nodes, then a force and a
+/// moment on them in a second step; the node set is defined after the card and holds the
+/// two nodes.
+#[test]
+fn a_rigid_body_moved_and_loaded_through_its_two_nodes_matches_ccx() {
+    common::assert_deck_matches_ccx("rigid_body_prescribed");
+}
+
+/// A cantilever bent through a rigid end face (bench/benchmarks.py).
+#[test]
+fn benchmark_rigid_end_moment_matches_ccx() {
+    common::assert_deck_matches_ccx("rigid_end_moment_c3d20r_n2");
+    common::assert_deck_matches_ccx("rigid_end_moment_c3d8_n4");
+}
+
+/// Moments on the DOFs 4 and 6 of the reference node, then its DOFs 1 to 5 fixed in one
+/// range and a rotation on DOF 6; `REF NODE=` is a node set, and the reference node, which
+/// belongs to no element, is printed.
+#[test]
+fn a_kinematic_coupling_loaded_and_turned_through_its_reference_node_matches_ccx() {
+    common::assert_deck_matches_ccx("kinematic_coupling_moment");
+}
+
+/// A surface of nodes that follows the reference node in two local directions of a
+/// rectangular orientation with an extra rotation.
+#[test]
+fn a_kinematic_coupling_in_the_local_directions_of_an_orientation_matches_ccx() {
+    common::assert_deck_matches_ccx("kinematic_coupling_oriented");
+}
+
+/// A distributing coupling whose reference node is printed: ccx gives it no displacement.
+/// The load changes over three steps.
+#[test]
+fn a_distributing_coupling_leaves_its_reference_node_where_it_is_as_in_ccx() {
+    common::assert_deck_matches_ccx("distributing_coupling_reference_node");
+}
+
+/// Faces of tetrahedra that do not lie in a plane, the load in the axes of an orientation,
+/// under NLGEOM.
+#[test]
+fn a_distributing_coupling_on_tetrahedra_with_an_orientation_under_nlgeom_matches_ccx() {
+    common::assert_deck_matches_ccx("distributing_coupling_tets_nlgeom");
+}
+
+/// Triangles and quadrilaterals of wedges in one surface, the load in the axes of a
+/// cylindrical orientation.
+#[test]
+fn a_distributing_coupling_on_two_sides_of_wedges_matches_ccx() {
+    common::assert_deck_matches_ccx("distributing_coupling_wedges");
+}
+
+/// A beam bent through a kinematic coupling that keeps its end face plane
+/// (bench/benchmarks.py).
+#[test]
+fn benchmark_coupling_end_moment_matches_ccx() {
+    common::assert_deck_matches_ccx("coupling_end_moment_c3d20r_n2");
+    common::assert_deck_matches_ccx("coupling_end_moment_c3d8_n4");
+}
+
+/// A beam bent through a distributing coupling on its end face (bench/benchmarks.py).
+#[test]
+fn benchmark_distributing_end_moment_matches_ccx() {
+    common::assert_deck_matches_ccx("distributing_end_moment_c3d20r_n2");
+    common::assert_deck_matches_ccx("distributing_end_moment_c3d8_n4");
+}
+
+#[test]
+fn internal_energy_density_of_isotropic_and_orthotropic_elastic_elements_matches_ccx() {
+    common::assert_deck_matches_ccx("el_print_ener");
+}
+
+#[test]
+fn mean_rotations_about_three_axes_prescribed_loaded_and_measured_match_ccx() {
+    common::assert_deck_matches_ccx("meanrot_three_axes");
+}
+
+/// ENER (and ELSE) in a step with NLGEOM between two steps that do not iterate.
+#[test]
+fn internal_energy_density_under_nlgeom_matches_ccx() {
+    common::assert_deck_matches_ccx("el_print_ener_nlgeom");
+}
+
+/// Mean rotations under NLGEOM: one loaded by a moment, one measuring and then prescribed,
+/// after a step that does not iterate.
+#[test]
+fn mean_rotations_loaded_measured_and_prescribed_under_nlgeom_match_ccx() {
+    common::assert_deck_matches_ccx("meanrot_nlgeom_moment");
+}
+
+/// A mean rotation whose dependent DOF loses its coefficient as the nodes turn takes the
+/// other direction of its node, keeps it while it can, and goes back.
+#[test]
+fn a_mean_rotation_that_changes_its_dependent_dof_under_nlgeom_matches_ccx() {
+    common::assert_deck_matches_ccx("meanrot_nlgeom_dependent_change");
+}
+
+/// The mean rotation of a cross section of a bent cantilever (bench/benchmarks.py).
+#[test]
+fn benchmark_mean_rotation_bending_matches_ccx() {
+    common::assert_deck_matches_ccx("mean_rotation_bending_c3d20r_n2");
+    common::assert_deck_matches_ccx("mean_rotation_bending_c3d8_n4");
+}
+
+/// A rigid body under NLGEOM, bent by a moment on its rotation node and then twisted and
+/// pulled through its two nodes: the nonlinear MPCs are linearised anew in every iteration.
+#[test]
+fn a_rigid_body_loaded_and_turned_by_finite_rotations_matches_ccx() {
+    common::assert_deck_matches_ccx("rigid_body_nlgeom");
+}
+
+/// An NLGEOM step after a step that does not iterate starts with the rigid body constraints
+/// violated by what the linear MPCs left out.
+#[test]
+fn a_rigid_body_in_an_nlgeom_step_after_a_linear_step_matches_ccx() {
+    common::assert_deck_matches_ccx("rigid_body_nlgeom_after_linear");
+}
+
+/// A bar pulled through a `*MPC` BEAM link on its end face, which a `*MPC` PLANE keeps plane
+/// (bench/benchmarks.py).
+#[test]
+fn benchmark_linked_bar_matches_ccx() {
+    common::assert_deck_matches_ccx("linked_bar_c3d8_n2");
+    common::assert_deck_matches_ccx("linked_bar_c3d10_n1");
+}
+
+/// `*MPC` STRAIGHT with a node that is not on its line in the input: the violation is taken
+/// away in proportion to the step, and the step after starts from what it left.
+#[test]
+fn a_straight_mpc_that_starts_off_its_line_matches_ccx() {
+    common::assert_deck_matches_ccx("mpc_straight_off_line");
+}
+
+/// `*MPC` BEAM to a node without elements that is moved, over two steps.
+#[test]
+fn a_beam_mpc_dragged_by_a_moved_node_matches_ccx() {
+    common::assert_deck_matches_ccx("mpc_beam_swings");
+}
+
+/// `*MPC` PLANE whose plane turns until it holds the dependent direction of its MPCs: they
+/// take another dependent DOF, the equations are made anew and the displacements put on
+/// them, in the iterations of the last increment of step 1; step 2 goes on from there.
+#[test]
+fn a_plane_mpc_that_changes_its_dependent_dof_matches_ccx() {
+    common::assert_deck_matches_ccx("mpc_plane_turns");
+}
+
+/// `*MPC` STRAIGHT whose line turns across the direction its MPCs are made for: ccx stops
+/// when it changes their dependent DOFs, ccx-rs where the first of them would change.
+#[test]
+fn a_straight_mpc_whose_line_turns_across_its_direction_stops_like_ccx() {
+    common::assert_failing_deck_matches_ccx(
+        "mpc_straight_turns_fails",
+        &["*MPC STRAIGHT has turned across direction 3"],
+    );
+}
+
+/// `*MPC` DIST linked on the way of a pull whose increments grow, and a step with it linked.
+#[test]
+fn a_dist_mpc_that_is_linked_on_the_way_matches_ccx() {
+    common::assert_deck_matches_ccx("mpc_dist_links");
+}
+
+/// `*MPC` DIST with its nodes beyond the distance in the input: linked in the first
+/// increment, then freed, linked and freed again over three steps.
+#[test]
+fn a_dist_mpc_that_is_freed_and_linked_again_matches_ccx() {
+    common::assert_deck_matches_ccx("mpc_dist_frees");
+}
+
+/// A step that starts with a linked `*MPC` DIST violated by another amount than at its last
+/// linearisation in the step before: its first iteration is a linear one.
+#[test]
+fn a_step_that_starts_with_a_linked_dist_mpc_matches_ccx() {
+    common::assert_deck_matches_ccx("mpc_dist_linked_step_start");
+}
+
+/// `*MPC` DIST linked in an increment that is cut back: the reattempt keeps it linked.
+#[test]
+fn a_dist_mpc_linked_in_an_increment_that_is_cut_back_matches_ccx() {
+    common::assert_deck_matches_ccx("mpc_dist_cut_back");
+}
+
+/// A bar whose middle half `*MPC` DIST keeps from stretching (bench/benchmarks.py).
+#[test]
+fn benchmark_limited_bar_matches_ccx() {
+    common::assert_deck_matches_ccx("limited_bar_c3d8_n2");
+    common::assert_deck_matches_ccx("limited_bar_c3d6_n1");
+}
+
+/// A cantilever rolled into a quarter circle by its rigid end face (bench/benchmarks.py).
+#[test]
+fn benchmark_rigid_end_roll_matches_ccx() {
+    common::assert_deck_matches_ccx("rigid_end_roll_c3d20r_n2");
+    common::assert_deck_matches_ccx("rigid_end_roll_c3d10_n1");
+}
+
+/// The mean rotation of the middle section of that cantilever (bench/benchmarks.py).
+#[test]
+fn benchmark_mean_rotation_roll_matches_ccx() {
+    common::assert_deck_matches_ccx("mean_rotation_roll_c3d20r_n2");
+    common::assert_deck_matches_ccx("mean_rotation_roll_c3d10_n1");
+}
+
+#[test]
+fn a_kinematic_coupling_loaded_and_turned_by_finite_rotations_matches_ccx() {
+    common::assert_deck_matches_ccx("kinematic_coupling_nlgeom");
+}
+
+#[test]
+fn a_homogeneous_mpc_on_a_fixed_dof_prints_zero_without_a_sign_like_ccx() {
+    // The gate compares numbers, for which -0 is 0; ccx 2.24 writes 0.000000E+00 here.
+    let deck = std::fs::read_to_string(common::repo_path("tests/decks/c3d8_single_cload.inp"))
+        .expect("read deck");
+    let deck = deck.replace("*BOUNDARY\n", "*EQUATION\n2\n2,1,1.,1,1,1.\n*BOUNDARY\n");
+    let run = common::run_deck("signless_zero", &deck);
+    assert!(run.succeeded(), "{}", run.stderr);
+    let (dat, frd) = (run.dat_text(), run.frd_text());
+    let of_node_2 = dat.lines().find(|line| line.starts_with("         2 "));
+    let of_node_2 = of_node_2.expect("node 2 is printed");
+    assert!(of_node_2.contains("  0.000000E+00"), "{of_node_2}");
+    assert!(!dat.contains("-0.000000E+00"), "{dat}");
+    assert!(!frd.contains("-0.00000E+00"), "{frd}");
+}

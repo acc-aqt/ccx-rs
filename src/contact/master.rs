@@ -27,7 +27,7 @@ fn face_triangles(shape: FaceShape) -> &'static [[usize; 3]] {
     }
 }
 
-pub(super) struct Triangle {
+pub(crate) struct Triangle {
     pub nodes: [NodeId; 3],
     /// Index of the master face it is a part of.
     pub face: usize,
@@ -35,12 +35,12 @@ pub(super) struct Triangle {
 
 /// An edge of the triangulation (ccx `ime`): the first triangle that has it and which of its
 /// corners lies opposite.
-pub(super) struct Edge {
+pub(crate) struct Edge {
     pub triangle: usize,
     pub opposite: usize,
 }
 
-pub(super) struct Master {
+pub(crate) struct Master {
     pub faces: Vec<SurfaceFace>,
     pub triangles: Vec<Triangle>,
     /// Per triangle, the triangle across the edge opposite each corner (ccx `imastop`).
@@ -126,13 +126,7 @@ impl Master {
         let mut planes = Vec::with_capacity(self.triangles.len());
         for triangle in &self.triangles {
             let corners = triangle.nodes.map(&position);
-            let mut centre = corners[0];
-            for corner in &corners[1..] {
-                for i in 0..3 {
-                    centre[i] += corner[i];
-                }
-            }
-            centres.push(centre.map(|c| c / 3.0));
+            centres.push(centre(&corners));
             planes.push(TrianglePlanes::new(
                 corners,
                 triangle.nodes.map(|n| normals[&n]),
@@ -143,6 +137,30 @@ impl Master {
             planes,
         }
     }
+
+    /// The triangulation at the nodal positions `position` as a tie searches it (ccx
+    /// updatecont.f): the edge planes stand perpendicular to their flat triangle.
+    pub fn flat_planes(&self, position: impl Fn(NodeId) -> [f64; 3]) -> Planes {
+        let corners = self.triangles.iter().map(|t| t.nodes.map(&position));
+        let (centres, planes) = corners
+            .map(|corners| (centre(&corners), TrianglePlanes::flat(corners)))
+            .unzip();
+        Planes {
+            centres: Nearest::new(centres),
+            planes,
+        }
+    }
+}
+
+/// The centre of gravity of a triangle, summed as ccx does.
+fn centre(corners: &[[f64; 3]; 3]) -> [f64; 3] {
+    let mut centre = corners[0];
+    for corner in &corners[1..] {
+        for i in 0..3 {
+            centre[i] += corner[i];
+        }
+    }
+    centre.map(|c| c / 3.0)
 }
 
 fn edge_key(a: NodeId, b: NodeId) -> (NodeId, NodeId) {
@@ -151,7 +169,7 @@ fn edge_key(a: NodeId, b: NodeId) -> (NodeId, NodeId) {
 
 /// A plane `normal · x + offset = 0`.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Plane {
+pub(crate) struct Plane {
     pub normal: [f64; 3],
     pub offset: f64,
 }
@@ -176,7 +194,7 @@ impl Plane {
 /// normal pointing out of the triangle. Neighbouring triangles share these edge planes, so the
 /// regions between them cover the space in front of a curved surface without gaps.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct TrianglePlanes {
+pub(crate) struct TrianglePlanes {
     pub edges: [Plane; 3],
     pub face: Plane,
 }
@@ -213,8 +231,26 @@ impl TrianglePlanes {
     }
 }
 
+impl TrianglePlanes {
+    /// ccx straighteq3d.f: the plane of a triangle and, for each corner, the plane through
+    /// the opposite edge perpendicular to the triangle, with its normal pointing out of it.
+    fn flat(corners: [[f64; 3]; 3]) -> Self {
+        let side = |from: usize, to: usize| -> [f64; 3] {
+            std::array::from_fn(|i| corners[to][i] - corners[from][i])
+        };
+        let (p12, p23, p31) = (side(0, 1), side(1, 2), side(2, 0));
+        let normal = unit(cross(p12, p23));
+        let edge_plane =
+            |edge: [f64; 3], on: usize| Plane::through(unit(cross(edge, normal)), corners[on]);
+        TrianglePlanes {
+            edges: [edge_plane(p23, 1), edge_plane(p31, 2), edge_plane(p12, 0)],
+            face: Plane::through(normal, corners[0]),
+        }
+    }
+}
+
 /// The triangulation of a master surface at given nodal positions.
-pub(super) struct Planes {
+pub(crate) struct Planes {
     /// Centre of gravity per triangle (ccx `cg`).
     centres: Nearest,
     planes: Vec<TrianglePlanes>,
@@ -223,6 +259,14 @@ pub(super) struct Planes {
 impl Planes {
     pub fn of(&self, triangle: usize) -> &TrianglePlanes {
         &self.planes[triangle]
+    }
+
+    /// Per triangle, the distance of its centre of gravity from the plane of its first edge.
+    pub fn centre_distances(&self) -> impl Iterator<Item = f64> + '_ {
+        let centres = self.centres.points().iter();
+        centres
+            .zip(&self.planes)
+            .map(|(centre, planes)| planes.edges[0].distance(*centre).abs())
     }
 
     /// The triangle a line through `point` along `direction` crosses (ccx neartriangle.f):

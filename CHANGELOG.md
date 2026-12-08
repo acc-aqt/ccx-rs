@@ -2,6 +2,10 @@
 
 All notable changes to ccx-rs are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and each minor release finishes one epic of the [roadmap](https://github.com/acc-aqt/ccx-rs/issues/71).
 
+## [0.2.0] - unreleased
+
+The epic [Constraints and kinematics (F)](https://github.com/acc-aqt/ccx-rs/issues/57) is being built. This entry is written when the epic is released ([docs/releases.md](docs/releases.md)).
+
 ## [0.1.0] - 2026-12-08
 
 First release. It ships four epics of the roadmap in one entry, because all of them were merged before the first tag: [Finish linear static (A)](https://github.com/acc-aqt/ccx-rs/issues/54), [Nonlinear core (C)](https://github.com/acc-aqt/ccx-rs/issues/58), [Material nonlinearity (D)](https://github.com/acc-aqt/ccx-rs/issues/59) and [Contact (E)](https://github.com/acc-aqt/ccx-rs/issues/60). The numbers behind this entry are in [bench/REPORT.md](bench/REPORT.md).

@@ -111,6 +111,28 @@ fn c3d10_cantilever_with_one_cell_through_the_depth_is_within_one_percent() {
     assert!(root.abs() < 0.05, "root stress error {root}");
 }
 
+/// The cantilever with its end shear on a reference node, coupled to the end face with the
+/// consistent nodal loads of the shear as weights: the reference node has the Timoshenko
+/// deflection, and the root carries the load.
+#[test]
+fn a_cantilever_loaded_through_a_reference_node_matches_timoshenko() {
+    let deflection = |name: &str| {
+        let out = run(name);
+        let reference = &out.dat.block(0, "displacements (vx,vy,vz)", "REF").rows;
+        let total = &out.dat.block(0, "total force (fx,fy,fz)", "ROOT").rows[0].values;
+        assert!(
+            (total[1] + 100.0).abs() < 1e-4,
+            "root reaction {total:?} must balance P"
+        );
+        relative_error(reference[0].values[1], CANTILEVER_TIP)
+    };
+
+    let tip = deflection("coupled_cantilever_c3d20r_n2");
+    assert!(tip.abs() < 1e-4, "C3D20R tip error {tip}");
+    let tip = deflection("coupled_cantilever_c3d8_n4");
+    assert!(tip.abs() < 0.035, "C3D8 tip error {tip}");
+}
+
 /// Elastica of a cantilever under a tip load of fixed direction with P L^2 / (E I) = 2
 /// (Bisshopp and Drucker 1945, tabulated by Mattiasson 1981): v/L = 0.49346, u/L = -0.16064.
 /// L = 10; the slender solid beam (L/H = 20) adds about 0.2% of shear and extension.
@@ -431,6 +453,303 @@ fn two_concentric_cylinders_in_contact_have_the_stresses_of_one_lame_cylinder() 
         assert!(hoop.abs() < 0.005, "{name}: hoop stress error {hoop}");
         assert!(ur.abs() < 1e-4, "{name}: displacement error {ur}");
     }
+}
+
+/// The two cylinders joined by a tie, the outer one as the slave: the same Lamé cylinder,
+/// with the radial stress sr(1.5) = A - B/2.25 at the interface. The curved faces of the
+/// quadratic elements keep the slave nodes within ccx's default tolerance; on the flat faces
+/// of the linear ones they are tied through the POSITION TOLERANCE of the deck.
+#[test]
+fn two_tied_cylinders_have_the_stresses_of_one_lame_cylinder() {
+    let radial_interface = CYLINDERS_A * (1.0 - 4.0 / 2.25);
+
+    let out = run("tied_cylinders_c3d20_n4");
+    let (_, _, hoop) = polar_means(&out, 1.0);
+    let (_, radial, _) = polar_means(&out, 1.5);
+    let (ur, _, _) = polar_means(&out, 2.0);
+    let hoop = relative_error(hoop, CYLINDERS_HOOP_BORE);
+    let radial = relative_error(radial, radial_interface);
+    let ur = relative_error(ur, CYLINDERS_UR_OUTER);
+    assert!(hoop.abs() < 0.005, "hoop stress error {hoop}");
+    assert!(radial.abs() < 0.02, "interface stress error {radial}");
+    assert!(ur.abs() < 2e-4, "displacement error {ur}");
+
+    let out = run("tied_cylinders_c3d8_n4");
+    let (ur, _, _) = polar_means(&out, 2.0);
+    let ur = relative_error(ur, CYLINDERS_UR_OUTER);
+    assert!(ur.abs() < 0.01, "C3D8 displacement error {ur}");
+}
+
+/// Cantilever with a rigid end face: L = 5, H = B = 1, E = 210000, nu = 0, the moment
+/// M = 100 on the rotation node. Pure bending with the curvature M / (E I): the rotation of
+/// the face, the deflection of the reference node and the stress of the top fibre.
+const RIGID_END_CURVATURE: f64 = 100.0 * 12.0 / 210_000.0;
+const RIGID_END_ROTATION: f64 = RIGID_END_CURVATURE * 5.0;
+const RIGID_END_DEFLECTION: f64 = RIGID_END_CURVATURE * 12.5;
+const RIGID_END_FIBRE_STRESS: f64 = -100.0 * 0.5 * 12.0;
+
+/// Relative errors of the rotation, the deflection and the fibre stress.
+fn rigid_end_moment(name: &str) -> (f64, f64, f64) {
+    let out = run(name);
+    // The reference node, then the rotation node: neither is part of an element.
+    let handles = &out.dat.block(0, "displacements (vx,vy,vz)", "HANDLES").rows;
+    let (deflection, rotation) = (handles[0].values[1], handles[1].values[2]);
+    let stress = mean_sxx(&out.frd, |[x, y, _]| close(x, 0.0) && close(y, 0.5));
+    (
+        relative_error(rotation, RIGID_END_ROTATION),
+        relative_error(deflection, RIGID_END_DEFLECTION),
+        relative_error(stress, RIGID_END_FIBRE_STRESS),
+    )
+}
+
+/// The inextensible elastica in pure bending: a beam of length L = 10 whose end is turned by
+/// θ = π/2 is an arc of radius L/θ, so its end moves by L(sin θ/θ − 1) along the beam and by
+/// L(1 − cos θ)/θ across it, and the moment is E·I·θ/L with I = 0.5⁴/12. The slender solid
+/// beam (L/H = 20) differs from it by about 0.3 %.
+#[test]
+fn a_rigid_end_face_turned_by_a_quarter_turn_rolls_a_cantilever_into_an_arc() {
+    let theta = std::f64::consts::FRAC_PI_2;
+    let (shortening, deflection) = (10.0 * (1.0 / theta - 1.0), 10.0 / theta);
+    let moment = 210_000.0 * 0.5_f64.powi(4) / 12.0 * theta / 10.0;
+    for name in ["rigid_end_roll_c3d20r_n2", "rigid_end_roll_c3d10_n1"] {
+        let out = run(name);
+        // The reference node, then the rotation node: neither is part of an element.
+        let moved = &out.dat.block(0, "displacements (vx,vy,vz)", "HANDLES").rows;
+        let reactions = &out.dat.block(0, "forces (fx,fy,fz)", "HANDLES").rows;
+        let errors = [
+            relative_error(moved[0].values[0], shortening),
+            relative_error(moved[0].values[1], deflection),
+            relative_error(reactions[1].values[2], moment),
+        ];
+        assert!(errors.iter().all(|e| e.abs() < 0.005), "{name}: {errors:?}");
+        // The face has turned by the angle that is prescribed on the rotation node.
+        assert!((moved[1].values[2] - theta).abs() < 1e-6, "{name}");
+    }
+}
+
+/// On that arc the section at half length has turned by θ/2 = π/4: a `*MPC` MEANROT over its
+/// nodes holds that angle on its axis node, where the MPC of a step that does not iterate
+/// would count sin(π/4).
+#[test]
+fn the_mean_rotation_of_the_middle_section_of_the_rolled_up_cantilever_is_an_eighth_turn() {
+    for name in [
+        "mean_rotation_roll_c3d20r_n2",
+        "mean_rotation_roll_c3d10_n1",
+    ] {
+        let out = run(name);
+        let axis = &out.dat.block(0, "displacements (vx,vy,vz)", "AXIS").rows;
+        let error = relative_error(axis[0].values[0], std::f64::consts::FRAC_PI_4);
+        assert!(error.abs() < 0.005, "{name}: {error}");
+    }
+}
+
+/// A bar of unit section and length 4 pulled by 24000 through a rigid link (`*MPC` BEAM) on
+/// the centre of its end face, which a `*MPC` PLANE keeps plane: uniaxial stress with the
+/// stretch λ of the St. Venant-Kirchhoff law, E·(λ² − 1)/2·λ = F. The far end of the link,
+/// 2 along and 0.5 across from the bar end, is moved across by another 0.5 and stays √4.25
+/// away. The Cauchy stress is the force on the section contracted by 1 − ν·(λ² − 1).
+#[test]
+fn a_bar_pulled_through_a_link_that_swings_stretches_as_the_closed_form_says() {
+    let (youngs_modulus, force): (f64, f64) = (210_000.0, 24_000.0);
+    let mut stretch: f64 = 1.0;
+    for _ in 0..50 {
+        let pull = youngs_modulus * (stretch * stretch - 1.0) / 2.0 * stretch;
+        let slope = youngs_modulus * (3.0 * stretch * stretch - 1.0) / 2.0;
+        stretch -= (pull - force) / slope;
+    }
+    let bar_end = (stretch - 1.0) * 4.0;
+    let anchor = bar_end + (4.25_f64 - 1.0).sqrt() - 2.0;
+    let stress = force / (1.0 - 0.3 * (stretch * stretch - 1.0));
+    for name in ["linked_bar_c3d8_n2", "linked_bar_c3d10_n1"] {
+        let out = run(name);
+        // The centre of the end face, then the anchor, which is no part of an element.
+        let moved = &out.dat.block(0, "displacements (vx,vy,vz)", "HANDLES").rows;
+        let points = &out
+            .dat
+            .block(
+                0,
+                "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
+                "EALL",
+            )
+            .rows;
+        let mut errors = vec![
+            relative_error(moved[0].values[0], bar_end),
+            relative_error(moved[1].values[0], anchor),
+        ];
+        errors.extend(
+            points
+                .iter()
+                .map(|point| relative_error(point.values[0], stress)),
+        );
+        let largest = errors
+            .iter()
+            .fold(0.0, |largest: f64, e| largest.max(e.abs()));
+        assert!(largest < 1e-5, "{name}: {largest:e}");
+    }
+}
+
+/// A bar of unit section and length 4 without lateral contraction, pulled by the traction
+/// 30000 on its end face, whose middle half a `*MPC` DIST on every node of the section x = 3
+/// keeps from stretching by more than 0.1: uniaxial stress in each part, the middle half
+/// with the stretch 1.05 and the stress E·(λ² − 1)/2·λ of the St. Venant-Kirchhoff law, the
+/// quarters outside with the stretch of that law under the traction.
+#[test]
+fn a_bar_whose_middle_half_is_kept_from_stretching_is_stressed_as_the_closed_form_says() {
+    let (youngs_modulus, traction): (f64, f64) = (210_000.0, 30_000.0);
+    let stress_at = |stretch: f64| youngs_modulus * (stretch * stretch - 1.0) / 2.0 * stretch;
+    let mut stretch: f64 = 1.0;
+    for _ in 0..50 {
+        let slope = youngs_modulus * (3.0 * stretch * stretch - 1.0) / 2.0;
+        stretch -= (stress_at(stretch) - traction) / slope;
+    }
+    let end = (stretch - 1.0) * 2.0 + 0.1;
+    let limited = stress_at(1.05);
+    for name in ["limited_bar_c3d8_n2", "limited_bar_c3d6_n1"] {
+        let out = run(name);
+        let moved = &out.dat.block(0, "displacements (vx,vy,vz)", "END").rows;
+        let points = &out
+            .dat
+            .block(
+                0,
+                "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
+                "MIDDLE",
+            )
+            .rows;
+        let moved = moved.iter().map(|node| relative_error(node.values[0], end));
+        let points = points
+            .iter()
+            .map(|point| relative_error(point.values[0], limited));
+        let largest = moved
+            .chain(points)
+            .fold(0.0, |largest: f64, e| largest.max(e.abs()));
+        assert!(largest < 1e-5, "{name}: {largest:e}");
+    }
+}
+
+#[test]
+fn a_moment_on_the_rotation_node_of_a_rigid_end_face_bends_a_cantilever_as_beam_theory_says() {
+    // Quadratic elements hold the quadratic displacement of pure bending: print precision.
+    let (rotation, deflection, stress) = rigid_end_moment("rigid_end_moment_c3d20r_n2");
+    assert!(rotation.abs() < 1e-6, "rotation error {rotation}");
+    assert!(deflection.abs() < 1e-6, "deflection error {deflection}");
+    assert!(stress.abs() < 1e-4, "fibre stress error {stress}");
+
+    // C3D8 is too stiff in bending, by 3 % at four elements through the depth.
+    let (rotation, deflection, _) = rigid_end_moment("rigid_end_moment_c3d8_n4");
+    assert!(
+        rotation < 0.0 && rotation > -0.04,
+        "rotation error {rotation}"
+    );
+    assert!((deflection - rotation).abs() < 1e-6);
+}
+
+/// Mean nodal displacement (.frd) in direction `component` over the nodes whose coordinates
+/// satisfy `select`.
+fn mean_displacement(frd: &FrdFile, component: usize, select: impl Fn([f64; 3]) -> bool) -> f64 {
+    let displacement = frd.result(1, "DISP");
+    let picked: Vec<usize> = frd
+        .nodes
+        .iter()
+        .filter(|n| select([n.values[0], n.values[1], n.values[2]]))
+        .map(|n| n.node)
+        .collect();
+    assert!(!picked.is_empty(), "no node selected");
+    let rows = displacement.rows.iter();
+    let rows = rows.filter(|r| picked.contains(&r.node));
+    rows.map(|r| r.values[component]).sum::<f64>() / picked.len() as f64
+}
+
+/// Relative errors of the rotation of the end face, the deflection of the end of the neutral
+/// axis and the fibre stress of the beam of the rigid-end benchmark, with nu = 0.3, bent by
+/// the moment M = 100 on DOF 6 of the reference node of a kinematic coupling that keeps the
+/// end face plane. Pure bending with the curvature M / (E I), as above.
+fn coupling_end_moment(name: &str) -> (f64, f64, f64) {
+    let out = run(name);
+    let along = mean_displacement(&out.frd, 0, |[x, y, _]| close(x, 5.0) && close(y, 0.5));
+    let deflection = mean_displacement(&out.frd, 1, |[x, y, z]| {
+        close(x, 5.0) && close(y, 0.0) && close(z, 0.0)
+    });
+    let stress = mean_sxx(&out.frd, |[x, y, _]| close(x, 0.0) && close(y, 0.5));
+    (
+        relative_error(-along / 0.5, RIGID_END_ROTATION),
+        relative_error(deflection, RIGID_END_DEFLECTION),
+        relative_error(stress, RIGID_END_FIBRE_STRESS),
+    )
+}
+
+#[test]
+fn a_moment_on_dof_6_of_the_reference_node_of_a_kinematic_coupling_bends_a_beam_as_beam_theory_says()
+ {
+    // Quadratic elements hold the quadratic displacement of pure bending: print precision.
+    let (rotation, deflection, stress) = coupling_end_moment("coupling_end_moment_c3d20r_n2");
+    assert!(rotation.abs() < 1e-5, "rotation error {rotation}");
+    assert!(deflection.abs() < 1e-5, "deflection error {deflection}");
+    assert!(stress.abs() < 1e-4, "fibre stress error {stress}");
+
+    // C3D8 is too stiff in bending, by 3 % at four elements through the depth.
+    let (rotation, deflection, _) = coupling_end_moment("coupling_end_moment_c3d8_n4");
+    assert!(
+        rotation < 0.0 && rotation > -0.04,
+        "rotation error {rotation}"
+    );
+    assert!((deflection - rotation).abs() < 1e-3);
+}
+
+/// Relative errors of the rotation and the deflection of the cross section x = 3 and of the
+/// fibre stress at the root of that beam, bent by the moment M = 100 on DOF 6 of the
+/// reference node of a distributing coupling on its end face. The coupling keeps nothing
+/// plane and its nodal forces are not the consistent loads of the bending stress, but two
+/// depths away from the end the beam is in pure bending (Saint-Venant).
+fn distributing_end_moment(name: &str) -> (f64, f64, f64) {
+    let out = run(name);
+    let along = mean_displacement(&out.frd, 0, |[x, y, _]| close(x, 3.0) && close(y, 0.5));
+    let deflection = mean_displacement(&out.frd, 1, |[x, y, z]| {
+        close(x, 3.0) && close(y, 0.0) && close(z, 0.0)
+    });
+    let stress = mean_sxx(&out.frd, |[x, y, _]| close(x, 0.0) && close(y, 0.5));
+    (
+        relative_error(-along / 0.5, RIGID_END_CURVATURE * 3.0),
+        relative_error(deflection, RIGID_END_CURVATURE * 4.5),
+        relative_error(stress, RIGID_END_FIBRE_STRESS),
+    )
+}
+
+#[test]
+fn a_moment_on_the_reference_node_of_a_distributing_coupling_bends_a_beam_as_beam_theory_says() {
+    // What is left of the end effect at two elements through the depth is below 0.02 %.
+    let (rotation, deflection, stress) =
+        distributing_end_moment("distributing_end_moment_c3d20r_n2");
+    assert!(rotation.abs() < 2e-4, "rotation error {rotation}");
+    assert!(deflection.abs() < 1e-4, "deflection error {deflection}");
+    assert!(stress.abs() < 1e-4, "fibre stress error {stress}");
+
+    // C3D8 is too stiff in bending, by 3 % at four elements through the depth.
+    let (rotation, deflection, _) = distributing_end_moment("distributing_end_moment_c3d8_n4");
+    assert!(
+        rotation < 0.0 && rotation > -0.04,
+        "rotation error {rotation}"
+    );
+    assert!((deflection - rotation).abs() < 1e-3);
+}
+
+/// The mean rotation of the cross section x = 2 of that cantilever, held on the axis node of
+/// a `*MPC` MEANROT: in pure bending every node of the section turns by the curvature times x.
+const SECTION_ROTATION: f64 = RIGID_END_CURVATURE * 2.0;
+
+#[test]
+fn the_mean_rotation_of_a_cross_section_in_pure_bending_is_the_curvature_times_its_distance() {
+    let rotation = |name: &str| {
+        let out = run(name);
+        let axis = &out.dat.block(0, "displacements (vx,vy,vz)", "AXIS").rows;
+        relative_error(axis[0].values[0], SECTION_ROTATION)
+    };
+    // Quadratic elements hold the quadratic displacement of pure bending: print precision.
+    let error = rotation("mean_rotation_bending_c3d20r_n2");
+    assert!(error.abs() < 1e-6, "rotation error {error}");
+
+    // C3D8 is too stiff in bending, by 3 % at four elements through the depth.
+    let error = rotation("mean_rotation_bending_c3d8_n4");
+    assert!(error < 0.0 && error > -0.04, "rotation error {error}");
 }
 
 /// Hertz contact of a sphere (R = 10) on a flat of the same material (E = 210000, nu = 0.3)

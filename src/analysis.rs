@@ -80,6 +80,8 @@ pub struct IntegrationPointResult {
     /// The state variables of the point's material law, in ccx's order for that law (ccx
     /// `xstate`); empty for a law without state.
     pub state: Vec<f64>,
+    /// The internal energy per reference volume (ccx `ener`, output ENER).
+    pub energy: f64,
 }
 
 impl IntegrationPointResult {
@@ -393,6 +395,13 @@ pub(crate) fn residual(
     rhs
 }
 
+/// The reduced vector Tᵀ·f of the nodal vector `nodal` (by node id).
+pub(crate) fn reduced(dofs: &DofMap, nodal: &[[f64; 3]]) -> Vec<f64> {
+    let mut rhs = vec![0.0; dofs.count];
+    add_nodal(dofs, &mut rhs, nodal);
+    rhs
+}
+
 /// TᵀKT over the elements in model order, with K from `element_matrix`, and then over the
 /// contact elements, each one more group of unknowns; with `offsets`, also subtracts Tᵀ·K·u_p
 /// from it.
@@ -491,6 +500,22 @@ fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<StepResult>
     Ok(result_from_states(model, dofs, displacements, &states, &[]))
 }
 
+/// The internal forces of the element states and the contact elements, by node id.
+pub(crate) fn internal_forces(
+    model: &Model,
+    states: &[ElementState],
+    contact: &[ContactElement],
+) -> Vec<[f64; 3]> {
+    let mut forces = vec![[0.0; 3]; model.nodes.len()];
+    for (element, state) in model.elements.iter().zip(states) {
+        scatter(&mut forces, &element.nodes, &state.forces);
+    }
+    for element in contact {
+        scatter(&mut forces, &element.nodes, &element.forces);
+    }
+    forces
+}
+
 /// The results at `displacements` from the element states and the contact elements there:
 /// internal forces as reaction forces (with the equation reactions), Cauchy stress and strain
 /// per point.
@@ -501,16 +526,12 @@ pub(crate) fn result_from_states(
     states: &[ElementState],
     contact: &[ContactElement],
 ) -> StepResult {
-    let mut forces = vec![[0.0; 3]; displacements.len()];
+    let mut forces = internal_forces(model, states, contact);
     let mut integration_points = Vec::with_capacity(model.elements.len());
     let mut element_energies = Vec::with_capacity(model.elements.len());
-    for (element, state) in model.elements.iter().zip(states) {
-        scatter(&mut forces, &element.nodes, &state.forces);
+    for state in states {
         integration_points.push(state.points.iter().map(output_point).collect());
         element_energies.push(state.points.iter().map(|p| p.energy * p.volume).sum());
-    }
-    for element in contact {
-        scatter(&mut forces, &element.nodes, &element.forces);
     }
     dofs.add_equation_reactions(&mut forces);
     StepResult {
@@ -730,7 +751,7 @@ pub(crate) fn element_state(
 }
 
 /// Output values of an integration point: the Cauchy stress, the strain with tensor shear
-/// (ccx `eei`) and the law's state variables.
+/// (ccx `eei`), the law's state variables and the internal energy density.
 fn output_point(point: &PointState) -> IntegrationPointResult {
     let mut strain = point.strain;
     for shear in &mut strain[3..] {
@@ -740,6 +761,7 @@ fn output_point(point: &PointState) -> IntegrationPointResult {
         stress: point.cauchy,
         strain,
         state: point.state.clone(),
+        energy: point.energy,
     }
 }
 

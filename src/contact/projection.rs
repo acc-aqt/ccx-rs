@@ -10,16 +10,19 @@ use crate::elements::FaceShape;
 
 /// The projection of a point onto a face.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Projection {
+pub(crate) struct Projection {
     /// Natural coordinates of the projection in the face.
     pub natural: [f64; 2],
     pub position: [f64; 3],
     /// Distance from the point to its projection.
     pub distance: f64,
+    /// The shape functions of the face nodes at the projection (ccx `ratio`), in face-table
+    /// order; zero beyond the nodes of the face.
+    pub weights: [f64; 8],
 }
 
 /// The point of the face with nodes `nodes` (face-table order) closest to `point`.
-pub(super) fn project(shape: FaceShape, nodes: &[[f64; 3]], point: [f64; 3]) -> Projection {
+pub(crate) fn project(shape: FaceShape, nodes: &[[f64; 3]], point: [f64; 3]) -> Projection {
     let squared_distance = |xi: f64, eta: f64| {
         let p = position(shape, nodes, xi, eta);
         (point[0] - p[0]).powi(2) + (point[1] - p[1]).powi(2) + (point[2] - p[2]).powi(2)
@@ -29,6 +32,7 @@ pub(super) fn project(shape: FaceShape, nodes: &[[f64; 3]], point: [f64; 3]) -> 
         natural: natural(shape, xi, eta),
         position: position(shape, nodes, xi, eta),
         distance: squared_distance(xi, eta).sqrt(),
+        weights: shape_functions(shape, xi, eta),
     }
 }
 
@@ -107,9 +111,21 @@ fn natural(shape: FaceShape, xi: f64, eta: f64) -> [f64; 2] {
     }
 }
 
-/// The position of the face at the point `(xi, eta)` of the square, with the shape functions
-/// written as in ccx distattach_2d.f so that the grid search decides ties as ccx does.
+/// The position of the face at the point `(xi, eta)` of the square.
 fn position(shape: FaceShape, nodes: &[[f64; 3]], xi: f64, eta: f64) -> [f64; 3] {
+    let ratio = shape_functions(shape, xi, eta);
+    let mut p = [0.0; 3];
+    for (r, node) in ratio.iter().zip(nodes) {
+        for i in 0..3 {
+            p[i] += r * node[i];
+        }
+    }
+    p
+}
+
+/// The shape functions of the face at the point `(xi, eta)` of the square, written as in ccx
+/// distattach_2d.f so that the grid search decides ties as ccx does.
+fn shape_functions(shape: FaceShape, xi: f64, eta: f64) -> [f64; 8] {
     let mut ratio = [0.0; 8];
     match shape {
         FaceShape::Tri3 => {
@@ -152,13 +168,7 @@ fn position(shape: FaceShape, nodes: &[[f64; 3]], xi: f64, eta: f64) -> [f64; 3]
             ratio[3] = xim * etp * (-xi - etm);
         }
     }
-    let mut p = [0.0; 3];
-    for (r, node) in ratio.iter().zip(nodes) {
-        for i in 0..3 {
-            p[i] += r * node[i];
-        }
-    }
-    p
+    ratio
 }
 
 #[cfg(test)]

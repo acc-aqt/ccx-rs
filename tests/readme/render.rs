@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use ccx_rs::{ElementType, Handling, KEYWORDS};
+use ccx_rs::{Handling, KEYWORDS, supported_element_labels};
 
 use crate::decks::{self, Deck};
 use crate::inventory::{Inventory, Item, keyword_key};
@@ -169,9 +169,10 @@ fn keyword_status(key: &str) -> Status {
 }
 
 fn element_status(label: &str) -> Status {
-    match ElementType::from_label(label) {
-        Some(_) => Status::Supported,
-        None => Status::NotSupported,
+    if supported_element_labels().any(|supported| supported == label) {
+        Status::Supported
+    } else {
+        Status::NotSupported
     }
 }
 

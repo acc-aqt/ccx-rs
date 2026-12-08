@@ -247,6 +247,15 @@ pub struct Orientation {
     pub axes: Axes,
 }
 
+/// `*ORIENTATION, SYSTEM=CYLINDRICAL`: local 1 is radial, 2 tangential and 3 axial about the
+/// axis through the points a and b. Only a `*COUPLING` may use it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CylindricalOrientation {
+    pub name: String,
+    pub a: [f64; 3],
+    pub b: [f64; 3],
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransformKind {
     /// Local axes from the vectors a and b (e1 along a, e2 in the a-b plane).
@@ -255,8 +264,9 @@ pub enum TransformKind {
     Cylindrical,
 }
 
-/// `*TRANSFORM`: local nodal axes for SPCs, concentrated loads and nodal output.
-#[derive(Debug, Clone)]
+/// `*TRANSFORM`: local nodal axes for SPCs, concentrated loads and nodal output. Also the
+/// local axes of a `*COUPLING` with an orientation.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Transform {
     pub kind: TransformKind,
     pub a: [f64; 3],
@@ -283,6 +293,9 @@ pub struct Model {
     pub nodes: Vec<Option<[f64; 3]>>,
     pub elements: Vec<Element>,
     pub element_index: HashMap<ElementId, usize>,
+    /// The `DCOUP3D` elements by their reference node, which is all they are: they have no
+    /// stiffness and no output, so they are kept out of `elements`.
+    pub coupling_elements: HashMap<ElementId, NodeId>,
     pub node_sets: HashMap<String, Vec<NodeId>>,
     pub element_sets: HashMap<String, Vec<ElementId>>,
     /// Element-face surfaces: (element, 1-based face), input order, duplicates kept.
@@ -292,11 +305,106 @@ pub struct Model {
     pub node_surfaces: HashMap<String, Vec<NodeId>>,
     pub materials: Vec<Material>,
     pub orientations: Vec<Orientation>,
+    pub cylindrical_orientations: Vec<CylindricalOrientation>,
     pub transforms: Vec<Transform>,
     /// Index into `transforms` per transformed node (the last `*TRANSFORM` naming it wins).
     pub node_transforms: HashMap<NodeId, usize>,
     pub surface_interactions: Vec<SurfaceInteraction>,
     pub contact_pairs: Vec<ContactPair>,
+    pub ties: Vec<Tie>,
+    pub kinematic_couplings: Vec<KinematicCoupling>,
+    pub distributing_couplings: Vec<DistributingCoupling>,
+}
+
+/// `*RIGID BODY`: the nodes move as one body with the reference node and the rotation node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RigidBody {
+    /// The nodes of `NSET=`, in the order of the set.
+    pub nodes: Vec<NodeId>,
+    /// `REF NODE=`: its displacement is the translation of the body.
+    pub reference: NodeId,
+    /// `ROT NODE=`: its DOFs 1 to 3 hold the rotation of the body about the reference node.
+    pub rotation: NodeId,
+}
+
+impl RigidBody {
+    /// The nodes that follow the body: its nodes without the reference and rotation node.
+    pub fn followers(&self) -> impl Iterator<Item = NodeId> + '_ {
+        let nodes = self.nodes.iter().copied();
+        nodes.filter(|&node| node != self.reference && node != self.rotation)
+    }
+}
+
+/// `*COUPLING` with `*KINEMATIC`: the nodes of the surface follow the reference node as a
+/// rigid body in the DOFs listed, by MPCs. What the cards that follow need of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KinematicCoupling {
+    /// `REF NODE=`: its displacement is the translation of the surface.
+    pub reference: NodeId,
+    /// The node made for the card, at the position of the reference node: its DOFs 1 to 3
+    /// hold the rotation about the reference node. The DOFs 4 to 6 of the reference node
+    /// on `*BOUNDARY` and `*CLOAD` stand for them.
+    pub rotation: NodeId,
+}
+
+/// `*COUPLING` with `*DISTRIBUTING`: a load on the reference node is spread over the nodes
+/// of the surface as forces. It constrains nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DistributingCoupling {
+    /// `REF NODE=`.
+    pub reference: NodeId,
+    pub reference_position: [f64; 3],
+    /// `ORIENTATION=`: the local axes in which the DOFs of a load on the reference node
+    /// are read.
+    pub orientation: Option<Transform>,
+    /// The unit vectors e1, e2, e3 of the surface: the principal axes of its weighted nodes
+    /// about their weighted centre.
+    pub axes: [[f64; 3]; 3],
+    /// The nodes of `SURFACE=`, ascending, each once.
+    pub shares: Vec<NodeShare>,
+    /// Whether the DOFs 4, 5 and 6 of the reference node are listed under `*DISTRIBUTING`.
+    /// A force on its DOFs 1 to 3 is always distributed.
+    pub moments: [bool; 3],
+}
+
+/// What a node of the surface of a distributing coupling gets of a load on its reference
+/// node (ccx `coeffc`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodeShare {
+    pub node: NodeId,
+    /// Its share of the area of the surface; the shares sum to 1.
+    pub weight: f64,
+    /// Per global direction, the force on the node for a unit force on the reference node
+    /// along e1, e2 and e3.
+    pub force: [[f64; 3]; 3],
+    /// Per global direction, the force on the node for a unit moment on the reference node
+    /// about e1, e2 and e3.
+    pub moment: [[f64; 3]; 3],
+}
+
+/// `*MPC` MEANROT: the mean rotation of the nodes about an axis through their centre.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeanRotation {
+    /// The nodes whose mean rotation it is, in the order of the card.
+    pub nodes: Vec<NodeId>,
+    /// The last node of the card: its coordinates are the direction of the axis and its
+    /// DOF 1 holds the mean rotation, an angle.
+    pub axis_node: NodeId,
+}
+
+/// `*TIE`: the nodes of the slave surface (the first one on the card) are fixed to the master
+/// surface by MPCs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tie {
+    pub name: String,
+    /// A surface of element faces or one of nodes: if both have the name, that of faces.
+    pub slave: String,
+    pub master: String,
+    /// Whether the slave nodes are moved onto the master surface (not with `ADJUST=NO`).
+    pub adjust: bool,
+    /// `POSITION TOLERANCE=`: the largest distance from the master surface at which a slave
+    /// node is tied; `None` for ccx's default.
+    pub position_tolerance: Option<f64>,
 }
 
 /// `*SURFACE INTERACTION`: a named set of contact properties.
@@ -379,14 +487,27 @@ pub struct EquationTerm {
     pub coefficient: f64,
 }
 
-/// Homogeneous linear multi-point constraint Σ cᵢ·uᵢ = 0. The first term is the
+/// Linear multi-point constraint Σ cᵢ·uᵢ + constant = 0. The first term is the
 /// dependent DOF, which is eliminated from the system (ccx convention).
+///
+/// The constant is zero for every MPC of the deck. A nonlinear MPC that an iterating step
+/// linearises at its current displacements has one: ccx holds it as the value of an extra
+/// node at the end of the MPC (nonlinmpc.f).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Equation {
     pub terms: Vec<EquationTerm>,
+    pub constant: f64,
 }
 
 impl Equation {
+    /// Σ cᵢ·uᵢ = 0.
+    pub fn homogeneous(terms: Vec<EquationTerm>) -> Self {
+        Equation {
+            terms,
+            constant: 0.0,
+        }
+    }
+
     pub fn dependent(&self) -> &EquationTerm {
         &self.terms[0]
     }
@@ -403,6 +524,25 @@ impl Model {
         self.contact_pairs
             .iter()
             .any(|pair| pair.formulation == ContactFormulation::NodeToSurface)
+    }
+
+    /// The node that holds the rotation of the kinematic coupling with the reference node
+    /// `reference`.
+    pub fn rotation_node(&self, reference: NodeId) -> Option<NodeId> {
+        let mut couplings = self.kinematic_couplings.iter();
+        let coupling = couplings.find(|coupling| coupling.reference == reference)?;
+        Some(coupling.rotation)
+    }
+
+    /// The distributing coupling with the reference node `reference`.
+    pub fn distributing_coupling(&self, reference: NodeId) -> Option<&DistributingCoupling> {
+        let mut couplings = self.distributing_couplings.iter();
+        couplings.find(|coupling| coupling.reference == reference)
+    }
+
+    /// Whether `id` is an element of the deck, of any type.
+    pub fn has_element(&self, id: ElementId) -> bool {
+        self.element_index.contains_key(&id) || self.coupling_elements.contains_key(&id)
     }
 
     pub fn node(&self, id: NodeId) -> Option<[f64; 3]> {
@@ -472,6 +612,8 @@ pub enum ElementOutput {
     Centrifugal,
     /// ELSE: the element's internal energy, one row per element.
     InternalEnergy,
+    /// ENER: the internal energy per reference volume at the integration points.
+    EnergyDensity,
 }
 
 #[derive(Debug, Clone)]

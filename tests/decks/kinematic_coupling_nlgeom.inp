@@ -1,0 +1,69 @@
+** One C3D20R element of 1 x 1 x 4 along z, clamped at z = 0. Its end face z = 4 follows the
+** reference node 21, which lies beside the face, in all DOFs (*COUPLING with *KINEMATIC),
+** under NLGEOM. Step 1 loads the reference node by moments on its DOFs 4 and 6 and by a
+** force. Step 2 takes the loads away and prescribes the rotations 0.4 on DOF 4 and -0.2 on
+** DOF 5. The rigid body MPCs of the coupling are linearised anew in every iteration.
+*NODE,NSET=NALL
+1,0,0,0
+2,1,0,0
+3,1,1,0
+4,0,1,0
+5,0,0,4
+6,1,0,4
+7,1,1,4
+8,0,1,4
+9,.5,0,0
+10,1,.5,0
+11,.5,1,0
+12,0,.5,0
+13,.5,0,4
+14,1,.5,4
+15,.5,1,4
+16,0,.5,4
+17,0,0,2
+18,1,0,2
+19,1,1,2
+20,0,1,2
+21,.3,.6,5
+*ELEMENT,TYPE=C3D20R,ELSET=EALL
+1,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,
+16,17,18,19,20
+*NSET,NSET=FIX
+1,2,3,4,9,10,11,12
+*NSET,NSET=REF
+21
+*MATERIAL,NAME=EL
+*ELASTIC
+210000.,.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=EL
+*BOUNDARY
+FIX,1,3
+*SURFACE,NAME=END
+1,S2
+*COUPLING,REF NODE=REF,SURFACE=END,CONSTRAINT NAME=C1
+*KINEMATIC
+1,3
+*STEP,NLGEOM,INC=100
+*STATIC
+0.25,1.
+*CLOAD
+21,4,2000.
+21,6,400.
+21,2,30.
+*NODE PRINT,NSET=NALL
+U,RF
+*EL PRINT,ELSET=EALL
+S
+*END STEP
+*STEP,NLGEOM,INC=100
+*STATIC
+0.5,1.
+*CLOAD,OP=NEW
+*BOUNDARY
+21,4,4,0.4
+21,5,5,-0.2
+*NODE PRINT,NSET=NALL
+U,RF
+*EL PRINT,ELSET=EALL
+S
+*END STEP

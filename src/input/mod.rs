@@ -5,6 +5,7 @@
 
 mod cards;
 mod contact;
+mod couplings;
 mod equations;
 mod history;
 mod hyperelastic;
@@ -20,10 +21,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::constraints::Equations;
+use crate::constraints::{Equations, cascade, tie_slave_nodes};
+use crate::elements::COUPLING_ELEMENT_LABEL;
 use crate::error::{Error, Result};
 use crate::material::Axes;
-use crate::model::{ElementOutput, LawDefinition, Material, Model, PrintRequest, Step};
+use crate::model::{ElementId, ElementOutput, LawDefinition, Material, Model, PrintRequest, Step};
 use cards::{Card, DataLine};
 use history::StepHistory;
 use sets::SetKind;
@@ -33,7 +35,9 @@ pub use source::DeckSource;
 #[derive(Debug)]
 pub struct Deck {
     pub model: Model,
-    /// `*EQUATION` constraints in input order, in global directions.
+    /// The MPCs in global directions: those of the constraint cards read before the steps
+    /// (`*EQUATION`, `*DISTRIBUTING COUPLING`, `*RIGID BODY`, `*COUPLING` with `*KINEMATIC`,
+    /// `*MPC`) in ccx's order of reading them, then those of the ties.
     pub equations: Equations,
     pub steps: Vec<Step>,
     /// `*HEADING` lines: case and blanks kept, at most 66 characters each (for the .frd).
@@ -83,8 +87,10 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
     let mut heading = Vec::new();
     let mut seen_step = false;
     let mut changes = contact::ChangeCards::default();
+    let mut couplings = couplings::CouplingSequence::default();
     let mut cards = Vec::new();
     for card in cards::read_cards(source, path, log)? {
+        couplings.next(&card)?;
         if let Some(read) = changes.reader_of(&card.keyword) {
             cards.push((100, read, card));
             continue;
@@ -111,6 +117,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
             cards.push((order, read, card));
         }
     }
+    couplings.finish()?;
     cards.sort_by_key(|(order, ..)| *order);
     let mut reader = DeckReader {
         model: Model::default(),
@@ -120,7 +127,9 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         distributed_elements: HashMap::new(),
         diagnostics: log.clone(),
         nonlinear_only: None,
+        without_contact: None,
         changing: None,
+        coupling: None,
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -135,10 +144,16 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
 fn before_first_step(keyword: &str) -> Option<&'static str> {
     match keyword {
         "*TRANSFORM" => Some("*TRANSFORM"),
+        "*EQUATION" => Some("*EQUATION"),
+        "*MPC" => Some("*MPC"),
+        "*RIGIDBODY" => Some("*RIGID BODY"),
+        "*DISTRIBUTINGCOUPLING" => Some("*DISTRIBUTING COUPLING"),
+        "*TIE" => Some("*TIE"),
         "*SURFACEINTERACTION" => Some("*SURFACE INTERACTION"),
         "*SURFACEBEHAVIOR" => Some("*SURFACE BEHAVIOR"),
         "*FRICTION" => Some("*FRICTION"),
         "*CONTACTPAIR" => Some("*CONTACT PAIR"),
+        "*COUPLING" => Some("*COUPLING"),
         _ => None,
     }
 }
@@ -255,6 +270,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*USERMATERIAL", 60, DeckReader::read_user_material),
     Keyword::ordered("*DISTRIBUTION", 65, DeckReader::read_distribution),
     Keyword::ordered("*ORIENTATION", 70, DeckReader::read_orientation),
+    Keyword::ordered("*TIE", 72, DeckReader::read_tie),
     Keyword::ordered(
         "*SURFACEINTERACTION",
         75,
@@ -264,6 +280,9 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*FRICTION", 75, DeckReader::read_friction),
     Keyword::ordered("*AMPLITUDE", 80, DeckReader::read_amplitude),
     Keyword::ordered("*CONTACTPAIR", 90, DeckReader::read_contact_pair),
+    Keyword::ordered("*COUPLING", 95, DeckReader::read_coupling),
+    Keyword::ordered("*KINEMATIC", 95, DeckReader::read_kinematic),
+    Keyword::ordered("*DISTRIBUTING", 95, DeckReader::read_distributing),
     Keyword::ordered("*CHANGEFRICTION", 100, DeckReader::read_change_friction),
     Keyword::ordered(
         "*CHANGESURFACEBEHAVIOR",
@@ -273,6 +292,13 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),
     Keyword::ordered("*BOUNDARY", 100, DeckReader::read_boundary),
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
+    Keyword::ordered(
+        "*DISTRIBUTINGCOUPLING",
+        100,
+        DeckReader::read_distributing_coupling,
+    ),
+    Keyword::ordered("*RIGIDBODY", 100, DeckReader::read_rigid_body),
+    Keyword::ordered("*MPC", 100, DeckReader::read_mpc),
     Keyword::ordered("*STEP", 100, DeckReader::read_step),
     Keyword::ordered("*STATIC", 100, DeckReader::read_static),
     Keyword::ordered("*VISCO", 100, DeckReader::read_visco),
@@ -344,9 +370,13 @@ struct DeckReader {
     distributed_elements: HashMap<usize, (usize, usize)>,
     /// The error for the first card that is unsupported only in a deck with a nonlinear step.
     nonlinear_only: Option<Error>,
+    /// The error of the first card that is not handled in a deck with a contact pair.
+    without_contact: Option<Error>,
     /// The surface interaction the last `*CHANGE FRICTION` or `*CHANGE SURFACE BEHAVIOR`
     /// card names, by its index in the model.
     changing: Option<usize>,
+    /// The last `*COUPLING` card, until the card after it is read.
+    coupling: Option<couplings::CouplingCard>,
 }
 
 /// `*DISTRIBUTION`: one set of rectangular axes per data line, the first being the default.
@@ -359,12 +389,33 @@ struct Distribution {
 }
 
 impl DeckReader {
+    /// The elements of the set `name` for a card that takes solid elements; the error is the
+    /// message for the card.
+    fn solid_element_set(&self, name: &str) -> std::result::Result<&Vec<ElementId>, String> {
+        let sets = &self.model.element_sets;
+        let ids = sets
+            .get(name)
+            .ok_or_else(|| format!("element set {name} is not defined"))?;
+        let coupling = |id: &&ElementId| self.model.coupling_elements.contains_key(id);
+        match ids.iter().find(coupling) {
+            Some(id) => Err(format!(
+                "element set {name} holds the {COUPLING_ELEMENT_LABEL} element {id}"
+            )),
+            None => Ok(ids),
+        }
+    }
+
     fn finish(self) -> Result<Deck> {
         let mut steps = self.history.finish().map_err(Error::Model)?;
         drop_equivalent_plastic_strain(&self.model, &mut steps, &self.diagnostics);
         requests::check_energy_requested_from_start(&steps)?;
         if let Some(error) = self.nonlinear_only
             && steps.iter().any(Step::nonlinear)
+        {
+            return Err(error);
+        }
+        if let Some(error) = self.without_contact
+            && !self.model.contact_pairs.is_empty()
         {
             return Err(error);
         }
@@ -391,10 +442,27 @@ impl DeckReader {
             }
         }
         let mut model = self.model;
+        let mut equations = self.equations;
+        // ccx makes the MPCs of the ties once the cards of the first step are read
+        // (CalculiX.c), so the boundary conditions of that step count as taken DOFs.
+        let prescribed = steps.first().map(|step| &step.prescribed_displacements);
+        let prescribed = prescribed
+            .into_iter()
+            .flat_map(|values| values.keys().copied());
+        let warnings = tie_slave_nodes(&mut model, &mut equations, &prescribed.collect())?;
+        for warning in warnings {
+            self.diagnostics.push(Diagnostic::Warning(warning));
+        }
+        // Check mode must see MPCs that cannot be solved for their dependent DOFs: every
+        // step meets the same error when it eliminates them.
+        cascade(equations.as_slice())?;
+        if steps.iter().any(Step::nonlinear) {
+            equations.check_nonlinear_apart().map_err(Error::Model)?;
+        }
         crate::contact::adjust_slave_nodes(&mut model);
         Ok(Deck {
             model,
-            equations: self.equations,
+            equations,
             steps,
             heading: Vec::new(),
         })
@@ -474,7 +542,14 @@ mod tests {
         assert!(order("*ELEMENT") < order("*NSET"));
         assert!(order("*NSET") < order("*ELSET"));
         assert!(order("*MATERIAL") == order("*ELASTIC"));
+        assert!(order("*ORIENTATION") < order("*TIE"));
+        assert!(order("*TIE") < order("*SURFACEINTERACTION"));
+        assert_eq!(order("*DISTRIBUTINGCOUPLING"), order("*EQUATION"));
+        assert_eq!(order("*MPC"), order("*BOUNDARY"));
         assert!(order("*AMPLITUDE") < order("*STEP"));
+        assert!(order("*CONTACTPAIR") < order("*COUPLING"));
+        assert_eq!(order("*COUPLING"), order("*KINEMATIC"));
+        assert!(order("*COUPLING") < order("*BOUNDARY"));
         assert_eq!(order("*STATIC"), order("*ENDSTEP"));
     }
 

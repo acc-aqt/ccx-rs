@@ -151,13 +151,15 @@ class Cantilever(Benchmark):
         lines += m.inp_lines()
         lines += _nset("ROOT", root) + _nset("TIPLINE", tip_line)
         lines += self.model_extras(m)
+        loads = {n: f[1] for n, f in sorted(loads.items()) if f[1] != 0.0}
+        lines += self.end_shear_model(m, loads)
         lines += _material(self.E, 0.0)
         lines += ["*STEP", "*STATIC", "*BOUNDARY"]
         for n in sorted(root):
             lines.append(f"{n},1,1,{self.root_ux(m.nodes[n][1]):.12g}")
             lines += [f"{n},2,2,0.", f"{n},3,3,0."]
         lines.append("*CLOAD")
-        lines += [f"{n},2,{f[1]:.12g}" for n, f in sorted(loads.items()) if f[1] != 0.0]
+        lines += self.end_shear_loads(m, loads)
         lines += [
             "*NODE PRINT,NSET=TIPLINE",
             "U",
@@ -176,17 +178,29 @@ class Cantilever(Benchmark):
     def model_extras(self, m):
         return []
 
+    def end_shear_model(self, m, loads):
+        """The model cards that carry the end shear, given as its consistent nodal `loads`
+        (node -> force along y)."""
+        return []
+
+    def end_shear_loads(self, m, loads):
+        """The *CLOAD lines of the end shear."""
+        return [f"{n},2,{f:.12g}" for n, f in loads.items()]
+
     def step_extras(self):
         return []
 
     def extract(self, case, dat, frd):
         tip = outputs.dat_block(dat, "displacements (vx,vy,vz) for set TIPLINE")
-        stress = outputs.frd_field(frd, "STRESS")
-        top = case.probes["top_root"]
         return {
             "tip_deflection": sum(r[1] for r in tip.rows) / len(tip.rows),
-            "root_stress": sum(stress[n][0] for n in top) / len(top),
+            "root_stress": self.root_stress(case, frd),
         }
+
+    def root_stress(self, case, frd):
+        stress = outputs.frd_field(frd, "STRESS")
+        top = case.probes["top_root"]
+        return sum(stress[n][0] for n in top) / len(top)
 
 
 class CantileverSections(Cantilever):
@@ -223,6 +237,348 @@ class CantileverSections(Cantilever):
         )
         _, _, shear, _, bending = outputs.dat_block(dat, title).rows[0]
         return {"cut_shear_force": shear, "cut_bending_moment": bending}
+
+
+class CoupledCantilever(Cantilever):
+    """The Timoshenko cantilever loaded through a reference node (*DISTRIBUTING COUPLING).
+
+    Same beam, mesh and supports as `Cantilever`. The end shear P is one force on a reference
+    node beside the beam, the node of a DCOUP3D element. The coupling lists the nodes of the
+    end face with the consistent nodal loads of the parabolic shear, divided by P, as their
+    weights w_i (they sum to 1; the corner nodes of the quadratic faces have negative ones).
+    Its three MPCs, sum w_i u_i = u_ref per direction, pass the force on to the nodes as
+    P w_i, which are the nodal loads of `Cantilever`: the two models have the same solution.
+
+    The tip deflection is the displacement of the reference node, read from the .dat file: the
+    weighted mean of the end face. With nu = 0 the exact v does not depend on y, so its mean
+    with any weights that sum to 1 is the Timoshenko deflection v(L). The root stress is that
+    of `Cantilever`.
+    """
+
+    name = "coupled_cantilever"
+
+    def end_shear_model(self, m, loads):
+        reference = max(m.nodes) + 1
+        lines = [
+            "*NODE,NSET=REF",
+            f"{reference},{self.L + self.H:.12g},0,{self.B / 2:.12g}",
+            "*ELEMENT,TYPE=DCOUP3D,ELSET=EREF",
+            f"{len(m.elements) + 1},{reference}",
+            "*DISTRIBUTING COUPLING,ELSET=EREF",
+        ]
+        return lines + [f"{n},{f / self.P:.12g}" for n, f in loads.items()]
+
+    def end_shear_loads(self, m, loads):
+        return [f"{max(m.nodes) + 1},2,{self.P:.12g}"]
+
+    def step_extras(self):
+        return ["*NODE PRINT,NSET=REF", "U"]
+
+    def extract(self, case, dat, frd):
+        (reference,) = outputs.dat_block(dat, "displacements (vx,vy,vz) for set REF").rows
+        return {
+            "tip_deflection": reference[1],
+            "root_stress": self.root_stress(case, frd),
+        }
+
+
+class RigidEndMoment(Benchmark):
+    """Cantilever bent by a moment on the rotation node of its rigid end face.
+
+    The beam of the cantilever benchmark, x in [0, L], y in [-H/2, H/2], z in [0, B], nu = 0,
+    clamped at x = 0. The nodes of the end face x = L are a *RIGID BODY whose reference node
+    lies at the centre of the face; the moment M about z acts on the rotation node. With
+    nu = 0 a cross section stays plane and keeps its shape in pure bending, so the rigid face
+    and the clamped root both fit the exact state
+      sxx = -M y / I,  u = -M x y / (E I),  v = M x^2 / (2 E I),  w = 0,  I = B H^3 / 12.
+    Quantities: the rotation about z on the rotation node, M L / (E I); the deflection of the
+    reference node, M L^2 / (2 E I); the mean .frd nodal sxx on the top fibre of the root,
+    -M H / (2 I). The two nodes belong to no element and are read from the .dat. The
+    displacement is quadratic, so the quadratic elements reproduce it to print precision on
+    every mesh.
+    """
+
+    name = "rigid_end_moment"
+    quantities = {
+        "end_rotation": "displacement",
+        "end_deflection": "displacement",
+        "fibre_stress": "stress",
+    }
+    L, H, B = 5.0, 1.0, 1.0
+    E, M = 210000.0, 100.0
+
+    def exact(self):
+        curvature = self.M / (self.E * self.B * self.H**3 / 12)
+        return {
+            "end_rotation": curvature * self.L,
+            "end_deflection": curvature * self.L**2 / 2,
+            "fibre_stress": -self.E * curvature * self.H / 2,
+        }
+
+    def case(self, kind, level):
+        L, H, B = self.L, self.H, self.B
+        m = meshing.block(kind, (5 * level, level, level), (L, H, B), origin=(0.0, -H / 2, 0.0))
+        root = m.nodes_where(lambda x, y, z: _close(x, 0))
+        end = m.nodes_where(lambda x, y, z: _close(x, L))
+        top_root = m.nodes_where(lambda x, y, z: _close(x, 0) and _close(y, H / 2))
+        reference = max(m.nodes) + 1
+        rotation = reference + 1
+        lines = [
+            f"** Cantilever with a rigid end face, {kind}, level {level}: moment M={self.M:g} "
+            "about z on the rotation node"
+        ]
+        lines += m.inp_lines()
+        lines += ["*NODE,NSET=HANDLES"]
+        lines += [f"{node},{L:.12g},0,{B / 2:.12g}" for node in (reference, rotation)]
+        lines += _nset("ROOT", root) + _nset("END", end)
+        lines += _material(self.E, 0.0)
+        lines += [
+            "*BOUNDARY",
+            "ROOT,1,3",
+            f"*RIGID BODY,NSET=END,REF NODE={reference},ROT NODE={rotation}",
+        ]
+        lines += self.section_cards(m, rotation + 1)
+        lines += [
+            "*STEP",
+            "*STATIC",
+            "*CLOAD",
+            f"{rotation},3,{self.M:.12g}",
+            "*NODE PRINT,NSET=HANDLES",
+            "U",
+        ]
+        lines += self.step_extras()
+        lines += [
+            "*NODE FILE",
+            "U",
+            "*EL FILE",
+            "S",
+            "*END STEP",
+            "",
+        ]
+        return Case(
+            self.name, kind, level, H / level, m.dof, "\n".join(lines), {"top_root": top_root}
+        )
+
+    def section_cards(self, m, free_node):
+        """Cards before the step for a model that adds to this one; `free_node` is the first
+        unused node number."""
+        return []
+
+    def step_extras(self):
+        return []
+
+    def extract(self, case, dat, frd):
+        (reference, rotation) = outputs.dat_block(
+            dat, "displacements (vx,vy,vz) for set HANDLES"
+        ).rows
+        stress = outputs.frd_field(frd, "STRESS")
+        top = case.probes["top_root"]
+        return {
+            "end_rotation": rotation[2],
+            "end_deflection": reference[1],
+            "fibre_stress": sum(stress[n][0] for n in top) / len(top),
+        }
+
+
+class CouplingEndMoment(Benchmark):
+    """Beam bent by a moment on DOF 6 of the reference node of a kinematic coupling.
+
+    The beam of the cantilever benchmark, x in [0, L], y in [-H/2, H/2], z in [0, B], with
+    nu = 0.3. Its end face x = L follows the reference node at the centre of the face in DOF 1
+    only (*COUPLING with *KINEMATIC, one line `1`): the face stays plane and is free to change
+    its shape. The moment M about z acts on DOF 6 of the reference node; its DOF 4, the
+    rotation about the beam axis, moves no node of the face and is fixed (ccx 2.24 keeps it
+    as an unknown without stiffness). The root x = 0 is held along x, and the two ends of its
+    neutral axis in y and z. Both ends then fit pure bending with its anticlastic curvature,
+    with zs = z - B/2:
+      sxx = -M y / I,  u = -k x y,  v = k x^2 / 2 + nu k (y^2 - zs^2) / 2,  w = nu k y zs,
+      k = M / (E I),  I = B H^3 / 12.
+    Quantities: the rotation of the end face, from the mean .frd u of its top fibre,
+    k L = -u / (H/2); the deflection of the end of the neutral axis, k L^2 / 2; the mean .frd
+    nodal sxx on the top fibre of the root, -M H / (2 I). The displacement is quadratic, so
+    the quadratic elements reproduce it to print precision on every mesh.
+    """
+
+    name = "coupling_end_moment"
+    quantities = {
+        "end_rotation": "displacement",
+        "end_deflection": "displacement",
+        "fibre_stress": "stress",
+    }
+    L, H, B = 5.0, 1.0, 1.0
+    E, NU, M = 210000.0, 0.3, 100.0
+
+    def exact(self):
+        curvature = self.M / (self.E * self.B * self.H**3 / 12)
+        return {
+            "end_rotation": curvature * self.L,
+            "end_deflection": curvature * self.L**2 / 2,
+            "fibre_stress": -self.E * curvature * self.H / 2,
+        }
+
+    def case(self, kind, level):
+        L, H, B = self.L, self.H, self.B
+        m = meshing.block(kind, (5 * level, level, level), (L, H, B), origin=(0.0, -H / 2, 0.0))
+        root = m.nodes_where(lambda x, y, z: _close(x, 0))
+        axis = [m.node_at((0.0, 0.0, z)) for z in (0.0, B)]
+        end = m.faces_where(lambda x, y, z: _close(x, L))
+        top_root = m.nodes_where(lambda x, y, z: _close(x, 0) and _close(y, H / 2))
+        reference = max(m.nodes) + 1
+        lines = [
+            f"** Beam with a {self.coupling} coupling on its end face, {kind}, level {level}: "
+            f"moment M={self.M:g} about z on DOF 6 of the reference node"
+        ]
+        lines += m.inp_lines()
+        lines += ["*NODE", f"{reference},{L:.12g},0,{B / 2:.12g}"]
+        lines += _nset("ROOT", root) + _nset("AXIS", axis)
+        lines += ["*SURFACE,NAME=END"] + [f"{f.element},S{f.number}" for f in end]
+        lines += _material(self.E, self.NU)
+        lines += [
+            "*BOUNDARY",
+            "ROOT,1,1",
+            "AXIS,2,3",
+        ]
+        lines += self.coupling_cards(reference)
+        lines += [
+            "*STEP",
+            "*STATIC",
+            "*CLOAD",
+            f"{reference},6,{self.M:.12g}",
+            "*NODE FILE",
+            "U",
+            "*EL FILE",
+            "S",
+            "*END STEP",
+            "",
+        ]
+        probes = {"top_root": top_root, **self.section_probes(m)}
+        return Case(self.name, kind, level, H / level, m.dof, "\n".join(lines), probes)
+
+    coupling = "kinematic"
+
+    def coupling_cards(self, reference):
+        """The rest of the *BOUNDARY card and the coupling of the end face."""
+        return [
+            f"{reference},4,4",
+            f"*COUPLING,REF NODE={reference},SURFACE=END,CONSTRAINT NAME=PLANE",
+            "*KINEMATIC",
+            "1",
+        ]
+
+    def section_probes(self, m):
+        """The nodes of the cross section whose rotation and deflection are compared."""
+        top_end = m.nodes_where(lambda x, y, z: _close(x, self.L) and _close(y, self.H / 2))
+        return {"top_end": top_end, "axis_end": m.node_at((self.L, 0.0, 0.0))}
+
+    def extract(self, case, dat, frd):
+        displacement = outputs.frd_field(frd, "DISP")
+        stress = outputs.frd_field(frd, "STRESS")
+        top_root, top_end = case.probes["top_root"], case.probes["top_end"]
+        along = sum(displacement[n][0] for n in top_end) / len(top_end)
+        return {
+            "end_rotation": -along / (self.H / 2),
+            "end_deflection": displacement[case.probes["axis_end"]][1],
+            "fibre_stress": sum(stress[n][0] for n in top_root) / len(top_root),
+        }
+
+
+class DistributingEndMoment(CouplingEndMoment):
+    """Beam bent by a moment on DOF 6 of the reference node of a distributing coupling.
+
+    The beam, the supports and the moment M of `CouplingEndMoment`, but the end face x = L is
+    the surface of a *COUPLING with *DISTRIBUTING (one line `6,6`): nothing is constrained, and
+    the moment on the reference node at the centre of the face becomes the forces
+      f_i = -M y_i w_i / sum_j(w_j y_j^2)  along x
+    on its nodes, with w_i the share of node i of the area of the face. Their sum is zero
+    and their moment is M, but they are not the consistent nodal loads of the bending stress
+    -M y / I (y_i w_i A is not the integral of N_i y over the face), and the end face is not
+    kept plane: near it the stress is not that of pure bending. By Saint-Venant the
+    difference, a load without resultant, dies out within about the depth H, so the
+    quantities are taken away from the end: the rotation of the cross section x = S from the
+    mean .frd u of its top fibre, k S = -u / (H/2); the deflection of the neutral axis there,
+    k S^2 / 2; the mean .frd nodal sxx on the top fibre of the root, -M H / (2 I).
+    """
+
+    name = "distributing_end_moment"
+    quantities = {
+        "section_rotation": "displacement",
+        "section_deflection": "displacement",
+        "fibre_stress": "stress",
+    }
+    coupling = "distributing"
+    S = 3.0
+
+    def exact(self):
+        curvature = self.M / (self.E * self.B * self.H**3 / 12)
+        return {
+            "section_rotation": curvature * self.S,
+            "section_deflection": curvature * self.S**2 / 2,
+            "fibre_stress": -self.E * curvature * self.H / 2,
+        }
+
+    def coupling_cards(self, reference):
+        return [
+            f"*COUPLING,REF NODE={reference},SURFACE=END,CONSTRAINT NAME=SPREAD",
+            "*DISTRIBUTING",
+            "6,6",
+        ]
+
+    def section_probes(self, m):
+        top = m.nodes_where(lambda x, y, z: _close(x, self.S) and _close(y, self.H / 2))
+        return {"top_section": top, "axis_section": m.node_at((self.S, 0.0, 0.0))}
+
+    def extract(self, case, dat, frd):
+        displacement = outputs.frd_field(frd, "DISP")
+        stress = outputs.frd_field(frd, "STRESS")
+        top_root, top_section = case.probes["top_root"], case.probes["top_section"]
+        along = sum(displacement[n][0] for n in top_section) / len(top_section)
+        return {
+            "section_rotation": -along / (self.H / 2),
+            "section_deflection": displacement[case.probes["axis_section"]][1],
+            "fibre_stress": sum(stress[n][0] for n in top_root) / len(top_root),
+        }
+
+
+def _mean_rotation_lines(nodes, axis_node):
+    """The data lines of a *MPC MEANROT of `nodes` with the axis node `axis_node`."""
+    fields = [str(n) for node in nodes for n in (node, node, node)] + [str(axis_node)]
+    lines = ["MEANROT," + ",".join(fields[:9]) + ","]
+    lines += [",".join(fields[i : i + 12]) + "," for i in range(9, len(fields), 12)]
+    lines[-1] = lines[-1].rstrip(",")
+    return lines
+
+
+class MeanRotationBending(RigidEndMoment):
+    """The mean rotation of a cross section of a bent cantilever (*MPC MEANROT).
+
+    The beam, the rigid end face and the moment M of `RigidEndMoment`. A *MPC MEANROT about z
+    holds the mean rotation of the nodes of the cross section x = S, those on the axis y = 0
+    left out, on DOF 1 of its axis node. That node is free and not loaded, so the MPC changes
+    nothing in the beam and only measures. In pure bending u = -M x y / (E I): the node at
+    (S, y) turns by -u / y = M S / (E I) about z whatever its y, and so does their mean.
+    Quantity: the mean rotation on the axis node, read from the .dat. The displacement is
+    quadratic, so the quadratic elements reproduce it to print precision on every mesh.
+    """
+
+    name = "mean_rotation_bending"
+    quantities = {"section_rotation": "displacement"}
+    S = 2.0
+
+    def exact(self):
+        return {"section_rotation": self.M / (self.E * self.B * self.H**3 / 12) * self.S}
+
+    def section_cards(self, m, free_node):
+        section = sorted(m.nodes_where(lambda x, y, z: _close(x, self.S) and not _close(y, 0)))
+        return ["*NODE,NSET=AXIS", f"{free_node},0,0,1", "*MPC"] + _mean_rotation_lines(
+            section, free_node
+        )
+
+    def step_extras(self):
+        return ["*NODE PRINT,NSET=AXIS", "U"]
+
+    def extract(self, case, dat, frd):
+        (axis,) = outputs.dat_block(dat, "displacements (vx,vy,vz) for set AXIS").rows
+        return {"section_rotation": axis[0]}
 
 
 class ElasticaCantilever(Benchmark):
@@ -425,6 +781,357 @@ class CantileverCircle(Benchmark):
             deflections = [row[1] for row in moved[step].rows]
             values[f"mid_deflection_{name}"] = sum(deflections) / len(deflections)
         return values
+
+
+class RigidEndRoll(Benchmark):
+    """A cantilever rolled into a quarter circle by its rigid end face under NLGEOM.
+
+    The beam of the elastica benchmark, x in [0, L], y and z in [-H/2, H/2], nu = 0, root
+    face x = 0 clamped. The nodes of the end face x = L are a *RIGID BODY whose reference
+    node lies at the centre of the face and is free; the rotation node is turned by
+    theta = pi/2 about z in ten increments. The rigid face moves as a rigid body at any
+    rotation only if its MPCs are linearised anew in every iteration. Reference: the
+    inextensible elastica in pure bending, an arc of radius L / theta, so the reference node
+    moves by v = L (1 - cos theta) / theta and u = L (sin theta / theta - 1), and the moment
+    on the rotation node is E I theta / L. Values: the displacement of the reference node
+    and the reaction on the rotation node from the .dat. The beam is slender (L/H = 20,
+    H theta / L = 0.08): the 3D answer differs from the elastica by about 0.3%; the
+    criterion is the finest mesh within 1%, the rate is only reported. Linear elements lock
+    in bending at this slenderness, so only quadratic elements run.
+    """
+
+    name = "rigid_end_roll"
+    quantities = {
+        "end_deflection": "displacement",
+        "end_shortening": "displacement",
+        "end_moment": "stress",
+    }
+    L, H = 10.0, 0.5
+    E = 210000.0
+    THETA = math.pi / 2
+    finest_limit = 0.01
+    rate_criterion = False
+
+    def levels(self, kind):
+        if kind == "C3D20R":
+            return [2, 4]
+        return [1, 2, 4] if kind in meshing.QUADRATIC else []
+
+    def exact(self):
+        L, theta = self.L, self.THETA
+        return {
+            "end_deflection": L * (1 - math.cos(theta)) / theta,
+            "end_shortening": L * (math.sin(theta) / theta - 1),
+            "end_moment": self.E * self.H**4 / 12 * theta / L,
+        }
+
+    def case(self, kind, level):
+        L, H = self.L, self.H
+        m = meshing.block(kind, (20 * level, level, level), (L, H, H), origin=(0.0, -H / 2, -H / 2))
+        root = m.nodes_where(lambda x, y, z: _close(x, 0))
+        end = m.nodes_where(lambda x, y, z: _close(x, L))
+        reference = max(m.nodes) + 1
+        rotation = reference + 1
+        lines = [
+            f"** Cantilever rolled up by its rigid end face, {kind}, level {level}: rotation "
+            "pi/2 about z on the rotation node, NLGEOM"
+        ]
+        lines += m.inp_lines()
+        lines += ["*NODE,NSET=HANDLES"]
+        lines += [f"{node},{L:.12g},0,0" for node in (reference, rotation)]
+        lines += _nset("ROOT", root) + _nset("END", end)
+        lines += _material(self.E, 0.0)
+        lines += [
+            "*BOUNDARY",
+            "ROOT,1,3",
+            f"{rotation},1,2",
+            f"*RIGID BODY,NSET=END,REF NODE={reference},ROT NODE={rotation}",
+        ]
+        lines += self.section_cards(m, rotation + 1)
+        lines += [
+            "*STEP,NLGEOM,INC=100",
+            "*STATIC",
+            "0.1,1.",
+            "*BOUNDARY",
+            f"{rotation},3,3,{self.THETA:.12g}",
+            "*NODE PRINT,NSET=HANDLES,FREQUENCY=100",
+            "U,RF",
+        ]
+        lines += self.step_extras()
+        lines += ["*END STEP", ""]
+        return Case(self.name, kind, level, H / level, m.dof, "\n".join(lines), {})
+
+    def section_cards(self, m, free_node):
+        """Cards before the step for a model that adds to this one; `free_node` is the first
+        unused node number."""
+        return []
+
+    def step_extras(self):
+        return []
+
+    def extract(self, case, dat, frd):
+        (reference, _) = outputs.dat_block(dat, "displacements (vx,vy,vz) for set HANDLES").rows
+        (_, rotation) = outputs.dat_block(dat, "forces (fx,fy,fz) for set HANDLES").rows
+        return {
+            "end_deflection": reference[1],
+            "end_shortening": reference[0],
+            "end_moment": rotation[2],
+        }
+
+
+class MeanRotationRoll(RigidEndRoll):
+    """The mean rotation of the middle section of the rolled-up cantilever (*MPC MEANROT, NLGEOM).
+
+    The beam, the rigid end face and the quarter turn of `RigidEndRoll`. A *MPC MEANROT about
+    z holds the mean rotation of the nodes of the cross section x = L/2, those on the axis
+    y = 0 left out, on DOF 1 of its axis node. That node is free and not loaded, so the MPC
+    changes nothing in the beam and only measures. On the arc of the inextensible elastica the
+    section at x has turned by theta x / L, here pi/4, an angle at which the MPC of a step
+    that does not iterate, which counts the displacement across the arm of a node, would
+    read sin(pi/4). Quantity: the mean rotation on the axis node, read from the .dat. As in
+    `RigidEndRoll` the criterion is the finest mesh within 1%, and only quadratic elements
+    run.
+    """
+
+    name = "mean_rotation_roll"
+    quantities = {"section_rotation": "displacement"}
+
+    def exact(self):
+        return {"section_rotation": self.THETA / 2}
+
+    def section_cards(self, m, free_node):
+        middle = self.L / 2
+        section = sorted(m.nodes_where(lambda x, y, z: _close(x, middle) and not _close(y, 0)))
+        return ["*NODE,NSET=AXIS", f"{free_node},0,0,1", "*MPC"] + _mean_rotation_lines(
+            section, free_node
+        )
+
+    def step_extras(self):
+        return ["*NODE PRINT,NSET=AXIS,FREQUENCY=100", "U"]
+
+    def extract(self, case, dat, frd):
+        (axis,) = outputs.dat_block(dat, "displacements (vx,vy,vz) for set AXIS").rows
+        return {"section_rotation": axis[0]}
+
+
+class LinkedBar(Benchmark):
+    """A bar pulled through a rigid link whose far end is moved sideways, by *MPC BEAM and PLANE.
+
+    A bar of square section, x in [0, L], y and z in [-A/2, A/2], with u = 0 on its face
+    x = 0 and its axis held against moving across. A *MPC PLANE keeps the end face x = L
+    plane (the plane of its centre and two of its corners); a *MPC BEAM links the centre to
+    an anchor node outside the mesh at (L + a, 0, b). The anchor is pulled along the bar by the force F and moved across it by w
+    in four increments; the *STEP card has no NLGEOM, the *MPC cards switch it on. The link
+    keeps its length R = sqrt(a^2 + b^2), so it carries F along the bar whatever its slope,
+    and the plane end face spreads it evenly: the bar is in uniaxial stress, with the stretch
+    l of the St. Venant-Kirchhoff law under a dead load, E (l^2 - 1) / 2 l A^2 = F. The bar
+    end moves by (l - 1) L, the anchor by that plus sqrt(R^2 - (b + w)^2) - a, and the Cauchy
+    stress is F / (A^2 (1 - nu (l^2 - 1))), the force on the contracted section. Values: the
+    displacements of the bar end and of the anchor and the mean of sxx over the integration
+    points, all from the .dat. The homogeneous stretch is in every element type, so every
+    mesh is exact to the convergence of the iterations: the criterion is 1e-4 on every mesh,
+    with no rate.
+    """
+
+    name = "linked_bar"
+    quantities = {
+        "bar_stretch": "displacement",
+        "anchor_displacement": "displacement",
+        "bar_stress": "stress",
+    }
+    L, A = 4.0, 1.0
+    E, NU = 210000.0, 0.3
+    F = 24000.0
+    LINK = (2.0, 0.5)
+    W = 0.5
+    finest_limit = 1e-4
+    rate_criterion = False
+
+    def levels(self, kind):
+        return [1, 2]
+
+    def exact(self):
+        stretch = 1.0
+        for _ in range(50):
+            force = self.E * (stretch**2 - 1) / 2 * stretch * self.A**2
+            slope = self.E * (3 * stretch**2 - 1) / 2 * self.A**2
+            stretch -= (force - self.F) / slope
+        (a, b) = self.LINK
+        along = math.sqrt(a * a + b * b - (b + self.W) ** 2)
+        bar_stretch = (stretch - 1) * self.L
+        section = self.A**2 * (1 - self.NU * (stretch**2 - 1))
+        return {
+            "bar_stretch": bar_stretch,
+            "anchor_displacement": bar_stretch + along - a,
+            "bar_stress": self.F / section,
+        }
+
+    def case(self, kind, level):
+        L, A = self.L, self.A
+        (a, b) = self.LINK
+        divisions = (4 * level, 2 * level, 2 * level)
+        m = meshing.block(kind, divisions, (L, A, A), origin=(0.0, -A / 2, -A / 2))
+        end = m.nodes_where(lambda x, y, z: _close(x, L))
+        half = A / 2
+        # The centre is a node of the plane itself: as a node kept in the plane it would be
+        # the dependent DOF of one MPC and a term of the other.
+        plane = [m.node_at(point) for point in ((L, 0, 0), (L, half, -half), (L, half, half))]
+        others = sorted(node for node in end if node not in plane)
+        centre, root, beside = (m.node_at(point) for point in ((L, 0, 0), (0, 0, 0), (0, half, 0)))
+        anchor = max(m.nodes) + 1
+        lines = [
+            f"** Bar pulled through a rigid link, {kind}, level {level}: *MPC PLANE on the end "
+            "face, *MPC BEAM to the anchor, which is moved across"
+        ]
+        lines += m.inp_lines()
+        lines += ["*NODE", f"{anchor},{L + a:.12g},0,{b:.12g}"]
+        lines += _nset("FIXX", m.nodes_where(lambda x, y, z: _close(x, 0)))
+        lines += _nset("HANDLES", [centre, anchor])
+        lines += _material(self.E, self.NU)
+        lines += [
+            "*BOUNDARY",
+            "FIXX,1,1",
+            f"{root},2,3",
+            f"{beside},3,3",
+            f"{centre},2,3",
+            f"{anchor},2,2",
+        ]
+        lines += ["*MPC", "PLANE," + ",".join(map(str, plane)) + ","]
+        lines += meshing.id_lines(others)
+        lines += [
+            "*MPC",
+            f"BEAM,{anchor},{centre}",
+            "*STEP,INC=100",
+            "*STATIC",
+            "0.25,1.",
+            "*BOUNDARY",
+            f"{anchor},3,3,{self.W:.12g}",
+            "*CLOAD",
+            f"{anchor},1,{self.F:.12g}",
+            "*NODE PRINT,NSET=HANDLES,FREQUENCY=100",
+            "U",
+            "*EL PRINT,ELSET=EALL,FREQUENCY=100",
+            "S",
+            "*END STEP",
+            "",
+        ]
+        return Case(self.name, kind, level, A / (2 * level), m.dof, "\n".join(lines), {})
+
+    def extract(self, case, dat, frd):
+        (end, anchor) = outputs.dat_block(dat, "displacements (vx,vy,vz) for set HANDLES").rows
+        stresses = outputs.dat_block(dat, "stresses (elem, integ.pnt.,sxx").rows
+        return {
+            "bar_stretch": end[0],
+            "anchor_displacement": anchor[0],
+            "bar_stress": sum(row[0] for row in stresses) / len(stresses),
+        }
+
+
+class LimitedBar(Benchmark):
+    """A bar whose middle half is kept from stretching beyond a distance by *MPC DIST.
+
+    A bar of square section, x in [0, L], y and z in [-A/2, A/2], nu = 0, with u = 0 on its
+    face x = 0 and its axis held against moving across, pulled by the traction P on its end
+    face in ten fixed increments. Every node of the section x = 3L/4 has a *MPC DIST to the
+    node of the section x = L/4 it lies opposite, with the distance L/2 + G on a node of
+    its own outside the mesh: the middle half may stretch by G, which P would stretch it
+    well beyond. The *STEP card has no NLGEOM, the *MPC cards switch it on. The MPCs are
+    free until the middle half has reached its distance and linked from the increment after;
+    then they take what of the pull the middle half does not. Without lateral contraction
+    the three parts are each in uniaxial stress: the middle half with the stretch
+    1 + 2G/L and the Cauchy stress E (l^2 - 1) l / 2 of the St. Venant-Kirchhoff law, the
+    two quarters outside with the stretch l of that law under P, E (l^2 - 1) l / 2 = P. The
+    end face moves by (l - 1) L/2 + G. Values: the mean displacement of the end face along
+    the bar and the mean of sxx over the integration points of the middle half, both from
+    the .dat. The stretch is homogeneous in each part and in every element type, so every
+    mesh is exact to the convergence of the iterations: the criterion is 1e-4 on every mesh,
+    with no rate.
+
+    Only the element types with linear shape functions have a series. The force of an MPC is
+    the internal force at its node, the share of the node in the stress of the section; on
+    a quadratic face the corner nodes of the hexahedra have a share of the other sign and
+    those of the tetrahedra none, and ccx frees a linked MPC that does not pull.
+    """
+
+    name = "limited_bar"
+    quantities = {"end_displacement": "displacement", "limited_stress": "stress"}
+    L, A = 4.0, 1.0
+    E, NU = 210000.0, 0.0
+    G = 0.1
+    P = 30000.0
+    finest_limit = 1e-4
+    rate_criterion = False
+
+    def levels(self, kind):
+        return [] if kind in meshing.QUADRATIC else [1, 2]
+
+    def exact(self):
+        stretch = 1.0
+        for _ in range(50):
+            stress = self.E * (stretch**2 - 1) / 2 * stretch
+            slope = self.E * (3 * stretch**2 - 1) / 2
+            stretch -= (stress - self.P) / slope
+        limited = 1 + 2 * self.G / self.L
+        return {
+            "end_displacement": (stretch - 1) * self.L / 2 + self.G,
+            "limited_stress": self.E * (limited**2 - 1) / 2 * limited,
+        }
+
+    def case(self, kind, level):
+        L, A = self.L, self.A
+        divisions = (4 * level, 2 * level, 2 * level)
+        m = meshing.block(kind, divisions, (L, A, A), origin=(0.0, -A / 2, -A / 2))
+        end = m.nodes_where(lambda x, y, z: _close(x, L))
+        held = sorted(m.nodes_where(lambda x, y, z: _close(x, 3 * L / 4)))
+        root, beside = (m.node_at(point) for point in ((0, 0, 0), (0, A / 2, 0)))
+        faces = m.faces_where(lambda x, y, z: _close(x, L))
+        middle = [
+            e
+            for e, element in enumerate(m.elements, 1)
+            if all(L / 4 - 1e-9 < m.nodes[n][0] < 3 * L / 4 + 1e-9 for n in element)
+        ]
+        first_limit = max(m.nodes) + 1
+        limits = range(first_limit, first_limit + len(held))
+        lines = [
+            f"** Bar whose middle half is kept from stretching, {kind}, level {level}: a *MPC "
+            "DIST from every node of the section x = 3 to the node opposite at x = 1"
+        ]
+        lines += m.inp_lines()
+        lines += ["*NODE,NSET=LIMITS"]
+        lines += [f"{limit},{L / 2 + self.G:.12g},0,0" for limit in limits]
+        lines += _nset("FIXX", m.nodes_where(lambda x, y, z: _close(x, 0)))
+        lines += _nset("END", end)
+        lines += ["*ELSET,ELSET=MIDDLE"] + meshing.id_lines(middle)
+        lines += _material(self.E, self.NU)
+        lines += ["*BOUNDARY", "FIXX,1,1", f"{root},2,3", f"{beside},3,3"]
+        for node, limit in zip(held, limits, strict=True):
+            _, y, z = m.nodes[node]
+            opposite = m.node_at((L / 4, y, z))
+            lines += ["*MPC", f"DIST,{node},{node},{node},{opposite},{opposite},{opposite},{limit}"]
+        lines += [
+            "*STEP,INC=100",
+            "*STATIC,DIRECT",
+            "0.1,1.",
+            "*BOUNDARY",
+            "LIMITS,1,1,0.",
+            "*DLOAD",
+            *(f"{f.element},P{f.number},{-self.P:.12g}" for f in faces),
+            "*NODE PRINT,NSET=END,FREQUENCY=100",
+            "U",
+            "*EL PRINT,ELSET=MIDDLE,FREQUENCY=100",
+            "S",
+            "*END STEP",
+            "",
+        ]
+        return Case(self.name, kind, level, A / (2 * level), m.dof, "\n".join(lines), {})
+
+    def extract(self, case, dat, frd):
+        moved = outputs.dat_block(dat, "displacements (vx,vy,vz) for set END").rows
+        stresses = outputs.dat_block(dat, "stresses (elem, integ.pnt.,sxx").rows
+        return {
+            "end_displacement": sum(row[0] for row in moved) / len(moved),
+            "limited_stress": sum(row[0] for row in stresses) / len(stresses),
+        }
 
 
 class GravityBar(Benchmark):
@@ -1172,6 +1879,7 @@ class ConcentricCylinders(Benchmark):
     E, NU, P = 210000.0, 0.3, 2000.0
     SLOPE = 1.0e9
     SLAVE = "inner"
+    JOINT = "surface-to-surface penalty contact"
     INNER_ARC, OUTER_ARC = 4, 5
     rate_criterion = False
 
@@ -1227,8 +1935,7 @@ class ConcentricCylinders(Benchmark):
         rim = [n + offset for n in outer.nodes_where(at(c))]
         lines = [
             f"** Two concentric cylinders (plane strain quarter), {kind}, level {level}: "
-            f"internal pressure {self.P:g}, surface-to-surface penalty contact, the "
-            f"{self.SLAVE} cylinder is the slave"
+            f"internal pressure {self.P:g}, {self.JOINT}, the {self.SLAVE} cylinder is the slave"
         ]
         lines += m.inp_lines()
         lines += _nset("YSYM", both(lambda x, y, z: _close(y, 0)))
@@ -1244,12 +1951,8 @@ class ConcentricCylinders(Benchmark):
         lines += _material(self.E, self.NU)
         lines += surface(inner_names, inner.faces_where(at(b)))
         lines += surface(outer_names, outer.faces_where(at(b)), element_offset)
+        lines += self._joint(level)
         lines += [
-            "*SURFACE INTERACTION,NAME=SI",
-            "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR",
-            f"{self.SLOPE:.12g}",
-            "*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE",
-            "SLAVE,MASTER",
             "*BOUNDARY",
             "YSYM,2,2",
             "XSYM,1,1",
@@ -1260,9 +1963,7 @@ class ConcentricCylinders(Benchmark):
         ]
         lines += [f"{f.element},P{f.number},{self.P:.12g}" for f in inner.faces_where(at(a))]
         lines += ["*NODE PRINT,NSET=RIM", "U"]
-        lines += ["*NODE PRINT,NSET=OUTERX0,TOTALS=ONLY", "RF"]
-        lines += ["*NODE PRINT,NSET=OUTERY0,TOTALS=ONLY", "RF"]
-        lines += ["*CONTACT PRINT", "CSTR"]
+        lines += self._joint_output()
         lines += ["*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
 
         def angles(nodes):
@@ -1275,8 +1976,34 @@ class ConcentricCylinders(Benchmark):
             (b - a) / level,
             m.dof,
             "\n".join(lines),
-            {"bore": angles(bore), "rim": angles(rim), "thickness": thickness},
+            {
+                "bore": angles(bore),
+                "rim": angles(rim),
+                "interface": angles(inner.nodes_where(at(b))),
+                "thickness": thickness,
+            },
         )
+
+    def _joint(self, level):
+        """The cards that join the surfaces SLAVE and MASTER."""
+        return [
+            "*SURFACE INTERACTION,NAME=SI",
+            "*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR",
+            f"{self.SLOPE:.12g}",
+            "*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE",
+            "SLAVE,MASTER",
+        ]
+
+    def _joint_output(self):
+        """The output requests of the joint, next to the displacement of the rim."""
+        return [
+            "*NODE PRINT,NSET=OUTERX0,TOTALS=ONLY",
+            "RF",
+            "*NODE PRINT,NSET=OUTERY0,TOTALS=ONLY",
+            "RF",
+            "*CONTACT PRINT",
+            "CSTR",
+        ]
 
     def extract(self, case, dat, frd):
         contact = outputs.dat_block(dat, "contact stress (slave element+face,press,tang1,tang2)")
@@ -1305,6 +2032,71 @@ class ConcentricCylindersOuterSlave(ConcentricCylinders):
 
     name = "concentric_cylinders_outer_slave"
     SLAVE = "outer"
+
+
+class TiedCylinders(ConcentricCylinders):
+    """The two cylinders of `ConcentricCylinders` joined by a tie (*TIE) instead of contact.
+
+    Same quarter model, meshes and load. The outer cylinder, with 5n elements around the
+    quarter against the 4n of the inner one, has the slave surface: each of its nodes on
+    r = b is fixed to the face of the inner cylinder it is projected onto, by one MPC per
+    direction. The pair is then one cylinder a <= r <= c (Lamé), as in `ConcentricCylinders`,
+    without the overlap of a penalty.
+
+    The slave nodes lie on the circle r = b, the flat faces of the linear elements on the
+    chords of a polygon of 4n sides, up to b (pi/16n)^2 / 2 away from it (1.8e-3 at n = 4).
+    ccx's default tolerance, 2.5% of a mean size of the master triangles (about 1e-3 at
+    n = 4), would leave those nodes untied, so the deck gives POSITION TOLERANCE as a
+    twentieth of the radial element size. The tie moves the slave nodes onto the master
+    faces (ADJUST is on by default).
+
+    Quantities: the hoop stress at the bore and the radial stress at the interface, from the
+    .frd nodal stress of the inner cylinder, and the radial displacement of the outer
+    surface from the .dat file, all as means over the nodes there.
+
+    The MPCs fix the slave nodes to the master faces, but a master node between two slave
+    nodes is free to leave the slave face: the two meshes are not conforming at r = b. The
+    rates are therefore only reported; the criterion is the finest mesh within 1%.
+    """
+
+    name = "tied_cylinders"
+    quantities = {
+        "bore_hoop_stress": "stress",
+        "interface_radial_stress": "stress",
+        "outer_radial_displacement": "displacement",
+    }
+    SLAVE = "outer"
+    JOINT = "tied (*TIE)"
+
+    def exact(self):
+        a, b, c = self.A_IN, self.B_MID, self.C_OUT
+        A = self.P * a * a / (c * c - a * a)
+        return {
+            "bore_hoop_stress": A * (1 + c * c / (a * a)),
+            "interface_radial_stress": A * (1 - c * c / (b * b)),
+            "outer_radial_displacement": 2 * (1 - self.NU**2) * A * c / self.E,
+        }
+
+    def _joint(self, level):
+        tolerance = (self.B_MID - self.A_IN) / (20 * level)
+        return [f"*TIE,NAME=JOINT,POSITION TOLERANCE={tolerance:.12g}", "SLAVE,MASTER"]
+
+    def _joint_output(self):
+        return []
+
+    def extract(self, case, dat, frd):
+        disp = outputs.dat_block(dat, "displacements (vx,vy,vz) for set RIM")
+        rim = case.probes["rim"]
+        ur = sum(
+            row[0] * math.cos(rim[n]) + row[1] * math.sin(rim[n])
+            for (n,), row in zip(disp.ids, disp.rows, strict=True)
+        )
+        stress = outputs.frd_field(frd, "STRESS")
+        return {
+            "bore_hoop_stress": _mean_polar_stress(stress, case.probes["bore"])[1],
+            "interface_radial_stress": _mean_polar_stress(stress, case.probes["interface"])[0],
+            "outer_radial_displacement": ur / len(disp.rows),
+        }
 
 
 def inflated_cylinder(a, b, E, nu, p, steps=2000):
@@ -2951,6 +3743,9 @@ BENCHMARKS = {
         ConcentricCylinders(),
         ConcentricCylindersOuterSlave(),
         CantileverCircle(),
+        CoupledCantilever(),
+        CouplingEndMoment(),
+        DistributingEndMoment(),
         CooksMembrane(),
         CreepCylinder(),
         CreepRelaxation(),
@@ -2964,6 +3759,10 @@ BENCHMARKS = {
         Kirsch(),
         Lame(),
         LameSphere(),
+        MeanRotationBending(),
+        LimitedBar(),
+        LinkedBar(),
+        MeanRotationRoll(),
         CurvedBeam(),
         *(NearlyIncompressibleCylinder(nu) for nu in (0.49, 0.499, 0.4999)),
         *(StraightBeam(shape) for shape in StraightBeam.LEAN),
@@ -2975,8 +3774,11 @@ BENCHMARKS = {
         NeoHookeBlocks(),
         OgdenBlocks(),
         PlasticSphere(),
+        RigidEndMoment(),
+        RigidEndRoll(),
         RotatingBar(),
         RotatingDisk(),
+        TiedCylinders(),
         Torsion(),
     )
 }

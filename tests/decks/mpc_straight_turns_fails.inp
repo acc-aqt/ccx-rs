@@ -1,0 +1,61 @@
+**
+** *MPC STRAIGHT whose line, through the moved nodes 21 and 22, turns by a right angle
+** about the node 7 on it: at the end the nodes of the line are no more apart in z, the
+** direction the MPCs are made for, and ccx stops in changedepterm.f.
+**
+*NODE,NSET=NALL
+1,0,0,0
+2,1,0,0
+3,1,1,0
+4,0,1,0
+5,0,0,1
+6,1,0,1
+7,1,1,1
+8,0,1,1
+9,0.5,0,0
+10,1,0.5,0
+11,0.5,1,0
+12,0,0.5,0
+13,0.5,0,1
+14,1,0.5,1
+15,0.5,1,1
+16,0,0.5,1
+17,0,0,0.5
+18,1,0,0.5
+19,1,1,0.5
+20,0,1,0.5
+21,1,1,3
+22,1,1,-1
+*ELEMENT,TYPE=C3D20,ELSET=EALL
+1,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,
+16,17,18,19,20
+*NSET,NSET=BOTTOM
+1,2,3,4,9,10,11,12
+*NSET,NSET=TOP
+5,6,7,8,13,14,15,16
+*MATERIAL,NAME=SOFT
+*ELASTIC
+1000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=SOFT
+*BOUNDARY
+BOTTOM,1,3
+*BOUNDARY
+21,1,3
+22,1,3
+*MPC
+STRAIGHT,21,22,7
+*STEP,INC=100
+*STATIC
+0.25,1.
+*BOUNDARY
+21,1,1,2.
+21,3,3,-1.9
+22,1,1,-2.
+22,3,3,2.1
+*CLOAD
+6,2,5.
+*NODE PRINT,NSET=NALL
+U
+*EL PRINT,ELSET=EALL
+S
+*END STEP

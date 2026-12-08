@@ -1,0 +1,75 @@
+**
+** *MPC DIST between the corner node 7 and the fixed corner node 1 across the cube, with
+** the distance 1.78 on node 21, under a pull so strong that the increment that links the
+** MPC diverges and is cut back: the reattempt keeps it linked and continues the
+** increment before, also in the DOF of node 21 that a free MPC uses and a linked one
+** leaves alone. No NLGEOM on the cards.
+**
+*NODE,NSET=NALL
+1,0,0,0
+2,1,0,0
+3,1,1,0
+4,0,1,0
+5,0,0,1
+6,1,0,1
+7,1,1,1
+8,0,1,1
+9,0.5,0,0
+10,1,0.5,0
+11,0.5,1,0
+12,0,0.5,0
+13,0.5,0,1
+14,1,0.5,1
+15,0.5,1,1
+16,0,0.5,1
+17,0,0,0.5
+18,1,0,0.5
+19,1,1,0.5
+20,0,1,0.5
+21,1.78,0,0
+*ELEMENT,TYPE=C3D20,ELSET=EALL
+1,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,
+16,17,18,19,20
+*NSET,NSET=BOTTOM
+1,2,3,4,9,10,11,12
+*NSET,NSET=MIDTOP
+13,14,15,16
+*MATERIAL,NAME=SOFT
+*ELASTIC
+1000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=SOFT
+*BOUNDARY
+BOTTOM,1,3
+*MPC
+DIST,7,7,7,1,1,1,21
+*NSET,NSET=DIST
+7,1,21
+*STEP,INC=100
+*STATIC
+0.3,1.,,0.4
+*BOUNDARY
+21,1,1,0.
+*CLOAD
+MIDTOP,3,400.
+*NODE PRINT,NSET=NALL
+U
+*NODE PRINT,NSET=DIST
+RF
+*EL PRINT,ELSET=EALL
+S
+*END STEP
+*STEP,INC=100
+*STATIC
+0.5,1.
+*BOUNDARY
+21,1,1,0.
+*CLOAD
+MIDTOP,3,400.
+6,2,8.
+*NODE PRINT,NSET=NALL
+U
+*NODE PRINT,NSET=DIST
+RF
+*EL PRINT,ELSET=EALL
+S
+*END STEP

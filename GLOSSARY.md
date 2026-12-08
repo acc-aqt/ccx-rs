@@ -132,6 +132,72 @@ Dividing the contact stiffness by 100 in a reattempt until its iterations conver
 which they go on at the full stiffness.
 _Avoid_: scaling, relaxation
 
+## Constraints
+
+**MPC**:
+A constraint that ties one DOF to DOFs of other nodes.
+_Avoid_: equation (which is the `*EQUATION` card), constraint equation
+
+**Nonlinear MPC**:
+An MPC whose coefficients depend on the current geometry.
+
+**Dependent DOF**:
+The DOF an MPC removes from the unknowns.
+_Avoid_: slave DOF, eliminated DOF
+
+**Linearisation**:
+A nonlinear MPC at the displacements of an iteration: its coefficients there and what it is
+violated by.
+
+**Geometric MPC**:
+An `*MPC` of type BEAM, STRAIGHT or PLANE: it keeps nodes at their distance, on a line or in a
+plane.
+
+**Tie**:
+A `*TIE` card: it fixes the nodes of a slave surface to a master surface by MPCs.
+_Avoid_: tied contact, Tied (which is a surface interaction)
+
+**Rigid body**:
+A node set that moves as one, by a translation and a rotation.
+
+**Reference node**:
+The node whose displacements are the translation of a rigid body or a coupling.
+
+**Rotation node**:
+The node whose DOFs 1-3 hold the rotation of a rigid body or a coupling.
+
+**Kinematic coupling**:
+`*COUPLING` with `*KINEMATIC`: the surface follows the reference node rigidly in the chosen
+DOFs.
+
+**Distributing coupling**:
+`*COUPLING` with `*DISTRIBUTING`: a load on the reference node is spread over the surface as
+forces.
+_Avoid_: `*DISTRIBUTING COUPLING` (another card)
+
+**Mean-displacement coupling**:
+The `*DISTRIBUTING COUPLING` card: it ties a weighted mean displacement of its nodes to the
+reference node.
+_Avoid_: distributing coupling
+
+**Mean rotation**:
+The `*MPC` MEANROT: it ties the mean rotation of its nodes about an axis to DOF 1 of the axis
+node.
+
+**Axis node**:
+The last node of a mean rotation: its coordinates are the direction of the axis and its DOF 1
+holds the angle.
+
+**Distance limit**:
+The `*MPC` DIST: it keeps two nodes from coming farther apart than a distance.
+
+**Limit node**:
+The last node of a distance limit: its first coordinate is the distance.
+
+**Linked**:
+A distance limit that holds its nodes at the distance. Below the distance it is free.
+_Avoid_: active, closed, tied
+
 ## Coverage
 
 **Suite deck**:

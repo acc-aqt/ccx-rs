@@ -8,7 +8,7 @@ use super::history::{
     StepAmplitude,
 };
 use crate::error::Result;
-use crate::model::{Amplitude, Dof, ElementId, LoadAmplitude, NodeId, RotationAxis};
+use crate::model::{Amplitude, ElementId, LoadAmplitude, NodeId, RotationAxis};
 
 impl DeckReader {
     pub(super) fn read_amplitude(&mut self, card: &Card) -> Result<()> {
@@ -183,11 +183,13 @@ impl DeckReader {
         for data in &card.data {
             let nodes = self.target_nodes(data)?;
             let dof = data.int(1)?;
-            if !(1..=3).contains(&dof) {
-                return Err(data.error(format!("unsupported degree of freedom {dof}")));
-            }
             let value = data.real(2)?;
-            definitions.extend(nodes.into_iter().map(|node| ((node, dof as Dof), value)));
+            for node in nodes {
+                match self.distributed_load(node, dof, value) {
+                    Some(forces) => definitions.extend(forces),
+                    None => definitions.push((self.translational_dof(data, node, dof)?, value)),
+                }
+            }
         }
         let definitions = Definitions::ConcentratedLoads(definitions);
         self.history
@@ -476,11 +478,9 @@ impl DeckReader {
             }
             return Ok(vec![id]);
         }
-        self.model
-            .element_sets
-            .get(field)
+        self.solid_element_set(field)
             .cloned()
-            .ok_or_else(|| data.error(format!("element set {field} is not defined")))
+            .map_err(|message| data.error(message))
     }
 }
 

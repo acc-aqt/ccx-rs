@@ -1,0 +1,166 @@
+
+                        S T E P       1
+
+
+                                INCREMENT     1
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1000000E+00
+
+       129 -3.285295E-16  8.172130E-04  3.498327E-02
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     2
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.2000000E+00
+
+       129 -8.312065E-16  1.641561E-03  6.944996E-02
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     3
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.3000000E+00
+
+       129 -2.649267E-16  2.456555E-03  1.034148E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     4
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.4000000E+00
+
+       129 -4.772659E-16  3.266864E-03  1.368981E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     5
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.5000000E+00
+
+       129 -7.879782E-16  4.072081E-03  1.699174E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     6
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.6000000E+00
+
+       129 -1.015574E-16  4.871913E-03  2.024892E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     7
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.7000000E+00
+
+       129 -5.204070E-16 -1.789551E-02  1.999779E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     8
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.8000000E+00
+
+       129 -1.248862E-15 -3.341331E-02  1.999227E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     9
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.9000000E+00
+
+       129 -1.024838E-15 -4.489623E-02  1.998603E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT    10
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1000000E+01
+
+       129  6.122561E-16 -5.353642E-02  1.998012E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                        S T E P       2
+
+
+                                INCREMENT     1
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1100000E+01
+
+       129  2.724900E-16 -4.519536E-02  1.998583E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     2
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1200000E+01
+
+       129 -5.084388E-16 -3.371645E-02  1.999212E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     3
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1300000E+01
+
+       129  8.178179E-17 -1.815773E-02  1.999772E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     4
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1400000E+01
+
+       129 -7.247135E-16  2.899069E-03  1.999994E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     5
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1500000E+01
+
+       129 -6.969078E-16  3.196942E-02  1.999292E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     6
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1600000E+01
+
+       129 -4.072755E-16  3.267034E-03  1.368981E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     7
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1700000E+01
+
+       129  2.964682E-16  2.467925E-03  1.034174E-01
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     8
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1800000E+01
+
+       129 -9.019388E-16  1.641577E-03  6.944997E-02
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT     9
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.1900000E+01
+
+       129 -4.616059E-16  8.224766E-04  3.498495E-02
+        10  0.000000E+00  0.000000E+00  0.000000E+00
+
+                                INCREMENT    10
+
+
+ displacements (vx,vy,vz) for set N1 and time  0.2000000E+01
+
+       129  6.095822E-18  4.546498E-08  8.941180E-09
+        10  0.000000E+00  0.000000E+00  0.000000E+00

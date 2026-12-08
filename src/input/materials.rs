@@ -8,9 +8,9 @@ use super::{DeckReader, Distribution};
 use crate::error::{Error, Result};
 use crate::material::{self, Axes};
 use crate::model::{
-    AnisotropicConstants, Creep, Elastic, HardeningPoint, IsotropicElastic, LawDefinition,
-    Material, Model, Norton, Orientation, OrthotropicPlastic, Plastic, Procedure, RambergOsgood,
-    Step, Transform, TransformKind, UserMaterial,
+    AnisotropicConstants, Creep, CylindricalOrientation, Elastic, HardeningPoint, IsotropicElastic,
+    LawDefinition, Material, Model, Norton, Orientation, OrthotropicPlastic, Plastic, Procedure,
+    RambergOsgood, Step, Transform, TransformKind, UserMaterial,
 };
 
 impl DeckReader {
@@ -389,29 +389,53 @@ impl DeckReader {
             return Ok(vec![*index]);
         }
         let ids = self
-            .model
-            .element_sets
-            .get(field)
-            .ok_or_else(|| data.error(format!("element set {field} is not defined")))?;
+            .solid_element_set(field)
+            .map_err(|message| data.error(message))?;
         Ok(ids.iter().map(|id| self.model.element_index[id]).collect())
     }
 
     /// `*ORIENTATION, NAME=, SYSTEM=R`: points a and b on local axes 1 and 2, or the name of a
     /// `*DISTRIBUTION` whose entries become orientations of this name; then an optional line
-    /// `axis, angle` for an extra rotation about that local axis.
+    /// `axis, angle` for an extra rotation about that local axis. With `SYSTEM=C`: the points
+    /// a and b on the axis of a cylindrical system, which only a `*COUPLING` may use.
     pub(super) fn read_orientation(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["NAME", "SYSTEM", "DEFINITION"])?;
         let name = card.required_param("NAME")?.to_string();
-        if let Some(system) = card.param("SYSTEM")
-            && !system.starts_with('R')
-        {
-            return Err(card.error(format!("unsupported *ORIENTATION SYSTEM={system}")));
-        }
+        let unsupported =
+            |system: &str| card.error(format!("unsupported *ORIENTATION SYSTEM={system}"));
+        let cylindrical = match card.param("SYSTEM") {
+            None => None,
+            Some(system) if system.starts_with('R') => None,
+            Some(system) if system.starts_with('C') => Some(system),
+            Some(system) => return Err(unsupported(system)),
+        };
         if card.param("DEFINITION").is_some_and(|d| d != "COORDINATES") {
             return Err(card.error("only DEFINITION=COORDINATES is supported"));
         }
-        if self.model.orientations.iter().any(|o| o.name == name) {
+        let model = &self.model;
+        let names = model.orientations.iter().map(|o| &o.name);
+        let mut names = names.chain(model.cylindrical_orientations.iter().map(|o| &o.name));
+        if names.any(|defined| *defined == name) {
             return Err(card.error(format!("orientation {name} is defined twice")));
+        }
+        if let Some(system) = cylindrical {
+            // A distribution holds rectangular axes; ccx allows the extra rotation for a
+            // rectangular system only.
+            let [data] = card.data.as_slice() else {
+                return Err(unsupported(system));
+            };
+            if data.real(0).is_err() {
+                return Err(unsupported(system));
+            }
+            let a = [data.real(0)?, data.real(1)?, data.real(2)?];
+            let b = [data.real(3)?, data.real(4)?, data.real(5)?];
+            if a == b {
+                let message = "the two axis points of a cylindrical orientation must differ";
+                return Err(data.error(message));
+            }
+            let orientation = CylindricalOrientation { name, a, b };
+            self.model.cylindrical_orientations.push(orientation);
+            return Ok(());
         }
         let (points, rotation) = match card.data.as_slice() {
             [points] => (points, None),
@@ -459,6 +483,15 @@ impl DeckReader {
     pub(super) fn read_solid_section(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["ELSET", "MATERIAL", "ORIENTATION"])?;
         card.expect_no_data()?;
+        let cylindrical = &self.model.cylindrical_orientations;
+        if let Some(name) = card.param("ORIENTATION")
+            && cylindrical.iter().any(|o| o.name == name)
+        {
+            return Err(card.error(format!(
+                "orientation {name} is cylindrical (*ORIENTATION, SYSTEM=CYLINDRICAL), which \
+                 is supported for a *COUPLING only"
+            )));
+        }
         let orientation = match card.param("ORIENTATION") {
             None => None,
             Some(name) => Some(
@@ -482,8 +515,12 @@ impl DeckReader {
             .element_sets
             .get(set)
             .ok_or_else(|| card.error(format!("element set {set} is not defined")))?;
+        // A section on a DCOUP3D element is accepted and has no effect (ccx calinput.f: the
+        // element needs no material).
         for id in ids {
-            let index = self.model.element_index[id];
+            let Some(&index) = self.model.element_index.get(id) else {
+                continue;
+            };
             // solidsections.f: an element listed in the distribution of the section's
             // orientation gets its own entry; every other element the first (default) one.
             let own = orientation.and_then(|default| {

@@ -1,0 +1,26 @@
+
+                        S T E P       1
+
+
+                                INCREMENT     1
+
+
+
+
+ statistics for surface set S1 and time  0.1000000E+01
+
+   total surface force (fx,fy,fz) and moment about the origin(mx,my,mz)
+
+   -1.103916E-10  2.132429E-10 -3.676172E-12 -1.709866E-09 -8.847850E-10  7.358890E+01
+
+   center of gravity and mean normal
+
+   -1.709212E-17 -8.940492E-17  8.000000E+00 -2.428936E-31 -4.857872E-31  1.000000E+00
+
+   moment about the center of gravity(mx,my,mz)
+
+   -3.923379E-12 -1.652359E-12  7.358890E+01
+
+   area, normal force (+ = tension), shear force (size), torque and bending moment (size)
+
+    6.597019E-01 -3.676172E-12  2.401225E-10  7.358890E+01  4.257134E-12

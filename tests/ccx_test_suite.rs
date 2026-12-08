@@ -289,11 +289,21 @@ fn not_stored_decks_have_a_reason_and_nothing_stored() {
     );
 }
 
-/// Excluded decks are ill-posed for a comparison with ccx but must still run.
+/// Excluded decks are ill-posed for a comparison with ccx but must still run. A listed deck
+/// that ccx-rs does not accept yet is unsupported like any other and has no job dir.
 #[test]
 fn excluded_test_suite_decks_run() {
     let excluded = read_list("tests/suite/excluded.txt");
+    let classification =
+        std::fs::read_to_string(common::repo_path("tests/suite/classification.txt")).unwrap();
     for name in excluded.keys() {
+        let line = classification
+            .lines()
+            .find(|line| line.split('\t').next() == Some(name))
+            .unwrap_or_else(|| panic!("classification.txt does not name {name}"));
+        if line.split('\t').nth(1) == Some("unsupported") {
+            continue;
+        }
         let run = common::run_job_dir(&format!("tests/suite/excluded/{name}"), name);
         assert!(
             run.succeeded(),
@@ -302,6 +312,26 @@ fn excluded_test_suite_decks_run() {
             run.stderr
         );
     }
+}
+
+/// beammrlinx_same has mean rotations and a mean-displacement coupling on the same nodes,
+/// which leaves a dependent DOF without coefficient: ccx 2.24 substitutes a tiny number and
+/// goes on, ccx-rs stops, and check mode has to say so or the deck would count as one that
+/// runs.
+#[test]
+fn beammrlinx_same_is_rejected_for_its_dependent_dof_without_coefficient() {
+    let classification =
+        std::fs::read_to_string(common::repo_path("tests/suite/classification.txt")).unwrap();
+    let line = classification
+        .lines()
+        .find(|line| line.split('\t').next() == Some("beammrlinx_same"))
+        .expect("classification.txt names beammrlinx_same");
+    let fields: Vec<&str> = line.split('\t').collect();
+    assert_eq!(fields[1], "unsupported", "{line}");
+    assert!(
+        fields[2].contains("the coefficient of the dependent DOF") && fields[2].contains("is zero"),
+        "{line}"
+    );
 }
 
 /// Kinematic hardening (beampkin; beampd with a prescribed displacement and an automatic
@@ -510,4 +540,38 @@ fn beamcr_takes_the_attempts_and_iterations_of_ccx() {
         "{name}: {}",
         common::sta::iteration_table(&actual, &reference).unwrap_or_default()
     );
+}
+
+/// The decks with nonlinear MPCs in an NLGEOM step (spec #167): the rigid body turned and
+/// moved through its two nodes, the kinematic coupling that swings a beam by 1.57 rad, the
+/// mean rotation of 0.5 rad that twists a beam, the `*MPC` cards that keep nodes on a line,
+/// in a plane and at their distance (beammpc iterates without NLGEOM on its `*STEP`), and
+/// the `*MPC` DIST that is linked in step 1 of dist and freed in step 2. The first attempts
+/// of hinge and of beamplane diverge and are cut back to four increments of a quarter.
+#[test]
+fn nonlinear_mpc_decks_take_the_attempts_and_iterations_of_ccx() {
+    let decks = [
+        "beamrb",
+        "beamrb2",
+        "hinge",
+        "beammr",
+        "beamstraight",
+        "beamplane",
+        "beammpc",
+        "dist",
+    ];
+    for name in decks {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        let cut_back = actual.iter().any(|attempt| !attempt.converged);
+        let cuts_back = ["hinge", "beamplane"].contains(&name);
+        assert_eq!(cut_back, cuts_back, "{name}: cut back");
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
 }

@@ -55,6 +55,13 @@ _CONTACT_SURFACE_STRESS = (
     "{1} (30k DOF, the finest level). ccx 2.24 gives the same values, and the quadratic "
     "elements meet the limit"
 )
+_TIED_INTERFACE = (
+    "linear {0}: the radial stress at the tied interface is a first-order nodal value of a "
+    "stress with the gradient 2 B / b^3 = 0.8 p per unit radius; the error halves every level "
+    "(rate {1}) to {2} at n=64 (the finest level), 1% needs n of about {3}. ccx 2.24 gives "
+    "the same values; the hoop stress at the bore and the displacement of the outer surface "
+    "meet the limit"
+)
 _SPOT_CONTACT = (
     "linear {0}: flat faces, so a polygon of 4n sides lies in one of 5n and the two touch near "
     "the corners only. The contact stress has rows for the points in contact alone, which carry "
@@ -127,6 +134,63 @@ EXCEPTIONS = {
             ("C3D6", "linear wedges lock in bending (shear locking)", "2.46%", 26),
         )
     },
+    **{
+        ("rigid_end_moment", kind, quantity): _LOCKING.format(name)
+        for kind, name in (("C3D4", "tetrahedra"), ("C3D6", "wedges"))
+        for quantity in ("end_rotation", "end_deflection", "fibre_stress")
+    },
+    **{
+        ("mean_rotation_bending", kind, "section_rotation"): _LOCKING.format(name)
+        for kind, name in (("C3D4", "tetrahedra"), ("C3D6", "wedges"))
+    },
+    (
+        "rigid_end_moment",
+        "C3D8R",
+        "fibre_stress",
+    ): "one integration point at the element centre and ccx copies it to all 8 nodes, so the "
+    "nodal stress at the top fibre is the stress at y = H/2-h/2: a first-order offset of "
+    "about h/H (6.0% at n=16; rate 1 as expected). The rotation and the deflection meet both "
+    "criteria",
+    **{
+        ("coupling_end_moment", kind, quantity): _LOCKING.format(name)
+        for kind, name in (("C3D4", "tetrahedra"), ("C3D6", "wedges"))
+        for quantity in ("end_rotation", "end_deflection", "fibre_stress")
+    },
+    (
+        "coupling_end_moment",
+        "C3D8R",
+        "fibre_stress",
+    ): "one integration point at the element centre and ccx copies it to all 8 nodes, so the "
+    "nodal stress at the top fibre is the stress at y = H/2-h/2: a first-order offset of "
+    "about h/H (6.0% at n=16; rate 1 as expected). The rotation and the deflection meet both "
+    "criteria",
+    (
+        "coupling_end_moment",
+        "C3D8",
+        "fibre_stress",
+    ): "the error of the nodal stress at the top fibre of the root changes its sign between "
+    "the levels (+4.7%, -0.7%, -1.2%, -0.8% at n=2, 4, 8, 16), so it has no rate; it meets "
+    "the 1% limit at n=16. The rotation and the deflection meet both criteria",
+    **{
+        ("distributing_end_moment", kind, quantity): _LOCKING.format(name)
+        for kind, name in (("C3D4", "tetrahedra"), ("C3D6", "wedges"))
+        for quantity in ("section_rotation", "section_deflection", "fibre_stress")
+    },
+    (
+        "distributing_end_moment",
+        "C3D8R",
+        "fibre_stress",
+    ): "one integration point at the element centre and ccx copies it to all 8 nodes, so the "
+    "nodal stress at the top fibre is the stress at y = H/2-h/2: a first-order offset of "
+    "about h/H (6.0% at n=16; rate 1 as expected). The rotation and the deflection meet both "
+    "criteria",
+    (
+        "distributing_end_moment",
+        "C3D8",
+        "fibre_stress",
+    ): "the error of the nodal stress at the top fibre of the root changes its sign between "
+    "the levels (+4.7%, -0.7%, -1.2%, -0.8% at n=2, 4, 8, 16), so it has no rate; it meets "
+    "the 1% limit at n=16. The rotation and the deflection meet both criteria",
     (
         "gravity_bar",
         "C3D8",
@@ -202,6 +266,17 @@ EXCEPTIONS = {
         for kind, high in (("C3D8", "227%"), ("C3D8R", "188%"), ("C3D4", "230%"), ("C3D6", "227%"))
     },
     **{
+        ("tied_cylinders", kind, "interface_radial_stress"): _TIED_INTERFACE.format(
+            kind, rate, finest, needed
+        )
+        for kind, rate, finest, needed in (
+            ("C3D8", "1.01", "2.12%", 140),
+            ("C3D8R", "1.00", "1.20%", 80),
+            ("C3D4", "1.00", "1.53%", 100),
+            ("C3D6", "1.00", "1.50%", 100),
+        )
+    },
+    **{
         ("hertz", kind, quantity): _CONTACT_SURFACE_STRESS.format(kind, what)
         for kind, quantity, what in (
             (
@@ -260,6 +335,14 @@ EXCEPTIONS = {
     "With unrounded literals the rates are 1.31, 1.64, 1.82, 1.91 rising toward 2 and the error "
     "at n=32 is 0.017%",
 }
+# The coupled cantilever has the nodal loads of the cantilever, so its solution and exceptions.
+EXCEPTIONS.update(
+    {
+        ("coupled_cantilever", kind, quantity): reason
+        for (benchmark, kind, quantity), reason in list(EXCEPTIONS.items())
+        if benchmark == "cantilever"
+    }
+)
 
 # benchmark -> relative part of the gate in the .frd ERROR block, where it is not the plain 1e-6.
 # Each entry is a [[tolerance_decisions]] entry of docs/ccx-notes.toml.

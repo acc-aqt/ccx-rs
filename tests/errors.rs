@@ -124,8 +124,7 @@ fn dependent_dof_used_by_two_equations_is_reported() {
     assert_fails_with(
         solve_text("eqtwice.inp", &deck),
         &[
-            "node 7 in direction 3",
-            "two different equations",
+            "DOF 3 of node 7 is already the dependent DOF of an MPC",
             "line 21 of eqtwice.inp",
         ],
     );
@@ -173,9 +172,57 @@ fn equation_inside_a_step_is_reported() {
 #[test]
 fn unsupported_el_print_output_names_label_and_line() {
     let deck = format!(
-        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=EALL\nS,ENER\n*END STEP\n"
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=EALL\nS,ELKE\n*END STEP\n"
     );
-    assert_fails_with(solve_text("ener.inp", &deck), &["ENER", "line 24"]);
+    assert_fails_with(solve_text("elke.inp", &deck), &["ELKE", "line 24"]);
+}
+
+#[test]
+fn el_print_ener_with_a_material_that_is_not_linear_elastic_is_reported() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=EALL\nS,ENER\n*END STEP\n"
+    )
+    .replace("210000.,0.3\n", "210000.,0.3\n*PLASTIC\n200.,0.\n");
+    assert_fails_with(
+        solve_text("ener.inp", &deck),
+        &[
+            "*EL PRINT output ENER",
+            "material STEEL",
+            "*PLASTIC",
+            "line 26 of ener.inp",
+        ],
+    );
+}
+
+#[test]
+fn el_print_ener_with_a_material_without_a_law_is_reported() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=EALL\nS,ENER\n*END STEP\n"
+    )
+    .replace("*ELASTIC\n210000.,0.3\n", "");
+    assert_fails_with(
+        solve_text("ener.inp", &deck),
+        &[
+            "*EL PRINT output ENER",
+            "material STEEL",
+            "has no law",
+            "line 22 of ener.inp",
+        ],
+    );
+}
+
+#[test]
+fn el_print_ener_first_asked_for_in_a_later_step_that_iterates_is_reported() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*END STEP\n*STEP,NLGEOM\n*STATIC\n*EL PRINT,ELSET=EALL\nENER\n*END STEP\n"
+    );
+    assert_fails_with(
+        solve_text("ener.inp", &deck),
+        &[
+            "energy output requests must be specified in the first step",
+            "step 2 is the first with ENER on *EL PRINT",
+        ],
+    );
 }
 
 #[test]
@@ -209,11 +256,15 @@ fn solid_section_with_undefined_orientation_fails() {
     assert_fails_with(solve_text("noori.inp", &deck), &["OR9", "line 15"]);
 }
 
+/// A cylindrical orientation is for a `*COUPLING` only (tests/kinematic_coupling.rs).
 #[test]
-fn cylindrical_orientation_is_rejected_as_unsupported() {
-    let deck =
-        format!("{MESH}*ORIENTATION,NAME=CYL,SYSTEM=C\n0,0,0,0,0,1\n*STEP\n*STATIC\n*END STEP\n");
-    assert_fails_with(solve_text("cyl.inp", &deck), &["SYSTEM=C", "line 16"]);
+fn cylindrical_orientation_of_a_material_is_rejected_as_unsupported() {
+    let deck = MESH.replace(",MATERIAL=STEEL", ",MATERIAL=STEEL,ORIENTATION=CYL")
+        + "*ORIENTATION,NAME=CYL,SYSTEM=C\n0,0,0,0,0,1\n*STEP\n*STATIC\n*END STEP\n";
+    assert_fails_with(
+        solve_text("cyl.inp", &deck),
+        &["orientation CYL is cylindrical", "SYSTEM=C", "line 15"],
+    );
 }
 
 #[test]
