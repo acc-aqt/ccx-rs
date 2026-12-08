@@ -33,8 +33,8 @@ pub use source::DeckSource;
 #[derive(Debug)]
 pub struct Deck {
     pub model: Model,
-    /// The MPCs: the `*EQUATION` constraints in input order, then those of the ties, in
-    /// global directions.
+    /// The MPCs: those of the `*EQUATION` and `*RIGID BODY` cards in input order, then those
+    /// of the ties, in global directions.
     pub equations: Equations,
     pub steps: Vec<Step>,
     /// `*HEADING` lines: case and blanks kept, at most 66 characters each (for the .frd).
@@ -276,6 +276,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),
     Keyword::ordered("*BOUNDARY", 100, DeckReader::read_boundary),
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
+    Keyword::ordered("*RIGIDBODY", 100, DeckReader::read_rigid_body),
     Keyword::ordered("*STEP", 100, DeckReader::read_step),
     Keyword::ordered("*STATIC", 100, DeckReader::read_static),
     Keyword::ordered("*VISCO", 100, DeckReader::read_visco),

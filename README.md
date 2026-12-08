@@ -40,9 +40,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**104 of 643 CalculiX test decks** (16.2%) pass the gate against ccx 2.24 (105 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
+**105 of 643 CalculiX test decks** (16.3%) pass the gate against ccx 2.24 (106 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
 
-Supported: 3 of 20 analysis procedures, 8 of 68 element types and 51 of 155 keywords (43 of these items partially; 17 more keywords are accepted but have no effect).
+Supported: 3 of 20 analysis procedures, 8 of 68 element types and 52 of 155 keywords (44 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -100,7 +100,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 51 of 155 keyw
 | `CPE4R` | Not supported |  | 0 | 0 |
 | `CPE6` | Not supported |  | 0 | 0 |
 | `CPE8` | Not supported |  | 5 | 2 |
-| `CPE8R` | Not supported |  | 1 | 0 |
+| `CPE8R` | Not supported |  | 1 | 1 |
 | `CPS3` | Not supported |  | 0 | 0 |
 | `CPS4` | Not supported |  | 1 | 1 |
 | `CPS4R` | Not supported |  | 0 | 0 |
@@ -146,7 +146,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 51 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 51 of 155 supported</summary>
+<summary>Keywords: 52 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -273,7 +273,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 51 of 155 keyw
 | `*REFINE MESH` | Not supported |  | 11 | 8 |
 | `*RESTART` | Accepted (no effect) | Only WRITE without READ is accepted, and ccx-rs writes no restart file. READ is rejected. | 9 | — |
 | `*RETAINED NODAL DOFS` | Not supported |  | 4 | 0 |
-| `*RIGID BODY` | Not supported |  | 4 | 3 |
+| `*RIGID BODY` | Partial | NSET=, REF NODE= and ROT NODE=, all three required, before the first step, in a deck whose steps do not iterate. Each node of the set follows the translation of the reference node and the rotation held on DOFs 1-3 of the rotation node, by one MPC per direction, u = u_ref + w x (x - x_ref) with the coordinates of the input (ccx rigidmpc.f, which ccx solves with unchanged in a step that does not iterate). A \*BOUNDARY on DOFs 1-3 of the rotation node prescribes a rotation, a \*CLOAD there is a moment. The two nodes need not belong to an element; they are printed by \*NODE PRINT and, as in ccx, left out of the .frd. No ELSET= or PINNSET=, no card without REF NODE= or ROT NODE= (ccx then makes the node), no deck with a nonlinear step (NLGEOM, a nonlinear material or contact), no node of the body with a \*TRANSFORM, and no node of the set that is the dependent DOF of an earlier MPC (ccx leaves that DOF out with a warning). | 4 | — |
 | `*ROBUST DESIGN` | Not supported |  | 1 | 0 |
 | `*SECTION PRINT` | Partial | SOF, SOM and SOAREA (all three print the same force and moment statistics) on an element-face surface. No DRAG or FLUX, FREQUENCYF or TIME POINTS. | 15 | — |
 | `*SELECT CYCLIC SYMMETRY MODES` | Not supported |  | 24 | 0 |

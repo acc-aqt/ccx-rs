@@ -1036,3 +1036,18 @@ fn benchmark_tied_cylinders_match_ccx() {
     common::assert_deck_matches_ccx("tied_cylinders_c3d20_n4");
     common::assert_deck_matches_ccx("tied_cylinders_c3d8_n4");
 }
+
+/// A beam bent by a moment on the rotation node of its rigid end face; the reference and
+/// rotation nodes, which belong to no element, are printed.
+#[test]
+fn a_rigid_body_loaded_by_a_moment_on_its_rotation_node_matches_ccx() {
+    common::assert_deck_matches_ccx("rigid_body_moment");
+}
+
+/// Rotation and translation of a rigid body prescribed on its two nodes, then a force and a
+/// moment on them in a second step; the node set is defined after the card and holds the
+/// two nodes.
+#[test]
+fn a_rigid_body_moved_and_loaded_through_its_two_nodes_matches_ccx() {
+    common::assert_deck_matches_ccx("rigid_body_prescribed");
+}
