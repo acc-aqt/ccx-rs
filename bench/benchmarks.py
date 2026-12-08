@@ -2046,10 +2046,11 @@ class CreepCylinder(Lame):
     """
 
     name = "creep_cylinder"
+    # st - sr first: it labels the refinement GIF, which shows the von Mises stress.
     quantities = {
+        "bore_stress_difference": "stress",
         "bore_hoop_stress": "stress",
         "outer_hoop_stress": "stress",
-        "bore_stress_difference": "stress",
     }
     A, N = 1.0e-14, 5.0
     TIME = 20.0
