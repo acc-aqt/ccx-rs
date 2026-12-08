@@ -2,8 +2,10 @@
 //! the free unknowns, u = T·u_free + u_p (SPCs give u_p, MPCs give rows of T). Assembly
 //! then forms TᵀKT and Tᵀ(f − K·u_p), as ccx does implicitly (mastruct.c, mafillsm.f).
 
+mod mean_displacement;
 mod tie;
 
+pub(crate) use mean_displacement::couple_mean_displacement;
 pub(crate) use tie::tie_slave_nodes;
 
 use std::collections::{HashMap, HashSet};

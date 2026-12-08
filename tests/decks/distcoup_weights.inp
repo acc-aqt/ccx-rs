@@ -1,0 +1,56 @@
+** A cube of two C3D8 elements, clamped at the bottom, whose top is coupled to the reference
+** node 20 by *DISTRIBUTING COUPLING with weights that differ, one of them negative: single
+** nodes and a node set that is defined after the card. The reference node lies away from
+** the cube, carries the load and is printed with the other nodes.
+*NODE,NSET=NALL
+1,0,0,0
+2,1,0,0
+3,1,1,0
+4,0,1,0
+5,0,0,1
+6,1,0,1
+7,1,1,1
+8,0,1,1
+9,0,0,2
+10,1,0,2
+11,1,1,2
+12,0,1,2
+*ELEMENT,TYPE=C3D8,ELSET=EALL
+1,1,2,3,4,5,6,7,8
+2,5,6,7,8,9,10,11,12
+*ELEMENT,TYPE=DCOUP3D,ELSET=EREF
+3,20
+*NODE,NSET=NALL
+20,2.,-1.,3.
+*DISTRIBUTING COUPLING,ELSET=EREF
+9,1.
+EDGE,2.
+12,-.5
+*NSET,NSET=EDGE
+10,11
+*NSET,NSET=BOTTOM
+1,2,3,4
+*MATERIAL,NAME=STEEL
+*ELASTIC
+210000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL
+*SOLID SECTION,ELSET=EREF,MATERIAL=STEEL
+*BOUNDARY
+BOTTOM,1,3
+*STEP
+*STATIC
+*CLOAD
+20,1,30.
+20,2,-20.
+20,3,100.
+*NODE PRINT,NSET=NALL
+U,RF
+*NODE PRINT,NSET=BOTTOM,TOTALS=ONLY
+RF
+*EL PRINT,ELSET=EALL
+S
+*NODE FILE
+U,RF
+*EL FILE
+S
+*END STEP

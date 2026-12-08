@@ -40,9 +40,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**104 of 643 CalculiX test decks** (16.2%) pass the gate against ccx 2.24 (105 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
+**106 of 643 CalculiX test decks** (16.5%) pass the gate against ccx 2.24 (107 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
 
-Supported: 3 of 20 analysis procedures, 8 of 68 element types and 51 of 155 keywords (43 of these items partially; 17 more keywords are accepted but have no effect).
+Supported: 3 of 20 analysis procedures, 9 of 68 element types and 52 of 155 keywords (44 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -70,7 +70,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 51 of 155 keyw
 | `*VISCO` | Partial | A quasi-static step in which \*CREEP materials creep: the data line, DIRECT and the automatic incrementation of \*STATIC in a nonlinear step, and CETOL=, the largest creep strain an increment may add beyond what the creep rate at its start gives. An increment beyond it is cut back to 0.85 CETOL over that excess of its size (da of \*CONTROLS) once it has taken four iterations (i0), and stops a DIRECT step. CETOL= must be positive on the first \*VISCO and holds for later ones, as in ccx. Loads and prescribed displacements without an amplitude act at their full values from the start of the step, as in ccx; \*STEP, AMPLITUDE=RAMP, which would ramp them, is an error. NLGEOM on the card does nothing: ccx 2.24 does not know the parameter there (viscos.f reads SOLVER=, DIRECT and CETOL=), warns and runs the step with the kinematics of its \*STEP card, and so does ccx-rs, with a warning. CETOL limits only creep on isotropic \*ELASTIC: creep on orthotropic \*ELASTIC adds nothing to the criterion, as in ccx. The materials of a \*VISCO step must be ones a deck compares with ccx 2.24 in such a step: \*CREEP materials, linear elastic ones (a deck with only those and without NLGEOM solves the step as a linear static step, as ccx does) and, under NLGEOM, \*PLASTIC without \*CREEP on isotropic \*ELASTIC. Any other material law in a \*VISCO step is an error naming the material and the step (\*DEFORMATION PLASTICITY, \*HYPERELASTIC, \*HYPERFOAM, \*MOHR COULOMB, \*USER MATERIAL, \*PLASTIC without \*CREEP on orthotropic \*ELASTIC, and \*PLASTIC without \*CREEP on isotropic \*ELASTIC without NLGEOM, where ccx sizes the increments by a creep strain it never set). Negative minimum or maximum increments are not supported. | 7 | — |
 
 <details>
-<summary>Element types: 8 of 68 supported</summary>
+<summary>Element types: 9 of 68 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -115,7 +115,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 51 of 155 keyw
 | `DC3D4` | Not supported |  | 0 | 0 |
 | `DC3D6` | Not supported |  | 0 | 0 |
 | `DC3D8` | Not supported |  | 0 | 0 |
-| `DCOUP3D` | Not supported |  | 9 | 0 |
+| `DCOUP3D` | Supported | The one-node element that names the reference node of a \*DISTRIBUTING COUPLING: it has no stiffness, needs no \*SOLID SECTION (one is accepted) and is not written to the .frd, as in ccx. A set that holds one is taken by \*SOLID SECTION and \*DISTRIBUTING COUPLING only. | 9 | — |
 | `F3D4` | Not supported |  | 0 | 0 |
 | `F3D6` | Not supported |  | 0 | 0 |
 | `F3D8` | Not supported |  | 15 | 0 |
@@ -146,7 +146,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 51 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 51 of 155 supported</summary>
+<summary>Keywords: 52 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -194,7 +194,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 51 of 155 keyw
 | `*DESIGN VARIABLES` | Not supported |  | 27 | 0 |
 | `*DFLUX` | Not supported |  | 6 | 0 |
 | `*DISTRIBUTING` | Not supported |  | 9 | 0 |
-| `*DISTRIBUTING COUPLING` | Not supported |  | 9 | 0 |
+| `*DISTRIBUTING COUPLING` | Partial | ELSET=, the set of the one DCOUP3D element whose node is the reference node, and lines of a node or node set with its weight, before the first step. Per direction one MPC makes the weighted mean displacement of the listed nodes the displacement of the reference node, the first listed node being the dependent one (ccx distributingcouplings.f); a force on the reference node so reaches the nodes in proportion to their weights. As in ccx the card may stand before the sets it names. No node listed twice on one card and no reference node among the listed nodes (ccx 2.24 keeps the two terms apart and loses a part of the load), no zero weight on the first node, no card in a step. | 9 | — |
 | `*DISTRIBUTION` | Partial | Rectangular element orientations for an \*ORIENTATION used by a \*SOLID SECTION, one per element or element set. No TABLE=, LOCATION=, cylindrical systems or per-integration-point orientations. | 2 | — |
 | `*DISTRIBUTIONTABLE` † | Not supported |  | 0 | 0 |
 | `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a \*BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. Under NLGEOM a pressure Pn follows the deformed face as in ccx's static steps: it acts on the geometry of the previous iteration and adds nothing to the tangent stiffness. A nonlinear step takes no PnNP or CENTRIF loads (a CENTRIF load removed by OP=NEW ramps down over the step that removes it and stops counting after it) and no AMPLITUDE= on GRAV, CENTRIF or BX/BY/BZ (\*STEP, AMPLITUDE=STEP applies their full value from the first increment). No NEWTON, non-uniform (user subroutine) or edge loads. | 159 | — |
@@ -250,7 +250,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 51 of 155 keyw
 | `*MODEL CHANGE` | Not supported |  | 10 | 6 |
 | `*MOHR COULOMB` | Partial | The friction angle and the dilation angle in degrees at one temperature, after the isotropic \*ELASTIC of the material and followed by \*MOHR COULOMB HARDENING. As in ccx the card makes every step nonlinear, under NLGEOM the law is evaluated at the logarithmic strain (no suite deck has that; a hand-written deck compares it with ccx 2.24), and the plastic strain is not kept from one increment to the next (ccx's routine never stores it), so that only the equivalent plastic strain carries the history, through the cohesion. Where the stress returns to the apex of the yield surface the tangent is ccx's, which has two wrong signs there (mohrcoulomb.f inverts a 3x3 matrix with them) and is not the derivative of the stress: such increments converge slowly or are cut back, as in ccx. A friction angle not between 0 and 90 degrees, a dilation angle not between -90 and 90 degrees, orthotropic or anisotropic \*ELASTIC, temperature tables and the material in a \*VISCO step are errors. | 2 | — |
 | `*MOHR COULOMB HARDENING` | Partial | The cohesion against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain, after the \*MOHR COULOMB of the material. Temperature tables are errors. | 2 | — |
-| `*MPC` | Not supported |  | 11 | 7 |
+| `*MPC` | Not supported |  | 11 | 9 |
 | `*NETWORK MPC` | Not supported |  | 1 | 0 |
 | `*NO ANALYSIS` | Supported |  | 1 | — |
 | `*NODAL THICKNESS` | Not supported |  | 12 | 0 |

@@ -180,7 +180,7 @@ fn statuses_follow_the_library_keyword_and_element_tables() {
     for name in ["*FREQUENCY", "*CLEARANCE"] {
         assert_eq!(status(name), render::Status::NotSupported, "{name}");
     }
-    for label in ccx_rs::ElementType::all().map(|t| t.spec().label) {
+    for label in ccx_rs::supported_element_labels() {
         assert_eq!(status(label), render::Status::Supported, "{label}");
     }
     assert!(tables.rows().all(|row| row.name != "*"));

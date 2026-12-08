@@ -18,6 +18,16 @@ pub enum ElementType {
     C3D20R,
 }
 
+/// The `*ELEMENT, TYPE=` value of the element that names the reference node of a
+/// `*DISTRIBUTING COUPLING`. It has one node and nothing else, so it has no `ElementType`.
+pub const COUPLING_ELEMENT_LABEL: &str = "DCOUP3D";
+
+/// The `*ELEMENT, TYPE=` values ccx-rs reads.
+pub fn supported_element_labels() -> impl Iterator<Item = &'static str> {
+    let solids = SPECS.iter().map(|spec| spec.label);
+    solids.chain([COUPLING_ELEMENT_LABEL])
+}
+
 /// What is fixed for an element type, whatever the mesh.
 #[derive(Debug)]
 pub struct ElementSpec {

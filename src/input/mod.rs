@@ -21,9 +21,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::constraints::{Equations, tie_slave_nodes};
+use crate::elements::COUPLING_ELEMENT_LABEL;
 use crate::error::{Error, Result};
 use crate::material::Axes;
-use crate::model::{ElementOutput, LawDefinition, Material, Model, PrintRequest, Step};
+use crate::model::{ElementId, ElementOutput, LawDefinition, Material, Model, PrintRequest, Step};
 use cards::{Card, DataLine};
 use history::StepHistory;
 use sets::SetKind;
@@ -276,6 +277,11 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),
     Keyword::ordered("*BOUNDARY", 100, DeckReader::read_boundary),
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
+    Keyword::ordered(
+        "*DISTRIBUTINGCOUPLING",
+        100,
+        DeckReader::read_distributing_coupling,
+    ),
     Keyword::ordered("*STEP", 100, DeckReader::read_step),
     Keyword::ordered("*STATIC", 100, DeckReader::read_static),
     Keyword::ordered("*VISCO", 100, DeckReader::read_visco),
@@ -362,6 +368,22 @@ struct Distribution {
 }
 
 impl DeckReader {
+    /// The elements of the set `name` for a card that takes solid elements; the error is the
+    /// message for the card.
+    fn solid_element_set(&self, name: &str) -> std::result::Result<&Vec<ElementId>, String> {
+        let sets = &self.model.element_sets;
+        let ids = sets
+            .get(name)
+            .ok_or_else(|| format!("element set {name} is not defined"))?;
+        let coupling = |id: &&ElementId| self.model.coupling_elements.contains_key(id);
+        match ids.iter().find(coupling) {
+            Some(id) => Err(format!(
+                "element set {name} holds the {COUPLING_ELEMENT_LABEL} element {id}"
+            )),
+            None => Ok(ids),
+        }
+    }
+
     fn finish(self) -> Result<Deck> {
         let mut steps = self.history.finish().map_err(Error::Model)?;
         drop_equivalent_plastic_strain(&self.model, &mut steps, &self.diagnostics);
@@ -490,6 +512,7 @@ mod tests {
         assert!(order("*MATERIAL") == order("*ELASTIC"));
         assert!(order("*ORIENTATION") < order("*TIE"));
         assert!(order("*TIE") < order("*SURFACEINTERACTION"));
+        assert_eq!(order("*DISTRIBUTINGCOUPLING"), order("*EQUATION"));
         assert!(order("*AMPLITUDE") < order("*STEP"));
         assert_eq!(order("*STATIC"), order("*ENDSTEP"));
     }

@@ -476,11 +476,9 @@ impl DeckReader {
             }
             return Ok(vec![id]);
         }
-        self.model
-            .element_sets
-            .get(field)
+        self.solid_element_set(field)
             .cloned()
-            .ok_or_else(|| data.error(format!("element set {field} is not defined")))
+            .map_err(|message| data.error(message))
     }
 }
 

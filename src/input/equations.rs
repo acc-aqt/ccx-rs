@@ -4,6 +4,8 @@ use super::cards::{Card, DataLine, parse_fortran_real};
 use super::history::Definitions;
 use super::steps::op_param;
 use super::{DeckReader, positive_id};
+use crate::constraints::couple_mean_displacement;
+use crate::elements::COUPLING_ELEMENT_LABEL;
 use crate::error::Result;
 use crate::model::{Dof, EquationTerm, NodeId, Tie};
 
@@ -92,6 +94,47 @@ impl DeckReader {
             position_tolerance,
         });
         Ok(())
+    }
+
+    /// `*DISTRIBUTING COUPLING, ELSET=` with lines `node or node set, weight` (ccx
+    /// distributingcouplings.f). The element set holds the one `DCOUP3D` element whose node
+    /// is the reference node.
+    pub(super) fn read_distributing_coupling(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["ELSET"])?;
+        if self.history.in_history_part() {
+            return Err(card.error("*DISTRIBUTING COUPLING must be placed before the first *STEP"));
+        }
+        let set = card.required_param("ELSET")?;
+        let elements = &self.model.element_sets;
+        let elements = elements
+            .get(set)
+            .ok_or_else(|| card.error(format!("element set {set} is not defined")))?;
+        let [element] = elements.as_slice() else {
+            return Err(card.error(format!(
+                "element set {set} must hold one element, the {COUPLING_ELEMENT_LABEL} element \
+                 of the reference node"
+            )));
+        };
+        let reference = *self.model.coupling_elements.get(element).ok_or_else(|| {
+            card.error(format!(
+                "element {element} is not a {COUPLING_ELEMENT_LABEL} element"
+            ))
+        })?;
+        let mut nodes = Vec::new();
+        for data in &card.data {
+            if data.fields.len() != 2 || data.field(1).is_empty() {
+                return Err(data.error("expected a node or node set and its weight"));
+            }
+            let weight = data.real(1)?;
+            for node in self.target_nodes(data)? {
+                if self.model.node(node).is_none() {
+                    return Err(data.error(format!("node {node} is not defined")));
+                }
+                nodes.push((node, weight));
+            }
+        }
+        couple_mean_displacement(&mut self.equations, &nodes, reference)
+            .map_err(|message| card.error(message))
     }
 
     /// Line 1: number of terms; then (node, dof, coefficient) triples, any number per line,

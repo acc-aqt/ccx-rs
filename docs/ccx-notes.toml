@@ -71,6 +71,10 @@ note = "One constant value (used by GRAV and CENTRIF loads). No temperature depe
 partial = true
 note = "The number of state variables per integration point, one integer on one data line. As in ccx the largest value of the deck is the number of values every integration point and node gets in the SDV output, zeros beyond what its law keeps. A user material that keeps state variables (SINGLE_CRYSTAL 60, SINGLE_CRYSTAL_CREEP 24) needs the card in its own material with at least that value: a smaller value or no card is an error, where ccx does not check. Parameters are errors."
 
+[items."*DISTRIBUTING COUPLING"]
+partial = true
+note = "ELSET=, the set of the one DCOUP3D element whose node is the reference node, and lines of a node or node set with its weight, before the first step. Per direction one MPC makes the weighted mean displacement of the listed nodes the displacement of the reference node, the first listed node being the dependent one (ccx distributingcouplings.f); a force on the reference node so reaches the nodes in proportion to their weights. As in ccx the card may stand before the sets it names. No node listed twice on one card and no reference node among the listed nodes (ccx 2.24 keeps the two terms apart and loses a part of the load), no zero weight on the first node, no card in a step."
+
 [items."*DISTRIBUTION"]
 partial = true
 note = "Rectangular element orientations for an *ORIENTATION used by a *SOLID SECTION, one per element or element set. No TABLE=, LOCATION=, cylindrical systems or per-integration-point orientations."
@@ -98,6 +102,9 @@ note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature;
 [items."*ELEMENT"]
 partial = true
 note = "TYPE= one of the supported element types, with ELSET=. No PARENT=."
+
+[items."DCOUP3D"]
+note = "The one-node element that names the reference node of a *DISTRIBUTING COUPLING: it has no stiffness, needs no *SOLID SECTION (one is accepted) and is not written to the .frd, as in ccx. A set that holds one is taken by *SOLID SECTION and *DISTRIBUTING COUPLING only."
 
 [items."*EQUATION"]
 partial = true

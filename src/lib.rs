@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 pub use analysis::{Attempt, ContactElementResult, IntegrationPointResult, SolvedStep, StepResult};
 use analysis::{StepEvent, StepOutcome};
+pub use elements::supported_element_labels;
 pub use error::{Error, Result};
 pub use input::{DeckSource, Diagnostic, Handling, KEYWORDS, Keyword};
 pub use model::ElementType;
