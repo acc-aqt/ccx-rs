@@ -63,9 +63,18 @@ SKIPPED = {
     "cantilever_sections": "same model as cantilever (one extra print request)",
     "concentric_cylinders": "same shape as lame, in two bodies",
     "concentric_cylinders_outer_slave": "same shape as lame, in two bodies",
+    "creep_cylinder": "same model as lame (another material and procedure)",
+    "creep_relaxation": "one cube in a homogeneous state",
+    "cyclic_bar_combined": "one cube in a homogeneous state",
+    "cyclic_bar_kinematic": "one cube in a homogeneous state",
     "elastica_cantilever": "NLGEOM: the deformation GIF scales a linear displacement field",
     "hertz": "the contact zone is a tenth of the side of the model: the media would not show it",
+    "hyperelastic_neo_hooke": "three cubes in homogeneous states",
+    "hyperelastic_ogden": "three cubes in homogeneous states",
+    "hyperfoam": "three cubes in homogeneous states",
     "inflated_cylinder": "NLGEOM: the deformation GIF scales a linear displacement field",
+    "mohr_coulomb_compression": "one cube in a homogeneous state",
+    "plastic_sphere": "same model as lame_sphere (another material and load)",
 }
 
 

@@ -45,6 +45,7 @@ import matplotlib.pyplot as plt
 import model_picture
 import models
 import outputs
+from benchmarks import BENCHMARKS
 from ccx_binary import CCX_RS, DEFAULT_CCX, DEFAULT_CGX, ccx_version
 from matplotlib.ticker import NullFormatter
 
@@ -688,6 +689,7 @@ def accuracy_section(rows, summary, plots):
             + ", ".join(f"{s['benchmark']} {s['element']} {s['quantity']}" for s in unused)
             + ".",
         ]
+    out += closed_form_notes(dict.fromkeys(r["benchmark"] for r in rows))
     out += ["", "### Convergence plots", ""]
     for benchmark in dict.fromkeys(r["benchmark"] for r in rows):
         out += media_row(benchmark, plots)
@@ -695,6 +697,20 @@ def accuracy_section(rows, summary, plots):
         plot_convergence(benchmark, [r for r in rows if r["benchmark"] == benchmark], plots / name)
         out += [figure_link(plots, name, f"convergence of {benchmark}"), ""]
     return out
+
+
+def closed_form_notes(benchmarks):
+    """The section on the benchmarks whose error is the same on every mesh and in both
+    solvers, with the reason each one gives (`Benchmark.note`); nothing if none has one."""
+    notes = [
+        f"- **{name}**: {BENCHMARKS[name].note}"
+        for name in benchmarks
+        if name in BENCHMARKS and BENCHMARKS[name].note
+    ]
+    if not notes:
+        return []
+    heading = "### Differences from the closed form that ccx 2.24 shares on every mesh"
+    return ["", heading, "", *notes]
 
 
 def media_row(benchmark, plots):

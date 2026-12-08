@@ -62,7 +62,46 @@ _SPOT_CONTACT = (
     "level), falling at rate 1. The resultant of the contact pressure is within 0.01% there. "
     "ccx 2.24 gives the same values, and the quadratic elements meet the limit"
 )
+_ALTERNATING_PRESSURE = (
+    "{0}: {1} keeps the volume, which the element cannot follow at every integration point "
+    "(volumetric locking). It answers with a pressure that alternates from point to point, and "
+    "the extrapolation to a surface node, with elements on one side only, keeps it: {2}. ccx "
+    "2.24 gives the same values, and C3D20R meets the limit"
+)
+_PLASTIC_BORE = (
+    "the hoop stress at the bore is st = sr + Y with st - sr = Y met at every level, so the "
+    "error is one of the pressure alone, and it is measured against Y - p = -0.27 Y"
+)
+_CREEP_SURFACE = (
+    "st - sr at the bore, which is free of the pressure, meets the limit, and the error of "
+    "the hoop stress falls with the mesh at the rate given"
+)
+_CENTRE_VALUE = (
+    "one integration point at the element centre and ccx copies it to all 8 nodes, so the "
+    "nodal stress at the bore is the stress half an element inside the wall, where the "
+    "radial stress has risen by Y h / r: a first-order offset that halves every level"
+)
 EXCEPTIONS = {
+    **{
+        ("plastic_sphere", kind, "bore_hoop_stress"): _ALTERNATING_PRESSURE.format(
+            kind, "plastic flow", _PLASTIC_BORE
+        )
+        for kind in ("C3D8", "C3D20", "C3D4", "C3D10", "C3D6")
+    },
+    ("plastic_sphere", "C3D8R", "bore_hoop_stress"): f"{_CENTRE_VALUE}, measured against "
+    "Y - p = -0.27 Y",
+    **{
+        ("creep_cylinder", kind, quantity): _ALTERNATING_PRESSURE.format(
+            kind, "creep flow", _CREEP_SURFACE
+        )
+        for kind, quantity in (
+            ("C3D8", "bore_hoop_stress"),
+            ("C3D8", "outer_hoop_stress"),
+            ("C3D20", "bore_hoop_stress"),
+            ("C3D4", "bore_hoop_stress"),
+            ("C3D6", "bore_hoop_stress"),
+        )
+    },
     ("cantilever", "C3D4", "tip_deflection"): _LOCKING.format("tetrahedra"),
     ("cantilever", "C3D4", "root_stress"): _LOCKING.format("tetrahedra"),
     ("cantilever", "C3D6", "tip_deflection"): _LOCKING.format("wedges"),
