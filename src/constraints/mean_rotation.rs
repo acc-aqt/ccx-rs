@@ -408,17 +408,6 @@ mod tests {
         assert_eq!(equation.dependent().coefficient, 1.0);
     }
 
-    #[test]
-    fn the_card_data_of_a_mean_rotation_is_kept_in_the_model() {
-        let deck = read(&cube("*MPC\nMEANROT,5,5,5,6,6,6,7,7,7,8,8,8,9\n"));
-
-        let [rotation] = deck.model.mean_rotations.as_slice() else {
-            panic!("{:?}", deck.model.mean_rotations);
-        };
-        assert_eq!(rotation.nodes, [5, 6, 7, 8]);
-        assert_eq!(rotation.axis_node, 9);
-    }
-
     const TOP_FACE_ABOUT_Z: &str = "*MPC\nMEANROT,5,5,5,6,6,6,7,7,7,8,8,8,9\n";
 
     fn free(_: NodeId, _: Dof) -> bool {

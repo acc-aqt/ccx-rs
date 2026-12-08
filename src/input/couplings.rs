@@ -2,15 +2,13 @@
 
 use super::DeckReader;
 use super::cards::{Card, DataLine};
-use crate::constraints::{couple_kinematically, distribute_over_surface};
+use crate::constraints::{KinematicCard, couple_kinematically, distribute_over_surface};
 use crate::contact::surface_faces;
 use crate::error::{Error, Result};
-use crate::model::{Dof, KinematicCoupling, NodeId, Transform, TransformKind};
+use crate::model::{Dof, NodeId, Transform, TransformKind};
 
 /// A `*COUPLING` card, kept until the card after it says what kind of coupling it is.
 pub(super) struct CouplingCard {
-    /// `CONSTRAINT NAME=`.
-    name: String,
     /// `REF NODE=`.
     reference: NodeId,
     /// `SURFACE=`.
@@ -57,7 +55,7 @@ impl DeckReader {
     pub(super) fn read_coupling(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["REFNODE", "SURFACE", "CONSTRAINTNAME", "ORIENTATION"])?;
         card.expect_no_data()?;
-        let name = card.required_param("CONSTRAINTNAME")?.to_string();
+        let name = card.required_param("CONSTRAINTNAME")?;
         let reference = self.coupling_reference_node(card)?;
         let surface = card.required_param("SURFACE")?;
         let model = &self.model;
@@ -83,7 +81,6 @@ impl DeckReader {
             ))
         });
         self.coupling = Some(CouplingCard {
-            name,
             reference,
             surface: surface.to_string(),
             orientation,
@@ -162,14 +159,11 @@ impl DeckReader {
             .data
             .iter()
             .map(|data| dof_range(data, "*KINEMATIC", 3));
-        let coupling = KinematicCoupling {
-            name: coupling.name,
+        let coupling = KinematicCard {
             reference: coupling.reference,
-            rotation: coupling.reference,
             nodes: self.surface_nodes(&coupling.surface),
             dofs: dofs.collect::<Result<_>>()?,
             orientation: coupling.orientation,
-            duplicates: Vec::new(),
         };
         let reference = coupling.reference;
         if coupling.nodes.contains(&reference) {
@@ -178,7 +172,7 @@ impl DeckReader {
             )));
         }
         self.check_no_transform(card, coupling.nodes.iter().chain([&reference]))?;
-        couple_kinematically(&mut self.model, &mut self.equations, coupling)
+        couple_kinematically(&mut self.model, &mut self.equations, &coupling)
             .map_err(|message| card.error(message))?;
         self.reject_with_contact(card, "*COUPLING with *KINEMATIC");
         Ok(())
@@ -193,7 +187,6 @@ impl DeckReader {
         let coupling =
             coupling.ok_or_else(|| card.error("*DISTRIBUTING must follow a *COUPLING card"))?;
         let CouplingCard {
-            name,
             reference,
             surface,
             orientation,
@@ -204,16 +197,17 @@ impl DeckReader {
                 "surface {surface} is a surface of nodes: *DISTRIBUTING needs one of element faces"
             )));
         }
-        let mut coupling =
-            distribute_over_surface(&self.model, name, reference, &surface, orientation);
-        let nodes = coupling.shares.iter().map(|share| &share.node);
-        self.check_no_transform(card, nodes.chain([&reference]))?;
+        let nodes = self.surface_nodes(&surface);
+        self.check_no_transform(card, nodes.iter().chain([&reference]))?;
+        let mut moments = [false; 3];
         for data in &card.data {
             let (first, last) = dof_range(data, "*DISTRIBUTING", 6)?;
             for dof in first.max(4)..=last {
-                coupling.moments[dof - 4] = true;
+                moments[dof - 4] = true;
             }
         }
+        let coupling =
+            distribute_over_surface(&self.model, reference, &surface, orientation, moments);
         self.model.distributing_couplings.push(coupling);
         Ok(())
     }

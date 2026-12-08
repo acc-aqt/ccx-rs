@@ -256,17 +256,6 @@ mod tests {
         assert_eq!(dependents(&deck), [(7, 1), (7, 2), (7, 3)]);
     }
 
-    #[test]
-    fn the_card_data_of_a_rigid_body_is_kept_in_the_model() {
-        let deck = read(&cube(RIGID_BODY));
-
-        let [body] = deck.model.rigid_bodies.as_slice() else {
-            panic!("{:?}", deck.model.rigid_bodies);
-        };
-        assert_eq!(body.nodes, [5, 6, 7, 8]);
-        assert_eq!((body.reference, body.rotation), (9, 10));
-    }
-
     /// Displacements of the cube's nodes with node 7 where the rigid body motion puts it:
     /// a quarter turn about z (rotation vector (0, 0, π/2) on node 10) about the reference
     /// node, which itself moves by (0.3, 0.2, −0.1). The arm (1, 1/2, −2) of node 7 turns

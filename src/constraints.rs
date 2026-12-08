@@ -12,7 +12,7 @@ mod nonlinear;
 mod rigid;
 mod tie;
 
-pub(crate) use coupling::couple_kinematically;
+pub(crate) use coupling::{KinematicCard, couple_kinematically};
 pub(crate) use distance::limit_distance;
 pub(crate) use distributing::distribute_over_surface;
 pub(crate) use mean_displacement::couple_mean_displacement;

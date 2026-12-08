@@ -164,7 +164,6 @@ impl DeckReader {
         }
         fix_to_rigid_body(&self.model, &mut self.equations, &body)
             .map_err(|message| card.error(message))?;
-        self.model.rigid_bodies.push(body);
         self.reject_with_contact(card, "*RIGID BODY");
         Ok(())
     }
@@ -313,7 +312,6 @@ impl DeckReader {
         let prescribed = |node, dof| self.history.has_boundary(node, dof);
         fix_mean_rotation(&self.model, &mut self.equations, &rotation, prescribed)
             .map_err(|message| card.error(message))?;
-        self.model.mean_rotations.push(rotation);
         self.reject_with_contact(card, "*MPC MEANROT");
         Ok(())
     }

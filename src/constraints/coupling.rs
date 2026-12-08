@@ -3,49 +3,65 @@
 
 use super::rigid::{RigidMpc, fix_rigidly};
 use super::{Equations, SMALL_DEPENDENT_COEFFICIENT, input_position, term};
-use crate::model::{Dof, Equation, KinematicCoupling, Model, NodeId};
+use crate::model::{Dof, Equation, KinematicCoupling, Model, NodeId, Transform};
 
 /// Components below this get no term (ccx mpcadd.f).
 const ZERO_COMPONENT: f64 = 1e-30;
 
-/// Makes the hidden nodes and the MPCs of `coupling`, whose `rotation` and `duplicates` are
-/// not set yet, and adds the coupling to the model. The MPCs are appended to `equations` in
-/// ccx's order: with an orientation those of the duplicates first; then line by line of
-/// `*KINEMATIC`, node by node. The error is the message for the card.
+/// `*COUPLING` with `*KINEMATIC` as the two cards give it.
+pub(crate) struct KinematicCard {
+    /// `REF NODE=`.
+    pub reference: NodeId,
+    /// The nodes of `SURFACE=`, ascending, each once.
+    pub nodes: Vec<NodeId>,
+    /// The first and last DOF of each data line of `*KINEMATIC`: global directions, or with
+    /// an orientation the local directions at each node.
+    pub dofs: Vec<(Dof, Dof)>,
+    /// `ORIENTATION=`: the local axes at a point.
+    pub orientation: Option<Transform>,
+}
+
+/// Makes the hidden nodes and the MPCs of the kinematic coupling of `card`, and adds the
+/// coupling to the model. The MPCs are appended to `equations` in ccx's order: with an
+/// orientation those of the duplicates first; then line by line of `*KINEMATIC`, node by
+/// node. The error is the message for the card.
+///
+/// With an orientation every node of the surface gets a duplicate, a node made at its
+/// position: the duplicates follow the reference node in all DOFs, and the nodes of the
+/// surface follow them in the local directions listed.
 pub(crate) fn couple_kinematically(
     model: &mut Model,
     equations: &mut Equations,
-    mut coupling: KinematicCoupling,
+    card: &KinematicCard,
 ) -> Result<(), String> {
-    let (reference, nodes) = (coupling.reference, coupling.nodes.clone());
+    let reference = card.reference;
     let rotation = new_node(model, input_position(model, reference));
-    coupling.rotation = rotation;
     let follows = |node, dof| RigidMpc {
         reference,
         rotation,
         node,
         dof,
     };
-    if coupling.orientation.is_some() {
-        for &node in &nodes {
+    let mut duplicates = Vec::new();
+    if card.orientation.is_some() {
+        for &node in &card.nodes {
             let duplicate = new_node(model, input_position(model, node));
             for dof in 1..=3 {
                 fix_rigidly(model, equations, follows(duplicate, dof))?;
             }
-            coupling.duplicates.push(duplicate);
+            duplicates.push(duplicate);
         }
     }
-    for &(first, last) in &coupling.dofs {
-        for (index, &node) in nodes.iter().enumerate() {
+    for &(first, last) in &card.dofs {
+        for (index, &node) in card.nodes.iter().enumerate() {
             for dof in first..=last {
                 // ccx leaves out a constraint that has no dependent DOF left, without a word.
-                match &coupling.orientation {
+                match &card.orientation {
                     None => fix_rigidly(model, equations, follows(node, dof))?,
                     Some(orientation) => {
                         let axes = orientation.axes_at(input_position(model, node));
                         let along = axes.map(|row| row[dof - 1]);
-                        let duplicate = coupling.duplicates[index];
-                        let link = local_link(equations, node, duplicate, along);
+                        let link = local_link(equations, node, duplicates[index], along);
                         let link = link.ok_or_else(|| {
                             format!(
                                 "node {node} of the surface cannot follow the reference node \
@@ -59,6 +75,10 @@ pub(crate) fn couple_kinematically(
             }
         }
     }
+    let coupling = KinematicCoupling {
+        reference,
+        rotation,
+    };
     model.kinematic_couplings.push(coupling);
     Ok(())
 }

@@ -312,10 +312,8 @@ pub struct Model {
     pub surface_interactions: Vec<SurfaceInteraction>,
     pub contact_pairs: Vec<ContactPair>,
     pub ties: Vec<Tie>,
-    pub rigid_bodies: Vec<RigidBody>,
     pub kinematic_couplings: Vec<KinematicCoupling>,
     pub distributing_couplings: Vec<DistributingCoupling>,
-    pub mean_rotations: Vec<MeanRotation>,
 }
 
 /// `*RIGID BODY`: the nodes move as one body with the reference node and the rotation node.
@@ -338,36 +336,21 @@ impl RigidBody {
 }
 
 /// `*COUPLING` with `*KINEMATIC`: the nodes of the surface follow the reference node as a
-/// rigid body in the DOFs listed.
+/// rigid body in the DOFs listed, by MPCs. What the cards that follow need of it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KinematicCoupling {
-    /// `CONSTRAINT NAME=`.
-    pub name: String,
     /// `REF NODE=`: its displacement is the translation of the surface.
     pub reference: NodeId,
     /// The node made for the card, at the position of the reference node: its DOFs 1 to 3
     /// hold the rotation about the reference node. The DOFs 4 to 6 of the reference node
     /// on `*BOUNDARY` and `*CLOAD` stand for them.
     pub rotation: NodeId,
-    /// The nodes of `SURFACE=`, ascending, each once.
-    pub nodes: Vec<NodeId>,
-    /// The first and last DOF of each data line of `*KINEMATIC`: global directions, or with
-    /// an orientation the local directions at each node.
-    pub dofs: Vec<(Dof, Dof)>,
-    /// `ORIENTATION=`: the local axes at a point.
-    pub orientation: Option<Transform>,
-    /// With an orientation, the node made for each node of the surface, at its position and
-    /// in the order of `nodes`: these follow the reference node in all DOFs, and the nodes
-    /// of the surface follow them in the local directions listed. Empty without one.
-    pub duplicates: Vec<NodeId>,
 }
 
 /// `*COUPLING` with `*DISTRIBUTING`: a load on the reference node is spread over the nodes
 /// of the surface as forces. It constrains nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DistributingCoupling {
-    /// `CONSTRAINT NAME=`.
-    pub name: String,
     /// `REF NODE=`.
     pub reference: NodeId,
     pub reference_position: [f64; 3],

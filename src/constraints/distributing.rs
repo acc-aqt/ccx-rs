@@ -9,15 +9,16 @@ use crate::elements::face_samples;
 use crate::material::{cross, dot, symmetric_eigen};
 use crate::model::{DistributingCoupling, Dof, Model, NodeId, NodeShare, Transform};
 
-/// The distributing coupling `name` of the reference node `reference` and the surface of
-/// element faces `surface`, from the coordinates of the input: the area weights of the
-/// nodes, their weighted centre and the principal axes of the weighted nodes about it.
+/// The distributing coupling of the reference node `reference` and the surface of element
+/// faces `surface`, from the coordinates of the input: the area weights of the nodes, their
+/// weighted centre and the principal axes of the weighted nodes about it. `moments` says
+/// which of the DOFs 4, 5 and 6 of the reference node are listed under `*DISTRIBUTING`.
 pub(crate) fn distribute_over_surface(
     model: &Model,
-    name: String,
     reference: NodeId,
     surface: &str,
     orientation: Option<Transform>,
+    moments: [bool; 3],
 ) -> DistributingCoupling {
     let position = |node: NodeId| input_position(model, node);
     let weights = area_weights(model, surface);
@@ -69,13 +70,12 @@ pub(crate) fn distribute_over_surface(
         }
     });
     DistributingCoupling {
-        name,
         reference,
         reference_position: position(reference),
         orientation,
         axes,
         shares: shares.collect(),
-        moments: [false; 3],
+        moments,
     }
 }
 
