@@ -493,21 +493,20 @@ const SPHERE_RADIAL_STRESS: f64 = -100.0;
 const SPHERE_HOOP_STRESS: f64 = 500.0 / 7.0;
 const SPHERE_UR: f64 = (SPHERE_HOOP_STRESS * 0.7 - 0.3 * SPHERE_RADIAL_STRESS) / 210_000.0;
 
-/// Relative errors of (u_r, sr, st) of the sphere deck `name`, averaged over the bore nodes
-/// (r = 1): sr along the radius, st the mean of the two stresses across it.
-fn lame_sphere(name: &str) -> (f64, f64, f64) {
-    let out = run(name);
+/// Means of (u_r, sr, st) over the nodes of a sphere deck at the radius `radius` (.frd): sr
+/// along the radius, st the mean of the two stresses across it.
+fn spherical_means(out: &Outcome, radius: f64) -> (f64, f64, f64) {
     let (disp, stress) = (out.frd.result(1, "DISP"), out.frd.result(1, "STRESS"));
     let value = |rows: &[common::frd::FrdRow], node: usize| -> Vec<f64> {
         rows.iter().find(|r| r.node == node).unwrap().values.clone()
     };
     let (mut ur, mut sr, mut st, mut count) = (0.0, 0.0, 0.0, 0.0);
     for node in &out.frd.nodes {
-        let n = [node.values[0], node.values[1], node.values[2]];
-        let r = n.iter().map(|c| c * c).sum::<f64>().sqrt();
-        if (r - 1.0).abs() > 1e-6 {
+        let r = node.values[..3].iter().map(|c| c * c).sum::<f64>().sqrt();
+        if (r - radius).abs() > 1e-6 {
             continue;
         }
+        let n = [node.values[0] / r, node.values[1] / r, node.values[2] / r];
         let u = value(&disp.rows, node.node);
         let t = value(&stress.rows, node.node);
         let radial = t[0] * n[0] * n[0]
@@ -519,11 +518,17 @@ fn lame_sphere(name: &str) -> (f64, f64, f64) {
         st += (t[0] + t[1] + t[2] - radial) / 2.0;
         count += 1.0;
     }
-    assert!(count > 0.0, "no bore node");
+    assert!(count > 0.0, "no node at r = {radius}");
+    (ur / count, sr / count, st / count)
+}
+
+/// Relative errors of (u_r, sr, st) of the sphere deck `name` at the bore (r = 1).
+fn lame_sphere(name: &str) -> (f64, f64, f64) {
+    let (ur, sr, st) = spherical_means(&run(name), 1.0);
     (
-        relative_error(ur / count, SPHERE_UR),
-        relative_error(sr / count, SPHERE_RADIAL_STRESS),
-        relative_error(st / count, SPHERE_HOOP_STRESS),
+        relative_error(ur, SPHERE_UR),
+        relative_error(sr, SPHERE_RADIAL_STRESS),
+        relative_error(st, SPHERE_HOOP_STRESS),
     )
 }
 
@@ -694,4 +699,288 @@ fn nlgeom_cantilever_bent_into_a_circle_carries_the_moment_of_its_curvature() {
         assert!(moment.abs() < 0.005, "moment error {moment} at {angle}");
         assert!(lift.abs() < 0.001, "mid-span lift error {lift} at {angle}");
     }
+}
+
+/// Elastic-perfectly plastic sphere (Hill): a = 1, b = 2, E = 210000, nu = 0.3, Y = 300,
+/// yielded from the bore to c = 1.6 by p = 2 Y ln(c/a) + (2 Y/3)(1 - c^3/b^3). Outside c it
+/// is a Lame sphere with st - sr = Y at c: u(b) = (1 - nu) Y c^3 / (E b^2) and
+/// st(b) = Y c^3 / b^3; inside, st = sr + Y, so st(a) = Y - p.
+#[test]
+fn c3d20r_sphere_yielded_to_a_radius_inside_the_wall_approaches_hills_solution() {
+    let c3 = 1.6_f64.powi(3);
+    let pressure = 600.0 * (1.6_f64.ln() + (1.0 - c3 / 8.0) / 3.0);
+    let out = run("plastic_sphere_c3d20r_n4");
+    let (ur, _, outer_hoop) = spherical_means(&out, 2.0);
+    let (_, _, bore_hoop) = spherical_means(&out, 1.0);
+    let ur = relative_error(ur, 0.7 * 300.0 * c3 / (210_000.0 * 4.0));
+    let outer_hoop = relative_error(outer_hoop, 300.0 * c3 / 8.0);
+    let bore_hoop = relative_error(bore_hoop, 300.0 - pressure);
+    assert!(ur.abs() < 0.01, "outer u_r error {ur}");
+    assert!(
+        outer_hoop.abs() < 0.01,
+        "outer hoop stress error {outer_hoop}"
+    );
+    assert!(bore_hoop.abs() < 0.06, "bore hoop stress error {bore_hoop}");
+}
+
+const STRESSES: &str = "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)";
+
+/// The mean sxx of the integration points of set EALL in each printed increment (.dat).
+fn mean_sxx_per_increment(out: &Outcome) -> Vec<f64> {
+    (0..out.dat.increments.len())
+        .map(|index| {
+            let rows = &out.dat.block(index, STRESSES, "EALL").rows;
+            rows.iter().map(|r| r.values[0]).sum::<f64>() / rows.len() as f64
+        })
+        .collect()
+}
+
+/// A bar in uniaxial stress cycled between the logarithmic strains +-e = 0.003: E = 210000,
+/// yield stress Y = 200, kinematic hardening of slope Hk = 20000 and isotropic hardening of
+/// slope `hi`, H = Hk + Hi and Et = E H / (E + H). First loading: s1 = Y + Et (e - Y/E).
+/// At a reversal the plastic strain is ep = e - s/E, the back stress X = Hk ep and the yield
+/// stress R = Y + Hi p (p: accumulated plastic strain); the bar yields back at X -+ R, after
+/// the strain 2 R / E, and follows Et over the remaining 2 e - 2 R / E.
+fn cyclic_bar_stresses(hi: f64) -> [f64; 3] {
+    let (e, y, hk, strain) = (210_000.0, 200.0, 20_000.0, 0.003);
+    let et = e * (hk + hi) / (e + hk + hi);
+    let s1 = y + et * (strain - y / e);
+    let ep1 = strain - s1 / e;
+    let r1 = y + hi * ep1;
+    let s2 = hk * ep1 - r1 - et * (2.0 * strain - 2.0 * r1 / e);
+    let ep2 = -strain - s2 / e;
+    let r2 = y + hi * (ep1 + (ep1 - ep2));
+    let s3 = hk * ep2 + r2 + et * (2.0 * strain - 2.0 * r2 / e);
+    [s1, s2, s3]
+}
+
+fn assert_cyclic_bar(name: &str, exact: [f64; 3]) {
+    let stresses = mean_sxx_per_increment(&run(name));
+    assert_eq!(stresses.len(), 3, "{name}: one printed increment per step");
+    for (step, (stress, exact)) in stresses.iter().zip(exact).enumerate() {
+        // Under NLGEOM the law is a finite-strain one: it differs from the small-strain
+        // closed form by terms of the order of the strain.
+        let error = relative_error(*stress, exact);
+        assert!(
+            error.abs() < 1e-3,
+            "{name}: step {} error {error}",
+            step + 1
+        );
+    }
+}
+
+/// Kinematic hardening alone: the yield surface keeps its size, so the bar yields back
+/// after 2 Y and the stress at both reversals is the one of the first loading.
+#[test]
+fn kinematically_hardening_bar_yields_back_early_and_returns_to_the_same_stress() {
+    let exact = cyclic_bar_stresses(0.0);
+    assert!((exact[0] - 237.391_304).abs() < 1e-6 && (exact[1] + exact[0]).abs() < 1e-9);
+    assert_cyclic_bar("cyclic_bar_kinematic_c3d8_n1", exact);
+}
+
+/// Combined hardening (Hi = 10000 by *CYCLIC HARDENING): the yield surface grows, so the
+/// stress is larger at every reversal.
+#[test]
+fn bar_with_combined_hardening_reaches_a_larger_stress_at_every_reversal() {
+    let exact = cyclic_bar_stresses(10_000.0);
+    assert!(exact[0] < -exact[1] && -exact[1] < exact[2]);
+    assert_cyclic_bar("cyclic_bar_combined_c3d8r_n1", exact);
+}
+
+/// A bar held at the strain 1e-3 relaxes by Norton creep, d(eps_c)/dt = A s^n with
+/// A = 1e-14, n = 5: ds/dt = -E A s^n from s0 = 210, so s(t)^-4 = s0^-4 + 4 E A t. The error
+/// left at t = 1 is the one of ccx's implicit time integration with CETOL = 1e-8.
+#[test]
+fn bar_held_at_a_fixed_strain_relaxes_by_norton_creep() {
+    let exact = (210.0_f64.powi(-4) + 4.0 * 210_000.0 * 1.0e-14).powf(-0.25);
+    let stresses = mean_sxx_per_increment(&run("creep_relaxation_c3d8_n1"));
+    assert_eq!(stresses.len(), 1, "only the last increment is printed");
+    let error = relative_error(stresses[0], exact);
+    assert!(error.abs() < 2e-3, "relaxed stress error {error}");
+}
+
+/// The Lame cylinder (a = 1, b = 2, p = 100) after its stresses have been redistributed by
+/// Norton creep with n = 5 (Bailey), k = (b/a)^(2/n) - 1:
+/// st = p ((2 - n)/n (b/r)^(2/n) + 1) / k and st - sr = (2 p / n) (b/r)^(2/n) / k.
+#[test]
+fn c3d20r_cylinder_creeps_to_the_steady_stresses_of_the_norton_law() {
+    let power = 2.0_f64.powf(0.4);
+    let k = power - 1.0;
+    let out = run("creep_cylinder_c3d20r_n4");
+    let (_, bore_radial, bore_hoop) = polar_means(&out, 1.0);
+    let (_, _, outer_hoop) = polar_means(&out, 2.0);
+    let difference = relative_error(bore_hoop - bore_radial, 40.0 * power / k);
+    let bore_hoop = relative_error(bore_hoop, 100.0 * (1.0 - 0.6 * power) / k);
+    let outer_hoop = relative_error(outer_hoop, 100.0 * 0.4 / k);
+    assert!(
+        bore_hoop.abs() < 0.025,
+        "bore hoop stress error {bore_hoop}"
+    );
+    assert!(
+        outer_hoop.abs() < 0.01,
+        "outer hoop stress error {outer_hoop}"
+    );
+    assert!(difference.abs() < 0.01, "bore st - sr error {difference}");
+}
+
+/// The mean row of the .frd result `name` of step `step` over the nodes that satisfy `select`.
+fn mean_nodal(
+    out: &Outcome,
+    step: usize,
+    name: &str,
+    select: impl Fn([f64; 3]) -> bool,
+) -> Vec<f64> {
+    let picked: Vec<usize> = out
+        .frd
+        .nodes
+        .iter()
+        .filter(|n| select([n.values[0], n.values[1], n.values[2]]))
+        .map(|n| n.node)
+        .collect();
+    assert!(!picked.is_empty(), "no node selected");
+    let rows = &out.frd.result(step, name).rows;
+    let rows: Vec<_> = rows.iter().filter(|r| picked.contains(&r.node)).collect();
+    (0..rows[0].values.len())
+        .map(|i| rows.iter().map(|r| r.values[i]).sum::<f64>() / rows.len() as f64)
+        .collect()
+}
+
+/// The principal Cauchy stresses of a rubber or foam law at three principal stretches.
+type PrincipalStresses = fn([f64; 3]) -> [f64; 3];
+
+/// *HYPERELASTIC, NEO HOOKE with C10 = 0.5, D1 = 0.2: U = C10 (I1 J^(-2/3) - 3) + (J - 1)^2/D1,
+/// s_i = 2 C10 J^(-5/3) (l_i^2 - I1/3) + 2 (J - 1)/D1.
+fn neo_hooke(l: [f64; 3]) -> [f64; 3] {
+    let j = l[0] * l[1] * l[2];
+    let mean = l.iter().map(|s| s * s).sum::<f64>() / 3.0;
+    l.map(|s| j.powf(-5.0 / 3.0) * (s * s - mean) + 2.0 * (j - 1.0) / 0.2)
+}
+
+/// *HYPERELASTIC, OGDEN, N=1 with mu = 1, alpha = 3, D1 = 0.2:
+/// U = 2 mu/alpha^2 (sum (l_i J^(-1/3))^alpha - 3) + (J - 1)^2/D1,
+/// s_i = 2 mu/(alpha J) ((l_i J^(-1/3))^alpha - their mean) + 2 (J - 1)/D1.
+fn ogden(l: [f64; 3]) -> [f64; 3] {
+    let j = l[0] * l[1] * l[2];
+    let powers = l.map(|s| (s * j.powf(-1.0 / 3.0)).powi(3));
+    let mean = powers.iter().sum::<f64>() / 3.0;
+    powers.map(|p| 2.0 / (3.0 * j) * (p - mean) + 2.0 * (j - 1.0) / 0.2)
+}
+
+/// *HYPERFOAM, N=2 with (mu, alpha, nu) = (1, 2, 0.1) and (0.3, 4, 0.2), beta = nu/(1 - 2 nu):
+/// U = sum 2 mu/alpha^2 (sum l_i^alpha - 3 + (J^(-alpha beta) - 1)/beta),
+/// s_i = sum 2 mu/(alpha J) (l_i^alpha - J^(-alpha beta)).
+fn hyperfoam(l: [f64; 3]) -> [f64; 3] {
+    let j = l[0] * l[1] * l[2];
+    l.map(|s| {
+        [(1.0, 2.0, 0.1_f64), (0.3, 4.0, 0.2)]
+            .iter()
+            .map(|&(mu, alpha, nu): &(f64, f64, f64)| {
+                let beta = nu / (1.0 - 2.0 * nu);
+                2.0 * mu / (alpha * j) * (s.powf(alpha) - j.powf(-alpha * beta))
+            })
+            .sum()
+    })
+}
+
+/// Three unit cubes in homogeneous deformations, compared with the stresses of the law:
+/// simple shear g = 0.4 (cube at x in [0, 1]), stretch 0.8 between rigid walls ([2, 3]) and
+/// stretch 1.25 in uniaxial stress ([4, 5]). Simple shear has the stretches
+/// sqrt(1 + g^2/4) +- g/2 and 1; its stress is coaxial with b = F F^T, so with
+/// w = sqrt(4 + g^2): sxy = (s1 - s2)/w, sxx = (s1 + s2)/2 + (s1 - s2) g/(2 w). The lateral
+/// stretch of the bar in uniaxial stress is the root of its lateral stress.
+fn assert_homogeneous_deformations(name: &str, law: PrincipalStresses) {
+    let g = 0.4_f64;
+    let w = (4.0 + g * g).sqrt();
+    let [s1, s2, _] = law([(w + g) / 2.0, (w - g) / 2.0, 1.0]);
+    let confined = law([0.8, 1.0, 1.0]);
+    let (mut low, mut high) = (0.5, 1.5);
+    for _ in 0..100 {
+        let middle = (low + high) / 2.0;
+        if law([1.25, middle, middle])[1] < 0.0 {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let uniaxial = law([1.25, low, low]);
+
+    let out = run(name);
+    let cube = |origin: f64| {
+        mean_nodal(&out, 1, "STRESS", |[x, _, _]| {
+            (x - origin - 0.5).abs() < 1.0
+        })
+    };
+    let (sheared, squeezed, pulled) = (cube(0.0), cube(2.0), cube(4.0));
+    for (what, value, exact) in [
+        ("shear stress", sheared[3], (s1 - s2) / w),
+        (
+            "normal stress in shear",
+            sheared[0],
+            (s1 + s2) / 2.0 + (s1 - s2) * g / (2.0 * w),
+        ),
+        ("confined axial stress", squeezed[0], confined[0]),
+        ("confined lateral stress", squeezed[1], confined[1]),
+        ("uniaxial stress", pulled[0], uniaxial[0]),
+    ] {
+        let error = relative_error(value, exact);
+        assert!(error.abs() < 1e-4, "{name}: {what} error {error}");
+    }
+    assert!(
+        pulled[1].abs() < 1e-5,
+        "{name}: lateral stress of the pulled cube {}",
+        pulled[1]
+    );
+}
+
+#[test]
+fn neo_hooke_cubes_have_the_stresses_of_the_strain_energy() {
+    // J = 1 in simple shear: sxy = 2 C10 g.
+    let w = 4.16_f64.sqrt();
+    let [s1, s2, _] = neo_hooke([(w + 0.4) / 2.0, (w - 0.4) / 2.0, 1.0]);
+    assert!(((s1 - s2) / w - 0.4).abs() < 1e-12);
+    assert_homogeneous_deformations("hyperelastic_neo_hooke_c3d8_n1", neo_hooke);
+}
+
+#[test]
+fn ogden_cubes_have_the_stresses_of_the_strain_energy() {
+    assert_homogeneous_deformations("hyperelastic_ogden_c3d20_n1", ogden);
+}
+
+#[test]
+fn hyperfoam_cubes_have_the_stresses_of_the_strain_energy() {
+    assert_homogeneous_deformations("hyperfoam_c3d10_n1", hyperfoam);
+}
+
+/// *MOHR COULOMB without hardening in plane strain: E = 50000, nu = 0.3, phi = 30 deg,
+/// psi = 10 deg, c = 10, confining pressure s3 = 100, shortened by 2%. Compression positive:
+/// s1 = k s3 + 2 c sqrt(k) with k = (1 + sin phi)/(1 - sin phi) = 3, and the stress across
+/// the plane is nu (s1 + s3). Per unit of plastic shortening the cube widens by
+/// m = (1 + sin psi)/(1 - sin psi); the elastic strains are those of the failure stress.
+#[test]
+fn confined_mohr_coulomb_cube_fails_at_the_stress_of_the_envelope_and_dilates() {
+    let (s3, nu, e) = (100.0, 0.3, 50_000.0);
+    let s1 = 3.0 * s3 + 2.0 * 10.0 * 3.0_f64.sqrt();
+    let sz = nu * (s1 + s3);
+    let elastic_shortening = (s1 - nu * (s3 + sz)) / e;
+    let elastic_widening = -(s3 - nu * (s1 + sz)) / e;
+    let sine = 10.0_f64.to_radians().sin();
+    let widening = elastic_widening + (1.0 + sine) / (1.0 - sine) * (0.02 - elastic_shortening);
+
+    let out = run("mohr_coulomb_compression_c3d8_n1");
+    let points = &out.dat.block(1, STRESSES, "EALL").rows;
+    let stress: Vec<f64> = (0..3)
+        .map(|i| points.iter().map(|r| r.values[i]).sum::<f64>() / points.len() as f64)
+        .collect();
+    let moved = mean_nodal(&out, 2, "DISP", |[_, y, _]| close(y, 1.0));
+    let axial = relative_error(stress[0], -s1);
+    let lateral = relative_error(stress[1], -s3);
+    let across = relative_error(stress[2], -sz);
+    let widening = relative_error(moved[1], widening);
+    assert!(axial.abs() < 1e-4, "failure stress error {axial}");
+    assert!(lateral.abs() < 1e-4, "confining stress error {lateral}");
+    assert!(across.abs() < 1e-4, "out-of-plane stress error {across}");
+    assert!(
+        widening.abs() < 1e-5,
+        "lateral displacement error {widening}"
+    );
 }

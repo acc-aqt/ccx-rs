@@ -1,0 +1,30 @@
+
+                        S T E P       1
+
+
+                                INCREMENT     6
+
+
+ stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  0.1000000E+01
+
+         1   1  2.538318E+02 -5.848174E-09 -5.848174E-09  0.000000E+00  0.000000E+00  6.529199E-16
+
+                        S T E P       2
+
+
+                                INCREMENT     6
+
+
+ stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  0.2000000E+01
+
+         1   1 -2.849801E+02 -3.237214E-08 -3.237214E-08  0.000000E+00  0.000000E+00  1.242833E-16
+
+                        S T E P       3
+
+
+                                INCREMENT     6
+
+
+ stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  0.3000000E+01
+
+         1   1  3.139818E+02 -4.021029E-08 -4.021029E-08  0.000000E+00  0.000000E+00  3.283263E-17

@@ -62,7 +62,46 @@ _SPOT_CONTACT = (
     "level), falling at rate 1. The resultant of the contact pressure is within 0.01% there. "
     "ccx 2.24 gives the same values, and the quadratic elements meet the limit"
 )
+_ALTERNATING_PRESSURE = (
+    "{0}: {1} keeps the volume, which the element cannot follow at every integration point "
+    "(volumetric locking). It answers with a pressure that alternates from point to point, and "
+    "the extrapolation to a surface node, with elements on one side only, keeps it: {2}. ccx "
+    "2.24 gives the same values, and C3D20R meets the limit"
+)
+_PLASTIC_BORE = (
+    "the hoop stress at the bore is st = sr + Y with st - sr = Y met at every level, so the "
+    "error is one of the pressure alone, and it is measured against Y - p = -0.27 Y"
+)
+_CREEP_SURFACE = (
+    "st - sr at the bore, which is free of the pressure, meets the limit, and the error of "
+    "the hoop stress falls with the mesh at the rate given"
+)
+_CENTRE_VALUE = (
+    "one integration point at the element centre and ccx copies it to all 8 nodes, so the "
+    "nodal stress at the bore is the stress half an element inside the wall, where the "
+    "radial stress has risen by Y h / r: a first-order offset that halves every level"
+)
 EXCEPTIONS = {
+    **{
+        ("plastic_sphere", kind, "bore_hoop_stress"): _ALTERNATING_PRESSURE.format(
+            kind, "plastic flow", _PLASTIC_BORE
+        )
+        for kind in ("C3D8", "C3D20", "C3D4", "C3D10", "C3D6")
+    },
+    ("plastic_sphere", "C3D8R", "bore_hoop_stress"): f"{_CENTRE_VALUE}, measured against "
+    "Y - p = -0.27 Y",
+    **{
+        ("creep_cylinder", kind, quantity): _ALTERNATING_PRESSURE.format(
+            kind, "creep flow", _CREEP_SURFACE
+        )
+        for kind, quantity in (
+            ("C3D8", "bore_hoop_stress"),
+            ("C3D8", "outer_hoop_stress"),
+            ("C3D20", "bore_hoop_stress"),
+            ("C3D4", "bore_hoop_stress"),
+            ("C3D6", "bore_hoop_stress"),
+        )
+    },
     ("cantilever", "C3D4", "tip_deflection"): _LOCKING.format("tetrahedra"),
     ("cantilever", "C3D4", "root_stress"): _LOCKING.format("tetrahedra"),
     ("cantilever", "C3D6", "tip_deflection"): _LOCKING.format("wedges"),
@@ -305,7 +344,12 @@ def summarize(rows):
         )
         rate = observed_rate(series, NOISE_FLOOR[family])
         finest = series[-1]["error_ccx_rs"]
-        accurate = abs(finest) <= benchmark.finest_limit
+        limit = benchmark.finest_limit
+        accurate = limit is None or abs(finest) <= limit
+        if rate is not None:
+            rate_label = f"{rate:.2f}"
+        else:
+            rate_label = "exact" if abs(finest) <= NOISE_FLOOR[family] else "-"
         exception = EXCEPTIONS.get((bench, kind, quantity), "")
         summary.append(
             {
@@ -315,10 +359,10 @@ def summarize(rows):
                 "levels": " ".join(str(r["level"]) for r in series),
                 "finest_dof": series[-1]["dof"],
                 "expected_rate": "" if expected is None else expected,
-                "observed_rate": "exact" if rate is None else f"{rate:.2f}",
+                "observed_rate": rate_label,
                 "rate_ok": rate is None or expected is None or rate >= expected - RATE_SLACK,
                 "finest_error": finest,
-                "finest_limit": benchmark.finest_limit,
+                "finest_limit": "" if limit is None else limit,
                 "finest_ok": accurate,
                 "max_ccx_rs_vs_ccx_error_diff": max(
                     abs(r["error_ccx_rs"] - r["error_ccx"]) for r in series
@@ -398,6 +442,8 @@ def main():
         ok = s["outputs_agree"] and (criteria or bool(s["exception"]))
         failed |= not ok
         verdict = "ok" if criteria and s["outputs_agree"] else "waived" if ok else "FAIL"
+        if ok and s["expected_rate"] == "" and s["finest_limit"] == "":
+            verdict = "reported"  # no criterion: the ratio to the reference is the result
         print(
             f"{s['benchmark']:12} {s['element']:7} {s['quantity']:17} {s['observed_rate']:>6} "
             f"{s['expected_rate']!s:>4} {s['finest_error']:+11.3e}  {str(s['outputs_agree']):5}  {verdict}"

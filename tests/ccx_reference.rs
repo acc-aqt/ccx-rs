@@ -520,6 +520,51 @@ fn benchmark_inflated_cylinder_c3d20_n4_follower_pressure_matches_ccx() {
 }
 
 #[test]
+fn benchmark_plastic_sphere_c3d20r_n4_yielded_wall_matches_ccx() {
+    common::assert_deck_matches_ccx("plastic_sphere_c3d20r_n4");
+}
+
+#[test]
+fn benchmark_cyclic_bar_kinematic_c3d8_n1_strain_cycle_matches_ccx() {
+    common::assert_deck_matches_ccx("cyclic_bar_kinematic_c3d8_n1");
+}
+
+#[test]
+fn benchmark_cyclic_bar_combined_c3d8r_n1_strain_cycle_matches_ccx() {
+    common::assert_deck_matches_ccx("cyclic_bar_combined_c3d8r_n1");
+}
+
+#[test]
+fn benchmark_creep_relaxation_c3d8_n1_fixed_strain_matches_ccx() {
+    common::assert_deck_matches_ccx("creep_relaxation_c3d8_n1");
+}
+
+#[test]
+fn benchmark_creep_cylinder_c3d20r_n4_steady_creep_matches_ccx() {
+    common::assert_deck_matches_ccx("creep_cylinder_c3d20r_n4");
+}
+
+#[test]
+fn benchmark_hyperelastic_neo_hooke_c3d8_n1_homogeneous_deformations_matches_ccx() {
+    common::assert_deck_matches_ccx("hyperelastic_neo_hooke_c3d8_n1");
+}
+
+#[test]
+fn benchmark_hyperelastic_ogden_c3d20_n1_homogeneous_deformations_matches_ccx() {
+    common::assert_deck_matches_ccx("hyperelastic_ogden_c3d20_n1");
+}
+
+#[test]
+fn benchmark_hyperfoam_c3d10_n1_homogeneous_deformations_matches_ccx() {
+    common::assert_deck_matches_ccx("hyperfoam_c3d10_n1");
+}
+
+#[test]
+fn benchmark_mohr_coulomb_compression_c3d8_n1_plane_strain_failure_matches_ccx() {
+    common::assert_deck_matches_ccx("mohr_coulomb_compression_c3d8_n1");
+}
+
+#[test]
 fn benchmark_lame_c3d8_n4_matches_ccx() {
     common::assert_deck_matches_ccx("lame_c3d8_n4");
 }
