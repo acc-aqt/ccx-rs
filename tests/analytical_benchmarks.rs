@@ -458,6 +458,45 @@ fn two_tied_cylinders_have_the_stresses_of_one_lame_cylinder() {
     assert!(ur.abs() < 0.01, "C3D8 displacement error {ur}");
 }
 
+/// Cantilever with a rigid end face: L = 5, H = B = 1, E = 210000, nu = 0, the moment
+/// M = 100 on the rotation node. Pure bending with the curvature M / (E I): the rotation of
+/// the face, the deflection of the reference node and the stress of the top fibre.
+const RIGID_END_CURVATURE: f64 = 100.0 * 12.0 / 210_000.0;
+const RIGID_END_ROTATION: f64 = RIGID_END_CURVATURE * 5.0;
+const RIGID_END_DEFLECTION: f64 = RIGID_END_CURVATURE * 12.5;
+const RIGID_END_FIBRE_STRESS: f64 = -100.0 * 0.5 * 12.0;
+
+/// Relative errors of the rotation, the deflection and the fibre stress.
+fn rigid_end_moment(name: &str) -> (f64, f64, f64) {
+    let out = run(name);
+    // The reference node, then the rotation node: neither is part of an element.
+    let handles = &out.dat.block(0, "displacements (vx,vy,vz)", "HANDLES").rows;
+    let (deflection, rotation) = (handles[0].values[1], handles[1].values[2]);
+    let stress = mean_sxx(&out.frd, |[x, y, _]| close(x, 0.0) && close(y, 0.5));
+    (
+        relative_error(rotation, RIGID_END_ROTATION),
+        relative_error(deflection, RIGID_END_DEFLECTION),
+        relative_error(stress, RIGID_END_FIBRE_STRESS),
+    )
+}
+
+#[test]
+fn a_moment_on_the_rotation_node_of_a_rigid_end_face_bends_a_cantilever_as_beam_theory_says() {
+    // Quadratic elements hold the quadratic displacement of pure bending: print precision.
+    let (rotation, deflection, stress) = rigid_end_moment("rigid_end_moment_c3d20r_n2");
+    assert!(rotation.abs() < 1e-6, "rotation error {rotation}");
+    assert!(deflection.abs() < 1e-6, "deflection error {deflection}");
+    assert!(stress.abs() < 1e-4, "fibre stress error {stress}");
+
+    // C3D8 is too stiff in bending, by 3 % at four elements through the depth.
+    let (rotation, deflection, _) = rigid_end_moment("rigid_end_moment_c3d8_n4");
+    assert!(
+        rotation < 0.0 && rotation > -0.04,
+        "rotation error {rotation}"
+    );
+    assert!((deflection - rotation).abs() < 1e-6);
+}
+
 /// Hertz contact of a sphere (R = 10) on a flat of the same material (E = 210000, nu = 0.3)
 /// under F = 15: with E* = E / (2 (1 - nu^2)), a^3 = 3 F R / (4 E*) and
 /// p0 = 3 F / (2 pi a^2).

@@ -95,6 +95,19 @@ EXCEPTIONS = {
             ("C3D6", "linear wedges lock in bending (shear locking)", "2.46%", 26),
         )
     },
+    **{
+        ("rigid_end_moment", kind, quantity): _LOCKING.format(name)
+        for kind, name in (("C3D4", "tetrahedra"), ("C3D6", "wedges"))
+        for quantity in ("end_rotation", "end_deflection", "fibre_stress")
+    },
+    (
+        "rigid_end_moment",
+        "C3D8R",
+        "fibre_stress",
+    ): "one integration point at the element centre and ccx copies it to all 8 nodes, so the "
+    "nodal stress at the top fibre is the stress at y = H/2-h/2: a first-order offset of "
+    "about h/H (6.0% at n=16; rate 1 as expected). The rotation and the deflection meet both "
+    "criteria",
     (
         "gravity_bar",
         "C3D8",

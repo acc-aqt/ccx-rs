@@ -216,6 +216,90 @@ class CantileverSections(Cantilever):
         return {"cut_shear_force": shear, "cut_bending_moment": bending}
 
 
+class RigidEndMoment(Benchmark):
+    """Cantilever bent by a moment on the rotation node of its rigid end face.
+
+    The beam of the cantilever benchmark, x in [0, L], y in [-H/2, H/2], z in [0, B], nu = 0,
+    clamped at x = 0. The nodes of the end face x = L are a *RIGID BODY whose reference node
+    lies at the centre of the face; the moment M about z acts on the rotation node. With
+    nu = 0 a cross section stays plane and keeps its shape in pure bending, so the rigid face
+    and the clamped root both fit the exact state
+      sxx = -M y / I,  u = -M x y / (E I),  v = M x^2 / (2 E I),  w = 0,  I = B H^3 / 12.
+    Quantities: the rotation about z on the rotation node, M L / (E I); the deflection of the
+    reference node, M L^2 / (2 E I); the mean .frd nodal sxx on the top fibre of the root,
+    -M H / (2 I). The two nodes belong to no element and are read from the .dat. The
+    displacement is quadratic, so the quadratic elements reproduce it to print precision on
+    every mesh.
+    """
+
+    name = "rigid_end_moment"
+    quantities = {
+        "end_rotation": "displacement",
+        "end_deflection": "displacement",
+        "fibre_stress": "stress",
+    }
+    L, H, B = 5.0, 1.0, 1.0
+    E, M = 210000.0, 100.0
+
+    def exact(self):
+        curvature = self.M / (self.E * self.B * self.H**3 / 12)
+        return {
+            "end_rotation": curvature * self.L,
+            "end_deflection": curvature * self.L**2 / 2,
+            "fibre_stress": -self.E * curvature * self.H / 2,
+        }
+
+    def case(self, kind, level):
+        L, H, B = self.L, self.H, self.B
+        m = meshing.block(kind, (5 * level, level, level), (L, H, B), origin=(0.0, -H / 2, 0.0))
+        root = m.nodes_where(lambda x, y, z: _close(x, 0))
+        end = m.nodes_where(lambda x, y, z: _close(x, L))
+        top_root = m.nodes_where(lambda x, y, z: _close(x, 0) and _close(y, H / 2))
+        reference = max(m.nodes) + 1
+        rotation = reference + 1
+        lines = [
+            f"** Cantilever with a rigid end face, {kind}, level {level}: moment M={self.M:g} "
+            "about z on the rotation node"
+        ]
+        lines += m.inp_lines()
+        lines += ["*NODE,NSET=HANDLES"]
+        lines += [f"{node},{L:.12g},0,{B / 2:.12g}" for node in (reference, rotation)]
+        lines += _nset("ROOT", root) + _nset("END", end)
+        lines += _material(self.E, 0.0)
+        lines += [
+            "*BOUNDARY",
+            "ROOT,1,3",
+            f"*RIGID BODY,NSET=END,REF NODE={reference},ROT NODE={rotation}",
+            "*STEP",
+            "*STATIC",
+            "*CLOAD",
+            f"{rotation},3,{self.M:.12g}",
+            "*NODE PRINT,NSET=HANDLES",
+            "U",
+            "*NODE FILE",
+            "U",
+            "*EL FILE",
+            "S",
+            "*END STEP",
+            "",
+        ]
+        return Case(
+            self.name, kind, level, H / level, m.dof, "\n".join(lines), {"top_root": top_root}
+        )
+
+    def extract(self, case, dat, frd):
+        (reference, rotation) = outputs.dat_block(
+            dat, "displacements (vx,vy,vz) for set HANDLES"
+        ).rows
+        stress = outputs.frd_field(frd, "STRESS")
+        top = case.probes["top_root"]
+        return {
+            "end_rotation": rotation[2],
+            "end_deflection": reference[1],
+            "fibre_stress": sum(stress[n][0] for n in top) / len(top),
+        }
+
+
 class ElasticaCantilever(Benchmark):
     """Large deflection (NLGEOM) of a cantilever under a tip load of fixed direction.
 
@@ -1796,6 +1880,7 @@ BENCHMARKS = {
         NafemsLE1(),
         NafemsLE10(),
         NafemsR0031_1(),
+        RigidEndMoment(),
         RotatingBar(),
         RotatingDisk(),
         TiedCylinders(),

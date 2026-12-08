@@ -1051,3 +1051,10 @@ fn a_rigid_body_loaded_by_a_moment_on_its_rotation_node_matches_ccx() {
 fn a_rigid_body_moved_and_loaded_through_its_two_nodes_matches_ccx() {
     common::assert_deck_matches_ccx("rigid_body_prescribed");
 }
+
+/// A cantilever bent through a rigid end face (bench/benchmarks.py).
+#[test]
+fn benchmark_rigid_end_moment_matches_ccx() {
+    common::assert_deck_matches_ccx("rigid_end_moment_c3d20r_n2");
+    common::assert_deck_matches_ccx("rigid_end_moment_c3d8_n4");
+}
