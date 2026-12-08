@@ -144,6 +144,10 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
 fn before_first_step(keyword: &str) -> Option<&'static str> {
     match keyword {
         "*TRANSFORM" => Some("*TRANSFORM"),
+        "*EQUATION" => Some("*EQUATION"),
+        "*MPC" => Some("*MPC"),
+        "*RIGIDBODY" => Some("*RIGID BODY"),
+        "*DISTRIBUTINGCOUPLING" => Some("*DISTRIBUTING COUPLING"),
         "*TIE" => Some("*TIE"),
         "*SURFACEINTERACTION" => Some("*SURFACE INTERACTION"),
         "*SURFACEBEHAVIOR" => Some("*SURFACE BEHAVIOR"),

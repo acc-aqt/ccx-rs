@@ -105,9 +105,6 @@ impl DeckReader {
     /// is the reference node.
     pub(super) fn read_distributing_coupling(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["ELSET"])?;
-        if self.history.in_history_part() {
-            return Err(card.error("*DISTRIBUTING COUPLING must be placed before the first *STEP"));
-        }
         let set = card.required_param("ELSET")?;
         let elements = &self.model.element_sets;
         let elements = elements
@@ -146,9 +143,6 @@ impl DeckReader {
     /// iterate.
     pub(super) fn read_rigid_body(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["NSET", "REFNODE", "ROTNODE"])?;
-        if self.history.in_history_part() {
-            return Err(card.error("*RIGID BODY must be placed before the first *STEP"));
-        }
         card.expect_no_data()?;
         let set = card.required_param("NSET")?;
         let nodes = self.model.node_sets.get(set);
@@ -164,18 +158,14 @@ impl DeckReader {
                 "node {node} is both the REF NODE and the ROT NODE, which is not supported"
             )));
         }
-        let own = [body.reference, body.rotation];
-        let transformed = |&node: &NodeId| self.model.node_transforms.contains_key(&node);
-        if let Some(node) = body.nodes.iter().chain(&own).find(|node| transformed(node)) {
-            return Err(card.error(format!(
-                "node {node} of the rigid body has a *TRANSFORM, which is not supported"
-            )));
+        for &node in body.nodes.iter().chain(&[body.reference, body.rotation]) {
+            self.check_constraint_node(node, "the rigid body")
+                .map_err(|message| card.error(message))?;
         }
         fix_to_rigid_body(&self.model, &mut self.equations, &body)
             .map_err(|message| card.error(message))?;
         self.model.rigid_bodies.push(body);
-        let message = "*RIGID BODY is not supported in a deck with a *CONTACT PAIR";
-        self.without_contact.get_or_insert(card.error(message));
+        self.reject_with_contact(card, "*RIGID BODY");
         Ok(())
     }
 
@@ -196,9 +186,6 @@ impl DeckReader {
     /// it, over any number of lines, are its nodes. What they mean depends on the type.
     pub(super) fn read_mpc(&mut self, card: &Card) -> Result<()> {
         card.check_params(&[])?;
-        if self.history.in_history_part() {
-            return Err(card.error("*MPC must be placed before the first *STEP"));
-        }
         let Some(first) = card.data.first() else {
             return Err(card.error("*MPC needs a data line: its type and its nodes"));
         };
@@ -231,14 +218,8 @@ impl DeckReader {
                 return Err(data.error(format!("*MPC DIST takes node numbers, got {field}")));
             }
             let node = positive_id(data, index)?;
-            if self.model.node(node).is_none() {
-                return Err(data.error(format!("node {node} is not defined")));
-            }
-            if self.model.node_transforms.contains_key(&node) {
-                return Err(data.error(format!(
-                    "node {node} of the *MPC has a *TRANSFORM, which is not supported"
-                )));
-            }
+            self.check_constraint_node(node, "the *MPC")
+                .map_err(|message| data.error(message))?;
             nodes.push(node);
         }
         let &[a, a2, a3, b, b2, b3, limit] = nodes.as_slice() else {
@@ -250,8 +231,7 @@ impl DeckReader {
         limit_distance(&self.model, &mut self.equations, [a, b, limit])
             .map_err(|message| card.error(message))?;
         self.history.nonlinear_mpc();
-        let message = "*MPC DIST is not supported in a deck with a *CONTACT PAIR";
-        self.without_contact.get_or_insert(card.error(message));
+        self.reject_with_contact(card, "*MPC DIST");
         Ok(())
     }
 
@@ -280,21 +260,14 @@ impl DeckReader {
                 }
             };
             for node in of_field {
-                if self.model.node(node).is_none() {
-                    return Err(data.error(format!("node {node} is not defined")));
-                }
-                if self.model.node_transforms.contains_key(&node) {
-                    return Err(data.error(format!(
-                        "node {node} of the *MPC has a *TRANSFORM, which is not supported"
-                    )));
-                }
+                self.check_constraint_node(node, "the *MPC")
+                    .map_err(|message| data.error(message))?;
                 nodes.push(node);
             }
         }
         keep(&self.model, &mut self.equations, &nodes).map_err(|message| card.error(message))?;
         self.history.nonlinear_mpc();
-        let message = format!("*MPC {kind} is not supported in a deck with a *CONTACT PAIR");
-        self.without_contact.get_or_insert(card.error(message));
+        self.reject_with_contact(card, &format!("*MPC {kind}"));
         Ok(())
     }
 
@@ -306,14 +279,8 @@ impl DeckReader {
         let mut nodes = Vec::with_capacity(fields.len());
         for &(data, index) in fields {
             let node = positive_id(data, index)?;
-            if self.model.node(node).is_none() {
-                return Err(data.error(format!("node {node} is not defined")));
-            }
-            if self.model.node_transforms.contains_key(&node) {
-                return Err(data.error(format!(
-                    "node {node} of the mean rotation has a *TRANSFORM, which is not supported"
-                )));
-            }
+            self.check_constraint_node(node, "the mean rotation")
+                .map_err(|message| data.error(message))?;
             nodes.push(node);
         }
         let Some((&axis_node, triples)) = nodes.split_last().filter(|(_, n)| n.len() % 3 == 0)
@@ -347,8 +314,7 @@ impl DeckReader {
         fix_mean_rotation(&self.model, &mut self.equations, &rotation, prescribed)
             .map_err(|message| card.error(message))?;
         self.model.mean_rotations.push(rotation);
-        let message = "*MPC MEANROT is not supported in a deck with a *CONTACT PAIR";
-        self.without_contact.get_or_insert(card.error(message));
+        self.reject_with_contact(card, "*MPC MEANROT");
         Ok(())
     }
 
@@ -356,9 +322,6 @@ impl DeckReader {
     /// until all terms are read. The first term is the dependent DOF.
     pub(super) fn read_equation(&mut self, card: &Card) -> Result<()> {
         card.check_params(&[])?;
-        if self.history.in_history_part() {
-            return Err(card.error("*EQUATION must be placed before the first *STEP"));
-        }
         let mut lines = card.data.iter();
         while let Some(header) = lines.next() {
             let count = header.int(0)?;
@@ -406,6 +369,32 @@ impl DeckReader {
             }
         }
         Ok(())
+    }
+
+    /// Checks a node of a constraint card, `owner` being what it is a node of: it is defined
+    /// and has no `*TRANSFORM`, which ccx takes on none of them. The error is the message
+    /// for the card or its line.
+    pub(super) fn check_constraint_node(
+        &self,
+        node: NodeId,
+        owner: &str,
+    ) -> std::result::Result<(), String> {
+        if self.model.node(node).is_none() {
+            return Err(format!("node {node} is not defined"));
+        }
+        if self.model.node_transforms.contains_key(&node) {
+            return Err(format!(
+                "node {node} of {owner} has a *TRANSFORM, which is not supported"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Makes `what`, the card `card` with its nonlinear MPCs, an error in a deck with a
+    /// contact pair: ccx makes all MPCs anew in every iteration there.
+    pub(super) fn reject_with_contact(&mut self, card: &Card, what: &str) {
+        let message = format!("{what} is not supported in a deck with a *CONTACT PAIR");
+        self.without_contact.get_or_insert(card.error(message));
     }
 
     fn equation_node(&self, data: &DataLine, first: usize) -> Result<NodeId> {

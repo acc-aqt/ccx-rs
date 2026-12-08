@@ -304,11 +304,6 @@ impl StepHistory {
         self.amplitudes.get(name).cloned()
     }
 
-    /// True from the first `*STEP` on.
-    pub fn in_history_part(&self) -> bool {
-        self.open_step.is_some() || !self.finished.is_empty()
-    }
-
     /// Fails with the message for a `keyword` card outside a step.
     pub fn check_in_step(&self, keyword: &str) -> Result<(), String> {
         match self.open_step {

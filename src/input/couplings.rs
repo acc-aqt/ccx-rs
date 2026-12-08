@@ -158,7 +158,10 @@ impl DeckReader {
         if let Some(error) = coupling.oriented_in_nonlinear_step {
             self.nonlinear_only.get_or_insert(error);
         }
-        let dofs = card.data.iter().map(kinematic_dofs);
+        let dofs = card
+            .data
+            .iter()
+            .map(|data| dof_range(data, "*KINEMATIC", 3));
         let coupling = KinematicCoupling {
             name: coupling.name,
             reference: coupling.reference,
@@ -177,8 +180,7 @@ impl DeckReader {
         self.check_no_transform(card, coupling.nodes.iter().chain([&reference]))?;
         couple_kinematically(&mut self.model, &mut self.equations, coupling)
             .map_err(|message| card.error(message))?;
-        let message = "*COUPLING with *KINEMATIC is not supported in a deck with a *CONTACT PAIR";
-        self.without_contact.get_or_insert(card.error(message));
+        self.reject_with_contact(card, "*COUPLING with *KINEMATIC");
         Ok(())
     }
 
@@ -207,7 +209,8 @@ impl DeckReader {
         let nodes = coupling.shares.iter().map(|share| &share.node);
         self.check_no_transform(card, nodes.chain([&reference]))?;
         for data in &card.data {
-            for dof in distributed_moments(data)? {
+            let (first, last) = dof_range(data, "*DISTRIBUTING", 6)?;
+            for dof in first.max(4)..=last {
                 coupling.moments[dof - 4] = true;
             }
         }
@@ -219,14 +222,13 @@ impl DeckReader {
     fn check_no_transform<'a>(
         &self,
         card: &Card,
-        mut nodes: impl Iterator<Item = &'a NodeId>,
+        nodes: impl Iterator<Item = &'a NodeId>,
     ) -> Result<()> {
-        match nodes.find(|node| self.model.node_transforms.contains_key(node)) {
-            Some(node) => Err(card.error(format!(
-                "node {node} of the coupling has a *TRANSFORM, which is not supported"
-            ))),
-            None => Ok(()),
+        for &node in nodes {
+            self.check_constraint_node(node, "the coupling")
+                .map_err(|message| card.error(message))?;
         }
+        Ok(())
     }
 
     /// The nodes of a surface for a coupling, ascending and each once: of the surface of
@@ -292,8 +294,9 @@ impl DeckReader {
     }
 }
 
-/// The DOFs 4 to 6 in the range of a line of `*DISTRIBUTING`.
-fn distributed_moments(data: &DataLine) -> Result<std::ops::RangeInclusive<Dof>> {
+/// The first and last DOF of a line `first DOF[, last DOF]` of the card `keyword`, which
+/// takes the DOFs 1 to `highest`.
+fn dof_range(data: &DataLine, keyword: &str, highest: i64) -> Result<(Dof, Dof)> {
     let first = data.int(0)?;
     let last = if data.field(1).is_empty() {
         first
@@ -301,38 +304,16 @@ fn distributed_moments(data: &DataLine) -> Result<std::ops::RangeInclusive<Dof>>
         data.int(1)?
     };
     if data.fields.iter().skip(2).any(|field| !field.is_empty()) {
-        return Err(data.error("*DISTRIBUTING: a line holds the first DOF and the last DOF only"));
-    }
-    if first < 1 || last > 6 {
         return Err(data.error(format!(
-            "unsupported degree of freedom range {first}..{last} of *DISTRIBUTING: the DOFs \
-             are 1 to 6"
+            "{keyword}: a line holds the first DOF and the last DOF only"
         )));
+    }
+    let range = format!("unsupported degree of freedom range {first}..{last} of {keyword}");
+    if first < 1 || last > highest {
+        return Err(data.error(format!("{range}: the DOFs are 1 to {highest}")));
     }
     if last < first {
-        return Err(data.error(format!(
-            "unsupported degree of freedom range {first}..{last} of *DISTRIBUTING: the last DOF \
-             is below the first"
-        )));
-    }
-    Ok(first.max(4) as Dof..=last as Dof)
-}
-
-/// The first and last DOF of a line of `*KINEMATIC`.
-fn kinematic_dofs(data: &DataLine) -> Result<(Dof, Dof)> {
-    let first = data.int(0)?;
-    let last = if data.field(1).is_empty() {
-        first
-    } else {
-        data.int(1)?
-    };
-    if data.fields.iter().skip(2).any(|field| !field.is_empty()) {
-        return Err(data.error("*KINEMATIC: a line holds the first DOF and the last DOF only"));
-    }
-    if !(1..=3).contains(&first) || !(first..=3).contains(&last) {
-        return Err(data.error(format!(
-            "unsupported degree of freedom range {first}..{last} of *KINEMATIC: the DOFs are 1 to 3"
-        )));
+        return Err(data.error(format!("{range}: the last DOF is below the first")));
     }
     Ok((first as Dof, last as Dof))
 }
