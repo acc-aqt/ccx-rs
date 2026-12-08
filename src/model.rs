@@ -301,6 +301,26 @@ pub struct Model {
     pub surface_interactions: Vec<SurfaceInteraction>,
     pub contact_pairs: Vec<ContactPair>,
     pub ties: Vec<Tie>,
+    pub rigid_bodies: Vec<RigidBody>,
+}
+
+/// `*RIGID BODY`: the nodes move as one body with the reference node and the rotation node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RigidBody {
+    /// The nodes of `NSET=`, in the order of the set.
+    pub nodes: Vec<NodeId>,
+    /// `REF NODE=`: its displacement is the translation of the body.
+    pub reference: NodeId,
+    /// `ROT NODE=`: its DOFs 1 to 3 hold the rotation of the body about the reference node.
+    pub rotation: NodeId,
+}
+
+impl RigidBody {
+    /// The nodes that follow the body: its nodes without the reference and rotation node.
+    pub fn followers(&self) -> impl Iterator<Item = NodeId> + '_ {
+        let nodes = self.nodes.iter().copied();
+        nodes.filter(|&node| node != self.reference && node != self.rotation)
+    }
 }
 
 /// `*TIE`: the nodes of the slave surface (the first one on the card) are fixed to the master

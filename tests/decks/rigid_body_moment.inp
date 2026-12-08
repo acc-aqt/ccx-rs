@@ -1,0 +1,60 @@
+** One C3D20R element, a beam of 1 x 1 x 4 along z, clamped at z = 0. Its end face z = 4 is
+** a rigid body (*RIGID BODY) with the reference node 21 at the centre of the face and the
+** rotation node 22; the moment 100 about x acts on the rotation node. With Poisson's ratio
+** zero this is pure bending: the rotation is M L / (E I) = 4800 / 210000 and the reference
+** node moves by -M L^2 / (2 E I) in y. The reference and rotation nodes belong to no
+** element and are printed.
+*NODE,NSET=NALL
+1,0,0,0
+2,1,0,0
+3,1,1,0
+4,0,1,0
+5,0,0,4
+6,1,0,4
+7,1,1,4
+8,0,1,4
+9,.5,0,0
+10,1,.5,0
+11,.5,1,0
+12,0,.5,0
+13,.5,0,4
+14,1,.5,4
+15,.5,1,4
+16,0,.5,4
+17,0,0,2
+18,1,0,2
+19,1,1,2
+20,0,1,2
+21,.5,.5,4
+22,9,9,9
+*ELEMENT,TYPE=C3D20R,ELSET=EALL
+1,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,
+16,17,18,19,20
+*NSET,NSET=FIX
+1,2,3,4,9,10,11,12
+*NSET,NSET=TIP
+5,6,7,8,13,14,15,16
+*NSET,NSET=HANDLES
+21,22
+*MATERIAL,NAME=EL
+*ELASTIC
+210000.,0.
+*SOLID SECTION,ELSET=EALL,MATERIAL=EL
+*BOUNDARY
+FIX,1,3
+*RIGID BODY,NSET=TIP,REF NODE=21,ROT NODE=22
+*STEP
+*STATIC
+*CLOAD
+22,1,100.
+*NODE PRINT,NSET=NALL
+U
+*NODE PRINT,NSET=HANDLES
+RF
+*EL PRINT,ELSET=EALL
+S
+*NODE FILE
+U,RF
+*EL FILE
+S
+*END STEP

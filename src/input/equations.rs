@@ -1,13 +1,13 @@
-//! The constraint cards: `*BOUNDARY`, `*EQUATION` and `*TIE`.
+//! The constraint cards: `*BOUNDARY`, `*EQUATION`, `*TIE` and `*RIGID BODY`.
 
 use super::cards::{Card, DataLine, parse_fortran_real};
 use super::history::Definitions;
 use super::steps::op_param;
 use super::{DeckReader, positive_id};
-use crate::constraints::couple_mean_displacement;
+use crate::constraints::{couple_mean_displacement, fix_to_rigid_body};
 use crate::elements::COUPLING_ELEMENT_LABEL;
 use crate::error::Result;
-use crate::model::{Dof, EquationTerm, NodeId, Tie};
+use crate::model::{Dof, EquationTerm, NodeId, RigidBody, Tie};
 
 impl DeckReader {
     pub(super) fn read_boundary(&mut self, card: &Card) -> Result<()> {
@@ -135,6 +135,57 @@ impl DeckReader {
         }
         couple_mean_displacement(&mut self.equations, &nodes, reference)
             .map_err(|message| card.error(message))
+    }
+
+    /// `*RIGID BODY, NSET=, REF NODE=, ROT NODE=` (ccx rigidbodys.f). Its MPCs are made here,
+    /// from the initial geometry, which is what ccx solves with in a step that does not
+    /// iterate.
+    pub(super) fn read_rigid_body(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["NSET", "REFNODE", "ROTNODE"])?;
+        if self.history.in_history_part() {
+            return Err(card.error("*RIGID BODY must be placed before the first *STEP"));
+        }
+        card.expect_no_data()?;
+        let set = card.required_param("NSET")?;
+        let nodes = self.model.node_sets.get(set);
+        let nodes = nodes.ok_or_else(|| card.error(format!("node set {set} is not defined")))?;
+        let body = RigidBody {
+            nodes: nodes.clone(),
+            reference: self.rigid_body_node(card, "REFNODE", "REF NODE")?,
+            rotation: self.rigid_body_node(card, "ROTNODE", "ROT NODE")?,
+        };
+        if body.reference == body.rotation {
+            let node = body.reference;
+            return Err(card.error(format!(
+                "node {node} is both the REF NODE and the ROT NODE, which is not supported"
+            )));
+        }
+        let own = [body.reference, body.rotation];
+        let transformed = |&node: &NodeId| self.model.node_transforms.contains_key(&node);
+        if let Some(node) = body.nodes.iter().chain(&own).find(|node| transformed(node)) {
+            return Err(card.error(format!(
+                "node {node} of the rigid body has a *TRANSFORM, which is not supported"
+            )));
+        }
+        fix_to_rigid_body(&self.model, &mut self.equations, &body)
+            .map_err(|message| card.error(message))?;
+        self.model.rigid_bodies.push(body);
+        let message = "*RIGID BODY is not supported in a deck with a nonlinear step";
+        self.nonlinear_only.get_or_insert(card.error(message));
+        Ok(())
+    }
+
+    /// The node the parameter `name` of a `*RIGID BODY` card gives (`label` is its name
+    /// with the blank).
+    fn rigid_body_node(&self, card: &Card, name: &str, label: &str) -> Result<NodeId> {
+        let value = card.required_param(name)?;
+        let node = value.parse::<NodeId>().ok().filter(|&node| node > 0);
+        let node = node
+            .ok_or_else(|| card.error(format!("{label}={value} is not a positive node number")))?;
+        if self.model.node(node).is_none() {
+            return Err(card.error(format!("{label}={node}: node {node} is not defined")));
+        }
+        Ok(node)
     }
 
     /// Line 1: number of terms; then (node, dof, coefficient) triples, any number per line,
