@@ -5,10 +5,11 @@ import pytest
 from benchmarks import BENCHMARKS
 
 
-def test_every_benchmark_has_media_or_a_skip_reason():
+def test_every_benchmark_has_media_a_picture_or_a_skip_reason():
     for name in BENCHMARKS:
-        assert (name in models.MEDIA) != (name in models.SKIPPED), name
-    assert set(models.MEDIA) | set(models.SKIPPED) <= set(BENCHMARKS)
+        kinds = [name in table for table in (models.MEDIA, models.PICTURES, models.SKIPPED)]
+        assert sum(kinds) == 1, name
+    assert set(models.MEDIA) | set(models.PICTURES) | set(models.SKIPPED) <= set(BENCHMARKS)
     assert all(reason for reason in models.SKIPPED.values())
 
 
@@ -220,3 +221,19 @@ def test_size_lines_list_each_media_file_and_warn_about_gifs_over_1_mb(tmp_path)
         "deform_cantilever.gif  1500 kB  warning: GIF over 1 MB",
         "refine_cantilever.gif  800 kB",
     ]
+
+
+def test_reported_series_get_a_model_picture_only():
+    # no criteria: a deformation scaled to the model size would hide how stiff the mesh is
+    reported = {name for name, b in BENCHMARKS.items() if b.finest_limit is None}
+    same_model = {"mh_cylinder_nu499", "mh_cylinder_nu4999"}  # as mh_cylinder_nu49
+    assert set(models.PICTURES) == reported - same_model
+    assert same_model <= set(models.SKIPPED)
+    for name, picture in models.PICTURES.items():
+        assert picture.level in BENCHMARKS[name].levels("C3D8"), name
+        assert models.media_files(name) == {f"model_{name}.png": f"model of {name}"}
+
+
+def test_picture_case_is_the_c3d8_deck_of_the_picture_level():
+    case = models.media_case("cooks_membrane")
+    assert case.deck == BENCHMARKS["cooks_membrane"].case("C3D8", 4).deck

@@ -18,6 +18,7 @@ from mesh import HEX_FACES
 SUPPORTED_ELEMENTS = ("C3D8",)
 HEX_NODES = 8
 PICTURE_SIZE = (1200, 800)  # px
+SIDE_VIEW = (0.25, -0.45, 1.0)  # from where the "side" view looks at the model
 ARROW_FRACTION = 0.15  # longest load arrow / model size
 BC_LABELS = {
     frozenset({1}): "x",
@@ -38,6 +39,8 @@ BC_COLOURS = {  # class -> (colour, legend text)
     "yz": ("#00b3b3", "constrained in y, z"),
 }
 EQUATION_COLOUR = ("#7b3fb5", "coupled by equation")
+LOAD_COLOUR = "#222222"
+STEP_COLOURS = ("#257de0", "#f47230", "#00b894")  # load arrows of the first three steps
 # C3D8 face label -> local corners in cyclic order; _add_pressure orients the normal outward
 PRESSURE_FACES = {f"P{i}": face[:4] for i, face in enumerate(HEX_FACES, 1)}
 
@@ -52,6 +55,8 @@ class Deck:
     boundary: dict = field(default_factory=dict)  # node -> set of constrained DOFs
     equation_nodes: list = field(default_factory=list)  # nodes of any *EQUATION term, sorted
     cloads: list = field(default_factory=list)  # (node or set, dof, value)
+    # the *CLOAD cards with OP=NEW, each the whole load of its step: lists like cloads
+    cload_steps: list = field(default_factory=list)
     dloads: list = field(default_factory=list)  # data lines split on commas
     density: float | None = None
 
@@ -60,6 +65,7 @@ class Deck:
 class RenderPlan:
     points: dict  # node id -> np.array(x, y, z)
     loads: dict  # node id -> np.array(fx, fy, fz), lumped
+    load_steps: list  # of a deck with a new *CLOAD in each of several steps: loads per step
     bc_classes: dict  # BC colour class (key of BC_COLOURS) -> [node ids]
     equation_nodes: list  # nodes coupled by an *EQUATION
     elements: dict  # element id -> [node ids] (C3D8)
@@ -120,7 +126,10 @@ def parse_deck(text):
         elif keyword == "*DLOAD":
             deck.dloads += data
         elif keyword == "*CLOAD":
-            deck.cloads += [(row[0], int(row[1]), float(row[2])) for row in data]
+            forces = [(row[0], int(row[1]), float(row[2])) for row in data]
+            deck.cloads += forces
+            if (_parameter(keyword_line, "OP") or "").upper() == "NEW":
+                deck.cload_steps.append(forces)
     return deck
 
 
@@ -187,13 +196,18 @@ def _node_ids(deck, target):
     return [int(target)] if target.isdigit() else deck.nsets[target.upper()]
 
 
-def lumped_loads(deck):
+def _lumped_cloads(deck, cloads):
     loads = {}
-    for target, dof, value in deck.cloads:
+    for target, dof, value in cloads:
         for n in _node_ids(deck, target):
             force = np.zeros(3)
             force[dof - 1] = value
             _add(loads, n, force)
+    return loads
+
+
+def lumped_loads(deck):
+    loads = _lumped_cloads(deck, deck.cloads)
     for row in deck.dloads:
         _dload_kind(row).add(deck, loads, row)
     return loads
@@ -326,15 +340,17 @@ def caption(case):
 def render_plan(deck_text):
     deck = parse_deck(deck_text)
     loads = lumped_loads(deck)
+    several = len(deck.cload_steps) > 1
     return RenderPlan(
         points=deck.nodes,
         loads=loads,
+        load_steps=[_lumped_cloads(deck, step) for step in deck.cload_steps] if several else [],
         bc_classes=bc_classes(deck),
         equation_nodes=deck.equation_nodes,
         elements=deck.elements,
         load_label=load_label(deck),
         body_loads=any(_dload_kind(row).words for row in deck.dloads),
-        load_direction=_common_direction(loads.values()),
+        load_direction=None if several else _common_direction(loads.values()),
     )
 
 
@@ -346,8 +362,9 @@ def _common_direction(forces):
     return None
 
 
-def render(plan, view, path):
-    """Writes the model picture PNG off-screen. view: "isometric" or "xy" (looking along -z)."""
+def render(plan, view, path, size=PICTURE_SIZE):
+    """Writes the model picture PNG off-screen. view: "isometric", "xy" (looking along -z) or
+    "side" (the plane (x, y) of a slender beam, turned a little so that loads along z show)."""
     import pyvista as pv
 
     ids = sorted(plan.points)
@@ -357,7 +374,7 @@ def render(plan, view, path):
     grid = pv.UnstructuredGrid(
         cells.ravel(), np.full(len(cells), pv.CellType.HEXAHEDRON, dtype=np.uint8), points
     )
-    plotter = pv.Plotter(off_screen=True, window_size=PICTURE_SIZE)
+    plotter = pv.Plotter(off_screen=True, window_size=size)
     plotter.set_background("white")
     surface = grid.extract_surface(algorithm="dataset_surface")
     plotter.add_mesh(surface, color="#d9d9d9", show_edges=True, edge_color="#555555")
@@ -382,10 +399,21 @@ def render(plan, view, path):
             render_points_as_spheres=True,
             label=EQUATION_COLOUR[1],
         )
-    tails, vectors = _arrows(plan, grid, model_size(plan.points))
-    if len(vectors):
-        plotter.add_arrows(tails, vectors, color="#222222", label=plan.load_label)
-    entries = len(plan.bc_classes) + (1 if coupled else 0) + (1 if len(vectors) else 0)
+    load_sets = [(plan.loads, LOAD_COLOUR, plan.load_label)]
+    if plan.load_steps:
+        load_sets = [
+            (loads, colour, f"{plan.load_label}, step {step}")
+            for step, (loads, colour) in enumerate(
+                zip(plan.load_steps, STEP_COLOURS, strict=False), 1
+            )
+        ]
+    drawn = 0
+    for loads, colour, label in load_sets:
+        tails, vectors = _arrows(plan, loads, grid, model_size(plan.points))
+        if len(vectors):
+            plotter.add_arrows(tails, vectors, color=colour, label=label)
+            drawn += 1
+    entries = len(plan.bc_classes) + (1 if coupled else 0) + drawn
     height = 0.05 * entries
     legend = plotter.add_legend(bcolor="white", face="circle", size=(0.25, height))
     legend.SetPosition(0.73, 0.98 - height)  # loc="upper right" puts the text off-screen
@@ -393,6 +421,10 @@ def render(plan, view, path):
     if view == "xy":
         plotter.view_xy()
         plotter.camera.zoom(1.1)
+    elif view == "side":
+        plotter.view_vector(SIDE_VIEW, viewup=(0, 1, 0))
+        plotter.reset_camera()
+        plotter.camera.zoom(1.45)
     elif plan.load_direction is None:
         plotter.view_isometric()
     else:  # isometric from above, with the uniform load pointing down the picture
@@ -406,14 +438,14 @@ def render(plan, view, path):
     plotter.close()
 
 
-def _arrows(plan, grid, size):
-    """Arrow tails and vectors, the longest 15% of the model size. Body load arrows start at
+def _arrows(plan, loads, grid, size):
+    """Arrow tails and vectors of `loads`, the longest 15% of the model size. Body load arrows start at
     their node; a surface load arrow that would point into the model ends at its node instead,
     so it stays visible."""
-    nodes = [n for n, f in plan.loads.items() if np.linalg.norm(f) > 0]
+    nodes = [n for n, f in loads.items() if np.linalg.norm(f) > 0]
     if not nodes:
         return np.empty((0, 3)), np.empty((0, 3))
-    forces = np.array([plan.loads[n] for n in nodes])
+    forces = np.array([loads[n] for n in nodes])
     vectors = forces * (ARROW_FRACTION * size / np.linalg.norm(forces, axis=1).max())
     at_nodes = np.array([plan.points[n] for n in nodes])
     if plan.body_loads:

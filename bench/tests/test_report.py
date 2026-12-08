@@ -656,3 +656,37 @@ def test_a_series_on_one_mesh_gets_no_convergence_plot(tmp_path):
     line = next(x for x in text.splitlines() if x.startswith("| mh_curved_beam "))
     assert line.rstrip().endswith("| - | reported |")
     assert "1 reported" in text
+
+
+def test_locking_section_shows_the_ratio_chart_and_the_model_pictures_that_exist(tmp_path):
+    rows = ratio_rows("mh_straight_beam_trapezoidal", "C3D8", "in_plane_shear", [0.0256])
+    rows += ratio_rows("mh_curved_beam", "C3D8", "in_plane_shear", [0.073])
+    summary = [
+        reported_summary(name, "C3D8", "in_plane_shear")
+        for name in ("mh_straight_beam_trapezoidal", "mh_curved_beam")
+    ]
+    plots = tmp_path / "plots"
+    plots.mkdir()
+    (plots / "model_mh_straight_beam_trapezoidal.png").write_bytes(b"fixture picture")
+    text = "\n".join(report.locking_section(rows, summary, plots))
+    assert (plots / "locking_ratios.png").read_bytes().startswith(b"\x89PNG")
+    assert "(plots/locking_ratios.png)" in text
+    assert "(plots/model_mh_straight_beam_trapezoidal.png)" in text
+    assert "model_mh_curved_beam.png" not in text
+    # the picture's caption names the load of each step, which the legend only numbers
+    caption = next(x for x in text.splitlines() if x.startswith("*Model, trapezoidal:"))
+    assert "C3D8" in caption
+    assert "step 1 extension, step 2 in_plane_shear, step 3 out_of_plane_shear" in caption
+
+
+def test_a_picture_only_benchmark_is_not_linked_again_under_the_convergence_plots(tmp_path):
+    results, _ = make_results(tmp_path)
+    rows = [dict(r, benchmark="cooks_membrane") for r in report.read_csv(results / "accuracy.csv")]
+    summary = [reported_summary("cooks_membrane", "C3D8", "tip_deflection")]
+    summary[0].update(levels="2 4", finest_dof=1, observed_rate="-", finest_error="-0.1")
+    plots = tmp_path / "plots"
+    plots.mkdir()
+    (plots / "model_cooks_membrane.png").write_bytes(b"fixture picture")
+    text = "\n".join(report.accuracy_section(rows, summary, plots))
+    assert "convergence_cooks_membrane.png" in text
+    assert "model_cooks_membrane.png" not in text

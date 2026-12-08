@@ -59,7 +59,27 @@ MEDIA = {
     "nafems_r0031_1": Media(4, "isometric", ISOMETRIC),
 }
 
-_RATIO_ONLY = "a reported series on the coarse meshes of its paper: the report has its ratio table"
+
+@dataclass(frozen=True)
+class Picture:
+    level: int  # the C3D8 level of the model picture
+    view: str  # as in Media, or "side" for a slender beam
+    size: tuple = model_picture.PICTURE_SIZE  # px
+
+
+# Reported series get the model picture only: a deformation scaled to the model size would not
+# show how stiff the mesh is, and all but Cook's membrane have one mesh.
+PICTURES = {
+    "cooks_membrane": Picture(4, "xy"),
+    "mh_curved_beam": Picture(1, "isometric"),
+    "mh_twisted_beam": Picture(1, "isometric"),
+    "mh_cylinder_nu49": Picture(1, "xy"),
+    **{
+        f"mh_straight_beam_{shape}": Picture(1, "side", (1200, 500))
+        for shape in ("rectangular", "trapezoidal", "parallelogram")
+    },
+}
+
 SKIPPED = {
     "cantilever_sections": "same model as cantilever (one extra print request)",
     "concentric_cylinders": "same shape as lame, in two bodies",
@@ -67,24 +87,18 @@ SKIPPED = {
     "elastica_cantilever": "NLGEOM: the deformation GIF scales a linear displacement field",
     "hertz": "the contact zone is a tenth of the side of the model: the media would not show it",
     "inflated_cylinder": "NLGEOM: the deformation GIF scales a linear displacement field",
-    "cooks_membrane": _RATIO_ONLY,
-    "mh_curved_beam": _RATIO_ONLY,
-    "mh_twisted_beam": _RATIO_ONLY,
-    **{f"mh_cylinder_nu{digits}": _RATIO_ONLY for digits in ("49", "499", "4999")},
-    **{
-        f"mh_straight_beam_{shape}": _RATIO_ONLY
-        for shape in ("rectangular", "trapezoidal", "parallelogram")
-    },
+    "mh_cylinder_nu499": "same model as mh_cylinder_nu49 (another Poisson ratio)",
+    "mh_cylinder_nu4999": "same model as mh_cylinder_nu49 (another Poisson ratio)",
 }
 
 
 def media_files(benchmark):
     """{file name: caption} of a benchmark's media, in the order the report shows them."""
-    return {
-        f"model_{benchmark}.png": f"model of {benchmark}",
-        f"deform_{benchmark}.gif": f"deformation of {benchmark}",
-        f"refine_{benchmark}.gif": f"mesh refinement of {benchmark}",
-    }
+    files = {f"model_{benchmark}.png": f"model of {benchmark}"}
+    if benchmark in MEDIA:
+        files[f"deform_{benchmark}.gif"] = f"deformation of {benchmark}"
+        files[f"refine_{benchmark}.gif"] = f"mesh refinement of {benchmark}"
+    return files
 
 
 def size_lines(plots, benchmarks=MEDIA):
@@ -123,18 +137,30 @@ def render_all(plots, accuracy_rows, cgx):
         render_model_picture(benchmark, plots)
         render_deformation_gif(benchmark, plots, cgx)
         render_refinement_gif(benchmark, plots, labels[benchmark], cgx)
+    render_pictures(plots)
+
+
+def render_pictures(plots):
+    """The model pictures of the benchmarks in PICTURES (PyVista alone: no cgx, no display)."""
+    for benchmark in PICTURES:
+        render_model_picture(benchmark, plots)
 
 
 def media_case(benchmark):
-    """The C3D8 case of the model picture and deformation GIF (the benchmark's MEDIA level)."""
-    return BENCHMARKS[benchmark].case("C3D8", MEDIA[benchmark].level)
+    """The C3D8 case of the model picture and deformation GIF (the benchmark's MEDIA or
+    PICTURES level)."""
+    return BENCHMARKS[benchmark].case("C3D8", (MEDIA | PICTURES)[benchmark].level)
 
 
 def render_model_picture(benchmark, plots):
     """model_<benchmark>.png: PyVista mesh with BC markers and load arrows."""
     plan = model_picture.render_plan(media_case(benchmark).deck)
     plots.mkdir(parents=True, exist_ok=True)
-    model_picture.render(plan, MEDIA[benchmark].view, plots / f"model_{benchmark}.png")
+    path = plots / f"model_{benchmark}.png"
+    if benchmark in PICTURES:
+        model_picture.render(plan, PICTURES[benchmark].view, path, PICTURES[benchmark].size)
+    else:
+        model_picture.render(plan, MEDIA[benchmark].view, path)
 
 
 def render_deformation_gif(benchmark, plots, cgx):
