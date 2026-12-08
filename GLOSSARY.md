@@ -132,6 +132,46 @@ Dividing the contact stiffness by 100 in a reattempt until its iterations conver
 which they go on at the full stiffness.
 _Avoid_: scaling, relaxation
 
+## Constraints
+
+**MPC**:
+A constraint that ties one DOF to DOFs of other nodes.
+_Avoid_: equation (which is the `*EQUATION` card), constraint equation
+
+**Nonlinear MPC**:
+An MPC whose coefficients depend on the current geometry.
+
+**Dependent DOF**:
+The DOF an MPC removes from the unknowns.
+_Avoid_: slave DOF, eliminated DOF
+
+**Tie**:
+A `*TIE` card: it fixes the nodes of a slave surface to a master surface by MPCs.
+_Avoid_: tied contact, Tied (which is a surface interaction)
+
+**Rigid body**:
+A node set that moves as one, by a translation and a rotation.
+
+**Reference node**:
+The node whose displacements are the translation of a rigid body or a coupling.
+
+**Rotation node**:
+The node whose DOFs 1-3 hold the rotation of a rigid body or a coupling.
+
+**Kinematic coupling**:
+`*COUPLING` with `*KINEMATIC`: the surface follows the reference node rigidly in the chosen
+DOFs.
+
+**Distributing coupling**:
+`*COUPLING` with `*DISTRIBUTING`: a load on the reference node is spread over the surface as
+forces.
+_Avoid_: `*DISTRIBUTING COUPLING` (another card)
+
+**Mean-displacement coupling**:
+The `*DISTRIBUTING COUPLING` card: it ties a weighted mean displacement of its nodes to the
+reference node.
+_Avoid_: distributing coupling
+
 ## Coverage
 
 **Suite deck**:
