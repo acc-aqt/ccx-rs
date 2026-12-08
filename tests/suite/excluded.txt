@@ -1,3 +1,5 @@
 # In-scope CalculiX test-suite decks that are ill-posed for a ccx comparison.
 # Format: <deck name> <reason>. Read by scripts/classify_test_suite.py.
+# A listed deck that ccx-rs rejects stays unsupported: its line then only records the reason.
 beampic ccx 2.24 solves SOLVER=ITERATIVE CHOLESKY iteratively and stops 1.7e-3 (relative) away from the direct solution; ccx-rs solves directly
+beammrlinx_same ill-posed: ccx 2.24 meets a zero coefficient on a dependent DOF and substitutes a tiny number; ccx-rs keeps its hard error (#167)

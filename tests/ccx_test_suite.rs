@@ -289,11 +289,21 @@ fn not_stored_decks_have_a_reason_and_nothing_stored() {
     );
 }
 
-/// Excluded decks are ill-posed for a comparison with ccx but must still run.
+/// Excluded decks are ill-posed for a comparison with ccx but must still run. A listed deck
+/// that ccx-rs does not accept yet is unsupported like any other and has no job dir.
 #[test]
 fn excluded_test_suite_decks_run() {
     let excluded = read_list("tests/suite/excluded.txt");
+    let classification =
+        std::fs::read_to_string(common::repo_path("tests/suite/classification.txt")).unwrap();
     for name in excluded.keys() {
+        let line = classification
+            .lines()
+            .find(|line| line.split('\t').next() == Some(name))
+            .unwrap_or_else(|| panic!("classification.txt does not name {name}"));
+        if line.split('\t').nth(1) == Some("unsupported") {
+            continue;
+        }
         let run = common::run_job_dir(&format!("tests/suite/excluded/{name}"), name);
         assert!(
             run.succeeded(),
