@@ -133,7 +133,7 @@ impl Axis {
 }
 
 /// A set of points to look for the nearest one in.
-pub(super) struct Nearest {
+pub(crate) struct Nearest {
     points: Vec<[f64; 3]>,
     axes: [Axis; 3],
 }
@@ -145,6 +145,10 @@ impl Nearest {
     pub fn new(points: Vec<[f64; 3]>) -> Self {
         let axes = std::array::from_fn(|axis| Axis::new(&points, axis));
         Nearest { points, axes }
+    }
+
+    pub fn points(&self) -> &[[f64; 3]] {
+        &self.points
     }
 
     /// The index of the point closest to `target` (ccx near3d.f with one neighbour): the

@@ -40,9 +40,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**100 of 643 CalculiX test decks** (15.6%) pass the gate against ccx 2.24 (101 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
+**104 of 643 CalculiX test decks** (16.2%) pass the gate against ccx 2.24 (105 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
 
-Supported: 3 of 20 analysis procedures, 8 of 68 element types and 50 of 155 keywords (42 of these items partially; 17 more keywords are accepted but have no effect).
+Supported: 3 of 20 analysis procedures, 8 of 68 element types and 51 of 155 keywords (43 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -56,7 +56,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 50 of 155 keyw
 | `*DYNAMIC` | Not supported |  | 54 | 30 |
 | `*ELECTROMAGNETICS` | Not supported |  | 3 | 0 |
 | `*FEASIBLE DIRECTION` | Not supported |  | 3 | 0 |
-| `*FREQUENCY` | Not supported |  | 90 | 12 |
+| `*FREQUENCY` | Not supported |  | 90 | 13 |
 | `*GREEN` | Not supported |  | 6 | 3 |
 | `*HEAT TRANSFER` | Not supported |  | 131 | 4 |
 | `*MODAL DYNAMIC` | Not supported |  | 19 | 0 |
@@ -146,7 +146,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 50 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 50 of 155 supported</summary>
+<summary>Keywords: 51 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -183,7 +183,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 50 of 155 keyw
 | `*CRACK PROPAGATION` | Not supported |  | 5 | 0 |
 | `*CREEP` | Partial | The Norton law (the default, or LAW=NORTON) with its constants A, n, m at one temperature: the equivalent creep strain rate is A q^n t^m, with q the von Mises stress, or under a \*PLASTIC with isotropic hardening the stress above the yield stress, and t the total time. On isotropic \*ELASTIC, with or without a \*PLASTIC before it in the material; small-strain without NLGEOM and finite-strain under NLGEOM, as in ccx. On orthotropic \*ELASTIC (TYPE=ORTHO or ENGINEERING CONSTANTS), with or without a \*PLASTIC before it in the material, which ccx integrates with another routine (ortho_plas.f, 20 state variables): it takes the logarithmic strain under NLGEOM, gives the CETOL criterion of \*VISCO nothing and never asks for a smaller increment. The material creeps in \*VISCO steps only: in a \*STATIC step it is its elastic or plastic part, as in ccx. As in ccx the card makes every step nonlinear. The suite decks have creep without \*PLASTIC (on orthotropic \*ELASTIC) and after a \*PLASTIC with isotropic hardening under NLGEOM (on isotropic \*ELASTIC); hand-written decks compare the rest of what is accepted with ccx 2.24: creep without \*PLASTIC on isotropic \*ELASTIC without and under NLGEOM, creep after a \*PLASTIC with isotropic hardening without NLGEOM and with kinematic and with combined hardening without and under NLGEOM on isotropic \*ELASTIC, and on orthotropic \*ELASTIC creep with an \*ORIENTATION, creep under NLGEOM, and creep after a \*PLASTIC with isotropic and with combined hardening under NLGEOM and with kinematic hardening without NLGEOM. LAW=USER and any other LAW, \*CREEP on anisotropic \*ELASTIC (as in ccx) and temperature tables are errors, and so is a nonpositive A or n, which ccx does not check on orthotropic \*ELASTIC; orthotropic creep on a section with an \*ORIENTATION is an error in a step under NLGEOM, where ccx applies the orientation twice. | 6 | — |
 | `*CYCLIC HARDENING` | Partial | The isotropic part of combined hardening: the size of the yield surface against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain. As in ccx it must follow a \*PLASTIC with HARDENING=COMBINED or KINEMATIC in its material, on isotropic or orthotropic \*ELASTIC, and is an error after any other \*PLASTIC. Temperature tables are errors. | 1 | — |
-| `*CYCLIC SYMMETRY MODEL` | Not supported |  | 32 | 0 |
+| `*CYCLIC SYMMETRY MODEL` | Not supported |  | 32 | 2 |
 | `*DAMAGE INITIATION` | Not supported |  | 2 | 0 |
 | `*DAMPING` | Accepted (no effect) | Only used by dynamic analyses, which ccx-rs does not support. | 6 | — |
 | `*DASHPOT` | Not supported |  | 4 | 0 |
@@ -219,7 +219,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 50 of 155 keyw
 | `*FILTER` | Not supported |  | 14 | 0 |
 | `*FLUID CONSTANTS` | Accepted (no effect) | Only used by fluid and network analyses, which ccx-rs does not support. | 115 | — |
 | `*FLUID SECTION` | Not supported |  | 105 | 0 |
-| `*FREQUENCY` | Not supported |  | 90 | 12 |
+| `*FREQUENCY` | Not supported |  | 90 | 13 |
 | `*FRICTION` | Partial | Under a \*SURFACE INTERACTION, before the first step: a positive friction coefficient and the stick slope, the shear stress per tangential displacement of a contact point that sticks. A contact point (a slave integration point of a surface-to-surface pair, a slave node of a node-to-surface pair) sticks while its shear stress is below the friction coefficient times its pressure and slides at that stress from there (Coulomb friction, ccx springforc_f2f.f and springforc_n2f.f). With PRESSURE-OVERCLOSURE=TIED the surfaces never slide and the coefficient is not used. In a step only after a \*CHANGE FRICTION card, which it then belongs to. As in ccx the last line of the card counts. No stick slope that is not positive (ccx then takes half the first constant of the first material), and not for \*TIE. | 34 | — |
 | `*GAP` | Not supported |  | 2 | 0 |
 | `*GAP CONDUCTANCE` | Not supported |  | 3 | 0 |
@@ -289,11 +289,11 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 50 of 155 keyw
 | `*SUBMODEL` | Not supported |  | 9 | 4 |
 | `*SUBSTRUCTURE GENERATE` | Not supported |  | 4 | 0 |
 | `*SUBSTRUCTURE MATRIX OUTPUT` | Not supported |  | 4 | 0 |
-| `*SURFACE` | Partial | Element-face surfaces (TYPE=ELEMENT, faces S1-Sn), and surfaces of nodes (TYPE=NODE, one node or node set per line) as the slave surface of a node-to-surface contact pair. A surface of nodes has no other use: it is no master surface, no slave surface of a surface-to-surface pair and carries no load. | 142 | — |
+| `*SURFACE` | Partial | Element-face surfaces (TYPE=ELEMENT, faces S1-Sn), and surfaces of nodes (TYPE=NODE, one node or node set per line) as the slave surface of a node-to-surface contact pair or of a \*TIE. A surface of nodes has no other use: it is no master surface, no slave surface of a surface-to-surface pair and carries no load. | 142 | — |
 | `*SURFACE BEHAVIOR` | Partial | PRESSURE-OVERCLOSURE=LINEAR or TIED with its slope, and EXPONENTIAL (c0, p0) with node-to-surface contact. As in ccx the tension value and the clearance constant of LINEAR act in node-to-surface contact only. HARD is reduced to LINEAR with a warning, as in ccx 2.24, and a slope that is missing or not positive is ccx's default with a warning: 50 times the first elastic constant of the first material. In a step only after a \*CHANGE SURFACE BEHAVIOR card, which it then belongs to. No TABULAR, no EXPONENTIAL with surface-to-surface contact, no TIED with node-to-surface contact or without the stick slope of a \*FRICTION card, no LINEAR without a positive tension value in node-to-surface contact, and no default slope when the first material has another law than \*ELASTIC alone. | 76 | — |
 | `*SURFACE INTERACTION` | Partial | NAME= with a \*SURFACE BEHAVIOR and, optionally (for a tied behaviour always), a \*FRICTION card; it is listed after the materials in the .frd header, as in ccx. No \*CONTACT DAMPING or \*GAP CONDUCTANCE under it. | 77 | — |
 | `*TEMPERATURE` | Not supported |  | 53 | 0 |
-| `*TIE` | Not supported |  | 38 | 4 |
+| `*TIE` | Partial | NAME=, POSITION TOLERANCE= and ADJUST=NO with one data line, the slave and the master surface, before the first step. Each node of the slave surface (of element faces or of nodes) is fixed by one MPC per direction to the nodes of the master face it is projected onto, and moved onto that face unless ADJUST=NO (ccx tiedcontact.c, gentiedmpc.f). As in ccx a node is tied if it lies opposite a master face within 2.5 % of a mean size of the master triangles of all ties, and no further from it than POSITION TOLERANCE=, which is that same length by default. A slave node that is not tied, and a slave DOF that gets no MPC because it has a boundary condition in the first step or is the dependent DOF of an MPC, are named in a warning. No CYCLIC SYMMETRY (epic K) or MULTISTAGE, no other value of ADJUST=, no master surface of nodes, no card in a step, and no slave node with both a \*TRANSFORM and a boundary condition in the first step. | 38 | — |
 | `*TIME POINTS` | Not supported |  | 4 | 1 |
 | `*TRANSFORM` | Supported |  | 29 | — |
 | `*TRANSFORMF` † | Not supported |  | 0 | 0 |
@@ -318,6 +318,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 50 of 155 keyw
 | Long real fields | Reads real numbers as 20 characters and silently truncates longer fields (-9.52380952380952e-05 becomes -9.52). | Reads the full field and warns, with file and line, that ccx would truncate it. | Silent truncation can change a value by orders of magnitude. The benchmark generators write at most 20 characters, so both solvers see the same model. |
 | \*EQUATION with a repeated DOF | A DOF that appears twice in one equation (and is not cascaded) gives unbalanced reactions. | Merges the terms and gives balanced reactions. | This is a ccx 2.24 defect. Such decks are not used in ccx comparisons. |
 | \*EQUATION cycles | Resolves mutually dependent equations by its cascade; a dependent coefficient that becomes zero gives a warning and is replaced by 1e-5 times the smallest coefficient. | Resolves them by Gauss-Jordan elimination like the cascade; a dependent coefficient that becomes zero is an error. | The substituted coefficient is arbitrary and makes the constraint meaningless. |
+| \*TIE: the slave nodes that are not tied | Prints a warning per node and DOF and writes the nodes to the file jobname_WarnNodeMissTiedContact.nam. | Names them in at most three warnings per tie (no master face opposite, too far away, DOF already constrained) and writes no file. | The file is an input for a pre-processor, not a result; the warnings hold the same nodes. |
 | Cylindrical \*ORIENTATION | Supports \*ORIENTATION, SYSTEM=C. | Rejects SYSTEM=C; SYSTEM=R is supported, and so is \*TRANSFORM, TYPE=C for boundary conditions and loads. | A cylindrical material system needs a material matrix per integration point, which ccx-rs does not have yet. |
 | \*BOUNDARY, FIXED with AMPLITUDE= | Accepts FIXED together with AMPLITUDE=. | Rejects the combination with a hard error. | FIXED takes its value from the previous step; scaling it by an amplitude is not ported. |
 | ELSE first requested in a later nonlinear step | Solves the steps before it, then stops with exit status 201 ("in nonlinear calculations energy output requests, if any, must be specified in the first step"), keeping their output. | Rejects the deck when reading it, with the same reason and the number of the step, before any step is solved. | The deck cannot run to its end in either solver; ccx-rs reports it before solving, as it does for other input it does not run. |

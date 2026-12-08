@@ -15,8 +15,10 @@ mod surface_to_surface;
 pub(crate) use adjust::adjust_slave_nodes;
 use element::PointState;
 pub(crate) use element::tangential_directions;
+pub(crate) use master::Master;
 use node_to_surface::{NodeCommitted, NodeToSurface};
 pub(crate) use output::nodal_values;
+pub(crate) use projection::project;
 use surface_to_surface::{CommittedPoints, SurfaceToSurface};
 
 use crate::analysis::ContactElementResult;
@@ -29,8 +31,8 @@ use crate::model::{ContactFormulation, Model, NodeId, Step};
 /// A face of a contact surface.
 pub(crate) struct SurfaceFace {
     /// Its nodes in face-table order (outward normal).
-    nodes: Vec<NodeId>,
-    shape: FaceShape,
+    pub(crate) nodes: Vec<NodeId>,
+    pub(crate) shape: FaceShape,
     /// Ten times the element number plus the face number: ccx orders faces by it.
     code: usize,
 }
@@ -127,7 +129,7 @@ fn element_face(model: &Model, id: usize, face: usize) -> (Vec<NodeId>, &'static
 }
 
 /// The faces of the surface `name` of `model`.
-fn surface_faces(model: &Model, name: &str) -> Vec<SurfaceFace> {
+pub(crate) fn surface_faces(model: &Model, name: &str) -> Vec<SurfaceFace> {
     model.surfaces[name]
         .iter()
         .map(|&(id, face)| {

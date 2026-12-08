@@ -1,0 +1,62 @@
+** A block tied by *TIE to the top of a cube through a slave surface of nodes, of which the
+** tie leaves parts out (ccx 2.24 warns about each): node 12 lies beside the master face,
+** node 13 further from it than the default tolerance, DOF 2 of node 11 is the dependent DOF
+** of an *EQUATION, and DOF 1 of node 14 has a boundary condition in the first step. Node 11
+** lies within the default tolerance above the face and is moved onto it.
+*NODE,NSET=NALL
+1,0,0,0
+2,1,0,0
+3,1,1,0
+4,0,1,0
+5,0,0,1
+6,1,0,1
+7,1,1,1
+8,0,1,1
+11,.25,.25,1.004
+12,1.1,.25,1.
+13,.75,.75,1.02
+14,.25,.75,1.
+15,.25,.25,1.5
+16,.75,.25,1.5
+17,.75,.75,1.5
+18,.25,.75,1.5
+*ELEMENT,TYPE=C3D8,ELSET=EALL
+1,1,2,3,4,5,6,7,8
+2,11,12,13,14,15,16,17,18
+*NSET,NSET=BOTTOM
+1,2,3,4
+*NSET,NSET=LID
+15,16,17,18
+*MATERIAL,NAME=STEEL
+*ELASTIC
+210000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL
+*SURFACE,NAME=TOP
+1,S2
+*SURFACE,NAME=FEET,TYPE=NODE
+11
+12
+13
+14
+*BOUNDARY
+BOTTOM,1,3
+LID,1,2
+*EQUATION
+2
+11,2,1.,14,2,-1.
+*TIE,NAME=T1
+FEET,TOP
+*STEP
+*STATIC
+*BOUNDARY
+LID,3,3,-0.001
+14,1,1,0.0005
+*NODE PRINT,NSET=NALL
+U
+*NODE PRINT,NSET=NALL,TOTALS=YES
+RF
+*EL PRINT,ELSET=EALL
+S
+*NODE FILE
+U
+*END STEP

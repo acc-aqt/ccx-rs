@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::constraints::Equations;
+use crate::constraints::{Equations, tie_slave_nodes};
 use crate::error::{Error, Result};
 use crate::material::Axes;
 use crate::model::{ElementOutput, LawDefinition, Material, Model, PrintRequest, Step};
@@ -33,7 +33,8 @@ pub use source::DeckSource;
 #[derive(Debug)]
 pub struct Deck {
     pub model: Model,
-    /// `*EQUATION` constraints in input order, in global directions.
+    /// The MPCs: the `*EQUATION` constraints in input order, then those of the ties, in
+    /// global directions.
     pub equations: Equations,
     pub steps: Vec<Step>,
     /// `*HEADING` lines: case and blanks kept, at most 66 characters each (for the .frd).
@@ -135,6 +136,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
 fn before_first_step(keyword: &str) -> Option<&'static str> {
     match keyword {
         "*TRANSFORM" => Some("*TRANSFORM"),
+        "*TIE" => Some("*TIE"),
         "*SURFACEINTERACTION" => Some("*SURFACE INTERACTION"),
         "*SURFACEBEHAVIOR" => Some("*SURFACE BEHAVIOR"),
         "*FRICTION" => Some("*FRICTION"),
@@ -255,6 +257,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*USERMATERIAL", 60, DeckReader::read_user_material),
     Keyword::ordered("*DISTRIBUTION", 65, DeckReader::read_distribution),
     Keyword::ordered("*ORIENTATION", 70, DeckReader::read_orientation),
+    Keyword::ordered("*TIE", 72, DeckReader::read_tie),
     Keyword::ordered(
         "*SURFACEINTERACTION",
         75,
@@ -391,10 +394,21 @@ impl DeckReader {
             }
         }
         let mut model = self.model;
+        let mut equations = self.equations;
+        // ccx makes the MPCs of the ties once the cards of the first step are read
+        // (CalculiX.c), so the boundary conditions of that step count as taken DOFs.
+        let prescribed = steps.first().map(|step| &step.prescribed_displacements);
+        let prescribed = prescribed
+            .into_iter()
+            .flat_map(|values| values.keys().copied());
+        let warnings = tie_slave_nodes(&mut model, &mut equations, &prescribed.collect())?;
+        for warning in warnings {
+            self.diagnostics.push(Diagnostic::Warning(warning));
+        }
         crate::contact::adjust_slave_nodes(&mut model);
         Ok(Deck {
             model,
-            equations: self.equations,
+            equations,
             steps,
             heading: Vec::new(),
         })
@@ -474,6 +488,8 @@ mod tests {
         assert!(order("*ELEMENT") < order("*NSET"));
         assert!(order("*NSET") < order("*ELSET"));
         assert!(order("*MATERIAL") == order("*ELASTIC"));
+        assert!(order("*ORIENTATION") < order("*TIE"));
+        assert!(order("*TIE") < order("*SURFACEINTERACTION"));
         assert!(order("*AMPLITUDE") < order("*STEP"));
         assert_eq!(order("*STATIC"), order("*ENDSTEP"));
     }

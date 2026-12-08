@@ -1,11 +1,11 @@
-//! The constraint cards: `*BOUNDARY` and `*EQUATION`.
+//! The constraint cards: `*BOUNDARY`, `*EQUATION` and `*TIE`.
 
-use super::cards::{Card, DataLine};
+use super::cards::{Card, DataLine, parse_fortran_real};
 use super::history::Definitions;
 use super::steps::op_param;
 use super::{DeckReader, positive_id};
 use crate::error::Result;
-use crate::model::{Dof, EquationTerm, NodeId};
+use crate::model::{Dof, EquationTerm, NodeId, Tie};
 
 impl DeckReader {
     pub(super) fn read_boundary(&mut self, card: &Card) -> Result<()> {
@@ -46,6 +46,52 @@ impl DeckReader {
         self.history
             .apply(op, amplitude, definitions)
             .map_err(|message| card.error(message))
+    }
+
+    /// `*TIE, NAME=[, POSITION TOLERANCE=][, ADJUST=NO]` with one line `slave surface, master
+    /// surface` (ccx ties.f). The MPCs are made once the deck is read.
+    pub(super) fn read_tie(&mut self, card: &Card) -> Result<()> {
+        if card.params.iter().any(|p| p.name == "CYCLICSYMMETRY") {
+            return Err(card.error("unsupported *TIE, CYCLIC SYMMETRY (epic K, issue #64)"));
+        }
+        card.check_params(&["NAME", "POSITIONTOLERANCE", "ADJUST"])?;
+        let name = card.required_param("NAME")?.to_string();
+        let adjust = match card.param("ADJUST") {
+            None => true,
+            Some("NO") => false,
+            Some(value) => return Err(card.error(format!("unsupported *TIE ADJUST={value}"))),
+        };
+        let position_tolerance = match card.param("POSITIONTOLERANCE") {
+            None => None,
+            Some(value) => Some(parse_fortran_real(value).ok_or_else(|| {
+                card.error(format!("POSITION TOLERANCE={value} is not a number"))
+            })?),
+        };
+        let [data] = card.data.as_slice() else {
+            return Err(card.error("*TIE needs one data line: slave surface, master surface"));
+        };
+        let (slave, master) = (data.field(0), data.field(1));
+        let faces = &self.model.surfaces;
+        let nodes = &self.model.node_surfaces;
+        if !faces.contains_key(slave) && !nodes.contains_key(slave) {
+            return Err(data.error(format!("surface {slave} is not defined")));
+        }
+        if !faces.contains_key(master) {
+            let message = if nodes.contains_key(master) {
+                format!("master surface {master} is not a surface of element faces")
+            } else {
+                format!("surface {master} is not defined")
+            };
+            return Err(data.error(message));
+        }
+        self.model.ties.push(Tie {
+            name,
+            slave: slave.to_string(),
+            master: master.to_string(),
+            adjust,
+            position_tolerance,
+        });
+        Ok(())
     }
 
     /// Line 1: number of terms; then (node, dof, coefficient) triples, any number per line,

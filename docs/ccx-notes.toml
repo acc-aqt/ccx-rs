@@ -161,7 +161,7 @@ note = "A quasi-static step in which *CREEP materials creep: the data line, DIRE
 
 [items."*SURFACE"]
 partial = true
-note = "Element-face surfaces (TYPE=ELEMENT, faces S1-Sn), and surfaces of nodes (TYPE=NODE, one node or node set per line) as the slave surface of a node-to-surface contact pair. A surface of nodes has no other use: it is no master surface, no slave surface of a surface-to-surface pair and carries no load."
+note = "Element-face surfaces (TYPE=ELEMENT, faces S1-Sn), and surfaces of nodes (TYPE=NODE, one node or node set per line) as the slave surface of a node-to-surface contact pair or of a *TIE. A surface of nodes has no other use: it is no master surface, no slave surface of a surface-to-surface pair and carries no load."
 
 [items."*SURFACE BEHAVIOR"]
 partial = true
@@ -170,6 +170,10 @@ note = "PRESSURE-OVERCLOSURE=LINEAR or TIED with its slope, and EXPONENTIAL (c0,
 [items."*SURFACE INTERACTION"]
 partial = true
 note = "NAME= with a *SURFACE BEHAVIOR and, optionally (for a tied behaviour always), a *FRICTION card; it is listed after the materials in the .frd header, as in ccx. No *CONTACT DAMPING or *GAP CONDUCTANCE under it."
+
+[items."*TIE"]
+partial = true
+note = "NAME=, POSITION TOLERANCE= and ADJUST=NO with one data line, the slave and the master surface, before the first step. Each node of the slave surface (of element faces or of nodes) is fixed by one MPC per direction to the nodes of the master face it is projected onto, and moved onto that face unless ADJUST=NO (ccx tiedcontact.c, gentiedmpc.f). As in ccx a node is tied if it lies opposite a master face within 2.5 % of a mean size of the master triangles of all ties, and no further from it than POSITION TOLERANCE=, which is that same length by default. A slave node that is not tied, and a slave DOF that gets no MPC because it has a boundary condition in the first step or is the dependent DOF of an MPC, are named in a warning. No CYCLIC SYMMETRY (epic K) or MULTISTAGE, no other value of ADJUST=, no master surface of nodes, no card in a step, and no slave node with both a *TRANSFORM and a boundary condition in the first step."
 
 # ------------------------------------------------------------------ accepted with no effect
 
@@ -271,6 +275,13 @@ what = "*EQUATION cycles"
 ccx = "Resolves mutually dependent equations by its cascade; a dependent coefficient that becomes zero gives a warning and is replaced by 1e-5 times the smallest coefficient."
 ccx_rs = "Resolves them by Gauss-Jordan elimination like the cascade; a dependent coefficient that becomes zero is an error."
 why = "The substituted coefficient is arbitrary and makes the constraint meaningless."
+
+[[differences]]
+render = ["readme", "report"]
+what = "*TIE: the slave nodes that are not tied"
+ccx = "Prints a warning per node and DOF and writes the nodes to the file jobname_WarnNodeMissTiedContact.nam."
+ccx_rs = "Names them in at most three warnings per tie (no master face opposite, too far away, DOF already constrained) and writes no file."
+why = "The file is an input for a pre-processor, not a result; the warnings hold the same nodes."
 
 [[differences]]
 render = ["readme", "report"]

@@ -2,6 +2,10 @@
 //! the free unknowns, u = T·u_free + u_p (SPCs give u_p, MPCs give rows of T). Assembly
 //! then forms TᵀKT and Tᵀ(f − K·u_p), as ccx does implicitly (mastruct.c, mafillsm.f).
 
+mod tie;
+
+pub(crate) use tie::tie_slave_nodes;
+
 use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
@@ -230,8 +234,9 @@ impl DofMap {
 /// eligible for the dependent side of an `*EQUATION` or a transformed SPC.
 const SMALL_DEPENDENT_COEFFICIENT: f64 = 1e-5;
 
-/// The deck's `*EQUATION` constraints in deck order, every term in global DOFs. They can be
-/// added only through `add`, which does the rewrite of transformed-node terms.
+/// The deck's MPCs in the order ccx makes them, every term in global DOFs: the `*EQUATION`
+/// constraints, added through `add`, which does the rewrite of transformed-node terms, and
+/// the MPCs the other constraint cards generate, added through `push`.
 #[derive(Debug, Clone, Default)]
 pub struct Equations {
     list: Vec<Equation>,
@@ -243,7 +248,8 @@ impl Equations {
         &self.list
     }
 
-    fn is_dependent(&self, node: NodeId, dof: Dof) -> bool {
+    /// Whether an MPC has `dof` of `node` as its dependent DOF.
+    pub fn is_dependent(&self, node: NodeId, dof: Dof) -> bool {
         self.dependents.contains(&(node, dof))
     }
 
@@ -267,7 +273,9 @@ impl Equations {
         Ok(())
     }
 
-    fn push(&mut self, equation: Equation) {
+    /// Adds an MPC as it is: its terms in global DOFs, the dependent DOF first. The caller
+    /// sees to it that no earlier MPC has that dependent DOF.
+    pub fn push(&mut self, equation: Equation) {
         let dependent = equation.dependent();
         self.dependents.insert((dependent.node, dependent.dof));
         self.list.push(equation);

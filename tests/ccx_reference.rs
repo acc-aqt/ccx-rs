@@ -1004,3 +1004,27 @@ fn tied_blocks_sheared_and_lifted_over_two_steps_match_ccx() {
 fn tied_blocks_sheared_under_nlgeom_match_ccx() {
     assert_contact_deck_matches_ccx("contact_tied_nlgeom");
 }
+
+#[test]
+fn a_refined_block_tied_to_a_cube_by_faces_matches_ccx() {
+    common::assert_deck_matches_ccx("tie_c3d8_refined");
+}
+
+/// ccx 2.24 leaves out a slave node beside the master face, one beyond the default
+/// tolerance, a DOF that an `*EQUATION` has as dependent DOF and one with a boundary
+/// condition in the first step.
+#[test]
+fn a_tie_that_leaves_slave_nodes_and_dofs_out_matches_ccx() {
+    common::assert_deck_matches_ccx("tie_left_out");
+}
+
+/// The default tolerance is taken from the master triangles of both ties together.
+#[test]
+fn two_ties_on_cube_and_wedge_faces_match_ccx() {
+    common::assert_deck_matches_ccx("tie_two_ties_wedges");
+}
+
+#[test]
+fn a_tie_onto_a_curved_face_of_six_nodes_matches_ccx() {
+    common::assert_deck_matches_ccx("tie_c3d10_master");
+}

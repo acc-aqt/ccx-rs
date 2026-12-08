@@ -297,6 +297,22 @@ pub struct Model {
     pub node_transforms: HashMap<NodeId, usize>,
     pub surface_interactions: Vec<SurfaceInteraction>,
     pub contact_pairs: Vec<ContactPair>,
+    pub ties: Vec<Tie>,
+}
+
+/// `*TIE`: the nodes of the slave surface (the first one on the card) are fixed to the master
+/// surface by MPCs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tie {
+    pub name: String,
+    /// A surface of element faces or one of nodes: if both have the name, that of faces.
+    pub slave: String,
+    pub master: String,
+    /// Whether the slave nodes are moved onto the master surface (not with `ADJUST=NO`).
+    pub adjust: bool,
+    /// `POSITION TOLERANCE=`: the largest distance from the master surface at which a slave
+    /// node is tied; `None` for ccx's default.
+    pub position_tolerance: Option<f64>,
 }
 
 /// `*SURFACE INTERACTION`: a named set of contact properties.
