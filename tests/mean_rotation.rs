@@ -285,3 +285,28 @@ fn the_nodes_of_an_mpc_may_continue_on_the_next_lines() {
         |analysis: &ccx_rs::Analysis| analysis.steps[0].result.displacements.clone();
     assert_eq!(displacements(&wrapped), displacements(&one_line));
 }
+
+#[test]
+fn a_mean_rotation_in_a_deck_with_a_contact_pair_is_an_error() {
+    // ccx makes the MPCs anew in every iteration of a step with contact.
+    let cards = "\
+*NODE
+99,0,0,1
+*SURFACE,NAME=SLAVE
+2,S1
+*SURFACE INTERACTION,NAME=SI
+*SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR
+1.e7
+*CONTACT PAIR,INTERACTION=SI,TYPE=SURFACE TO SURFACE
+SLAVE,MASTER
+*MPC
+MEANROT,11,11,11,12,12,12,13,13,13,14,14,14,99
+";
+    assert_fails_with(
+        solve_text("contact.inp", &common::contact::two_cubes(cards, "")),
+        &[
+            "*MPC MEANROT is not supported in a deck with a *CONTACT PAIR",
+            &format!("line {}", common::contact::CONTACT_LINE + 9),
+        ],
+    );
+}

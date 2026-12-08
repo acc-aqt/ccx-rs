@@ -347,6 +347,8 @@ impl DeckReader {
         fix_mean_rotation(&self.model, &mut self.equations, &rotation, prescribed)
             .map_err(|message| card.error(message))?;
         self.model.mean_rotations.push(rotation);
+        let message = "*MPC MEANROT is not supported in a deck with a *CONTACT PAIR";
+        self.without_contact.get_or_insert(card.error(message));
         Ok(())
     }
 
