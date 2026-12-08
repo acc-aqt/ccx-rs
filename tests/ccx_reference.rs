@@ -1183,6 +1183,13 @@ fn benchmark_rigid_end_roll_matches_ccx() {
     common::assert_deck_matches_ccx("rigid_end_roll_c3d10_n1");
 }
 
+/// The mean rotation of the middle section of that cantilever (bench/benchmarks.py).
+#[test]
+fn benchmark_mean_rotation_roll_matches_ccx() {
+    common::assert_deck_matches_ccx("mean_rotation_roll_c3d20r_n2");
+    common::assert_deck_matches_ccx("mean_rotation_roll_c3d10_n1");
+}
+
 #[test]
 fn a_kinematic_coupling_loaded_and_turned_by_finite_rotations_matches_ccx() {
     common::assert_deck_matches_ccx("kinematic_coupling_nlgeom");

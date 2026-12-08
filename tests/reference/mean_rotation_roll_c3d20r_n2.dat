@@ -1,0 +1,20 @@
+
+                        S T E P       1
+
+
+                                INCREMENT    10
+
+
+ displacements (vx,vy,vz) for set HANDLES and time  0.1000000E+01
+
+      1222 -3.638742E+00  6.361258E+00 -7.965404E-08
+      1223  0.000000E+00  0.000000E+00  1.570796E+00
+
+ forces (fx,fy,fz) for set HANDLES and time  0.1000000E+01
+
+      1222  7.684042E-11 -6.765788E-11  9.981548E-11
+      1223 -9.157358E-07 -3.821480E-06  1.712811E+02
+
+ displacements (vx,vy,vz) for set AXIS and time  0.1000000E+01
+
+      1224  7.853982E-01  0.000000E+00  0.000000E+00

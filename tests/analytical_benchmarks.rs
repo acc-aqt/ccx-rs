@@ -527,6 +527,22 @@ fn a_rigid_end_face_turned_by_a_quarter_turn_rolls_a_cantilever_into_an_arc() {
     }
 }
 
+/// On that arc the section at half length has turned by θ/2 = π/4: a `*MPC` MEANROT over its
+/// nodes holds that angle on its axis node, where the MPC of a step that does not iterate
+/// would count sin(π/4).
+#[test]
+fn the_mean_rotation_of_the_middle_section_of_the_rolled_up_cantilever_is_an_eighth_turn() {
+    for name in [
+        "mean_rotation_roll_c3d20r_n2",
+        "mean_rotation_roll_c3d10_n1",
+    ] {
+        let out = run(name);
+        let axis = &out.dat.block(0, "displacements (vx,vy,vz)", "AXIS").rows;
+        let error = relative_error(axis[0].values[0], std::f64::consts::FRAC_PI_4);
+        assert!(error.abs() < 0.005, "{name}: {error}");
+    }
+}
+
 #[test]
 fn a_moment_on_the_rotation_node_of_a_rigid_end_face_bends_a_cantilever_as_beam_theory_says() {
     // Quadratic elements hold the quadratic displacement of pure bending: print precision.
