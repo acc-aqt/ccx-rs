@@ -91,6 +91,10 @@ impl<K: Ord + Copy> LoadTable<K> {
         Ok(())
     }
 
+    pub fn contains(&self, key: &K) -> bool {
+        self.entries.contains_key(key)
+    }
+
     /// True if an entry follows an amplitude other than `allowed`.
     pub fn uses_amplitudes_other_than(&self, allowed: Option<&LoadAmplitude>) -> bool {
         self.entries

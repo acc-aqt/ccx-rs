@@ -4,8 +4,6 @@
 # Format: <deck name> <reason>. Read by scripts/classify_test_suite.py and tests/ccx_test_suite.rs.
 beammpc spec #167: *MPC BEAM (#177)
 beammr spec #167: *MPC MEANROT with NLGEOM (#176)
-beammrlin spec #167: *MPC MEANROT in a step that does not iterate, *EL PRINT ENER (#174)
-beammrlinx_diff spec #167: *DISTRIBUTING COUPLING and *MPC MEANROT (#174)
 beamplane spec #167: *MPC PLANE, with a cutback (#177)
 beamrb spec #167: *RIGID BODY with NLGEOM (#175)
 beamrb2 spec #167: *RIGID BODY with NLGEOM (#175)

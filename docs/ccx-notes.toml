@@ -97,7 +97,7 @@ note = "Outputs S, E, ERR, NOE, PEEQ, PE, CEEQ and SDV, with GLOBAL= and FREQUEN
 
 [items."*EL PRINT"]
 partial = true
-note = "Outputs S, E, PEEQ, PE, CEEQ, SDV, COORD, CENT and ELSE, with ELSET=, TOTALS=, GLOBAL= and FREQUENCY=. SDV is the state variables of the material laws on one line per integration point, as many as on *EL FILE and always in global axes, as in ccx. PEEQ is the equivalent plastic strain, a scalar (creep strain included), as in ccx, which writes its PEEQ for PE and CEEQ; in a deck without a plastic or creep material the request is dropped with a warning, as in ccx. ELSE is the internal energy of each element: the work of the stress on the mechanical strain per reference volume, summed over the increments by the trapezoidal rule as in ccx (resultsmech.f), integrated over the element; a linear step counts from the undeformed state. TOTALS=YES adds the total over the set and TOTALS=ONLY prints the total alone; as in ccx only ELSE has a total, and the other outputs print the same with any TOTALS. As in ccx a nonlinear step after the first step cannot be the first to request ELSE. No ENER, ELKE, EVOL, EMAS, EBHE or other outputs, and no TIME POINTS."
+note = "Outputs S, E, PEEQ, PE, CEEQ, SDV, COORD, CENT and ELSE, with ELSET=, TOTALS=, GLOBAL= and FREQUENCY=. SDV is the state variables of the material laws on one line per integration point, as many as on *EL FILE and always in global axes, as in ccx. PEEQ is the equivalent plastic strain, a scalar (creep strain included), as in ccx, which writes its PEEQ for PE and CEEQ; in a deck without a plastic or creep material the request is dropped with a warning, as in ccx. ELSE is the internal energy of each element: the work of the stress on the mechanical strain per reference volume, summed over the increments by the trapezoidal rule as in ccx (resultsmech.f), integrated over the element; a linear step counts from the undeformed state. TOTALS=YES adds the total over the set and TOTALS=ONLY prints the total alone; as in ccx only ELSE has a total, and the other outputs print the same with any TOTALS. As in ccx a nonlinear step after the first step cannot be the first to request ELSE. ENER is that energy per reference volume at each integration point, for linear elastic material (*ELASTIC of any TYPE) in steps that do not iterate. No ENER with another material law or in a nonlinear step, no ELKE, EVOL, EMAS, EBHE or other outputs, and no TIME POINTS."
 
 [items."*ELASTIC"]
 partial = true
@@ -125,6 +125,10 @@ note = "NEO HOOKE (C10, D1) and OGDEN with N=1 (mu1, alpha1, D1), at one tempera
 [items."*HYPERFOAM"]
 partial = true
 note = "N=2 (mu1, alpha1, mu2, alpha2, nu1, nu2), at one temperature. As in ccx the card makes every step nonlinear and switches NLGEOM on for every step. N=1 (ccx's default without N=), N=3, temperature tables and the material in a *VISCO step are errors."
+
+[items."*MPC"]
+partial = true
+note = "MEANROT before the first step, in a deck whose steps do not iterate: each node three times in a row, then the axis node, over any number of lines. The coordinates of the axis node are the direction of the axis, which runs through the centre of the nodes; its DOF 1 holds their mean rotation about it, so a *BOUNDARY there prescribes the angle and a *CLOAD is a moment. One MPC with the coefficients of ccx usermpc.f from the input coordinates: sum of (a x p_i)/|p_i|^2 . (u_i - mean u) = n theta. As in ccx the dependent DOF is the largest coefficient of the first node that has one on a DOF without an earlier *BOUNDARY or MPC. The axis node need not belong to an element; it is printed by *NODE PRINT and, as in ccx, left out of the .frd. No STRAIGHT, PLANE, BEAM, DIST or USER, no node set in place of the nodes, no deck with a nonlinear step (NLGEOM, a nonlinear material or contact), no node with a *TRANSFORM, no node listed twice, no node on the axis (ccx leaves it out with a warning) and no card for which no dependent DOF is left (ccx makes no MPC and warns)."
 
 [items."*NODE FILE"]
 partial = true
@@ -290,10 +294,10 @@ why = "This is a ccx 2.24 defect. Such decks are not used in ccx comparisons."
 
 [[differences]]
 render = ["readme", "report"]
-what = "*EQUATION cycles"
-ccx = "Resolves mutually dependent equations by its cascade; a dependent coefficient that becomes zero gives a warning and is replaced by 1e-5 times the smallest coefficient."
-ccx_rs = "Resolves them by Gauss-Jordan elimination like the cascade; a dependent coefficient that becomes zero is an error."
-why = "The substituted coefficient is arbitrary and makes the constraint meaningless."
+what = "MPCs that depend on each other"
+ccx = "Resolves mutually dependent MPCs by its cascade; a dependent coefficient that becomes zero gives a warning and is replaced by 1e-5 times the smallest coefficient."
+ccx_rs = "Resolves them by Gauss-Jordan elimination like the cascade; a dependent coefficient that becomes zero is an error, in check mode too."
+why = "The substituted coefficient is arbitrary and makes the constraint meaningless. The suite deck beammrlinx_same (mean rotations and a mean-displacement coupling on the same nodes) is such a deck: its ccx 2.24 reactions are polluted, and it is listed in tests/suite/excluded.txt."
 
 [[differences]]
 render = ["readme", "report"]
@@ -612,6 +616,11 @@ text = "The coupling_end_moment benchmark bends the beam of the cantilever bench
 render = ["report"]
 title = "Rigid end face: a moment on the rotation node of a rigid body"
 text = "The rigid_end_moment benchmark clamps the beam of the cantilever benchmark at its root and makes the nodes of its end face a *RIGID BODY; a moment on the rotation node bends it. With nu = 0 a cross section keeps its shape in pure bending, so the rigid face fits the exact state. Compared are the rotation on the rotation node, the deflection of the reference node (both nodes belong to no element and are read from the .dat) and the stress of the top fibre at the root. ccx-rs and ccx 2.24 agree within the gate on every deck of the eight element types. The displacement is quadratic, so the quadratic elements reproduce it to print precision on every mesh; C3D8 and C3D8R converge at rate 2 to 0.2 and 0.25 % at n = 16. The linear tetrahedra and wedges lock in bending (1.35 % at n = 16, rate 1.94) and the nodal stress of C3D8R lies half an element inside the beam: these carry waivers."
+
+[[comparison_notes]]
+render = ["report"]
+title = "Mean rotation of a cross section: *MPC MEANROT as a measurement"
+text = "The mean_rotation_bending benchmark takes the beam of rigid_end_moment, bent by the moment on its rigid end face, and holds the mean rotation of the cross section x = 2 on the axis node of a *MPC MEANROT (the nodes on the neutral axis left out, where the rotation about the axis through the centre is not defined). The axis node is free and not loaded, so the MPC only measures: in pure bending every node of a section turns by M x / (E I). The quadratic elements reproduce it to print precision; C3D8 and C3D8R converge with rate 2; the linear tetrahedra and wedges lock as in the cantilever and carry the same waiver. ccx-rs and ccx 2.24 agree on every deck."
 
 [[comparison_notes]]
 render = ["report"]

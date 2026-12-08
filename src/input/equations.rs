@@ -1,13 +1,14 @@
-//! The constraint cards: `*BOUNDARY`, `*EQUATION`, `*TIE` and `*RIGID BODY`.
+//! The constraint cards: `*BOUNDARY`, `*EQUATION`, `*TIE`, `*DISTRIBUTING COUPLING`,
+//! `*RIGID BODY` and `*MPC`.
 
 use super::cards::{Card, DataLine, parse_fortran_real};
 use super::history::Definitions;
 use super::steps::op_param;
 use super::{DeckReader, positive_id};
-use crate::constraints::{couple_mean_displacement, fix_to_rigid_body};
+use crate::constraints::{couple_mean_displacement, fix_mean_rotation, fix_to_rigid_body};
 use crate::elements::COUPLING_ELEMENT_LABEL;
 use crate::error::Result;
-use crate::model::{Dof, EquationTerm, NodeId, RigidBody, Tie};
+use crate::model::{Dof, EquationTerm, MeanRotation, NodeId, RigidBody, Tie};
 
 impl DeckReader {
     pub(super) fn read_boundary(&mut self, card: &Card) -> Result<()> {
@@ -186,6 +187,81 @@ impl DeckReader {
             return Err(card.error(format!("{label}={node}: node {node} is not defined")));
         }
         Ok(node)
+    }
+
+    /// `*MPC` (ccx mpcs.f): the first field of the first line is the type, the fields after
+    /// it, over any number of lines, are its nodes. What they mean depends on the type.
+    pub(super) fn read_mpc(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        if self.history.in_history_part() {
+            return Err(card.error("*MPC must be placed before the first *STEP"));
+        }
+        let Some(first) = card.data.first() else {
+            return Err(card.error("*MPC needs a data line: its type and its nodes"));
+        };
+        let fields = card.data.iter().enumerate().flat_map(|(line, data)| {
+            let skipped = usize::from(line == 0);
+            (skipped..data.fields.len()).map(move |index| (data, index))
+        });
+        let fields: Vec<_> = fields.collect();
+        match first.field(0) {
+            "MEANROT" => self.read_mean_rotation(card, &fields),
+            kind => Err(first.error(format!("unsupported *MPC type {kind}"))),
+        }
+    }
+
+    /// `MEANROT, n1,n1,n1, n2,n2,n2, ..., axis node` (ccx usermpc.f): each node stands three
+    /// times, once per direction, and the last node gives the axis and holds the angle. The
+    /// MPC is made here from the initial geometry, which is what ccx solves with in a step
+    /// that does not iterate.
+    fn read_mean_rotation(&mut self, card: &Card, fields: &[(&DataLine, usize)]) -> Result<()> {
+        let mut nodes = Vec::with_capacity(fields.len());
+        for &(data, index) in fields {
+            let node = positive_id(data, index)?;
+            if self.model.node(node).is_none() {
+                return Err(data.error(format!("node {node} is not defined")));
+            }
+            if self.model.node_transforms.contains_key(&node) {
+                return Err(data.error(format!(
+                    "node {node} of the mean rotation has a *TRANSFORM, which is not supported"
+                )));
+            }
+            nodes.push(node);
+        }
+        let Some((&axis_node, triples)) = nodes.split_last().filter(|(_, n)| n.len() % 3 == 0)
+        else {
+            return Err(card.error(format!(
+                "*MPC MEANROT needs each node three times and then the axis node, got {} nodes",
+                nodes.len()
+            )));
+        };
+        let mut rotation = MeanRotation {
+            nodes: Vec::with_capacity(triples.len() / 3),
+            axis_node,
+        };
+        for triple in triples.chunks(3) {
+            let node = triple[0];
+            if triple.iter().any(|&other| other != node) {
+                return Err(card.error(format!(
+                    "*MPC MEANROT needs each node three times in a row, got {}, {}, {}",
+                    triple[0], triple[1], triple[2]
+                )));
+            }
+            if node == axis_node || rotation.nodes.contains(&node) {
+                return Err(card.error(format!("node {node} is listed twice in the mean rotation")));
+            }
+            rotation.nodes.push(node);
+        }
+        if rotation.nodes.is_empty() {
+            return Err(card.error("*MPC MEANROT has no nodes besides the axis node"));
+        }
+        let prescribed = |node, dof| self.history.has_boundary(node, dof);
+        fix_mean_rotation(&self.model, &mut self.equations, &rotation, prescribed)
+            .map_err(|message| card.error(message))?;
+        self.model.mean_rotations.push(rotation);
+        let message = "*MPC MEANROT is not supported in a deck with a nonlinear step";
+        self.nonlinear_only.get_or_insert(card.error(message));
+        Ok(())
     }
 
     /// Line 1: number of terms; then (node, dof, coefficient) triples, any number per line,

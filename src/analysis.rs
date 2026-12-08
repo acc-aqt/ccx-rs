@@ -80,6 +80,8 @@ pub struct IntegrationPointResult {
     /// The state variables of the point's material law, in ccx's order for that law (ccx
     /// `xstate`); empty for a law without state.
     pub state: Vec<f64>,
+    /// The internal energy per reference volume (ccx `ener`, output ENER).
+    pub energy: f64,
 }
 
 impl IntegrationPointResult {
@@ -730,7 +732,7 @@ pub(crate) fn element_state(
 }
 
 /// Output values of an integration point: the Cauchy stress, the strain with tensor shear
-/// (ccx `eei`) and the law's state variables.
+/// (ccx `eei`), the law's state variables and the internal energy density.
 fn output_point(point: &PointState) -> IntegrationPointResult {
     let mut strain = point.strain;
     for shear in &mut strain[3..] {
@@ -740,6 +742,7 @@ fn output_point(point: &PointState) -> IntegrationPointResult {
         stress: point.cauchy,
         strain,
         state: point.state.clone(),
+        energy: point.energy,
     }
 }
 

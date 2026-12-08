@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::constraints::{Equations, tie_slave_nodes};
+use crate::constraints::{Equations, cascade, tie_slave_nodes};
 use crate::elements::COUPLING_ELEMENT_LABEL;
 use crate::error::{Error, Result};
 use crate::material::Axes;
@@ -291,6 +291,7 @@ pub const KEYWORDS: &[Keyword] = &[
         DeckReader::read_distributing_coupling,
     ),
     Keyword::ordered("*RIGIDBODY", 100, DeckReader::read_rigid_body),
+    Keyword::ordered("*MPC", 100, DeckReader::read_mpc),
     Keyword::ordered("*STEP", 100, DeckReader::read_step),
     Keyword::ordered("*STATIC", 100, DeckReader::read_static),
     Keyword::ordered("*VISCO", 100, DeckReader::read_visco),
@@ -399,6 +400,7 @@ impl DeckReader {
         let mut steps = self.history.finish().map_err(Error::Model)?;
         drop_equivalent_plastic_strain(&self.model, &mut steps, &self.diagnostics);
         requests::check_energy_requested_from_start(&steps)?;
+        requests::check_energy_density_in_linear_steps(&steps)?;
         if let Some(error) = self.nonlinear_only
             && steps.iter().any(Step::nonlinear)
         {
@@ -438,6 +440,9 @@ impl DeckReader {
         for warning in warnings {
             self.diagnostics.push(Diagnostic::Warning(warning));
         }
+        // Check mode must see MPCs that cannot be solved for their dependent DOFs: every
+        // step meets the same error when it eliminates them.
+        cascade(equations.as_slice())?;
         crate::contact::adjust_slave_nodes(&mut model);
         Ok(Deck {
             model,
@@ -524,6 +529,7 @@ mod tests {
         assert!(order("*ORIENTATION") < order("*TIE"));
         assert!(order("*TIE") < order("*SURFACEINTERACTION"));
         assert_eq!(order("*DISTRIBUTINGCOUPLING"), order("*EQUATION"));
+        assert_eq!(order("*MPC"), order("*BOUNDARY"));
         assert!(order("*AMPLITUDE") < order("*STEP"));
         assert!(order("*CONTACTPAIR") < order("*COUPLING"));
         assert_eq!(order("*COUPLING"), order("*KINEMATIC"));

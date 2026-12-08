@@ -233,3 +233,19 @@ fn plastic_without_creep_in_a_visco_step_under_nlgeom_is_in_scope() {
     let run = common::run_deck_with_args("plastic", &deck, &["--check"]);
     assert!(run.succeeded(), "stderr:\n{}", run.stderr);
 }
+
+#[test]
+fn mpcs_that_leave_a_dependent_dof_without_coefficient_fail_the_check() {
+    // The second equation is the first one with the other DOF as the dependent one.
+    let deck = format!(
+        "{MESH}*EQUATION\n2\n5,1,1.,6,1,-1.\n2\n6,1,1.,5,1,-1.\n*STEP\n*STATIC\n*END STEP\n"
+    );
+    let run = common::run_deck_with_args("cycle", &deck, &["--check"]);
+    assert_eq!(run.exit_code, Some(201));
+    assert!(
+        run.stderr
+            .contains("the coefficient of the dependent DOF (node 6 in direction 1)"),
+        "stderr:\n{}",
+        run.stderr
+    );
+}

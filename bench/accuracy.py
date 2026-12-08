@@ -100,6 +100,10 @@ EXCEPTIONS = {
         for kind, name in (("C3D4", "tetrahedra"), ("C3D6", "wedges"))
         for quantity in ("end_rotation", "end_deflection", "fibre_stress")
     },
+    **{
+        ("mean_rotation_bending", kind, "section_rotation"): _LOCKING.format(name)
+        for kind, name in (("C3D4", "tetrahedra"), ("C3D6", "wedges"))
+    },
     (
         "rigid_end_moment",
         "C3D8R",

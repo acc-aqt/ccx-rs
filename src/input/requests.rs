@@ -6,8 +6,8 @@ use super::cards::Card;
 use super::history::{ElementFileLabel, Request};
 use crate::error::{Error, Result};
 use crate::model::{
-    ContactOutput, ContactPrint, ElementOutput, ElementPrint, NodeOutput, NodePrint, PrintRequest,
-    SectionPrint, Step, Totals,
+    ContactOutput, ContactPrint, ElementOutput, ElementPrint, LawDefinition, NodeOutput, NodePrint,
+    PrintRequest, SectionPrint, Step, Totals,
 };
 
 impl DeckReader {
@@ -65,6 +65,11 @@ impl DeckReader {
                     "COORD" => ElementOutput::Coordinates,
                     "CENT" => ElementOutput::Centrifugal,
                     "ELSE" => ElementOutput::InternalEnergy,
+                    "ENER" => {
+                        self.check_energy_density(&set)
+                            .map_err(|message| data.error(message))?;
+                        ElementOutput::EnergyDensity
+                    }
                     other => {
                         return Err(data.error(format!("unsupported *EL PRINT output {other}")));
                     }
@@ -78,6 +83,33 @@ impl DeckReader {
             }
         }
         self.add_request(card, Request::ElementPrint(prints))
+    }
+
+    /// ENER on `*EL PRINT` for the element set `set` is written for linear elastic material
+    /// in a step that does not iterate; the error is the message for the card.
+    fn check_energy_density(&self, set: &str) -> std::result::Result<(), String> {
+        for id in &self.model.element_sets[set] {
+            let element = &self.model.elements[self.model.element_index[id]];
+            let material = element.material.ok_or_else(|| {
+                format!("{ENERGY_DENSITY}: element {id} has no *SOLID SECTION before this card")
+            })?;
+            let material = &self.model.materials[material];
+            match &material.law {
+                Some(LawDefinition::Elastic(_)) | None => {}
+                Some(law) => {
+                    return Err(format!(
+                        "{ENERGY_DENSITY} is supported for linear elastic material only, and material \
+                         {} of element {id} has {}",
+                        material.name,
+                        law.cards()
+                    ));
+                }
+            }
+        }
+        if self.history.nonlinear() {
+            return Err(format!("{ENERGY_DENSITY} {IN_A_NONLINEAR_STEP}"));
+        }
+        Ok(())
     }
 
     /// `*SECTION PRINT` (ccx sectionprints.f): SOF and SOM, and SOAREA, which ccx stores as
@@ -325,6 +357,30 @@ fn global_param(card: &Card, default: bool) -> Result<bool> {
     }
 }
 
+const ENERGY_DENSITY: &str = "*EL PRINT output ENER";
+const IN_A_NONLINEAR_STEP: &str = "is not supported in a nonlinear step";
+
+/// An ENER request that an earlier step left standing meets no card in a later nonlinear
+/// step, so it is looked for once the steps are known.
+pub(super) fn check_energy_density_in_linear_steps(steps: &[Step]) -> Result<()> {
+    let requested = |step: &Step| {
+        step.prints.iter().any(|print| {
+            matches!(print, PrintRequest::Element(print)
+                if print.output == ElementOutput::EnergyDensity)
+        })
+    };
+    let first = steps
+        .iter()
+        .position(|step| step.nonlinear() && requested(step));
+    match first {
+        Some(index) => Err(Error::Model(format!(
+            "{ENERGY_DENSITY} {IN_A_NONLINEAR_STEP} (step {})",
+            index + 1
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// ccx CalculiX.c: the internal energy sums the work of every increment, so a nonlinear step
 /// cannot be the first to ask for an energy after an earlier step. ccx stops there with an
 /// error.
@@ -402,6 +458,17 @@ mod tests {
     }
 
     #[test]
+    fn el_print_ener_is_the_internal_energy_density() {
+        assert_eq!(
+            element_prints("*EL PRINT,ELSET=EALL\nS,ENER"),
+            [
+                (ElementOutput::Stress, Totals::No),
+                (ElementOutput::EnergyDensity, Totals::No)
+            ]
+        );
+    }
+
+    #[test]
     fn el_print_totals_applies_to_every_output_of_the_card() {
         assert_eq!(
             element_prints("*EL PRINT,ELSET=EALL,TOTALS=YES\nS,ELSE"),
@@ -467,7 +534,7 @@ mod tests {
 
     #[test]
     fn the_other_whole_element_outputs_of_el_print_are_still_errors_naming_label_and_line() {
-        for label in ["ENER", "ELKE", "EVOL", "EMAS", "EBHE"] {
+        for label in ["ELKE", "EVOL", "EMAS", "EBHE"] {
             let error = read_error(&format!("*EL PRINT,ELSET=EALL,TOTALS=YES\n{label}"));
 
             assert!(

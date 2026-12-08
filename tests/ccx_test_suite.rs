@@ -314,6 +314,26 @@ fn excluded_test_suite_decks_run() {
     }
 }
 
+/// beammrlinx_same has mean rotations and a mean-displacement coupling on the same nodes,
+/// which leaves a dependent DOF without coefficient: ccx 2.24 substitutes a tiny number and
+/// goes on, ccx-rs stops, and check mode has to say so or the deck would count as one that
+/// runs.
+#[test]
+fn beammrlinx_same_is_rejected_for_its_dependent_dof_without_coefficient() {
+    let classification =
+        std::fs::read_to_string(common::repo_path("tests/suite/classification.txt")).unwrap();
+    let line = classification
+        .lines()
+        .find(|line| line.split('\t').next() == Some("beammrlinx_same"))
+        .expect("classification.txt names beammrlinx_same");
+    let fields: Vec<&str> = line.split('\t').collect();
+    assert_eq!(fields[1], "unsupported", "{line}");
+    assert!(
+        fields[2].contains("the coefficient of the dependent DOF") && fields[2].contains("is zero"),
+        "{line}"
+    );
+}
+
 /// Kinematic hardening (beampkin; beampd with a prescribed displacement and an automatic
 /// step) and combined hardening with `*CYCLIC HARDENING` (beampik), all under NLGEOM with a
 /// load reversal in the second step.

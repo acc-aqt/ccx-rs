@@ -173,9 +173,52 @@ fn equation_inside_a_step_is_reported() {
 #[test]
 fn unsupported_el_print_output_names_label_and_line() {
     let deck = format!(
-        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=EALL\nS,ENER\n*END STEP\n"
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=EALL\nS,ELKE\n*END STEP\n"
     );
-    assert_fails_with(solve_text("ener.inp", &deck), &["ENER", "line 24"]);
+    assert_fails_with(solve_text("elke.inp", &deck), &["ELKE", "line 24"]);
+}
+
+#[test]
+fn el_print_ener_with_a_material_that_is_not_linear_elastic_is_reported() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=EALL\nS,ENER\n*END STEP\n"
+    )
+    .replace("210000.,0.3\n", "210000.,0.3\n*PLASTIC\n200.,0.\n");
+    assert_fails_with(
+        solve_text("ener.inp", &deck),
+        &[
+            "*EL PRINT output ENER",
+            "material STEEL",
+            "*PLASTIC",
+            "line 26 of ener.inp",
+        ],
+    );
+}
+
+#[test]
+fn el_print_ener_in_a_step_that_iterates_is_reported() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP,NLGEOM\n*STATIC\n*EL PRINT,ELSET=EALL\nENER\n*END STEP\n"
+    );
+    assert_fails_with(
+        solve_text("ener.inp", &deck),
+        &[
+            "*EL PRINT output ENER",
+            "nonlinear step",
+            "line 24 of ener.inp",
+        ],
+    );
+}
+
+#[test]
+fn el_print_ener_kept_into_a_later_step_that_iterates_is_reported() {
+    let deck = format!(
+        "{MESH}*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n*STEP\n*STATIC\n*EL PRINT,ELSET=EALL\nENER\n*END STEP\n*STEP,NLGEOM\n*STATIC\n*END STEP\n"
+    );
+    assert_fails_with(
+        solve_text("ener.inp", &deck),
+        &["*EL PRINT output ENER", "nonlinear step", "step 2"],
+    );
 }
 
 #[test]
