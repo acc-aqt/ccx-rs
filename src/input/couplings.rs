@@ -1,8 +1,8 @@
-//! `*COUPLING` and the card that follows it, `*KINEMATIC`.
+//! `*COUPLING` and the card that follows it, `*KINEMATIC` or `*DISTRIBUTING`.
 
 use super::DeckReader;
 use super::cards::{Card, DataLine};
-use crate::constraints::couple_kinematically;
+use crate::constraints::{couple_kinematically, distribute_over_surface};
 use crate::contact::surface_faces;
 use crate::error::Result;
 use crate::model::{Dof, KinematicCoupling, NodeId, Transform, TransformKind};
@@ -61,7 +61,9 @@ impl DeckReader {
         if !model.node_surfaces.contains_key(surface) && !model.surfaces.contains_key(surface) {
             return Err(card.error(format!("surface {surface} is not defined")));
         }
-        if model.rotation_node(reference).is_some() {
+        let coupled = model.rotation_node(reference).is_some()
+            || model.distributing_coupling(reference).is_some();
+        if coupled {
             return Err(card.error(format!(
                 "node {reference} is the reference node of two couplings, which is not supported"
             )));
@@ -158,18 +160,58 @@ impl DeckReader {
                 "the reference node {reference} is a node of the surface, which is not supported"
             )));
         }
-        let transformed = |&node: &NodeId| self.model.node_transforms.contains_key(&node);
-        let nodes = coupling.nodes.iter().chain([&reference]);
-        if let Some(node) = { nodes }.find(|node| transformed(node)) {
-            return Err(card.error(format!(
-                "node {node} of the coupling has a *TRANSFORM, which is not supported"
-            )));
-        }
+        self.check_no_transform(card, coupling.nodes.iter().chain([&reference]))?;
         couple_kinematically(&mut self.model, &mut self.equations, coupling)
             .map_err(|message| card.error(message))?;
         let message = "*COUPLING with *KINEMATIC is not supported in a deck with a nonlinear step";
         self.nonlinear_only.get_or_insert(card.error(message));
         Ok(())
+    }
+
+    /// `*DISTRIBUTING` after `*COUPLING`: a `*CLOAD` on the reference node becomes forces on
+    /// the nodes of the surface. Each line `first DOF[, last DOF]` lists moments (DOFs 4 to
+    /// 6) that are passed on; forces always are (ccx couplings.f).
+    pub(super) fn read_distributing(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        let coupling = self.coupling.take();
+        let coupling =
+            coupling.ok_or_else(|| card.error("*DISTRIBUTING must follow a *COUPLING card"))?;
+        let CouplingCard {
+            name,
+            reference,
+            surface,
+            orientation,
+        } = coupling;
+        if self.model.node_surfaces.contains_key(&surface) {
+            return Err(card.error(format!(
+                "surface {surface} is a surface of nodes: *DISTRIBUTING needs one of element faces"
+            )));
+        }
+        let mut coupling =
+            distribute_over_surface(&self.model, name, reference, &surface, orientation);
+        let nodes = coupling.shares.iter().map(|share| &share.node);
+        self.check_no_transform(card, nodes.chain([&reference]))?;
+        for data in &card.data {
+            for dof in distributed_moments(data)? {
+                coupling.moments[dof - 4] = true;
+            }
+        }
+        self.model.distributing_couplings.push(coupling);
+        Ok(())
+    }
+
+    /// ccx takes no `*TRANSFORM` on a node of a coupling.
+    fn check_no_transform<'a>(
+        &self,
+        card: &Card,
+        mut nodes: impl Iterator<Item = &'a NodeId>,
+    ) -> Result<()> {
+        match nodes.find(|node| self.model.node_transforms.contains_key(node)) {
+            Some(node) => Err(card.error(format!(
+                "node {node} of the coupling has a *TRANSFORM, which is not supported"
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// The nodes of a surface for a coupling, ascending and each once: of the surface of
@@ -187,6 +229,24 @@ impl DeckReader {
         nodes
     }
 
+    /// The forces on the nodes of a surface that stand for the load `value` on the DOF `dof`
+    /// of `node` on a `*CLOAD` line, if `node` is the reference node of a distributing
+    /// coupling that passes this DOF on (ccx cloads.f): nothing is left on the node itself.
+    pub(super) fn distributed_load(
+        &self,
+        node: NodeId,
+        dof: i64,
+        value: f64,
+    ) -> Option<Vec<((NodeId, Dof), f64)>> {
+        let coupling = self.model.distributing_coupling(node)?;
+        let passed_on = match dof {
+            1..=3 => true,
+            4..=6 => coupling.moments[dof as usize - 4],
+            _ => false,
+        };
+        passed_on.then(|| coupling.nodal_forces(dof as Dof, value))
+    }
+
     /// The node and its DOF 1 to 3 that stand for the DOF `dof` of `node` on a `*BOUNDARY`
     /// or `*CLOAD` line: the DOFs 4 to 6 of the reference node of a kinematic coupling are
     /// the DOFs 1 to 3 of its rotation node (ccx bounadd.f, forcadd.f).
@@ -200,6 +260,13 @@ impl DeckReader {
             1..=3 => Ok((node, dof as Dof)),
             4..=6 => match self.model.rotation_node(node) {
                 Some(rotation) => Ok((rotation, dof as Dof - 3)),
+                None if self.model.distributing_coupling(node).is_some() => {
+                    Err(data.error(format!(
+                        "unsupported degree of freedom {dof} on node {node}, the reference node \
+                         of a *COUPLING with *DISTRIBUTING: only a *CLOAD on a DOF listed under \
+                         *DISTRIBUTING is passed on"
+                    )))
+                }
                 None => Err(data.error(format!(
                     "unsupported degree of freedom {dof} on node {node}, which is not the \
                      reference node of a *COUPLING with *KINEMATIC"
@@ -208,6 +275,26 @@ impl DeckReader {
             _ => Err(data.error(format!("unsupported degree of freedom {dof}"))),
         }
     }
+}
+
+/// The DOFs 4 to 6 in the range of a line of `*DISTRIBUTING`.
+fn distributed_moments(data: &DataLine) -> Result<std::ops::RangeInclusive<Dof>> {
+    let first = data.int(0)?;
+    let last = if data.field(1).is_empty() {
+        first
+    } else {
+        data.int(1)?
+    };
+    if data.fields.iter().skip(2).any(|field| !field.is_empty()) {
+        return Err(data.error("*DISTRIBUTING: a line holds the first DOF and the last DOF only"));
+    }
+    if first < 1 || last > 6 {
+        return Err(data.error(format!(
+            "unsupported degree of freedom range {first}..{last} of *DISTRIBUTING: the DOFs \
+             are 1 to 6"
+        )));
+    }
+    Ok(first.max(4) as Dof..=last.max(0) as Dof)
 }
 
 /// The first and last DOF of a line of `*KINEMATIC`.

@@ -276,6 +276,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*CONTACTPAIR", 90, DeckReader::read_contact_pair),
     Keyword::ordered("*COUPLING", 95, DeckReader::read_coupling),
     Keyword::ordered("*KINEMATIC", 95, DeckReader::read_kinematic),
+    Keyword::ordered("*DISTRIBUTING", 95, DeckReader::read_distributing),
     Keyword::ordered("*CHANGEFRICTION", 100, DeckReader::read_change_friction),
     Keyword::ordered(
         "*CHANGESURFACEBEHAVIOR",

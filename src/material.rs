@@ -27,6 +27,7 @@ pub use law::{
     Committed, Kinematics, LawFailure, LawInput, MaterialLaw, MaterialResponse, Response, Time,
 };
 pub use linear_elastic::LinearElastic;
+pub(crate) use logarithmic::eigen as symmetric_eigen;
 use logarithmic_total::AtLogarithmicStrain;
 use orthotropic_plastic::OrthotropicPlastic;
 

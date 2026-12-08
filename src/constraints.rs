@@ -3,12 +3,14 @@
 //! then forms TᵀKT and Tᵀ(f − K·u_p), as ccx does implicitly (mastruct.c, mafillsm.f).
 
 mod coupling;
+mod distributing;
 mod mean_displacement;
 mod mean_rotation;
 mod rigid;
 mod tie;
 
 pub(crate) use coupling::couple_kinematically;
+pub(crate) use distributing::distribute_over_surface;
 pub(crate) use mean_displacement::couple_mean_displacement;
 pub(crate) use mean_rotation::fix_mean_rotation;
 pub(crate) use rigid::fix_to_rigid_body;
