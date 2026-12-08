@@ -281,3 +281,11 @@ def test_reported_series_get_a_model_picture_only():
 def test_picture_case_is_the_c3d8_deck_of_the_picture_level():
     case = models.media_case("cooks_membrane")
     assert case.deck == BENCHMARKS["cooks_membrane"].case("C3D8", 4).deck
+
+
+def test_the_roll_up_is_the_only_medium_of_cantilever_circle():
+    assert models.media_files("cantilever_circle") == {
+        "model_cantilever_circle.png": "model of cantilever_circle",
+        "deform_cantilever_circle.gif": "deformation of cantilever_circle",
+    }
+    assert "deform_elastica_cantilever.gif" not in models.media_files("elastica_cantilever")
