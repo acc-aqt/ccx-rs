@@ -472,6 +472,13 @@ fn benchmark_elastica_cantilever_c3d20r_n2_nlgeom_matches_ccx() {
     common::assert_deck_matches_ccx("elastica_cantilever_c3d20r_n2");
 }
 
+/// The end face turned to the arc in 24 steps with three holding steps: 88 attempts, of which
+/// 19 are abandoned.
+#[test]
+fn benchmark_cantilever_circle_c3d20r_n1_prescribed_end_rotation_matches_ccx() {
+    common::assert_deck_matches_ccx("cantilever_circle_c3d20r_n1");
+}
+
 #[test]
 fn benchmark_cantilever_c3d10_n1_matches_ccx() {
     common::assert_deck_matches_ccx("cantilever_c3d10_n1");

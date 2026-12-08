@@ -599,6 +599,108 @@ fn c3d20_twisted_square_bar_has_the_torque_and_shear_stress_of_saint_venant() {
     assert!(shear.abs() < 0.04, "largest shear stress error {shear}");
 }
 
+/// Rotation by `degrees` about the axis (1, 2, 2) / 3 through the origin (Rodrigues).
+fn rotated(point: [f64; 3], degrees: f64) -> [f64; 3] {
+    let axis = [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0];
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let along: f64 = (0..3).map(|i| axis[i] * point[i]).sum();
+    let cross = [
+        axis[1] * point[2] - axis[2] * point[1],
+        axis[2] * point[0] - axis[0] * point[2],
+        axis[0] * point[1] - axis[1] * point[0],
+    ];
+    std::array::from_fn(|i| cos * point[i] + sin * cross[i] + (1.0 - cos) * along * axis[i])
+}
+
+fn largest(block: &common::dat::DatBlock) -> f64 {
+    let values = block.rows.iter().flat_map(|row| &row.values);
+    values.fold(0.0, |largest, value| value.abs().max(largest))
+}
+
+/// A block 2 x 1 x 1 of 2 x 2 x 2 cells (E = 210000, nu = 0.3) turned under NLGEOM about the
+/// axis (1, 2, 2) / 3 through its corner at the origin, by 240 degrees in 24 steps of one
+/// increment each: the nodes of the face x = 0 get the displacements of the rotation, the
+/// others are free. A rigid rotation strains nothing, so the free nodes follow it and the
+/// held face needs no force. After every step that holds within what the convergence
+/// criteria of the iterations leave (1e-5 of the size of the block and of its modulus; a
+/// linear strain measure would give strains of the order of 1). After a 25th step that
+/// holds the block, in which the iterations go on, the stresses, the strains and the
+/// reactions are zero to round-off: the displacements are given with 12 digits, which
+/// leaves a strain of 1e-12.
+#[test]
+fn nlgeom_rigid_rotation_by_240_degrees_leaves_every_element_type_free_of_stress() {
+    const STRESS: &str = "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)";
+    const STRAIN: &str = "strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz)";
+    const YOUNG: f64 = 210_000.0;
+    for kind in [
+        "c3d8", "c3d8r", "c3d20", "c3d20r", "c3d4", "c3d10", "c3d6", "c3d15",
+    ] {
+        let name = format!("rigid_rotation_{kind}_n2");
+        let out = run(&name);
+        assert_eq!(out.dat.increments.len(), 25, "{name}: one increment a step");
+        for step in 0..25 {
+            let degrees = 10.0 * (step + 1).min(24) as f64;
+            let moved = out.dat.block(step, "displacements (vx,vy,vz)", "NALL");
+            assert_eq!(moved.rows.len(), out.frd.nodes.len());
+            for row in &moved.rows {
+                let node = out.frd.nodes.iter().find(|n| n.node as i64 == row.ids[0]);
+                let at = &node.expect("node of the displacement").values;
+                let exact = rotated([at[0], at[1], at[2]], degrees);
+                for i in 0..3 {
+                    let error = row.values[i] - (exact[i] - at[i]);
+                    assert!(
+                        error.abs() < 1e-5,
+                        "{name}, {degrees} degrees: node {} is off the rotation by {error}",
+                        row.ids[0]
+                    );
+                }
+            }
+            let reaction = largest(out.dat.block(step, "forces (fx,fy,fz)", "HELD"));
+            let zero = if step == 24 { 1e-10 } else { 1e-5 };
+            assert!(
+                reaction < zero * YOUNG,
+                "{name}, step {}: reaction {reaction}",
+                step + 1
+            );
+        }
+        let strain = largest(out.dat.block(24, STRAIN, "EALL"));
+        let stress = largest(out.dat.block(24, STRESS, "EALL"));
+        assert!(strain < 1e-10, "{name}: strain {strain}");
+        assert!(stress < 1e-10 * YOUNG, "{name}: stress {stress}");
+    }
+}
+
+/// Cantilever bent into a circle under NLGEOM: L = 10, section 0.1 x 0.1, E = 210000,
+/// nu = 0, so E I = 1.75. The end face is turned to its place on the arc in 24 steps and
+/// held at a quarter, a half and a full circle (the increments at index 6, 13 and 26).
+/// Bernoulli-Euler: the arc of angle phi has the curvature phi / L, the bending moment
+/// E I phi / L and lifts mid span by (1 - cos(phi / 2)) L / phi. The strain reaches 3.1% on
+/// the full circle, where the solid carries 0.2% less moment than the beam.
+#[test]
+fn nlgeom_cantilever_bent_into_a_circle_carries_the_moment_of_its_curvature() {
+    use std::f64::consts::PI;
+    let name = "cantilever_circle_c3d20r_n1";
+    let out = run(name);
+    let height = |node: i64| {
+        let at = out.frd.nodes.iter().find(|n| n.node as i64 == node);
+        at.expect("root node").values[1]
+    };
+    assert_eq!(out.dat.increments.len(), 27, "one increment a step");
+    for (index, angle) in [(6, PI / 2.0), (13, PI), (26, 2.0 * PI)] {
+        let reactions = &out.dat.block(index, "forces (fx,fy,fz)", "ROOT").rows;
+        let moment: f64 = reactions
+            .iter()
+            .map(|row| height(row.ids[0]) * row.values[0])
+            .sum();
+        let mid = &out.dat.block(index, "displacements (vx,vy,vz)", "MID").rows;
+        let lift = mid.iter().map(|row| row.values[1]).sum::<f64>() / mid.len() as f64;
+        let moment = relative_error(moment, 1.75 * angle / 10.0);
+        let lift = relative_error(lift, (1.0 - (angle / 2.0).cos()) * 10.0 / angle);
+        assert!(moment.abs() < 0.005, "moment error {moment} at {angle}");
+        assert!(lift.abs() < 0.001, "mid-span lift error {lift} at {angle}");
+    }
+}
+
 /// Elastic-perfectly plastic sphere (Hill): a = 1, b = 2, E = 210000, nu = 0.3, Y = 300,
 /// yielded from the bore to c = 1.6 by p = 2 Y ln(c/a) + (2 Y/3)(1 - c^3/b^3). Outside c it
 /// is a Lame sphere with st - sr = Y at c: u(b) = (1 - nu) Y c^3 / (E b^2) and

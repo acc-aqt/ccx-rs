@@ -8,13 +8,15 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bench"))
-from benchmarks import BENCHMARKS
+import mesh as meshing
+from benchmarks import BENCHMARKS, rigid_rotation
 
 DECKS = [
     ("cantilever", "C3D8", 2),
     ("cantilever", "C3D8", 4),
     ("cantilever", "C3D20R", 2),
     ("cantilever", "C3D10", 1),
+    ("cantilever_circle", "C3D20R", 1),
     ("cantilever_sections", "C3D8", 4),
     ("cantilever_sections", "C3D20R", 2),
     ("concentric_cylinders", "C3D20", 4),
@@ -59,7 +61,9 @@ DECKS = [
 
 if __name__ == "__main__":
     out = Path(sys.argv[1])
+    cases = [rigid_rotation(kind) for kind in meshing.ELEMENT_TYPES]
     for name, kind, level in DECKS:
-        case = BENCHMARKS[name].case(kind, level)
+        cases.append(BENCHMARKS[name].case(kind, level))
+    for case in cases:
         (out / f"{case.name}.inp").write_text(case.deck)
         print(f"  {case.name}.inp ({case.dof} DOF)")

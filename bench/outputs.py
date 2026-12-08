@@ -257,7 +257,8 @@ def frd_field(blocks, name, step=1):
 
 
 def dat_blocks(blocks, prefix):
-    """The .dat blocks whose title starts with `prefix`, in file order (one per step)."""
+    """The .dat blocks whose title starts with `prefix`, in file order (one per written
+    increment)."""
     return [b for b in blocks if b.title.startswith(prefix)]
 
 
