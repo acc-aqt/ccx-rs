@@ -210,6 +210,7 @@ fn a_rigid_body_whose_reference_node_another_mpc_governs_is_an_error_in_a_nonlin
         solve_text("nlgeom.inp", &nonlinear),
         &[
             "node 9 in direction 1",
+            "the nonlinear MPC of a *RIGID BODY or a *COUPLING with *KINEMATIC",
             "depend on each other",
             "nonlinear step",
         ],

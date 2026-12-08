@@ -359,13 +359,12 @@ impl Equations {
 
     /// An iterating step takes its nonlinear MPCs apart from every other MPC: that a
     /// nonlinear MPC has a dependent DOF of another MPC among its terms, or another MPC its
-    /// dependent DOF, is an error naming the DOF. ccx makes all MPCs anew in every iteration
-    /// then (cascade.c, `icascade` 2).
+    /// dependent DOF, is an error naming the DOF and the cards of the nonlinear MPCs. ccx
+    /// makes all MPCs anew in every iteration then (cascade.c, `icascade` 2).
     pub fn check_nonlinear_apart(&self) -> std::result::Result<(), String> {
-        let mut nonlinear = vec![false; self.list.len()];
-        for &(index, _) in &self.nonlinear {
-            nonlinear[index] = true;
-        }
+        let card_of: HashMap<usize, &str> = (self.nonlinear.iter())
+            .map(|(index, mpc)| (*index, mpc.card()))
+            .collect();
         let dependent_of: HashMap<(NodeId, Dof), usize> = (self.list.iter().enumerate())
             .map(|(index, e)| ((e.dependent().node, e.dependent().dof), index))
             .collect();
@@ -374,14 +373,25 @@ impl Equations {
                 let Some(&other) = dependent_of.get(&(term.node, term.dof)) else {
                     continue;
                 };
-                if nonlinear[index] || nonlinear[other] {
-                    return Err(format!(
-                        "node {} in direction {} joins a nonlinear MPC (of a rigid body, a \
-                         kinematic coupling, a mean rotation or another *MPC) and another MPC, so that they depend on each \
-                         other, which is not supported in a deck with a nonlinear step",
-                        term.node, term.dof
-                    ));
+                if !card_of.contains_key(&index) && !card_of.contains_key(&other) {
+                    continue;
                 }
+                let dependent = equation.dependent();
+                let with_term = match card_of.get(&index) {
+                    Some(card) => format!("the nonlinear MPC of {card}"),
+                    None => "the MPC".to_string(),
+                };
+                let with_dependent = match card_of.get(&other) {
+                    Some(card) => format!("the nonlinear MPC of {card}"),
+                    None => "another MPC".to_string(),
+                };
+                return Err(format!(
+                    "node {} in direction {} is a term of {with_term} whose dependent DOF is \
+                     node {} in direction {}, and the dependent DOF of {with_dependent}, so that \
+                     they depend on each other, which is not supported in a deck with a \
+                     nonlinear step",
+                    term.node, term.dof, dependent.node, dependent.dof
+                ));
             }
         }
         Ok(())

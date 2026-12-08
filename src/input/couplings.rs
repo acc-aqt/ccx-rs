@@ -4,7 +4,7 @@ use super::DeckReader;
 use super::cards::{Card, DataLine};
 use crate::constraints::{couple_kinematically, distribute_over_surface};
 use crate::contact::surface_faces;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::model::{Dof, KinematicCoupling, NodeId, Transform, TransformKind};
 
 /// A `*COUPLING` card, kept until the card after it says what kind of coupling it is.
@@ -17,6 +17,9 @@ pub(super) struct CouplingCard {
     surface: String,
     /// `ORIENTATION=`.
     orientation: Option<Transform>,
+    /// The error for the card if it has `ORIENTATION=`, is followed by `*KINEMATIC` and the
+    /// deck has a nonlinear step.
+    oriented_in_nonlinear_step: Option<Error>,
 }
 
 /// The keywords of the cards that may follow `*COUPLING`. ccx reads them as lines of it.
@@ -27,7 +30,7 @@ const COUPLING_KINDS: [&str; 2] = ["*KINEMATIC", "*DISTRIBUTING"];
 #[derive(Default)]
 pub(super) struct CouplingSequence {
     /// The error for the last card, if it was a `*COUPLING` card.
-    open: Option<crate::error::Error>,
+    open: Option<Error>,
 }
 
 impl CouplingSequence {
@@ -72,11 +75,19 @@ impl DeckReader {
             None => None,
             Some(name) => Some(self.coupling_orientation(card, name)?),
         };
+        let oriented_in_nonlinear_step = orientation.is_some().then(|| {
+            card.error(format!(
+                "ORIENTATION= on the *COUPLING {name} with *KINEMATIC is not supported in a deck \
+                 with a nonlinear step: its MPCs along the local directions depend on the \
+                 nonlinear MPCs that make the surface follow the reference node"
+            ))
+        });
         self.coupling = Some(CouplingCard {
             name,
             reference,
             surface: surface.to_string(),
             orientation,
+            oriented_in_nonlinear_step,
         });
         Ok(())
     }
@@ -144,6 +155,9 @@ impl DeckReader {
         if card.data.is_empty() {
             return Err(card.error("*KINEMATIC needs a data line: first DOF[, last DOF]"));
         }
+        if let Some(error) = coupling.oriented_in_nonlinear_step {
+            self.nonlinear_only.get_or_insert(error);
+        }
         let dofs = card.data.iter().map(kinematic_dofs);
         let coupling = KinematicCoupling {
             name: coupling.name,
@@ -181,6 +195,7 @@ impl DeckReader {
             reference,
             surface,
             orientation,
+            ..
         } = coupling;
         if self.model.node_surfaces.contains_key(&surface) {
             return Err(card.error(format!(

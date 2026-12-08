@@ -55,6 +55,20 @@ impl NonlinearMpc {
         }
     }
 
+    /// The card that makes an MPC of this kind, with its article, for a message.
+    pub(crate) fn card(&self) -> &'static str {
+        match self {
+            NonlinearMpc::Rigid(_) => "a *RIGID BODY or a *COUPLING with *KINEMATIC",
+            NonlinearMpc::Beam(_) => "an *MPC BEAM",
+            NonlinearMpc::Straight(_) => "an *MPC STRAIGHT",
+            NonlinearMpc::Plane(_) => "an *MPC PLANE",
+            NonlinearMpc::MeanRotation => "an *MPC MEANROT",
+            NonlinearMpc::Dist(_) => "an *MPC DIST",
+            #[cfg(test)]
+            NonlinearMpc::Given(_) => "a test",
+        }
+    }
+
     /// Whether the last linearisation changed what the MPC constrains (ccx `idiscon`): the
     /// increment that starts with it does not continue the one before.
     pub(crate) fn switched(&self) -> bool {

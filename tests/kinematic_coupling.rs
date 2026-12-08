@@ -259,7 +259,12 @@ fn a_kinematic_coupling_with_an_orientation_is_an_error_in_a_nonlinear_step() {
     let nonlinear = deck.replace("*STEP\n", "*STEP,NLGEOM\n");
     assert_fails_with(
         solve_text("nlgeom.inp", &nonlinear),
-        &["depend on each other", "nonlinear step"],
+        &[
+            "ORIENTATION= on the *COUPLING C1 with *KINEMATIC",
+            "depend on",
+            "nonlinear step",
+            &format!("line {}", BEFORE_LINE + 2),
+        ],
     );
 }
 
