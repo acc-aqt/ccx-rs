@@ -28,7 +28,7 @@ impl DeckReader {
             } else {
                 data.int(2)?
             };
-            if !(1..=3).contains(&first) || !(first..=3).contains(&last) {
+            if !(1..=6).contains(&first) || !(first..=6).contains(&last) {
                 return Err(data.error(format!(
                     "unsupported degree of freedom range {first}..{last}"
                 )));
@@ -36,7 +36,7 @@ impl DeckReader {
             let value = if fixed { 0.0 } else { data.real(3)? };
             for node in nodes {
                 for dof in first..=last {
-                    definitions.push(((node, dof as Dof), value));
+                    definitions.push((self.translational_dof(data, node, dof)?, value));
                 }
             }
         }

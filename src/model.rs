@@ -247,6 +247,15 @@ pub struct Orientation {
     pub axes: Axes,
 }
 
+/// `*ORIENTATION, SYSTEM=CYLINDRICAL`: local 1 is radial, 2 tangential and 3 axial about the
+/// axis through the points a and b. Only a `*COUPLING` may use it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CylindricalOrientation {
+    pub name: String,
+    pub a: [f64; 3],
+    pub b: [f64; 3],
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransformKind {
     /// Local axes from the vectors a and b (e1 along a, e2 in the a-b plane).
@@ -255,8 +264,9 @@ pub enum TransformKind {
     Cylindrical,
 }
 
-/// `*TRANSFORM`: local nodal axes for SPCs, concentrated loads and nodal output.
-#[derive(Debug, Clone)]
+/// `*TRANSFORM`: local nodal axes for SPCs, concentrated loads and nodal output. Also the
+/// local axes of a `*COUPLING` with an orientation.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Transform {
     pub kind: TransformKind,
     pub a: [f64; 3],
@@ -292,6 +302,7 @@ pub struct Model {
     pub node_surfaces: HashMap<String, Vec<NodeId>>,
     pub materials: Vec<Material>,
     pub orientations: Vec<Orientation>,
+    pub cylindrical_orientations: Vec<CylindricalOrientation>,
     pub transforms: Vec<Transform>,
     /// Index into `transforms` per transformed node (the last `*TRANSFORM` naming it wins).
     pub node_transforms: HashMap<NodeId, usize>,
@@ -299,6 +310,7 @@ pub struct Model {
     pub contact_pairs: Vec<ContactPair>,
     pub ties: Vec<Tie>,
     pub rigid_bodies: Vec<RigidBody>,
+    pub kinematic_couplings: Vec<KinematicCoupling>,
 }
 
 /// `*RIGID BODY`: the nodes move as one body with the reference node and the rotation node.
@@ -318,6 +330,31 @@ impl RigidBody {
         let nodes = self.nodes.iter().copied();
         nodes.filter(|&node| node != self.reference && node != self.rotation)
     }
+}
+
+/// `*COUPLING` with `*KINEMATIC`: the nodes of the surface follow the reference node as a
+/// rigid body in the DOFs listed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KinematicCoupling {
+    /// `CONSTRAINT NAME=`.
+    pub name: String,
+    /// `REF NODE=`: its displacement is the translation of the surface.
+    pub reference: NodeId,
+    /// The node made for the card, at the position of the reference node: its DOFs 1 to 3
+    /// hold the rotation about the reference node. The DOFs 4 to 6 of the reference node
+    /// on `*BOUNDARY` and `*CLOAD` stand for them.
+    pub rotation: NodeId,
+    /// The nodes of `SURFACE=`, ascending, each once.
+    pub nodes: Vec<NodeId>,
+    /// The first and last DOF of each data line of `*KINEMATIC`: global directions, or with
+    /// an orientation the local directions at each node.
+    pub dofs: Vec<(Dof, Dof)>,
+    /// `ORIENTATION=`: the local axes at a point.
+    pub orientation: Option<Transform>,
+    /// With an orientation, the node made for each node of the surface, at its position and
+    /// in the order of `nodes`: these follow the reference node in all DOFs, and the nodes
+    /// of the surface follow them in the local directions listed. Empty without one.
+    pub duplicates: Vec<NodeId>,
 }
 
 /// `*TIE`: the nodes of the slave surface (the first one on the card) are fixed to the master
@@ -439,6 +476,14 @@ impl Model {
         self.contact_pairs
             .iter()
             .any(|pair| pair.formulation == ContactFormulation::NodeToSurface)
+    }
+
+    /// The node that holds the rotation of the kinematic coupling with the reference node
+    /// `reference`.
+    pub fn rotation_node(&self, reference: NodeId) -> Option<NodeId> {
+        let mut couplings = self.kinematic_couplings.iter();
+        let coupling = couplings.find(|coupling| coupling.reference == reference)?;
+        Some(coupling.rotation)
     }
 
     pub fn node(&self, id: NodeId) -> Option<[f64; 3]> {

@@ -209,11 +209,15 @@ fn solid_section_with_undefined_orientation_fails() {
     assert_fails_with(solve_text("noori.inp", &deck), &["OR9", "line 15"]);
 }
 
+/// A cylindrical orientation is for a `*COUPLING` only (tests/kinematic_coupling.rs).
 #[test]
-fn cylindrical_orientation_is_rejected_as_unsupported() {
-    let deck =
-        format!("{MESH}*ORIENTATION,NAME=CYL,SYSTEM=C\n0,0,0,0,0,1\n*STEP\n*STATIC\n*END STEP\n");
-    assert_fails_with(solve_text("cyl.inp", &deck), &["SYSTEM=C", "line 16"]);
+fn cylindrical_orientation_of_a_material_is_rejected_as_unsupported() {
+    let deck = MESH.replace(",MATERIAL=STEEL", ",MATERIAL=STEEL,ORIENTATION=CYL")
+        + "*ORIENTATION,NAME=CYL,SYSTEM=C\n0,0,0,0,0,1\n*STEP\n*STATIC\n*END STEP\n";
+    assert_fails_with(
+        solve_text("cyl.inp", &deck),
+        &["orientation CYL is cylindrical", "SYSTEM=C", "line 15"],
+    );
 }
 
 #[test]

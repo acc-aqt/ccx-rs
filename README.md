@@ -40,9 +40,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**105 of 643 CalculiX test decks** (16.3%) pass the gate against ccx 2.24 (106 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
+**110 of 643 CalculiX test decks** (17.1%) pass the gate against ccx 2.24 (111 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
 
-Supported: 3 of 20 analysis procedures, 8 of 68 element types and 52 of 155 keywords (44 of these items partially; 17 more keywords are accepted but have no effect).
+Supported: 3 of 20 analysis procedures, 8 of 68 element types and 54 of 155 keywords (46 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -146,7 +146,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 52 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 52 of 155 supported</summary>
+<summary>Keywords: 54 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -155,7 +155,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 52 of 155 keyw
 | `*BASE MOTION` | Not supported |  | 2 | 0 |
 | `*BEAM SECTION` | Not supported |  | 35 | 0 |
 | `*BEAMGENERALSECTION` † | Not supported |  | 0 | 0 |
-| `*BOUNDARY` | Partial | Translational DOFs 1-3 with OP=, AMPLITUDE= and FIXED. FIXED cannot be combined with AMPLITUDE=. No USER, SUBMODEL, MASS FLOW, TIME DELAY or LOAD CASE. | 617 | — |
+| `*BOUNDARY` | Partial | Translational DOFs 1-3 with OP=, AMPLITUDE= and FIXED. On the reference node of a \*COUPLING with \*KINEMATIC also the DOFs 4-6, the rotation about it, which ccx-rs like ccx holds on DOFs 1-3 of a node it makes for the card; a range may run across DOFs 3 and 4. FIXED cannot be combined with AMPLITUDE=. No DOFs 4-6 on any other node, no USER, SUBMODEL, MASS FLOW, TIME DELAY or LOAD CASE. | 617 | — |
 | `*BOUNDARYF` † | Not supported |  | 0 | 0 |
 | `*BUCKLE` | Not supported |  | 3 | 3 |
 | `*CFD` | Not supported |  | 16 | 0 |
@@ -167,7 +167,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 52 of 155 keyw
 | `*CHANGE SOLID SECTION` | Not supported |  | 2 | 1 |
 | `*CHANGE SURFACE BEHAVIOR` | Partial | INTERACTION= with the name of a surface interaction, in a step: the \*SURFACE BEHAVIOR card that follows it in the step replaces the pressure-overclosure of that interaction from this step on, also in the steps after it (ccx changesurfacebehaviors.f). A tied interaction can become a linear one and the other way round; the contact points keep their state, so surfaces that are tied later are tied where they are then. As in ccx a \*SURFACE BEHAVIOR card in a step belongs to the last \*CHANGE card before it and needs a \*CHANGE SURFACE BEHAVIOR card in its step. The changed interaction is checked like one before the first step, with every contact pair that uses it: what \*SURFACE BEHAVIOR does not take there is an error here too. An interaction that is not defined and a card outside a step are errors. | 1 | — |
 | `*CLEARANCE` | Not supported |  | 1 | 0 |
-| `*CLOAD` | Partial | Forces on DOFs 1-3 with OP=, AMPLITUDE= and TIME DELAY= (the amplitude is read that much earlier, in linear and nonlinear steps). Loads on \*TRANSFORM nodes act in the local axes of the undeformed node, also under NLGEOM. No USER, SUBMODEL, SECTOR, LOAD CASE or OMEGA0. | 239 | — |
+| `*CLOAD` | Partial | Forces on DOFs 1-3 with OP=, AMPLITUDE= and TIME DELAY= (the amplitude is read that much earlier, in linear and nonlinear steps). On the reference node of a \*COUPLING with \*KINEMATIC also moments on DOFs 4-6. Loads on \*TRANSFORM nodes act in the local axes of the undeformed node, also under NLGEOM. No DOFs 4-6 on any other node, no USER, SUBMODEL, SECTOR, LOAD CASE or OMEGA0. | 239 | — |
 | `*COMPLEX FREQUENCY` | Not supported |  | 2 | 0 |
 | `*CONDUCTIVITY` | Accepted (no effect) | Heat-transfer material data: only used by thermal analyses, which ccx-rs does not support. | 95 | — |
 | `*CONSTRAINT` | Not supported |  | 3 | 0 |
@@ -179,7 +179,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 52 of 155 keyw
 | `*CONTROLS` | Partial | PARAMETERS=TIME INCREMENTATION: the iteration and incrementation constants of a nonlinear step (i0 ir ip ic il ig ia, df dc dd, and da for the cutback of a \*VISCO increment beyond CETOL; db, is, ds, dh and wg are read and act only in analyses ccx-rs does not support, db only with contact: as in ccx, an increment converging in more than il iterations leaves the next increment size unchanged). They hold from where the card appears (model or history data) until changed, as in ccx; a linear static step does not use them. PARAMETERS=LINE SEARCH: one line of five numbers, of which the second and the third act, the smallest and the largest factor of the line search of surface-to-surface contact (0.25 and 1.01 unless given); the others are read and, as in ccx 2.24, do nothing. They hold from where the card appears until changed. RESET, FIELD, CONTACT, other parameter sets and a card without PARAMETERS= act only in nonlinear steps in ccx: they are accepted with no effect in a deck without a nonlinear step and are errors in a deck with one, so the contact constants of PARAMETERS=CONTACT cannot be changed. | 15 | — |
 | `*CORRELATION LENGTH` | Not supported |  | 1 | 0 |
 | `*COUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 9 | 0 |
-| `*COUPLING` | Not supported |  | 15 | 0 |
+| `*COUPLING` | Partial | REF NODE=, SURFACE=, CONSTRAINT NAME= and ORIENTATION=, before the first step, followed by \*KINEMATIC. REF NODE= is a node or a node set of one node; the surface is one of nodes or of element faces, and its nodes are taken once each in ascending order, as in ccx. ccx-rs like ccx makes a node at the reference node whose DOFs 1-3 hold the rotation about it, and reads \*BOUNDARY and \*CLOAD on DOFs 4-6 of the reference node as DOFs 1-3 of that node. No \*DISTRIBUTING (the card after \*COUPLING must be \*KINEMATIC), no reference node that is a node of the surface or the reference node of another coupling, no node of the coupling with a \*TRANSFORM, no ORIENTATION= that uses a \*DISTRIBUTION, and no deck with a nonlinear step (NLGEOM, a nonlinear material or contact). | 15 | — |
 | `*CRACK PROPAGATION` | Not supported |  | 5 | 0 |
 | `*CREEP` | Partial | The Norton law (the default, or LAW=NORTON) with its constants A, n, m at one temperature: the equivalent creep strain rate is A q^n t^m, with q the von Mises stress, or under a \*PLASTIC with isotropic hardening the stress above the yield stress, and t the total time. On isotropic \*ELASTIC, with or without a \*PLASTIC before it in the material; small-strain without NLGEOM and finite-strain under NLGEOM, as in ccx. On orthotropic \*ELASTIC (TYPE=ORTHO or ENGINEERING CONSTANTS), with or without a \*PLASTIC before it in the material, which ccx integrates with another routine (ortho_plas.f, 20 state variables): it takes the logarithmic strain under NLGEOM, gives the CETOL criterion of \*VISCO nothing and never asks for a smaller increment. The material creeps in \*VISCO steps only: in a \*STATIC step it is its elastic or plastic part, as in ccx. As in ccx the card makes every step nonlinear. The suite decks have creep without \*PLASTIC (on orthotropic \*ELASTIC) and after a \*PLASTIC with isotropic hardening under NLGEOM (on isotropic \*ELASTIC); hand-written decks compare the rest of what is accepted with ccx 2.24: creep without \*PLASTIC on isotropic \*ELASTIC without and under NLGEOM, creep after a \*PLASTIC with isotropic hardening without NLGEOM and with kinematic and with combined hardening without and under NLGEOM on isotropic \*ELASTIC, and on orthotropic \*ELASTIC creep with an \*ORIENTATION, creep under NLGEOM, and creep after a \*PLASTIC with isotropic and with combined hardening under NLGEOM and with kinematic hardening without NLGEOM. LAW=USER and any other LAW, \*CREEP on anisotropic \*ELASTIC (as in ccx) and temperature tables are errors, and so is a nonpositive A or n, which ccx does not check on orthotropic \*ELASTIC; orthotropic creep on a section with an \*ORIENTATION is an error in a step under NLGEOM, where ccx applies the orientation twice. | 6 | — |
 | `*CYCLIC HARDENING` | Partial | The isotropic part of combined hardening: the size of the yield surface against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain. As in ccx it must follow a \*PLASTIC with HARDENING=COMBINED or KINEMATIC in its material, on isotropic or orthotropic \*ELASTIC, and is an error after any other \*PLASTIC. Temperature tables are errors. | 1 | — |
@@ -193,7 +193,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 52 of 155 keyw
 | `*DESIGN RESPONSE` | Not supported |  | 27 | 0 |
 | `*DESIGN VARIABLES` | Not supported |  | 27 | 0 |
 | `*DFLUX` | Not supported |  | 6 | 0 |
-| `*DISTRIBUTING` | Not supported |  | 9 | 0 |
+| `*DISTRIBUTING` | Not supported |  | 9 | 7 |
 | `*DISTRIBUTING COUPLING` | Not supported |  | 9 | 0 |
 | `*DISTRIBUTION` | Partial | Rectangular element orientations for an \*ORIENTATION used by a \*SOLID SECTION, one per element or element set. No TABLE=, LOCATION=, cylindrical systems or per-integration-point orientations. | 2 | — |
 | `*DISTRIBUTIONTABLE` † | Not supported |  | 0 | 0 |
@@ -237,7 +237,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 52 of 155 keyw
 | `*INITIAL MESH` | Not supported |  | 0 | 0 |
 | `*INITIAL STRAIN INCREASE` | Not supported |  | 1 | 0 |
 | `*INSTANCE` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too, so instance positioning data is ignored as in ccx. | 0 | — |
-| `*KINEMATIC` | Not supported |  | 6 | 0 |
+| `*KINEMATIC` | Partial | After \*COUPLING, in a deck whose steps do not iterate: each line first DOF[, last DOF] of DOFs 1-3. Without ORIENTATION= each node of the surface follows the reference node in these global directions by the MPC of a rigid body, u = u_ref + w x (x - x_ref) with the coordinates of the input (ccx rigidmpc.f). With ORIENTATION=, rectangular or cylindrical, ccx's scheme (couplings.f, mpcadd.f): every node of the surface gets a duplicate that follows the reference node in all directions, and the node is tied to its duplicate in the listed local directions at its position; the dependent DOF of such an MPC is the global DOF with the largest component of the local direction that is not a dependent DOF yet (among equal components ccx's sort may pick another one, which changes the result by round-off only). The duplicates and the rotation node are not printed and, as in ccx, not in the .frd. A rotation or translation of the reference node that moves no node of the surface is left out of the system, where ccx 2.24 keeps an unknown without stiffness: such a DOF needs a \*BOUNDARY in ccx. A node of the surface whose DOF is already the dependent DOF of an MPC is an error (ccx leaves the constraint out without a warning), as is a line with a DOF above 3 (as in ccx) and a card without a data line. | 6 | — |
 | `*MAGNETIC PERMEABILITY` | Accepted (no effect) | Only used by electromagnetic analyses, which ccx-rs does not support. | 3 | — |
 | `*MASS` | Not supported |  | 4 | 0 |
 | `*MASSFLOW` † | Not supported |  | 0 | 0 |
@@ -261,7 +261,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 52 of 155 keyw
 | `*NORMAL` | Not supported |  | 1 | 0 |
 | `*NSET` | Supported |  | 474 | — |
 | `*OBJECTIVE` | Not supported |  | 3 | 0 |
-| `*ORIENTATION` | Partial | Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation, or by a \*DISTRIBUTION (without an extra rotation). No SYSTEM=C or other DEFINITION. | 21 | — |
+| `*ORIENTATION` | Partial | Rectangular systems (SYSTEM=R) given by the coordinates of two points (DEFINITION=COORDINATES or none), with an optional extra rotation, or by a \*DISTRIBUTION (without an extra rotation). Cylindrical systems (SYSTEM=C, two points on the axis) for the ORIENTATION= of a \*COUPLING only: on a \*SOLID SECTION they are an error. No other DEFINITION. | 21 | — |
 | `*OUTPUT` | Partial | FREQUENCY=n sets which increments of a nonlinear step are written, from this step on, like FREQUENCY= on \*NODE PRINT, \*EL PRINT, \*CONTACT PRINT, \*NODE FILE, \*EL FILE and \*CONTACT FILE (every n-th and the last; 0 and negative values change nothing); a linear static step has one increment. FIELD and HISTORY are accepted with no effect, as ccx ignores them. No FREQUENCYF= or other parameters. | 1 | — |
 | `*PART` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 1 | — |
 | `*PHYSICAL CONSTANTS` | Accepted (no effect) | Absolute zero, Stefan-Boltzmann and gravitational constants: only used by thermal, radiation and NEWTON loads, which ccx-rs does not support. | 34 | — |
@@ -319,7 +319,7 @@ Supported: 3 of 20 analysis procedures, 8 of 68 element types and 52 of 155 keyw
 | \*EQUATION with a repeated DOF | A DOF that appears twice in one equation (and is not cascaded) gives unbalanced reactions. | Merges the terms and gives balanced reactions. | This is a ccx 2.24 defect. Such decks are not used in ccx comparisons. |
 | \*EQUATION cycles | Resolves mutually dependent equations by its cascade; a dependent coefficient that becomes zero gives a warning and is replaced by 1e-5 times the smallest coefficient. | Resolves them by Gauss-Jordan elimination like the cascade; a dependent coefficient that becomes zero is an error. | The substituted coefficient is arbitrary and makes the constraint meaningless. |
 | \*TIE: the slave nodes that are not tied | Prints a warning per node and DOF and writes the nodes to the file jobname_WarnNodeMissTiedContact.nam. | Names them in at most three warnings per tie (no master face opposite, too far away, DOF already constrained) and writes no file. | The file is an input for a pre-processor, not a result; the warnings hold the same nodes. |
-| Cylindrical \*ORIENTATION | Supports \*ORIENTATION, SYSTEM=C. | Rejects SYSTEM=C; SYSTEM=R is supported, and so is \*TRANSFORM, TYPE=C for boundary conditions and loads. | A cylindrical material system needs a material matrix per integration point, which ccx-rs does not have yet. |
+| Cylindrical \*ORIENTATION | Supports \*ORIENTATION, SYSTEM=C. | Accepts SYSTEM=C for the local directions of a \*COUPLING only and rejects it on a \*SOLID SECTION; SYSTEM=R is supported, and so is \*TRANSFORM, TYPE=C for boundary conditions and loads. | A cylindrical material system needs a material matrix per integration point, which ccx-rs does not have yet. |
 | \*BOUNDARY, FIXED with AMPLITUDE= | Accepts FIXED together with AMPLITUDE=. | Rejects the combination with a hard error. | FIXED takes its value from the previous step; scaling it by an amplitude is not ported. |
 | ELSE first requested in a later nonlinear step | Solves the steps before it, then stops with exit status 201 ("in nonlinear calculations energy output requests, if any, must be specified in the first step"), keeping their output. | Rejects the deck when reading it, with the same reason and the number of the step, before any step is solved. | The deck cannot run to its end in either solver; ccx-rs reports it before solving, as it does for other input it does not run. |
 | An element in two CENTRIF loads | Applies one of them, the last in the order of the set names (mafillsm.f), and prints the first as CENT (printoutelem.f). A repeated CENTRIF line on the same set counts as a second load if its axis differs, or if its point lies beyond the old point in the axis direction (bodyadd.f); a load removed by OP=NEW still counts. | Rejects the deck with a hard error naming the element. | Which load ccx applies depends on set-name order, and the force and the CENT output disagree. |

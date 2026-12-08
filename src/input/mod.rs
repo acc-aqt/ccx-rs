@@ -5,6 +5,7 @@
 
 mod cards;
 mod contact;
+mod couplings;
 mod equations;
 mod history;
 mod hyperelastic;
@@ -84,8 +85,10 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
     let mut heading = Vec::new();
     let mut seen_step = false;
     let mut changes = contact::ChangeCards::default();
+    let mut couplings = couplings::CouplingSequence::default();
     let mut cards = Vec::new();
     for card in cards::read_cards(source, path, log)? {
+        couplings.next(&card)?;
         if let Some(read) = changes.reader_of(&card.keyword) {
             cards.push((100, read, card));
             continue;
@@ -112,6 +115,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
             cards.push((order, read, card));
         }
     }
+    couplings.finish()?;
     cards.sort_by_key(|(order, ..)| *order);
     let mut reader = DeckReader {
         model: Model::default(),
@@ -122,6 +126,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         diagnostics: log.clone(),
         nonlinear_only: None,
         changing: None,
+        coupling: None,
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -141,6 +146,7 @@ fn before_first_step(keyword: &str) -> Option<&'static str> {
         "*SURFACEBEHAVIOR" => Some("*SURFACE BEHAVIOR"),
         "*FRICTION" => Some("*FRICTION"),
         "*CONTACTPAIR" => Some("*CONTACT PAIR"),
+        "*COUPLING" => Some("*COUPLING"),
         _ => None,
     }
 }
@@ -267,6 +273,8 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*FRICTION", 75, DeckReader::read_friction),
     Keyword::ordered("*AMPLITUDE", 80, DeckReader::read_amplitude),
     Keyword::ordered("*CONTACTPAIR", 90, DeckReader::read_contact_pair),
+    Keyword::ordered("*COUPLING", 95, DeckReader::read_coupling),
+    Keyword::ordered("*KINEMATIC", 95, DeckReader::read_kinematic),
     Keyword::ordered("*CHANGEFRICTION", 100, DeckReader::read_change_friction),
     Keyword::ordered(
         "*CHANGESURFACEBEHAVIOR",
@@ -351,6 +359,8 @@ struct DeckReader {
     /// The surface interaction the last `*CHANGE FRICTION` or `*CHANGE SURFACE BEHAVIOR`
     /// card names, by its index in the model.
     changing: Option<usize>,
+    /// The last `*COUPLING` card, until the card after it is read.
+    coupling: Option<couplings::CouplingCard>,
 }
 
 /// `*DISTRIBUTION`: one set of rectangular axes per data line, the first being the default.
@@ -492,6 +502,9 @@ mod tests {
         assert!(order("*ORIENTATION") < order("*TIE"));
         assert!(order("*TIE") < order("*SURFACEINTERACTION"));
         assert!(order("*AMPLITUDE") < order("*STEP"));
+        assert!(order("*CONTACTPAIR") < order("*COUPLING"));
+        assert_eq!(order("*COUPLING"), order("*KINEMATIC"));
+        assert!(order("*COUPLING") < order("*BOUNDARY"));
         assert_eq!(order("*STATIC"), order("*ENDSTEP"));
     }
 

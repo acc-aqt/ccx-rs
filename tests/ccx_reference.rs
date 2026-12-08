@@ -1058,3 +1058,18 @@ fn benchmark_rigid_end_moment_matches_ccx() {
     common::assert_deck_matches_ccx("rigid_end_moment_c3d20r_n2");
     common::assert_deck_matches_ccx("rigid_end_moment_c3d8_n4");
 }
+
+/// Moments on the DOFs 4 and 6 of the reference node, then its DOFs 1 to 5 fixed in one
+/// range and a rotation on DOF 6; `REF NODE=` is a node set, and the reference node, which
+/// belongs to no element, is printed.
+#[test]
+fn a_kinematic_coupling_loaded_and_turned_through_its_reference_node_matches_ccx() {
+    common::assert_deck_matches_ccx("kinematic_coupling_moment");
+}
+
+/// A surface of nodes that follows the reference node in two local directions of a
+/// rectangular orientation with an extra rotation.
+#[test]
+fn a_kinematic_coupling_in_the_local_directions_of_an_orientation_matches_ccx() {
+    common::assert_deck_matches_ccx("kinematic_coupling_oriented");
+}
