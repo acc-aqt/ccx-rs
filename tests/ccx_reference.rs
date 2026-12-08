@@ -1073,3 +1073,11 @@ fn a_kinematic_coupling_loaded_and_turned_through_its_reference_node_matches_ccx
 fn a_kinematic_coupling_in_the_local_directions_of_an_orientation_matches_ccx() {
     common::assert_deck_matches_ccx("kinematic_coupling_oriented");
 }
+
+/// A beam bent through a kinematic coupling that keeps its end face plane
+/// (bench/benchmarks.py).
+#[test]
+fn benchmark_coupling_end_moment_matches_ccx() {
+    common::assert_deck_matches_ccx("coupling_end_moment_c3d20r_n2");
+    common::assert_deck_matches_ccx("coupling_end_moment_c3d8_n4");
+}

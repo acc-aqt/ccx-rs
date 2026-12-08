@@ -300,6 +300,94 @@ class RigidEndMoment(Benchmark):
         }
 
 
+class CouplingEndMoment(Benchmark):
+    """Beam bent by a moment on DOF 6 of the reference node of a kinematic coupling.
+
+    The beam of the cantilever benchmark, x in [0, L], y in [-H/2, H/2], z in [0, B], with
+    nu = 0.3. Its end face x = L follows the reference node at the centre of the face in DOF 1
+    only (*COUPLING with *KINEMATIC, one line `1`): the face stays plane and is free to change
+    its shape. The moment M about z acts on DOF 6 of the reference node; its DOF 4, the
+    rotation about the beam axis, moves no node of the face and is fixed (ccx 2.24 keeps it
+    as an unknown without stiffness). The root x = 0 is held along x, and the two ends of its
+    neutral axis in y and z. Both ends then fit pure bending with its anticlastic curvature,
+    with zs = z - B/2:
+      sxx = -M y / I,  u = -k x y,  v = k x^2 / 2 + nu k (y^2 - zs^2) / 2,  w = nu k y zs,
+      k = M / (E I),  I = B H^3 / 12.
+    Quantities: the rotation of the end face, from the mean .frd u of its top fibre,
+    k L = -u / (H/2); the deflection of the end of the neutral axis, k L^2 / 2; the mean .frd
+    nodal sxx on the top fibre of the root, -M H / (2 I). The displacement is quadratic, so
+    the quadratic elements reproduce it to print precision on every mesh.
+    """
+
+    name = "coupling_end_moment"
+    quantities = {
+        "end_rotation": "displacement",
+        "end_deflection": "displacement",
+        "fibre_stress": "stress",
+    }
+    L, H, B = 5.0, 1.0, 1.0
+    E, NU, M = 210000.0, 0.3, 100.0
+
+    def exact(self):
+        curvature = self.M / (self.E * self.B * self.H**3 / 12)
+        return {
+            "end_rotation": curvature * self.L,
+            "end_deflection": curvature * self.L**2 / 2,
+            "fibre_stress": -self.E * curvature * self.H / 2,
+        }
+
+    def case(self, kind, level):
+        L, H, B = self.L, self.H, self.B
+        m = meshing.block(kind, (5 * level, level, level), (L, H, B), origin=(0.0, -H / 2, 0.0))
+        root = m.nodes_where(lambda x, y, z: _close(x, 0))
+        axis = [m.node_at((0.0, 0.0, z)) for z in (0.0, B)]
+        end = m.faces_where(lambda x, y, z: _close(x, L))
+        top_root = m.nodes_where(lambda x, y, z: _close(x, 0) and _close(y, H / 2))
+        top_end = m.nodes_where(lambda x, y, z: _close(x, L) and _close(y, H / 2))
+        reference = max(m.nodes) + 1
+        lines = [
+            f"** Beam with a kinematic coupling on its end face, {kind}, level {level}: moment "
+            f"M={self.M:g} about z on DOF 6 of the reference node"
+        ]
+        lines += m.inp_lines()
+        lines += ["*NODE", f"{reference},{L:.12g},0,{B / 2:.12g}"]
+        lines += _nset("ROOT", root) + _nset("AXIS", axis)
+        lines += ["*SURFACE,NAME=END"] + [f"{f.element},S{f.number}" for f in end]
+        lines += _material(self.E, self.NU)
+        lines += [
+            "*BOUNDARY",
+            "ROOT,1,1",
+            "AXIS,2,3",
+            f"{reference},4,4",
+            f"*COUPLING,REF NODE={reference},SURFACE=END,CONSTRAINT NAME=PLANE",
+            "*KINEMATIC",
+            "1",
+            "*STEP",
+            "*STATIC",
+            "*CLOAD",
+            f"{reference},6,{self.M:.12g}",
+            "*NODE FILE",
+            "U",
+            "*EL FILE",
+            "S",
+            "*END STEP",
+            "",
+        ]
+        probes = {"top_root": top_root, "top_end": top_end, "axis_end": m.node_at((L, 0.0, 0.0))}
+        return Case(self.name, kind, level, H / level, m.dof, "\n".join(lines), probes)
+
+    def extract(self, case, dat, frd):
+        displacement = outputs.frd_field(frd, "DISP")
+        stress = outputs.frd_field(frd, "STRESS")
+        top_root, top_end = case.probes["top_root"], case.probes["top_end"]
+        along = sum(displacement[n][0] for n in top_end) / len(top_end)
+        return {
+            "end_rotation": -along / (self.H / 2),
+            "end_deflection": displacement[case.probes["axis_end"]][1],
+            "fibre_stress": sum(stress[n][0] for n in top_root) / len(top_root),
+        }
+
+
 class ElasticaCantilever(Benchmark):
     """Large deflection (NLGEOM) of a cantilever under a tip load of fixed direction.
 
@@ -1870,6 +1958,7 @@ BENCHMARKS = {
         CantileverSections(),
         ConcentricCylinders(),
         ConcentricCylindersOuterSlave(),
+        CouplingEndMoment(),
         ElasticaCantilever(),
         GravityBar(),
         Hertz(),

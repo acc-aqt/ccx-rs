@@ -497,6 +497,58 @@ fn a_moment_on_the_rotation_node_of_a_rigid_end_face_bends_a_cantilever_as_beam_
     assert!((deflection - rotation).abs() < 1e-6);
 }
 
+/// Mean nodal displacement (.frd) in direction `component` over the nodes whose coordinates
+/// satisfy `select`.
+fn mean_displacement(frd: &FrdFile, component: usize, select: impl Fn([f64; 3]) -> bool) -> f64 {
+    let displacement = frd.result(1, "DISP");
+    let picked: Vec<usize> = frd
+        .nodes
+        .iter()
+        .filter(|n| select([n.values[0], n.values[1], n.values[2]]))
+        .map(|n| n.node)
+        .collect();
+    assert!(!picked.is_empty(), "no node selected");
+    let rows = displacement.rows.iter();
+    let rows = rows.filter(|r| picked.contains(&r.node));
+    rows.map(|r| r.values[component]).sum::<f64>() / picked.len() as f64
+}
+
+/// Relative errors of the rotation of the end face, the deflection of the end of the neutral
+/// axis and the fibre stress of the beam of the rigid-end benchmark, with nu = 0.3, bent by
+/// the moment M = 100 on DOF 6 of the reference node of a kinematic coupling that keeps the
+/// end face plane. Pure bending with the curvature M / (E I), as above.
+fn coupling_end_moment(name: &str) -> (f64, f64, f64) {
+    let out = run(name);
+    let along = mean_displacement(&out.frd, 0, |[x, y, _]| close(x, 5.0) && close(y, 0.5));
+    let deflection = mean_displacement(&out.frd, 1, |[x, y, z]| {
+        close(x, 5.0) && close(y, 0.0) && close(z, 0.0)
+    });
+    let stress = mean_sxx(&out.frd, |[x, y, _]| close(x, 0.0) && close(y, 0.5));
+    (
+        relative_error(-along / 0.5, RIGID_END_ROTATION),
+        relative_error(deflection, RIGID_END_DEFLECTION),
+        relative_error(stress, RIGID_END_FIBRE_STRESS),
+    )
+}
+
+#[test]
+fn a_moment_on_dof_6_of_the_reference_node_of_a_kinematic_coupling_bends_a_beam_as_beam_theory_says()
+ {
+    // Quadratic elements hold the quadratic displacement of pure bending: print precision.
+    let (rotation, deflection, stress) = coupling_end_moment("coupling_end_moment_c3d20r_n2");
+    assert!(rotation.abs() < 1e-5, "rotation error {rotation}");
+    assert!(deflection.abs() < 1e-5, "deflection error {deflection}");
+    assert!(stress.abs() < 1e-4, "fibre stress error {stress}");
+
+    // C3D8 is too stiff in bending, by 3 % at four elements through the depth.
+    let (rotation, deflection, _) = coupling_end_moment("coupling_end_moment_c3d8_n4");
+    assert!(
+        rotation < 0.0 && rotation > -0.04,
+        "rotation error {rotation}"
+    );
+    assert!((deflection - rotation).abs() < 1e-3);
+}
+
 /// Hertz contact of a sphere (R = 10) on a flat of the same material (E = 210000, nu = 0.3)
 /// under F = 15: with E* = E / (2 (1 - nu^2)), a^3 = 3 F R / (4 E*) and
 /// p0 = 3 F / (2 pi a^2).
