@@ -111,6 +111,28 @@ fn c3d10_cantilever_with_one_cell_through_the_depth_is_within_one_percent() {
     assert!(root.abs() < 0.05, "root stress error {root}");
 }
 
+/// The cantilever with its end shear on a reference node, coupled to the end face with the
+/// consistent nodal loads of the shear as weights: the reference node has the Timoshenko
+/// deflection, and the root carries the load.
+#[test]
+fn a_cantilever_loaded_through_a_reference_node_matches_timoshenko() {
+    let deflection = |name: &str| {
+        let out = run(name);
+        let reference = &out.dat.block(0, "displacements (vx,vy,vz)", "REF").rows;
+        let total = &out.dat.block(0, "total force (fx,fy,fz)", "ROOT").rows[0].values;
+        assert!(
+            (total[1] + 100.0).abs() < 1e-4,
+            "root reaction {total:?} must balance P"
+        );
+        relative_error(reference[0].values[1], CANTILEVER_TIP)
+    };
+
+    let tip = deflection("coupled_cantilever_c3d20r_n2");
+    assert!(tip.abs() < 1e-4, "C3D20R tip error {tip}");
+    let tip = deflection("coupled_cantilever_c3d8_n4");
+    assert!(tip.abs() < 0.035, "C3D8 tip error {tip}");
+}
+
 /// Elastica of a cantilever under a tip load of fixed direction with P L^2 / (E I) = 2
 /// (Bisshopp and Drucker 1945, tabulated by Mattiasson 1981): v/L = 0.49346, u/L = -0.16064.
 /// L = 10; the slender solid beam (L/H = 20) adds about 0.2% of shear and extension.

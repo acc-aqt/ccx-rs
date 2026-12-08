@@ -142,13 +142,15 @@ class Cantilever(Benchmark):
         lines += m.inp_lines()
         lines += _nset("ROOT", root) + _nset("TIPLINE", tip_line)
         lines += self.model_extras(m)
+        loads = {n: f[1] for n, f in sorted(loads.items()) if f[1] != 0.0}
+        lines += self.end_shear_model(m, loads)
         lines += _material(self.E, 0.0)
         lines += ["*STEP", "*STATIC", "*BOUNDARY"]
         for n in sorted(root):
             lines.append(f"{n},1,1,{self.root_ux(m.nodes[n][1]):.12g}")
             lines += [f"{n},2,2,0.", f"{n},3,3,0."]
         lines.append("*CLOAD")
-        lines += [f"{n},2,{f[1]:.12g}" for n, f in sorted(loads.items()) if f[1] != 0.0]
+        lines += self.end_shear_loads(m, loads)
         lines += [
             "*NODE PRINT,NSET=TIPLINE",
             "U",
@@ -167,17 +169,29 @@ class Cantilever(Benchmark):
     def model_extras(self, m):
         return []
 
+    def end_shear_model(self, m, loads):
+        """The model cards that carry the end shear, given as its consistent nodal `loads`
+        (node -> force along y)."""
+        return []
+
+    def end_shear_loads(self, m, loads):
+        """The *CLOAD lines of the end shear."""
+        return [f"{n},2,{f:.12g}" for n, f in loads.items()]
+
     def step_extras(self):
         return []
 
     def extract(self, case, dat, frd):
         tip = outputs.dat_block(dat, "displacements (vx,vy,vz) for set TIPLINE")
-        stress = outputs.frd_field(frd, "STRESS")
-        top = case.probes["top_root"]
         return {
             "tip_deflection": sum(r[1] for r in tip.rows) / len(tip.rows),
-            "root_stress": sum(stress[n][0] for n in top) / len(top),
+            "root_stress": self.root_stress(case, frd),
         }
+
+    def root_stress(self, case, frd):
+        stress = outputs.frd_field(frd, "STRESS")
+        top = case.probes["top_root"]
+        return sum(stress[n][0] for n in top) / len(top)
 
 
 class CantileverSections(Cantilever):
@@ -214,6 +228,49 @@ class CantileverSections(Cantilever):
         )
         _, _, shear, _, bending = outputs.dat_block(dat, title).rows[0]
         return {"cut_shear_force": shear, "cut_bending_moment": bending}
+
+
+class CoupledCantilever(Cantilever):
+    """The Timoshenko cantilever loaded through a reference node (*DISTRIBUTING COUPLING).
+
+    Same beam, mesh and supports as `Cantilever`. The end shear P is one force on a reference
+    node beside the beam, the node of a DCOUP3D element. The coupling lists the nodes of the
+    end face with the consistent nodal loads of the parabolic shear, divided by P, as their
+    weights w_i (they sum to 1; the corner nodes of the quadratic faces have negative ones).
+    Its three MPCs, sum w_i u_i = u_ref per direction, pass the force on to the nodes as
+    P w_i, which are the nodal loads of `Cantilever`: the two models have the same solution.
+
+    The tip deflection is the displacement of the reference node, read from the .dat file: the
+    weighted mean of the end face. With nu = 0 the exact v does not depend on y, so its mean
+    with any weights that sum to 1 is the Timoshenko deflection v(L). The root stress is that
+    of `Cantilever`.
+    """
+
+    name = "coupled_cantilever"
+
+    def end_shear_model(self, m, loads):
+        reference = max(m.nodes) + 1
+        lines = [
+            "*NODE,NSET=REF",
+            f"{reference},{self.L + self.H:.12g},0,{self.B / 2:.12g}",
+            "*ELEMENT,TYPE=DCOUP3D,ELSET=EREF",
+            f"{len(m.elements) + 1},{reference}",
+            "*DISTRIBUTING COUPLING,ELSET=EREF",
+        ]
+        return lines + [f"{n},{f / self.P:.12g}" for n, f in loads.items()]
+
+    def end_shear_loads(self, m, loads):
+        return [f"{max(m.nodes) + 1},2,{self.P:.12g}"]
+
+    def step_extras(self):
+        return ["*NODE PRINT,NSET=REF", "U"]
+
+    def extract(self, case, dat, frd):
+        (reference,) = outputs.dat_block(dat, "displacements (vx,vy,vz) for set REF").rows
+        return {
+            "tip_deflection": reference[1],
+            "root_stress": self.root_stress(case, frd),
+        }
 
 
 class ElasticaCantilever(Benchmark):
@@ -1786,6 +1843,7 @@ BENCHMARKS = {
         CantileverSections(),
         ConcentricCylinders(),
         ConcentricCylindersOuterSlave(),
+        CoupledCantilever(),
         ElasticaCantilever(),
         GravityBar(),
         Hertz(),

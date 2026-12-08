@@ -239,6 +239,14 @@ EXCEPTIONS = {
     "With unrounded literals the rates are 1.31, 1.64, 1.82, 1.91 rising toward 2 and the error "
     "at n=32 is 0.017%",
 }
+# The coupled cantilever has the nodal loads of the cantilever, so its solution and exceptions.
+EXCEPTIONS.update(
+    {
+        ("coupled_cantilever", kind, quantity): reason
+        for (benchmark, kind, quantity), reason in list(EXCEPTIONS.items())
+        if benchmark == "cantilever"
+    }
+)
 
 # benchmark -> relative part of the gate in the .frd ERROR block, where it is not the plain 1e-6.
 # Each entry is a [[tolerance_decisions]] entry of docs/ccx-notes.toml.

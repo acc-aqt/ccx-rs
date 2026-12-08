@@ -1036,6 +1036,14 @@ fn a_distributing_coupling_with_unequal_weights_matches_ccx() {
     common::assert_deck_matches_ccx("distcoup_weights");
 }
 
+/// The cantilever loaded through the reference node of a `*DISTRIBUTING COUPLING`, with
+/// negative weights on the corner nodes of the C3D20R faces.
+#[test]
+fn benchmark_coupled_cantilevers_match_ccx() {
+    common::assert_deck_matches_ccx("coupled_cantilever_c3d20r_n2");
+    common::assert_deck_matches_ccx("coupled_cantilever_c3d8_n4");
+}
+
 /// Two concentric cylinders tied on a curved interface, with meshes that do not match
 /// around it; on C3D8 through `POSITION TOLERANCE`.
 #[test]
