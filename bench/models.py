@@ -3,6 +3,7 @@
 Each benchmark in MEDIA gets model_<benchmark>.png (PyVista, off-screen), deform_<benchmark>.gif
 and refine_<benchmark>.gif (cgx 2.24 frames assembled by ImageMagick) in the report's plots
 folder. Every benchmark of the registry is either in MEDIA or in SKIPPED with a reason.
+cantilever_circle, which runs no C3D8, gets deform_cantilever_circle.gif from its own steps.
 Run through `python3 bench/report.py --rerun accuracy,models` (see the report script header).
 """
 
@@ -60,7 +61,7 @@ MEDIA = {
 }
 
 SKIPPED = {
-    "cantilever_circle": "NLGEOM: the deformation GIF scales a linear displacement field",
+    "cantilever_circle": "NLGEOM on quadratic elements: render_roll_up_gif shows its steps instead",
     "cantilever_sections": "same model as cantilever (one extra print request)",
     "concentric_cylinders": "same shape as lame, in two bodies",
     "concentric_cylinders_outer_slave": "same shape as lame, in two bodies",
@@ -115,6 +116,7 @@ def render_all(plots, accuracy_rows, cgx):
         render_model_picture(benchmark, plots)
         render_deformation_gif(benchmark, plots, cgx)
         render_refinement_gif(benchmark, plots, labels[benchmark], cgx)
+    render_roll_up_gif(plots, cgx)
 
 
 def media_case(benchmark):
@@ -175,16 +177,76 @@ def deformation_script(camera, factors, mises_max):
     return "\n".join(lines + ["quit"]) + "\n"
 
 
+ROLL_UP = "cantilever_circle"
+ROLL_UP_SECONDS = 4.0
+# The arc rises to three quarters of the beam's length above it: seen from the top and
+# shrunk, the whole roll-up stays in the window.
+ROLL_UP_CAMERA = (*TOP, "zoom 0.65")
+
+
+def render_roll_up_gif(plots, cgx):
+    """deform_cantilever_circle.gif: the coarsest C3D20R mesh at the end of every step, at true
+    scale and coloured by von Mises: the cantilever rolls up into a circle, pausing where a
+    step holds it."""
+    benchmark = BENCHMARKS[ROLL_UP]
+    case = benchmark.case("C3D20R", 1)
+    case.deck = with_file_output(case.deck)
+    turns = roll_up_turns(case.deck, benchmark.STEPS)
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        _, frd, _ = accuracy.run_solver(CCX_RS, case, work)
+        mises_max = _round_up(_max_von_mises(frd, step=len(turns)))
+        stresses = [n for n, block in enumerate(frd, 1) if block.title.endswith(" STRESS")]
+        run_batch(cgx, roll_up_script(ROLL_UP_CAMERA, stresses, mises_max), work)
+        frames = []
+        for png, turn in zip(sorted(work.glob("frame_*.png")), [0.0, *turns], strict=True):
+            frames.append(work / f"labelled_{png.name}")
+            _label_frame(png, f"end face turned by {360 * turn:.0f}° (true scale)", frames[-1])
+        plots.mkdir(parents=True, exist_ok=True)
+        assemble_gif(frames, plots / f"deform_{ROLL_UP}.gif", seconds=ROLL_UP_SECONDS)
+
+
+def with_file_output(deck):
+    """The deck with U and S written to the .frd at the end of every step."""
+    request = "*NODE FILE,FREQUENCY=1000\nU\n*EL FILE,FREQUENCY=1000\nS\n*END STEP"
+    return deck.replace("*END STEP", request)
+
+
+def roll_up_turns(deck, rotating_steps):
+    """The part of the full circle reached at the end of every step of a cantilever_circle
+    deck: a step that repeats the *BOUNDARY card of the one before holds the end face."""
+    turns, turned, last = [], 0, None
+    for step in deck.split("*STEP")[1:]:
+        boundary = step.split("*BOUNDARY\n")[1].split("*")[0]
+        turned += boundary != last
+        last = boundary
+        turns.append(turned / rotating_steps)
+    return turns
+
+
+def roll_up_script(camera, stress_datasets, mises_max):
+    """cgx batch script writing frame_00.png of the undeformed mesh and frame_<i>.png of the
+    deformed mesh at the end of step i at true scale, coloured by von Mises on a fixed range.
+    stress_datasets are the numbers of the STRESS datasets of job.frd, one per step; cgx
+    deforms the mesh by the displacements of the same step."""
+    lines = ["read job.frd", "view elem", *camera, f"ds {stress_datasets[0]} e 7"]
+    lines += [*fixed_range(mises_max), "view disp", "anim tune 0", "hcpy png frame_00"]
+    lines.append("anim tune 1")
+    for step, dataset in enumerate(stress_datasets, 1):
+        lines += [f"ds {dataset} e 7", f"hcpy png frame_{step:02d}"]
+    return "\n".join(lines + ["quit"]) + "\n"
+
+
 def _max_displacement(frd):
     return max(math.hypot(*row[:3]) for row in frd_field(frd, "DISP").values())
 
 
-def _max_von_mises(frd):
+def _max_von_mises(frd, step=1):
     return max(
         math.sqrt(
             0.5 * ((xx - yy) ** 2 + (yy - zz) ** 2 + (zz - xx) ** 2) + 3 * (xy**2 + yz**2 + zx**2)
         )
-        for xx, yy, zz, xy, yz, zx in frd_field(frd, "STRESS").values()
+        for xx, yy, zz, xy, yz, zx in frd_field(frd, "STRESS", step).values()
     )
 
 

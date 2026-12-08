@@ -220,3 +220,37 @@ def test_size_lines_list_each_media_file_and_warn_about_gifs_over_1_mb(tmp_path)
         "deform_cantilever.gif  1500 kB  warning: GIF over 1 MB",
         "refine_cantilever.gif  800 kB",
     ]
+
+
+def test_roll_up_turns_count_the_rotating_steps_and_repeat_where_a_step_holds():
+    deck = BENCHMARKS["cantilever_circle"].case("C3D20R", 1).deck
+    turns = models.roll_up_turns(deck, rotating_steps=24)
+    assert len(turns) == 27
+    assert turns[:7] == pytest.approx([1 / 24, 2 / 24, 3 / 24, 4 / 24, 5 / 24, 0.25, 0.25])
+    assert turns[12:14] == [0.5, 0.5]
+    assert turns[-2:] == [1.0, 1.0]
+    assert turns == sorted(turns)
+
+
+def test_roll_up_deck_writes_displacements_and_stresses_at_the_end_of_every_step():
+    deck = models.with_file_output("*STEP\n*STATIC\n*END STEP\n*STEP\n*STATIC\n*END STEP\n")
+    step = "*STEP\n*STATIC\n*NODE FILE,FREQUENCY=1000\nU\n*EL FILE,FREQUENCY=1000\nS\n*END STEP\n"
+    assert deck == 2 * step
+
+
+def test_roll_up_script_shows_every_step_at_true_scale_on_one_colour_range():
+    lines = models.roll_up_script(("rot z", "frame"), [2, 5, 8], mises_max=6600.0).splitlines()
+    assert lines[0] == "read job.frd" and lines[-1] == "quit"
+    assert "min 0 i l" in lines and "max 6600 i l" in lines
+    start = lines.index("view disp")
+    assert lines[start + 1 : -1] == [
+        "anim tune 0",
+        "hcpy png frame_00",
+        "anim tune 1",
+        "ds 2 e 7",
+        "hcpy png frame_01",
+        "ds 5 e 7",
+        "hcpy png frame_02",
+        "ds 8 e 7",
+        "hcpy png frame_03",
+    ]
