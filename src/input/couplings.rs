@@ -294,7 +294,13 @@ fn distributed_moments(data: &DataLine) -> Result<std::ops::RangeInclusive<Dof>>
              are 1 to 6"
         )));
     }
-    Ok(first.max(4) as Dof..=last.max(0) as Dof)
+    if last < first {
+        return Err(data.error(format!(
+            "unsupported degree of freedom range {first}..{last} of *DISTRIBUTING: the last DOF \
+             is below the first"
+        )));
+    }
+    Ok(first.max(4) as Dof..=last as Dof)
 }
 
 /// The first and last DOF of a line of `*KINEMATIC`.

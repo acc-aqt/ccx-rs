@@ -227,6 +227,12 @@ fn what_a_distributing_coupling_asks_for_beyond_what_is_handled_is_an_error() {
             line(2),
         ),
         (
+            format!("{header}*DISTRIBUTING\n5,4\n"),
+            "unsupported degree of freedom range 5..4 of *DISTRIBUTING: the last DOF is below \
+             the first",
+            line(2),
+        ),
+        (
             format!("{header}*DISTRIBUTING\n4,6,1\n"),
             "*DISTRIBUTING: a line holds the first DOF and the last DOF only",
             line(2),
