@@ -302,6 +302,7 @@ pub struct Model {
     pub contact_pairs: Vec<ContactPair>,
     pub ties: Vec<Tie>,
     pub rigid_bodies: Vec<RigidBody>,
+    pub mean_rotations: Vec<MeanRotation>,
 }
 
 /// `*RIGID BODY`: the nodes move as one body with the reference node and the rotation node.
@@ -321,6 +322,16 @@ impl RigidBody {
         let nodes = self.nodes.iter().copied();
         nodes.filter(|&node| node != self.reference && node != self.rotation)
     }
+}
+
+/// `*MPC` MEANROT: the mean rotation of the nodes about an axis through their centre.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeanRotation {
+    /// The nodes whose mean rotation it is, in the order of the card.
+    pub nodes: Vec<NodeId>,
+    /// The last node of the card: its coordinates are the direction of the axis and its
+    /// DOF 1 holds the mean rotation, an angle.
+    pub axis_node: NodeId,
 }
 
 /// `*TIE`: the nodes of the slave surface (the first one on the card) are fixed to the master
@@ -516,6 +527,8 @@ pub enum ElementOutput {
     Centrifugal,
     /// ELSE: the element's internal energy, one row per element.
     InternalEnergy,
+    /// ENER: the internal energy per reference volume at the integration points.
+    EnergyDensity,
 }
 
 #[derive(Debug, Clone)]
@@ -527,8 +540,6 @@ pub struct ElementPrint {
     /// same whatever the value (printout.f).
     pub totals: Totals,
     /// `GLOBAL=YES`; otherwise elements with an orientation print in their material axes.
-    /// ENER: the internal energy per reference volume at the integration points.
-    EnergyDensity,
     pub global: bool,
 }
 

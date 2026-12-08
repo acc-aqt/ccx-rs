@@ -40,9 +40,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**107 of 643 CalculiX test decks** (16.6%) pass the gate against ccx 2.24 (108 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
+**109 of 643 CalculiX test decks** (17.0%) pass the gate against ccx 2.24 (110 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
 
-Supported: 3 of 20 analysis procedures, 9 of 68 element types and 53 of 155 keywords (45 of these items partially; 17 more keywords are accepted but have no effect).
+Supported: 3 of 20 analysis procedures, 9 of 68 element types and 54 of 155 keywords (46 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -146,7 +146,7 @@ Supported: 3 of 20 analysis procedures, 9 of 68 element types and 53 of 155 keyw
 </details>
 
 <details>
-<summary>Keywords: 53 of 155 supported</summary>
+<summary>Keywords: 54 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -250,7 +250,7 @@ Supported: 3 of 20 analysis procedures, 9 of 68 element types and 53 of 155 keyw
 | `*MODEL CHANGE` | Not supported |  | 10 | 6 |
 | `*MOHR COULOMB` | Partial | The friction angle and the dilation angle in degrees at one temperature, after the isotropic \*ELASTIC of the material and followed by \*MOHR COULOMB HARDENING. As in ccx the card makes every step nonlinear, under NLGEOM the law is evaluated at the logarithmic strain (no suite deck has that; a hand-written deck compares it with ccx 2.24), and the plastic strain is not kept from one increment to the next (ccx's routine never stores it), so that only the equivalent plastic strain carries the history, through the cohesion. Where the stress returns to the apex of the yield surface the tangent is ccx's, which has two wrong signs there (mohrcoulomb.f inverts a 3x3 matrix with them) and is not the derivative of the stress: such increments converge slowly or are cut back, as in ccx. A friction angle not between 0 and 90 degrees, a dilation angle not between -90 and 90 degrees, orthotropic or anisotropic \*ELASTIC, temperature tables and the material in a \*VISCO step are errors. | 2 | — |
 | `*MOHR COULOMB HARDENING` | Partial | The cohesion against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain, after the \*MOHR COULOMB of the material. Temperature tables are errors. | 2 | — |
-| `*MPC` | Not supported |  | 11 | 9 |
+| `*MPC` | Partial | MEANROT before the first step, in a deck whose steps do not iterate: each node three times in a row, then the axis node, over any number of lines. The coordinates of the axis node are the direction of the axis, which runs through the centre of the nodes; its DOF 1 holds their mean rotation about it, so a \*BOUNDARY there prescribes the angle and a \*CLOAD is a moment. One MPC with the coefficients of ccx usermpc.f from the input coordinates: sum of (a x p_i)/\|p_i\|^2 . (u_i - mean u) = n theta. As in ccx the dependent DOF is the largest coefficient of the first node that has one on a DOF without an earlier \*BOUNDARY or MPC. The axis node need not belong to an element; it is printed by \*NODE PRINT and, as in ccx, left out of the .frd. No STRAIGHT, PLANE, BEAM, DIST or USER, no node set in place of the nodes, no deck with a nonlinear step (NLGEOM, a nonlinear material or contact), no node with a \*TRANSFORM, no node listed twice, no node on the axis (ccx leaves it out with a warning) and no card for which no dependent DOF is left (ccx makes no MPC and warns). | 11 | — |
 | `*NETWORK MPC` | Not supported |  | 1 | 0 |
 | `*NO ANALYSIS` | Supported |  | 1 | — |
 | `*NODAL THICKNESS` | Not supported |  | 12 | 0 |
@@ -317,7 +317,7 @@ Supported: 3 of 20 analysis procedures, 9 of 68 element types and 53 of 155 keyw
 | Exact keyword matching | Matches keyword and parameter names as prefixes of the blank-stripped text: \*STATICS is read as \*STATIC, and Abaqus \*ELEMENT OUTPUT as \*ELEMENT. | Matches names exactly and rejects the rest. Parameter values keep ccx's prefix rules where ccx documents them (TYPE=ISO\*, ORTHO\*, ENGINEERING CONSTANTS\*, ANISO\*). | Prefix matching turns typos and foreign keywords into a different card without a word. |
 | Long real fields | Reads real numbers as 20 characters and silently truncates longer fields (-9.52380952380952e-05 becomes -9.52). | Reads the full field and warns, with file and line, that ccx would truncate it. | Silent truncation can change a value by orders of magnitude. The benchmark generators write at most 20 characters, so both solvers see the same model. |
 | \*EQUATION with a repeated DOF | A DOF that appears twice in one equation (and is not cascaded) gives unbalanced reactions. | Merges the terms and gives balanced reactions. | This is a ccx 2.24 defect. Such decks are not used in ccx comparisons. |
-| \*EQUATION cycles | Resolves mutually dependent equations by its cascade; a dependent coefficient that becomes zero gives a warning and is replaced by 1e-5 times the smallest coefficient. | Resolves them by Gauss-Jordan elimination like the cascade; a dependent coefficient that becomes zero is an error. | The substituted coefficient is arbitrary and makes the constraint meaningless. |
+| MPCs that depend on each other | Resolves mutually dependent MPCs by its cascade; a dependent coefficient that becomes zero gives a warning and is replaced by 1e-5 times the smallest coefficient. | Resolves them by Gauss-Jordan elimination like the cascade; a dependent coefficient that becomes zero is an error, in check mode too. | The substituted coefficient is arbitrary and makes the constraint meaningless. The suite deck beammrlinx_same (mean rotations and a mean-displacement coupling on the same nodes) is such a deck: its ccx 2.24 reactions are polluted, and it is listed in tests/suite/excluded.txt. |
 | \*TIE: the slave nodes that are not tied | Prints a warning per node and DOF and writes the nodes to the file jobname_WarnNodeMissTiedContact.nam. | Names them in at most three warnings per tie (no master face opposite, too far away, DOF already constrained) and writes no file. | The file is an input for a pre-processor, not a result; the warnings hold the same nodes. |
 | Cylindrical \*ORIENTATION | Supports \*ORIENTATION, SYSTEM=C. | Rejects SYSTEM=C; SYSTEM=R is supported, and so is \*TRANSFORM, TYPE=C for boundary conditions and loads. | A cylindrical material system needs a material matrix per integration point, which ccx-rs does not have yet. |
 | \*BOUNDARY, FIXED with AMPLITUDE= | Accepts FIXED together with AMPLITUDE=. | Rejects the combination with a hard error. | FIXED takes its value from the previous step; scaling it by an amplitude is not ported. |

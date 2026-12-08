@@ -172,6 +172,14 @@ The `*DISTRIBUTING COUPLING` card: it ties a weighted mean displacement of its n
 reference node.
 _Avoid_: distributing coupling
 
+**Mean rotation**:
+The `*MPC` MEANROT: it ties the mean rotation of its nodes about an axis to DOF 1 of the axis
+node.
+
+**Axis node**:
+The last node of a mean rotation: its coordinates are the direction of the axis and its DOF 1
+holds the angle.
+
 ## Coverage
 
 **Suite deck**:

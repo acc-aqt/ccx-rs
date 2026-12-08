@@ -122,6 +122,10 @@ note = "NEO HOOKE (C10, D1) and OGDEN with N=1 (mu1, alpha1, D1), at one tempera
 partial = true
 note = "N=2 (mu1, alpha1, mu2, alpha2, nu1, nu2), at one temperature. As in ccx the card makes every step nonlinear and switches NLGEOM on for every step. N=1 (ccx's default without N=), N=3, temperature tables and the material in a *VISCO step are errors."
 
+[items."*MPC"]
+partial = true
+note = "MEANROT before the first step, in a deck whose steps do not iterate: each node three times in a row, then the axis node, over any number of lines. The coordinates of the axis node are the direction of the axis, which runs through the centre of the nodes; its DOF 1 holds their mean rotation about it, so a *BOUNDARY there prescribes the angle and a *CLOAD is a moment. One MPC with the coefficients of ccx usermpc.f from the input coordinates: sum of (a x p_i)/|p_i|^2 . (u_i - mean u) = n theta. As in ccx the dependent DOF is the largest coefficient of the first node that has one on a DOF without an earlier *BOUNDARY or MPC. The axis node need not belong to an element; it is printed by *NODE PRINT and, as in ccx, left out of the .frd. No STRAIGHT, PLANE, BEAM, DIST or USER, no node set in place of the nodes, no deck with a nonlinear step (NLGEOM, a nonlinear material or contact), no node with a *TRANSFORM, no node listed twice, no node on the axis (ccx leaves it out with a warning) and no card for which no dependent DOF is left (ccx makes no MPC and warns)."
+
 [items."*NODE FILE"]
 partial = true
 note = "Outputs U and RF, with GLOBAL= and FREQUENCY=. No NSET, TIME POINTS or OUTPUT=."
@@ -282,10 +286,10 @@ why = "This is a ccx 2.24 defect. Such decks are not used in ccx comparisons."
 
 [[differences]]
 render = ["readme", "report"]
-what = "*EQUATION cycles"
-ccx = "Resolves mutually dependent equations by its cascade; a dependent coefficient that becomes zero gives a warning and is replaced by 1e-5 times the smallest coefficient."
-ccx_rs = "Resolves them by Gauss-Jordan elimination like the cascade; a dependent coefficient that becomes zero is an error."
-why = "The substituted coefficient is arbitrary and makes the constraint meaningless."
+what = "MPCs that depend on each other"
+ccx = "Resolves mutually dependent MPCs by its cascade; a dependent coefficient that becomes zero gives a warning and is replaced by 1e-5 times the smallest coefficient."
+ccx_rs = "Resolves them by Gauss-Jordan elimination like the cascade; a dependent coefficient that becomes zero is an error, in check mode too."
+why = "The substituted coefficient is arbitrary and makes the constraint meaningless. The suite deck beammrlinx_same (mean rotations and a mean-displacement coupling on the same nodes) is such a deck: its ccx 2.24 reactions are polluted, and it is listed in tests/suite/excluded.txt."
 
 [[differences]]
 render = ["readme", "report"]

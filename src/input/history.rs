@@ -588,6 +588,11 @@ impl StepHistory {
         Ok(())
     }
 
+    /// True if the `*BOUNDARY` cards read so far prescribe `dof` of `node`.
+    pub fn has_boundary(&self, node: NodeId, dof: Dof) -> bool {
+        self.loads.boundaries.contains(&(node, dof))
+    }
+
     /// Applies one load or boundary card. Only `*BOUNDARY` is allowed outside a step.
     pub fn apply(
         &mut self,
