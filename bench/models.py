@@ -106,8 +106,9 @@ SKIPPED = {
 def media_files(benchmark):
     """{file name: caption} of a benchmark's media, in the order the report shows them."""
     files = {f"model_{benchmark}.png": f"model of {benchmark}"}
-    if benchmark in MEDIA:
+    if benchmark in MEDIA or benchmark == ROLL_UP:
         files[f"deform_{benchmark}.gif"] = f"deformation of {benchmark}"
+    if benchmark in MEDIA:
         files[f"refine_{benchmark}.gif"] = f"mesh refinement of {benchmark}"
     return files
 
