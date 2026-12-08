@@ -35,6 +35,8 @@ DECKS = [
     ("lame", "C3D8", 4),
     ("lame", "C3D8", 8),
     ("lame_sphere", "C3D20", 2),
+    ("linked_bar", "C3D8", 2),
+    ("linked_bar", "C3D10", 1),
     ("mean_rotation_bending", "C3D20R", 2),
     ("mean_rotation_bending", "C3D8", 4),
     ("mean_rotation_roll", "C3D20R", 2),

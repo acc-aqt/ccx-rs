@@ -767,6 +767,119 @@ class MeanRotationRoll(RigidEndRoll):
         return {"section_rotation": axis[0]}
 
 
+class LinkedBar(Benchmark):
+    """A bar pulled through a rigid link whose far end is moved sideways, by *MPC BEAM and PLANE.
+
+    A bar of square section, x in [0, L], y and z in [-A/2, A/2], with u = 0 on its face
+    x = 0 and its axis held against moving across. A *MPC PLANE keeps the end face x = L
+    plane (the plane of its centre and two of its corners); a *MPC BEAM links the centre to
+    an anchor node outside the mesh at (L + a, 0, b). The anchor is pulled along the bar by the force F and moved across it by w
+    in four increments; the *STEP card has no NLGEOM, the *MPC cards switch it on. The link
+    keeps its length R = sqrt(a^2 + b^2), so it carries F along the bar whatever its slope,
+    and the plane end face spreads it evenly: the bar is in uniaxial stress, with the stretch
+    l of the St. Venant-Kirchhoff law under a dead load, E (l^2 - 1) / 2 l A^2 = F. The bar
+    end moves by (l - 1) L, the anchor by that plus sqrt(R^2 - (b + w)^2) - a, and the Cauchy
+    stress is F / (A^2 (1 - nu (l^2 - 1))), the force on the contracted section. Values: the
+    displacements of the bar end and of the anchor and the mean of sxx over the integration
+    points, all from the .dat. The homogeneous stretch is in every element type, so every
+    mesh is exact to the convergence of the iterations: the criterion is 1e-4 on every mesh,
+    with no rate.
+    """
+
+    name = "linked_bar"
+    quantities = {
+        "bar_stretch": "displacement",
+        "anchor_displacement": "displacement",
+        "bar_stress": "stress",
+    }
+    L, A = 4.0, 1.0
+    E, NU = 210000.0, 0.3
+    F = 24000.0
+    LINK = (2.0, 0.5)
+    W = 0.5
+    finest_limit = 1e-4
+    rate_criterion = False
+
+    def levels(self, kind):
+        return [1, 2]
+
+    def exact(self):
+        stretch = 1.0
+        for _ in range(50):
+            force = self.E * (stretch**2 - 1) / 2 * stretch * self.A**2
+            slope = self.E * (3 * stretch**2 - 1) / 2 * self.A**2
+            stretch -= (force - self.F) / slope
+        (a, b) = self.LINK
+        along = math.sqrt(a * a + b * b - (b + self.W) ** 2)
+        bar_stretch = (stretch - 1) * self.L
+        section = self.A**2 * (1 - self.NU * (stretch**2 - 1))
+        return {
+            "bar_stretch": bar_stretch,
+            "anchor_displacement": bar_stretch + along - a,
+            "bar_stress": self.F / section,
+        }
+
+    def case(self, kind, level):
+        L, A = self.L, self.A
+        (a, b) = self.LINK
+        divisions = (4 * level, 2 * level, 2 * level)
+        m = meshing.block(kind, divisions, (L, A, A), origin=(0.0, -A / 2, -A / 2))
+        end = m.nodes_where(lambda x, y, z: _close(x, L))
+        half = A / 2
+        # The centre is a node of the plane itself: as a node kept in the plane it would be
+        # the dependent DOF of one MPC and a term of the other.
+        plane = [m.node_at(point) for point in ((L, 0, 0), (L, half, -half), (L, half, half))]
+        others = sorted(node for node in end if node not in plane)
+        centre, root, beside = (m.node_at(point) for point in ((L, 0, 0), (0, 0, 0), (0, half, 0)))
+        anchor = max(m.nodes) + 1
+        lines = [
+            f"** Bar pulled through a rigid link, {kind}, level {level}: *MPC PLANE on the end "
+            "face, *MPC BEAM to the anchor, which is moved across"
+        ]
+        lines += m.inp_lines()
+        lines += ["*NODE", f"{anchor},{L + a:.12g},0,{b:.12g}"]
+        lines += _nset("FIXX", m.nodes_where(lambda x, y, z: _close(x, 0)))
+        lines += _nset("HANDLES", [centre, anchor])
+        lines += _material(self.E, self.NU)
+        lines += [
+            "*BOUNDARY",
+            "FIXX,1,1",
+            f"{root},2,3",
+            f"{beside},3,3",
+            f"{centre},2,3",
+            f"{anchor},2,2",
+        ]
+        lines += ["*MPC", "PLANE," + ",".join(map(str, plane)) + ","]
+        lines += meshing.id_lines(others)
+        lines += [
+            "*MPC",
+            f"BEAM,{anchor},{centre}",
+            "*STEP,INC=100",
+            "*STATIC",
+            "0.25,1.",
+            "*BOUNDARY",
+            f"{anchor},3,3,{self.W:.12g}",
+            "*CLOAD",
+            f"{anchor},1,{self.F:.12g}",
+            "*NODE PRINT,NSET=HANDLES,FREQUENCY=100",
+            "U",
+            "*EL PRINT,ELSET=EALL,FREQUENCY=100",
+            "S",
+            "*END STEP",
+            "",
+        ]
+        return Case(self.name, kind, level, A / (2 * level), m.dof, "\n".join(lines), {})
+
+    def extract(self, case, dat, frd):
+        (end, anchor) = outputs.dat_block(dat, "displacements (vx,vy,vz) for set HANDLES").rows
+        stresses = outputs.dat_block(dat, "stresses (elem, integ.pnt.,sxx").rows
+        return {
+            "bar_stretch": end[0],
+            "anchor_displacement": anchor[0],
+            "bar_stress": sum(row[0] for row in stresses) / len(stresses),
+        }
+
+
 class GravityBar(Benchmark):
     """Prismatic bar under self-weight, hanging from its x = L face, gravity along -x.
 
@@ -2284,6 +2397,7 @@ BENCHMARKS = {
         Lame(),
         LameSphere(),
         MeanRotationBending(),
+        LinkedBar(),
         MeanRotationRoll(),
         NafemsLE1(),
         NafemsLE10(),

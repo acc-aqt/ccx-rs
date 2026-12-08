@@ -70,6 +70,7 @@ SKIPPED = {
     "elastica_cantilever": "NLGEOM: the deformation GIF scales a linear displacement field",
     "hertz": "the contact zone is a tenth of the side of the model: the media would not show it",
     "inflated_cylinder": "NLGEOM: the deformation GIF scales a linear displacement field",
+    "linked_bar": "NLGEOM: the deformation GIF scales a linear displacement field",
     "mean_rotation_bending": "same shape as cantilever, with three nodes outside the mesh",
     "mean_rotation_roll": "NLGEOM: the deformation GIF scales a linear displacement field",
     "rigid_end_moment": "same shape as cantilever, with two nodes outside the mesh",

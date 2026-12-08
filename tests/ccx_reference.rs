@@ -1176,6 +1176,14 @@ fn a_rigid_body_in_an_nlgeom_step_after_a_linear_step_matches_ccx() {
     common::assert_deck_matches_ccx("rigid_body_nlgeom_after_linear");
 }
 
+/// A bar pulled through a `*MPC` BEAM link on its end face, which a `*MPC` PLANE keeps plane
+/// (bench/benchmarks.py).
+#[test]
+fn benchmark_linked_bar_matches_ccx() {
+    common::assert_deck_matches_ccx("linked_bar_c3d8_n2");
+    common::assert_deck_matches_ccx("linked_bar_c3d10_n1");
+}
+
 /// `*MPC` STRAIGHT with a node that is not on its line in the input: the violation is taken
 /// away in proportion to the step, and the step after starts from what it left.
 #[test]

@@ -543,6 +543,51 @@ fn the_mean_rotation_of_the_middle_section_of_the_rolled_up_cantilever_is_an_eig
     }
 }
 
+/// A bar of unit section and length 4 pulled by 24000 through a rigid link (`*MPC` BEAM) on
+/// the centre of its end face, which a `*MPC` PLANE keeps plane: uniaxial stress with the
+/// stretch λ of the St. Venant-Kirchhoff law, E·(λ² − 1)/2·λ = F. The far end of the link,
+/// 2 along and 0.5 across from the bar end, is moved across by another 0.5 and stays √4.25
+/// away. The Cauchy stress is the force on the section contracted by 1 − ν·(λ² − 1).
+#[test]
+fn a_bar_pulled_through_a_link_that_swings_stretches_as_the_closed_form_says() {
+    let (youngs_modulus, force): (f64, f64) = (210_000.0, 24_000.0);
+    let mut stretch: f64 = 1.0;
+    for _ in 0..50 {
+        let pull = youngs_modulus * (stretch * stretch - 1.0) / 2.0 * stretch;
+        let slope = youngs_modulus * (3.0 * stretch * stretch - 1.0) / 2.0;
+        stretch -= (pull - force) / slope;
+    }
+    let bar_end = (stretch - 1.0) * 4.0;
+    let anchor = bar_end + (4.25_f64 - 1.0).sqrt() - 2.0;
+    let stress = force / (1.0 - 0.3 * (stretch * stretch - 1.0));
+    for name in ["linked_bar_c3d8_n2", "linked_bar_c3d10_n1"] {
+        let out = run(name);
+        // The centre of the end face, then the anchor, which is no part of an element.
+        let moved = &out.dat.block(0, "displacements (vx,vy,vz)", "HANDLES").rows;
+        let points = &out
+            .dat
+            .block(
+                0,
+                "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
+                "EALL",
+            )
+            .rows;
+        let mut errors = vec![
+            relative_error(moved[0].values[0], bar_end),
+            relative_error(moved[1].values[0], anchor),
+        ];
+        errors.extend(
+            points
+                .iter()
+                .map(|point| relative_error(point.values[0], stress)),
+        );
+        let largest = errors
+            .iter()
+            .fold(0.0, |largest: f64, e| largest.max(e.abs()));
+        assert!(largest < 1e-5, "{name}: {largest:e}");
+    }
+}
+
 #[test]
 fn a_moment_on_the_rotation_node_of_a_rigid_end_face_bends_a_cantilever_as_beam_theory_says() {
     // Quadratic elements hold the quadratic displacement of pure bending: print precision.
