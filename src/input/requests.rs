@@ -94,17 +94,16 @@ impl DeckReader {
                 format!("{ENERGY_DENSITY}: element {id} has no *SOLID SECTION before this card")
             })?;
             let material = &self.model.materials[material];
-            match &material.law {
-                Some(LawDefinition::Elastic(_)) | None => {}
-                Some(law) => {
-                    return Err(format!(
-                        "{ENERGY_DENSITY} is supported for linear elastic material only, and material \
-                         {} of element {id} has {}",
-                        material.name,
-                        law.cards()
-                    ));
-                }
-            }
+            let has = match &material.law {
+                Some(LawDefinition::Elastic(_)) => continue,
+                Some(law) => law.cards(),
+                None => "no law",
+            };
+            return Err(format!(
+                "{ENERGY_DENSITY} is supported for linear elastic material only, and material \
+                 {} of element {id} has {has}",
+                material.name
+            ));
         }
         Ok(())
     }
