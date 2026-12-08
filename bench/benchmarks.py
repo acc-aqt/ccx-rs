@@ -76,6 +76,11 @@ def _close(a, b):
     return abs(a - b) < 1e-9
 
 
+# FREQUENCY of a print or file card that writes the last increment of a step only: a step
+# whose first attempt is cut back has more than one.
+STEP_END = 1000
+
+
 class Cantilever(Benchmark):
     """Timoshenko cantilever under a parabolic end shear (resultant P along +y).
 
@@ -278,6 +283,144 @@ class ElasticaCantilever(Benchmark):
             "tip_deflection": sum(r[1] for r in tip.rows) / len(tip.rows),
             "tip_shortening": sum(r[0] for r in tip.rows) / len(tip.rows),
         }
+
+
+class CantileverCircle(Benchmark):
+    """Cantilever bent into a circle (NLGEOM): the end face is turned to its place on the
+    circular arc and the bending moment that holds it there is compared with E I kappa.
+
+    Beam x in [0, L], y and z in [-H/2, H/2] (square section), nu = 0, root face x = 0
+    clamped. Bernoulli-Euler: a pure end moment M bends the beam to the constant curvature
+    kappa = M / (E I); its axis, of unchanged length, is the arc of `arc`, and
+    M = 2 pi E I / L closes it into a full circle. A dead *CLOAD couple does not stay a pure
+    moment under rotation, and under the moment as a follower pressure that varies over the
+    end face ccx 2.24 stops with too many cutbacks at about 75 degrees. So the rotation is
+    prescribed: every node of the end face goes to its place on the plane section at the
+    end of the arc. A *BOUNDARY value ramps along a straight line, so the full turn takes
+    STEPS steps of equal rotation. Quantities at a quarter, a half and a full circle:
+    - the bending moment, the sum of y RF_x over the root nodes (.dat), exact E I kappa;
+      it is the work-conjugate of the prescribed rotation, so it is classed as a
+      displacement;
+    - the deflection of mid span (mean u_y over the nodes x = L/2, y = 0), which no
+      boundary condition sets: (1 - cos(kappa L / 2)) / kappa.
+
+    ccx's convergence criteria leave the moment of this slender beam scattered by up to 1.5%
+    (the axial stiffness is (L/H)^2 times the bending stiffness). Each measured state is
+    therefore followed by a step that holds the end face: its iterations go on from the
+    converged state, and the values no longer depend on the path (measured on C3D20R: the
+    same to three digits with 12 and 24 steps, with 80 and 160 elements along the beam and
+    with one and two holding steps).
+
+    The closed form is beam theory, which the solid meets as far as the strain is small:
+    H kappa / 2 = pi H / L = 3.1% on the full circle. On C3D20R the moment is 0.06% high at
+    the quarter, 0.004% high at the half and 0.20% low at the full circle on every level,
+    and a quarter of that with H = 0.05, so the difference falls with (H/L)^2. Criterion:
+    the finest mesh within 1%; the rate is only reported.
+
+    Level n has 20 n cells along the beam and 2 x 2 across (one cell across leaves C3D20R
+    with zero-energy modes), since the section stays plane and only the arc needs resolving:
+    an element spans 18/n degrees of the full circle. The fully integrated elements are too
+    stiff at n = 1 (the moment of the full circle 8% high on C3D20) and converge to the
+    values of C3D20R with the fourth power of the element length. Linear elements lock at
+    this slenderness, and the iterations of C3D10 fail at n = 1 (cells of 10 : 1), so those
+    do not run.
+    """
+
+    name = "cantilever_circle"
+    TURNS = {"quarter": 0.25, "half": 0.5, "full": 1.0}
+    quantities = {
+        "moment_quarter": "displacement",
+        "moment_half": "displacement",
+        "moment_full": "displacement",
+        "mid_deflection_quarter": "displacement",
+        "mid_deflection_half": "displacement",
+        "mid_deflection_full": "displacement",
+    }
+    L, H = 10.0, 0.1
+    E = 210000.0
+    STEPS = 24
+    finest_limit = 0.01
+    rate_criterion = False
+
+    def levels(self, kind):
+        if kind not in meshing.QUADRATIC:
+            return []
+        return [2, 4] if kind == "C3D10" else [1, 2, 4]
+
+    def curvature(self, turn):
+        """Curvature of the arc that is `turn` of a full circle."""
+        return 2 * math.pi * turn / self.L
+
+    @staticmethod
+    def arc(s, kappa):
+        """(x, y) of the point at arc length s on the circle of curvature kappa that leaves
+        the origin along +x and bends towards +y: its tangent is (cos kappa s, sin kappa s)."""
+        return (math.sin(kappa * s) / kappa, (1 - math.cos(kappa * s)) / kappa) if s else (0.0, 0.0)
+
+    def exact(self):
+        stiffness = self.E * self.H**4 / 12
+        values = {}
+        for name, turn in self.TURNS.items():
+            kappa = self.curvature(turn)
+            values[f"moment_{name}"] = stiffness * kappa
+            values[f"mid_deflection_{name}"] = self.arc(self.L / 2, kappa)[1]
+        return values
+
+    def case(self, kind, level):
+        L, H = self.L, self.H
+        m = meshing.block(kind, (20 * level, 2, 2), (L, H, H), origin=(0.0, -H / 2, -H / 2))
+        root = m.nodes_where(lambda x, y, z: _close(x, 0))
+        end = sorted(m.nodes_where(lambda x, y, z: _close(x, L)))
+        mid = m.nodes_where(lambda x, y, z: _close(x, L / 2) and _close(y, 0))
+        lines = [
+            f"** Cantilever bent into a circle, {kind}, level {level}: clamped root, the end "
+            f"face turned to the arc in {self.STEPS} steps and held at a quarter, a half and "
+            "a full circle"
+        ]
+        lines += m.inp_lines()
+        lines += _nset("ROOT", root) + _nset("MID", mid)
+        lines += _material(self.E, 0.0)
+        lines += ["*BOUNDARY", "ROOT,1,3"]
+        measured, steps = {}, 0
+        for step in range(1, self.STEPS + 1):
+            turn = step / self.STEPS
+            angle, (xc, yc) = 2 * math.pi * turn, self.arc(L, self.curvature(turn))
+            name = next((n for n, t in self.TURNS.items() if _close(t, turn)), None)
+            for _ in range(2 if name else 1):
+                lines += ["*STEP,NLGEOM", "*STATIC", "*BOUNDARY"]
+                for n in end:
+                    x, y, _ = m.nodes[n]
+                    lines += [
+                        f"{n},1,1,{xc - y * math.sin(angle) - x:.12g}",
+                        f"{n},2,2,{yc + y * math.cos(angle) - y:.12g}",
+                        f"{n},3,3,0.",
+                    ]
+                lines += [
+                    f"*NODE PRINT,NSET=MID,FREQUENCY={STEP_END}",
+                    "U",
+                    f"*NODE PRINT,NSET=ROOT,FREQUENCY={STEP_END}",
+                    "RF",
+                    "*END STEP",
+                ]
+                steps += 1
+            if name:
+                measured[name] = steps - 1
+        probes = {"root": {n: m.nodes[n][1] for n in root}, "mid": mid, "measured": measured}
+        return Case(
+            self.name, kind, level, L / (20 * level), m.dof, "\n".join(lines + [""]), probes
+        )
+
+    def extract(self, case, dat, frd):
+        moved = outputs.dat_blocks(dat, "displacements (vx,vy,vz) for set MID")
+        forces = outputs.dat_blocks(dat, "forces (fx,fy,fz) for set ROOT")
+        root = case.probes["root"]
+        values = {}
+        for name, step in case.probes["measured"].items():
+            reactions = zip(forces[step].ids, forces[step].rows, strict=True)
+            values[f"moment_{name}"] = sum(root[n] * fx for (n,), (fx, _, _) in reactions)
+            deflections = [row[1] for row in moved[step].rows]
+            values[f"mid_deflection_{name}"] = sum(deflections) / len(deflections)
+        return values
 
 
 class GravityBar(Benchmark):
@@ -1694,6 +1837,73 @@ class NafemsR0031_1(Benchmark):
         }
 
 
+RIGID_ROTATION_AXIS = (1 / 3, 2 / 3, 2 / 3)
+RIGID_ROTATION_STEPS, RIGID_ROTATION_DEGREES = 24, 240.0
+
+
+def rotate_about_axis(point, axis, angle):
+    """`point` turned by `angle` (radians) about the unit vector `axis` through the origin
+    (Rodrigues): p cos + (axis x p) sin + axis (axis . p) (1 - cos)."""
+    c, s = math.cos(angle), math.sin(angle)
+    along = sum(a * p for a, p in zip(axis, point, strict=True))
+    cross = (
+        axis[1] * point[2] - axis[2] * point[1],
+        axis[2] * point[0] - axis[0] * point[2],
+        axis[0] * point[1] - axis[1] * point[0],
+    )
+    return tuple(c * point[i] + s * cross[i] + (1 - c) * along * axis[i] for i in range(3))
+
+
+def rigid_rotation(kind):
+    """Rigid-body rotation of a block under NLGEOM, which must leave it free of stress.
+
+    Block 2 x 1 x 1 with a corner at the origin, 2 x 2 x 2 cells (one cell across leaves a
+    C3D20R block held on one face with zero-energy modes). It turns about RIGID_ROTATION_AXIS
+    through the origin by RIGID_ROTATION_DEGREES in RIGID_ROTATION_STEPS equal steps of one
+    increment each: every step gives the nodes of the face x = 0 the displacements of the
+    rotation so far (a *BOUNDARY value ramps along a straight line, so the rotation cannot be
+    one step), the other nodes are free and have to follow. A last step holds the block; its
+    iterations go on from the converged state and take the strains down to round-off. With
+    steps of 40 degrees ccx 2.24 ends in another equilibrium with linear tetrahedra, with
+    steps of 15 degrees with linear wedges; steps of 10 degrees converge for every type.
+
+    This is not a `Benchmark`: its exact values are zero, so it has no relative error and
+    no refinement series. tests/analytical_benchmarks.rs checks the decks
+    (scripts/gen_benchmark_decks.py) against the rotation. Printed after every step: U of all
+    nodes and RF of the held nodes; after the last one also S and E of all integration points.
+    """
+    level = 2
+    m = meshing.block(kind, (level, level, level), (2.0, 1.0, 1.0))
+    held = sorted(m.nodes_where(lambda x, y, z: _close(x, 0)))
+    lines = [
+        f"** Rigid-body rotation, {kind}: the face x = 0 turns by "
+        f"{RIGID_ROTATION_DEGREES:g} degrees in {RIGID_ROTATION_STEPS} steps, then is held"
+    ]
+    lines += m.inp_lines()
+    lines += _nset("HELD", held)
+    lines += _material(210000.0, 0.3)
+    for step in range(1, RIGID_ROTATION_STEPS + 2):
+        turned = min(step, RIGID_ROTATION_STEPS) / RIGID_ROTATION_STEPS
+        angle = math.radians(RIGID_ROTATION_DEGREES) * turned
+        lines += ["*STEP,NLGEOM", "*STATIC", "*BOUNDARY"]
+        for n in held:
+            at = m.nodes[n]
+            to = rotate_about_axis(at, RIGID_ROTATION_AXIS, angle)
+            lines += [f"{n},{d + 1},{d + 1},{to[d] - at[d]:.12g}" for d in range(3)]
+        lines += [
+            f"*NODE PRINT,NSET=NALL,FREQUENCY={STEP_END}",
+            "U",
+            f"*NODE PRINT,NSET=HELD,FREQUENCY={STEP_END}",
+            "RF",
+            f"*NODE FILE,FREQUENCY={STEP_END}",
+            "U",
+        ]
+        if step > RIGID_ROTATION_STEPS:
+            lines += [f"*EL PRINT,ELSET=EALL,FREQUENCY={STEP_END}", "S,E"]
+        lines.append("*END STEP")
+    return Case("rigid_rotation", kind, level, 1.0 / level, m.dof, "\n".join(lines + [""]), {})
+
+
 BENCHMARKS = {
     b.name: b
     for b in (
@@ -1701,6 +1911,7 @@ BENCHMARKS = {
         CantileverSections(),
         ConcentricCylinders(),
         ConcentricCylindersOuterSlave(),
+        CantileverCircle(),
         ElasticaCantilever(),
         GravityBar(),
         Hertz(),

@@ -472,6 +472,38 @@ fn benchmark_elastica_cantilever_c3d20r_n2_nlgeom_matches_ccx() {
     common::assert_deck_matches_ccx("elastica_cantilever_c3d20r_n2");
 }
 
+/// The end face turned to the arc in 24 steps with three holding steps: 88 attempts, of which
+/// 19 are abandoned.
+#[test]
+fn benchmark_cantilever_circle_c3d20r_n1_matches_ccx_with_its_attempts_and_iterations() {
+    assert_deck_and_status_file_match_ccx("cantilever_circle_c3d20r_n1");
+}
+
+/// The stresses, strains and reactions of a rigid-body rotation are what the iterations left
+/// of zero, which no two solvers share, so the .dat cannot pass the gate. The displacements
+/// of the .frd and the status file are compared.
+#[test]
+fn benchmark_rigid_rotation_of_every_element_type_takes_the_attempts_and_iterations_of_ccx() {
+    for kind in [
+        "c3d8", "c3d8r", "c3d20", "c3d20r", "c3d4", "c3d10", "c3d6", "c3d15",
+    ] {
+        let name = format!("rigid_rotation_{kind}_n2");
+        let run = common::run_stored_deck(&name);
+        assert!(run.succeeded(), "{name}: {}", run.stderr);
+        let reference = |suffix: &str| {
+            std::fs::read_to_string(common::repo_path(&format!(
+                "tests/reference/{name}.{suffix}"
+            )))
+            .unwrap()
+        };
+        assert_eq!(run.sta_text(), reference("sta"), "{name}");
+        let stored = common::frd::parse(&reference("frd")).unwrap();
+        if let Err(e) = common::frd::compare(&run.frd(), &stored, common::GATE_RELATIVE) {
+            panic!("{name}: {e}");
+        }
+    }
+}
+
 #[test]
 fn benchmark_cantilever_c3d10_n1_matches_ccx() {
     common::assert_deck_matches_ccx("cantilever_c3d10_n1");

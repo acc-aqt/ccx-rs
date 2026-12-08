@@ -60,6 +60,7 @@ MEDIA = {
 }
 
 SKIPPED = {
+    "cantilever_circle": "NLGEOM: the deformation GIF scales a linear displacement field",
     "cantilever_sections": "same model as cantilever (one extra print request)",
     "concentric_cylinders": "same shape as lame, in two bodies",
     "concentric_cylinders_outer_slave": "same shape as lame, in two bodies",
