@@ -83,4 +83,4 @@ How to draft each section (`vPREV` is the previous release tag):
 
 Keep every section; write "None." under one that is empty.
 
-The 0.1.0 baseline entry is the exception to the heading: it has no epic link because it ships no epic, and its Coverage line has no old count or estimate.
+The 0.1.0 entry is the exception to the heading: it is the first release and folds in epics A, C, D and E, which were all merged before the first tag. Its heading has no epic link (the entry links the four epics in its text), and its Coverage line has no old count or estimate.
