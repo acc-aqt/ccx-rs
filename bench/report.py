@@ -316,10 +316,18 @@ def seconds(value):
     return "-" if v is None else f"{v:.3f}" if v < 10 else f"{v:.1f}"
 
 
+def reported_only(summary_row):
+    """A series without a rate or finest-mesh criterion: its ratio to the reference is the
+    result."""
+    return not summary_row["expected_rate"] and not summary_row["finest_limit"]
+
+
 def verdict(summary_row):
     criteria = truthy(summary_row["rate_ok"]) and truthy(summary_row["finest_ok"])
     if not truthy(summary_row["outputs_agree"]):
         return "FAIL (ccx mismatch)"
+    if reported_only(summary_row):
+        return "reported"
     if criteria:
         return "ok"
     return "waived" if summary_row["exception"] else "FAIL"
@@ -630,7 +638,9 @@ def accuracy_section(rows, summary, plots):
         'print-precision noise floor ("exact" = reproduced to print precision). Verdict: '
         "ok = rate within 0.3 of the expected order and finest error within the limit; "
         "waived = a documented element limitation (reasons below); a waiver never covers "
-        "ccx-rs vs ccx agreement.",
+        "ccx-rs vs ccx agreement; reported = a benchmark on the coarse meshes of its paper, "
+        'without a criterion: its ratio to the reference is the result (see "Distorted meshes '
+        'and locking").',
         "",
     ]
     body = [
@@ -643,7 +653,7 @@ def accuracy_section(rows, summary, plots):
             s["expected_rate"] or "-",
             s["observed_rate"],
             percent(s["finest_error"]),
-            f"{100 * float(s['finest_limit']):g}%",
+            f"{100 * float(s['finest_limit']):g}%" if s["finest_limit"] else "-",
             verdict(s),
         ]
         for s in summary
@@ -665,11 +675,12 @@ def accuracy_section(rows, summary, plots):
             body,
         )
     )
-    counts = {v: sum(1 for s in summary if verdict(s) == v) for v in ("ok", "waived")}
+    counts = {v: sum(1 for s in summary if verdict(s) == v) for v in ("ok", "waived", "reported")}
+    reported = f"{counts['reported']} reported, " if counts["reported"] else ""
     out += [
         "",
         f"{len(summary)} benchmark/element/quantity series: {counts['ok']} ok, "
-        f"{counts['waived']} waived, {len(summary) - sum(counts.values())} failed.",
+        f"{counts['waived']} waived, {reported}{len(summary) - sum(counts.values())} failed.",
         "",
         "### Waivers",
         "",
@@ -690,10 +701,159 @@ def accuracy_section(rows, summary, plots):
         ]
     out += ["", "### Convergence plots", ""]
     for benchmark in dict.fromkeys(r["benchmark"] for r in rows):
+        series = [r for r in rows if r["benchmark"] == benchmark]
+        if len({r["level"] for r in series}) < 2:
+            continue
         out += media_row(benchmark, plots)
         name = f"convergence_{benchmark}.png"
-        plot_convergence(benchmark, [r for r in rows if r["benchmark"] == benchmark], plots / name)
+        plot_convergence(benchmark, series, plots / name)
         out += [figure_link(plots, name, f"convergence of {benchmark}"), ""]
+    return out
+
+
+# The cases without a criterion, by table: (heading, {benchmark: name of the case in the table}).
+RATIO_TABLES = [
+    (
+        "MacNeal-Harder straight beam (6 x 1 x 1 cells)",
+        {f"mh_straight_beam_{s}": s for s in ("rectangular", "trapezoidal", "parallelogram")},
+    ),
+    (
+        "MacNeal-Harder curved beam (6 x 1 x 1 cells) and twisted beam (12 x 2 x 1 cells)",
+        {"mh_curved_beam": "curved", "mh_twisted_beam": "twisted"},
+    ),
+    (
+        "MacNeal-Harder thick cylinder (5 cells along the radius)",
+        {f"mh_cylinder_nu{d}": f"nu = 0.{d}" for d in ("49", "499", "4999")},
+    ),
+    ("Cook's membrane (n x n cells)", {"cooks_membrane": ""}),
+]
+OFF_REFERENCE = 0.1  # an element further than this from the reference is listed as a finding
+# Why the elements behave as the tables show. The numbers are those of the tables at the time
+# of writing; the tables are regenerated, this text is not.
+LOCKING_NOTES = [
+    "**Linear elements in bending (C3D8, C3D4, C3D6).** With one element across the section "
+    "they reach 0.6 to 25% of the tip displacement of the straight and the curved beam, on "
+    "the rectangular mesh as on the distorted ones, and 7 to 47% on the twisted beam: "
+    "constant or fully integrated linear strain cannot bend without shear (shear locking). "
+    "ccx's C3D8 is the plain isoparametric brick; the HEXA(8) of the paper (0.981 on the "
+    "rectangular beam, 0.069 on the trapezoidal one) is another formulation. ccx offers "
+    "C3D8I (incompatible modes) for bending, which ccx-rs does not have.",
+    "**C3D8R in bending.** One integration point at the centre sees no bending strain when "
+    "the section is one element deep, so the stiffness is that of ccx's hourglass control: "
+    "2 to 7% of the tip displacement on the straight and curved beam, 60 to 65% on the "
+    "twisted beam (two elements across the width). On Cook's membrane it needs n = 16 to come "
+    "within 4%.",
+    "**C3D20** reproduces the HEX20 of the paper to its three printed digits on the straight "
+    "beam (in-plane / out-of-plane 0.970 / 0.961 rectangular, 0.886 / 0.920 trapezoidal, "
+    "0.967 / 0.941 parallelogram) and the curved beam in plane (0.875), and is within 0.001 "
+    "of it on the twisted beam (0.991 / 0.995); out of plane the curved beam is at 0.930 "
+    "against 0.946 in the paper. "
+    "The trapezoidal mesh costs it 4 to 9% against the rectangular one.",
+    "**C3D20R** is not run on the straight beam: a row of single elements with 2 x 2 x 2 "
+    "integration has a zero-energy mode, the stiffness matrix is singular, and ccx-rs stops "
+    '(see "Singular models" below; the paper notes the same singularity for its HEX20(R)). '
+    "Where it runs it is the most accurate element of every case.",
+    "**Quadratic tetrahedra and wedges (C3D10, C3D15)** match C3D20 on the rectangular beam "
+    "(0.96 to 0.97) but lose most of it when the cells they split are distorted: 0.31 to 0.58 "
+    "on the trapezoidal mesh and 0.69 to 0.85 on the parallelogram mesh. On the curved and "
+    "twisted beam, where their curved edges follow the geometry, they stay within 11%.",
+    "**Nearly incompressible material.** C3D8 locks in volume: 0.845, 0.359 and 0.053 of the "
+    "bore displacement at nu = 0.49, 0.499 and 0.4999. C3D4 and C3D6 are at 0.62 to 0.79. "
+    "C3D20 holds 0.999 and 0.986 and falls to 0.879 at nu = 0.4999. The elements with reduced "
+    "integration (C3D8R 0.997, C3D20R 1.000) do not depend on the Poisson ratio, C3D10 and "
+    "C3D15 (0.999 falling to 0.997) hardly.",
+    "**Cook's membrane: skewed and tapered cells.** The quadratic elements are within 6% on "
+    "2 x 2 cells (the tetrahedra and wedges within 11%) and within 1.1% (2.2%) on 4 x 4. The "
+    "linear elements start at 0.20 to 0.48: C3D8 comes within 10% at n = 8, C3D8R at n = 16, "
+    "C3D4 and C3D6 only at n = 32.",
+    "**Cook's membrane: solid slab against plane stress.** The reference 23.96 is the "
+    "converged value in plane stress. The slab of solid elements (half the thickness of 1, "
+    "one element through it, free to contract at the clamped edge) converges to about 23.967: "
+    "C3D20R gives 23.9560, 23.9629 and 23.9656 at n = 32, 64 and 128 (the last two outside "
+    "this series). That is 0.03% above the reference, so a ratio within that of 1 is as close "
+    "as the model gets.",
+]
+
+
+def ratio_table(names, rows):
+    """Ratio to the reference per element, one line per case, quantity, level and solver."""
+    rows = [r for r in rows if r["benchmark"] in names]
+    elements = list(ELEMENT_STYLE)
+    levels = sorted({int(r["level"]) for r in rows})
+    cases = {}
+    for r in rows:
+        key = (r["benchmark"], r["quantity"], int(r["level"]))
+        cases.setdefault(key, {})[r["element"]] = r
+    body = []
+    for benchmark, quantity, level in sorted(
+        cases, key=lambda k: (list(names).index(k[0]), k[1], k[2])
+    ):
+        label = names[benchmark] or f"n = {level}"
+        if names[benchmark] and len(levels) > 1:
+            label += f", n = {level}"
+        runs = cases[(benchmark, quantity, level)]
+        for column, solver in (("ccx_rs", "ccx-rs"), ("ccx", "ccx 2.24")):
+            ratios = [
+                f"{float(runs[e][column]) / float(runs[e]['exact']):.3f}" if e in runs else "-"
+                for e in elements
+            ]
+            body.append([label, quantity, solver, *ratios])
+    return table(["case", "quantity", "solver", *elements], body)
+
+
+def off_reference(benchmark, rows):
+    """'C3D8 (0.026 in_plane_shear), ...': each element whose worst ccx-rs ratio on the
+    coarsest mesh of the benchmark (the only one of a MacNeal-Harder problem) is further than
+    OFF_REFERENCE from 1."""
+    worst = {}
+    coarsest = min(int(r["level"]) for r in rows if r["benchmark"] == benchmark)
+    for r in rows:
+        if r["benchmark"] == benchmark and int(r["level"]) == coarsest:
+            error = float(r["error_ccx_rs"])
+            if abs(error) > abs(worst.get(r["element"], (0.0, ""))[0]):
+                worst[r["element"]] = (error, r["quantity"])
+    return ", ".join(
+        f"{element} ({1 + worst[element][0]:.3f} {worst[element][1]})"
+        for element in ELEMENT_STYLE
+        if element in worst and abs(worst[element][0]) > OFF_REFERENCE
+    )
+
+
+def locking_section(rows, summary):
+    """The cases without a criterion: ratio tables, the elements far from the reference and
+    the notes on why. Empty if the results have no such case."""
+    reported = {s["benchmark"] for s in summary if reported_only(s)}
+    rows = [r for r in rows if r["benchmark"] in reported]
+    if not rows:
+        return []
+    out = [
+        "## Distorted meshes and locking",
+        "",
+        "The solid-element problems of MacNeal and Harder (A proposed standard set of problems "
+        "to test finite element accuracy, Finite Elements in Analysis and Design 1, 1985) and "
+        "Cook's membrane, each on the coarse meshes of its paper (bench/benchmarks.py). Element "
+        "types the papers do not have split each brick into six tetrahedra or two wedges. "
+        "The tables give the ratio of the computed displacement to the reference value; a "
+        "ratio below 1 is a model that is too stiff. A poor ratio is a property of the element "
+        "on that mesh, shared by ccx 2.24 (its line is under each ccx-rs line), and not a "
+        "failure: these series have no criterion and the verdict `reported`. `-` = the element "
+        "does not run on the case.",
+        "",
+    ]
+    for heading, names in RATIO_TABLES:
+        if any(r["benchmark"] in names for r in rows):
+            out += [f"### {heading}", "", ratio_table(names, rows), ""]
+    out += [
+        f"### Elements more than {OFF_REFERENCE:.0%} from the reference",
+        "",
+        "Worst ratio of ccx-rs on the coarsest mesh of each benchmark (the tables have the "
+        "finer ones):",
+        "",
+    ]
+    for benchmark in sorted(reported):
+        out.append(f"- **{benchmark}**: {off_reference(benchmark, rows) or 'none'}")
+    out += ["", "### Why", ""]
+    out += [f"- {note}" for note in LOCKING_NOTES]
     return out
 
 
@@ -1153,14 +1313,21 @@ def headline(summary, classification, expected_failures):
     counts = classification[0]
     failed = sum(1 for s in summary if verdict(s).startswith("FAIL"))
     waived = sum(1 for s in summary if verdict(s) == "waived")
+    reported = sum(1 for s in summary if verdict(s) == "reported")
+    without_criterion = (
+        f"{reported} reported without a criterion (distorted meshes and locking), "
+        if reported
+        else ""
+    )
     worst = max((float(s["max_gate_ratio"]) for s in summary), default=0.0)
     agree = sum(1 for s in summary if truthy(s["outputs_agree"]))
     return [
         "## Summary",
         "",
-        f"- Accuracy: {len(summary)} benchmark series, {len(summary) - failed - waived} meet the "
+        f"- Accuracy: {len(summary)} benchmark series, "
+        f"{len(summary) - failed - waived - reported} meet the "
         f"rate and finest-mesh criteria, {waived} waived (documented element limitations), "
-        f"{failed} failed.",
+        f"{without_criterion}{failed} failed.",
         f"- ccx-rs vs ccx 2.24: {agree} of {len(summary)} benchmark series within the gate on "
         f"every level (max gate ratio {worst:.3g}).",
         f"- Test suite: coverage {coverage(counts, expected_failures)} of "
@@ -1191,6 +1358,8 @@ def build_report(results, suite_dir, report, environment, notes):
     lines += ["- " + next(line for line in soft_goal if line.startswith("Soft goal")), ""]
     lines += environment_section(environment, perf) + [""]
     lines += accuracy_section(rows, summary, plots) + [""]
+    if locking := locking_section(rows, summary):
+        lines += locking + [""]
     lines += agreement_section(rows, summary, suite, plots, notes) + [""]
     lines += coverage_section(classification, expected_failures) + [""]
     lines += performance + [""]

@@ -43,7 +43,8 @@ class Case:
 class Benchmark:
     name = ""
     quantities = {}
-    finest_limit = 0.01  # max |relative error| on the finest mesh
+    # max |relative error| on the finest mesh; None: the ratio to the reference is only reported
+    finest_limit = 0.01
     rate_criterion = True  # accuracy.py requires the expected asymptotic rate
 
     def levels(self, kind):
@@ -427,9 +428,12 @@ class Lame(Benchmark):
             "bore_hoop_stress": A + B / (a * a),
         }
 
+    def mesh(self, kind, level):
+        return _quarter_annulus(kind, level, self.A_IN, self.B_OUT)
+
     def case(self, kind, level):
         a, b = self.A_IN, self.B_OUT
-        m, thickness = _quarter_annulus(kind, level, a, b)
+        m, thickness = self.mesh(kind, level)
         bore = m.nodes_where(lambda x, y, z: _close(math.hypot(x, y), a))
         faces = m.faces_where(lambda x, y, z: _close(math.hypot(x, y), a))
         lines = [
@@ -1694,6 +1698,364 @@ class NafemsR0031_1(Benchmark):
         }
 
 
+class _TipLoadedBeam(Benchmark):
+    """A MacNeal-Harder beam (MacNeal and Harder, "A proposed standard set of problems to test
+    finite element accuracy", Finite Elements in Analysis and Design 1, 1985, 3-20): fixed at
+    one end, a unit force at the other in each direction of LOADS, on the one coarse mesh of
+    the paper. An element type the paper does not have splits each brick of that mesh
+    (`mesh.block`: six tetrahedra or two wedges).
+
+    Every load is a step of its own (*CLOAD,OP=NEW): the consistent nodal forces of a uniform
+    traction over the end section (Fig. 11 of the paper). Quantity: the displacement the unit
+    load works on, sum of F_i u_i over the nodes of the end section, which for equal nodal
+    forces is the mean displacement along the load. References: Table 3 of the paper, values
+    of beam theory. The ratio to them is the result (bench/REPORT.md); there is no criterion,
+    an element that locks on a mesh is a finding.
+    """
+
+    finest_limit = None
+    rate_criterion = False
+    E, NU = 1.0e7, 0.3
+    AREA = 0.0  # of the end section
+    CELL_LENGTH = 1.0  # along the beam
+    LOADS = {}  # quantity -> direction of the unit load on the end section
+    REFERENCE = {}
+    TITLE = ""
+
+    @property
+    def quantities(self):
+        return dict.fromkeys(self.LOADS, "displacement")
+
+    def levels(self, kind):
+        return [1]
+
+    def exact(self):
+        return dict(self.REFERENCE)
+
+    def mesh(self, kind):
+        raise NotImplementedError
+
+    def at_root(self, x, y, z):
+        raise NotImplementedError
+
+    def at_tip(self, x, y, z):
+        raise NotImplementedError
+
+    def case(self, kind, level):
+        m = self.mesh(kind)
+        faces = m.faces_where(self.at_tip)
+        lines = [f"** {self.TITLE}, {kind}: fixed end, one step per unit load on the other end"]
+        lines += m.inp_lines()
+        lines += _nset("ROOT", m.nodes_where(self.at_root))
+        lines += _nset("TIP", m.nodes_where(self.at_tip))
+        lines += _material(self.E, self.NU)
+        lines += ["*BOUNDARY", "ROOT,1,3"]
+        loads = {}
+        for quantity, direction in self.LOADS.items():
+            traction = tuple(c / self.AREA for c in direction)
+            forces = traction_forces(m, faces, lambda x, y, z, t=traction: t)
+            loads[quantity] = {n: tuple(f) for n, f in forces.items()}
+            lines += ["*STEP", "*STATIC", "*CLOAD,OP=NEW"]
+            lines += [
+                f"{n},{dof},{force[dof - 1]:.12g}"
+                for n, force in sorted(forces.items())
+                for dof in (1, 2, 3)
+                if direction[dof - 1] != 0.0
+            ]
+            lines += ["*NODE PRINT,NSET=TIP", "U", "*NODE FILE", "U", "*EL FILE", "S", "*END STEP"]
+        lines.append("")
+        return Case(
+            self.name, kind, level, self.CELL_LENGTH, m.dof, "\n".join(lines), {"loads": loads}
+        )
+
+    def extract(self, case, dat, frd):
+        steps = outputs.dat_blocks(dat, "displacements (vx,vy,vz) for set TIP")
+        values = {}
+        for block, (quantity, forces) in zip(steps, case.probes["loads"].items(), strict=True):
+            values[quantity] = sum(
+                float(f) * u
+                for (n,), row in zip(block.ids, block.rows, strict=True)
+                for f, u in zip(forces[n], row, strict=True)
+            )
+        return values
+
+
+class StraightBeam(_TipLoadedBeam):
+    """MacNeal-Harder straight cantilever beam (Fig. 4): length 6 along x, depth 0.2 along y,
+    width 0.1 along z, E = 1e7, nu = 0.3, six cells along the length and one across the
+    section, fixed at x = 0. In-plane is the plane (x, y) of the figure, so the in-plane shear
+    load bends the beam about its strong axis.
+
+    Mesh shapes: rectangular cells; trapezoidal cells, whose five inner boundaries lean by 45
+    degrees in the plane (x, y), alternately backward and forward (the top fibre moves by 0.1,
+    the bottom one by -0.1); parallelogram cells, where all five lean forward. All cells have
+    the same volume and straight edges, with the midside nodes at the middle.
+    Reference (Table 3): extension 3.0e-5 = P L / (E A), in-plane shear 0.1081,
+    out-of-plane shear 0.4321 (P L^3 / (3 E I) = 0.1080 and 0.4320).
+
+    C3D20R does not run: a row of single elements with 2x2x2 integration has a zero-energy
+    (hourglass) mode that the fixed end does not hold, so the stiffness matrix is singular
+    (ccx-rs stops; ccx 2.24 prints a displacement field without a warning, see "Singular
+    models" in docs/ccx-notes.toml).
+    """
+
+    L, H, B = 6.0, 0.2, 0.1
+    AREA = 0.2 * 0.1
+    CELLS = 6
+    # how far the top fibre of each inner cell boundary moves along x, in units of H / 2
+    LEAN = {
+        "rectangular": (0, 0, 0, 0, 0),
+        "trapezoidal": (-1, 1, -1, 1, -1),
+        "parallelogram": (1, 1, 1, 1, 1),
+    }
+    LOADS = {
+        "extension": (1.0, 0.0, 0.0),
+        "in_plane_shear": (0.0, 1.0, 0.0),
+        "out_of_plane_shear": (0.0, 0.0, 1.0),
+    }
+    REFERENCE = {"extension": 3.0e-5, "in_plane_shear": 0.1081, "out_of_plane_shear": 0.4321}
+
+    def __init__(self, shape):
+        self.shape = shape
+        self.name = f"mh_straight_beam_{shape}"
+        self.TITLE = f"MacNeal-Harder straight beam, {shape} cells"
+
+    def levels(self, kind):
+        return [] if kind == "C3D20R" else [1]
+
+    def mesh(self, kind):
+        lean = (0, *self.LEAN[self.shape], 0)
+        cell = self.L / self.CELLS
+
+        def mapping(xyz):
+            x, y, z = xyz
+            first = min(int(x / cell), self.CELLS - 1)
+            along = x / cell - first
+            return (x + (lean[first] * (1 - along) + lean[first + 1] * along) * y, y, z)
+
+        return meshing.block(
+            kind,
+            (self.CELLS, 1, 1),
+            (self.L, self.H, self.B),
+            origin=(0.0, -self.H / 2, 0.0),
+            mapping=mapping,
+        )
+
+    def at_root(self, x, y, z):
+        return _close(x, 0)
+
+    def at_tip(self, x, y, z):
+        return _close(x, self.L)
+
+
+class CurvedBeam(_TipLoadedBeam):
+    """MacNeal-Harder curved beam (Fig. 5): a quarter ring of inner radius 4.12 and outer
+    radius 4.32 in the plane (x, y), thickness 0.1 along z, E = 1e7, nu = 0.25, six cells
+    along the arc and one across the section (linear elements have straight chords of 15
+    degrees, quadratic ones curved edges). Fixed on y = 0; the end section lies in x = 0.
+    Unit loads on it: in-plane shear along the radius there (y), out-of-plane shear along z.
+    Reference (Table 3): 0.08734 and 0.5022.
+    """
+
+    name = "mh_curved_beam"
+    TITLE = "MacNeal-Harder curved beam"
+    R_IN, R_OUT, THICKNESS = 4.12, 4.32, 0.1
+    NU = 0.25
+    AREA = 0.2 * 0.1
+    CELLS = 6
+    CELL_LENGTH = 4.22 * math.pi / 2 / 6
+    LOADS = {"in_plane_shear": (0.0, 1.0, 0.0), "out_of_plane_shear": (0.0, 0.0, 1.0)}
+    REFERENCE = {"in_plane_shear": 0.08734, "out_of_plane_shear": 0.5022}
+
+    def mesh(self, kind):
+        def polar(rtz):
+            r, t, z = rtz
+            return (r * math.cos(t), r * math.sin(t), z)
+
+        return meshing.block(
+            kind,
+            (1, self.CELLS, 1),
+            (self.R_OUT - self.R_IN, math.pi / 2, self.THICKNESS),
+            origin=(self.R_IN, 0.0, 0.0),
+            mapping=polar,
+        )
+
+    def at_root(self, x, y, z):
+        return _close(y, 0)
+
+    def at_tip(self, x, y, z):
+        return _close(x, 0)
+
+
+class TwistedBeam(_TipLoadedBeam):
+    """MacNeal-Harder twisted beam (Fig. 6): length 12 along x, section of width 1.1 and depth
+    0.32 that turns about the x axis by 90 degrees from the fixed end to the other, E = 29e6,
+    nu = 0.22, twelve cells along the length, two across the width and one through the depth.
+    Each cell is warped by 7.5 degrees. The width is along y at the fixed end x = 0 and along
+    z at the end section x = 12. Unit loads on it: in-plane shear along its width (z),
+    out-of-plane shear across it (y). Reference (Table 3): 0.005424 and 0.001754; the larger
+    belongs to the load that bends the fixed end about its weak axis (the theory of a
+    pretwisted beam gives 0.005426 and 0.001746 without shear).
+    """
+
+    name = "mh_twisted_beam"
+    TITLE = "MacNeal-Harder twisted beam"
+    L, WIDTH, DEPTH = 12.0, 1.1, 0.32
+    E, NU = 29.0e6, 0.22
+    AREA = 1.1 * 0.32
+    LOADS = {"in_plane_shear": (0.0, 0.0, 1.0), "out_of_plane_shear": (0.0, 1.0, 0.0)}
+    REFERENCE = {"in_plane_shear": 0.005424, "out_of_plane_shear": 0.001754}
+
+    def mesh(self, kind):
+        def twist(xyz):
+            x, y, z = xyz
+            angle = math.pi / 2 * x / self.L
+            c, s = math.cos(angle), math.sin(angle)
+            return (x, y * c - z * s, y * s + z * c)
+
+        return meshing.block(
+            kind,
+            (12, 2, 1),
+            (self.L, self.WIDTH, self.DEPTH),
+            origin=(0.0, -self.WIDTH / 2, -self.DEPTH / 2),
+            mapping=twist,
+        )
+
+    def at_root(self, x, y, z):
+        return _close(x, 0)
+
+    def at_tip(self, x, y, z):
+        return _close(x, self.L)
+
+
+class NearlyIncompressibleCylinder(Lame):
+    """MacNeal-Harder thick-walled cylinder (Fig. 10): `Lame` in plane strain with inner
+    radius 3, outer radius 9, thickness 1, E = 1000, unit pressure on the bore and a Poisson
+    ratio of 0.49, 0.499 or 0.4999. Mesh of the paper: five cells along the radius with nodes
+    at r = 3, 3.5, 4.2, 5.2, 6.75 and 9, one cell per 10 degrees. The paper holds a sector of
+    10 degrees between two symmetry planes; here nine of them fill the quarter between the
+    planes x = 0 and y = 0, which is the same problem. Reference (Table 5): the Lame
+    displacement of the bore, 5.0399e-3, 5.0602e-3 and 5.0623e-3. The ratio to it is the
+    result; there is no criterion (an element that locks in volume is a finding).
+    """
+
+    quantities = {"bore_radial_displacement": "displacement"}
+    A_IN, B_OUT = 3.0, 9.0
+    E, P = 1000.0, 1.0
+    RADII = (3.0, 3.5, 4.2, 5.2, 6.75, 9.0)
+    THICKNESS = 1.0
+    finest_limit = None
+    rate_criterion = False
+
+    def __init__(self, nu):
+        self.NU = nu
+        self.name = "mh_cylinder_nu" + f"{nu:g}".removeprefix("0.")
+
+    def levels(self, kind):
+        return [1]
+
+    def exact(self):
+        return {"bore_radial_displacement": super().exact()["bore_radial_displacement"]}
+
+    def mesh(self, kind, level):
+        cells = len(self.RADII) - 1
+
+        def polar(stz):
+            s, t, z = stz
+            first = min(int(s), cells - 1)
+            r = self.RADII[first] + (s - first) * (self.RADII[first + 1] - self.RADII[first])
+            return (r * math.cos(t), r * math.sin(t), z)
+
+        mesh = meshing.block(
+            kind, (cells, 9, 1), (float(cells), math.pi / 2, self.THICKNESS), mapping=polar
+        )
+        return mesh, self.THICKNESS
+
+    def case(self, kind, level):
+        case = super().case(kind, level)
+        case.deck = case.deck.replace(
+            "** Lame cylinder", f"** MacNeal-Harder thick cylinder, nu = {self.NU:g}", 1
+        )
+        case.h = self.RADII[1] - self.RADII[0]
+        return case
+
+    def extract(self, case, dat, frd):
+        ur = super().extract(case, dat, frd)["bore_radial_displacement"]
+        return {"bore_radial_displacement": ur}
+
+
+class CooksMembrane(Benchmark):
+    """Cook's membrane (Cook, "Improved two-dimensional finite element", J. Struct. Div. ASCE
+    100, 1974): the tapered panel with the corners (0, 0), (48, 44), (48, 60) and (0, 44),
+    thickness 1, E = 1, nu = 1/3, clamped on x = 0, a uniform shear of resultant 1 along y on
+    the edge x = 48. Quantity: the deflection u_y at C = (48, 52), the middle of the loaded
+    edge. Reference: 23.96, the converged value in plane stress (no closed form: the corner
+    (0, 44) is singular).
+
+    Plane stress as a slab of solid elements, as in `NafemsLE1`: the half 0 <= z <= 0.5 of the
+    thickness with u_z = 0 on the mid-plane z = 0 and the face z = 0.5 free, one element
+    through it, u_x = u_y = 0 on x = 0 (u_z is free there, as in plane stress). The solid slab
+    is therefore only close to the reference; bench/REPORT.md states the difference. Level n
+    = n x n cells, the bilinear map of the unit square onto the panel, so every cell is a
+    tapered and skewed quadrilateral. The ratio to the reference is the result; there is no
+    criterion.
+    """
+
+    name = "cooks_membrane"
+    quantities = {"tip_deflection": "displacement"}
+    finest_limit = None
+    rate_criterion = False
+    WIDTH, ROOT_HEIGHT, TIP_RISE, TIP_HEIGHT = 48.0, 44.0, 44.0, 16.0
+    HALF_THICKNESS = 0.5
+    E, NU, FORCE = 1.0, 1.0 / 3.0, 1.0
+    REFERENCE = 23.96
+
+    def levels(self, kind):
+        return [2, 4, 8, 16, 32]
+
+    def exact(self):
+        return {"tip_deflection": self.REFERENCE}
+
+    def mesh(self, kind, level):
+        def panel(stz):
+            s, t, z = stz
+            height = self.ROOT_HEIGHT + (self.TIP_HEIGHT - self.ROOT_HEIGHT) * s
+            return (self.WIDTH * s, self.TIP_RISE * s + height * t, z)
+
+        return meshing.block(
+            kind, (level, level, 1), (1.0, 1.0, self.HALF_THICKNESS), mapping=panel
+        )
+
+    def case(self, kind, level):
+        m = self.mesh(kind, level)
+        middle = self.TIP_RISE + self.TIP_HEIGHT / 2
+        traction = self.FORCE / (self.TIP_HEIGHT * 2 * self.HALF_THICKNESS)
+        loads = traction_forces(
+            m,
+            m.faces_where(lambda x, y, z: _close(x, self.WIDTH)),
+            lambda x, y, z: (0.0, traction, 0.0),
+        )
+        lines = [
+            f"** Cook's membrane (half the thickness), {kind}, level {level}: clamped on "
+            f"x = 0, shear of resultant {self.FORCE:g} on x = {self.WIDTH:g}"
+        ]
+        lines += m.inp_lines()
+        lines += _nset("CLAMP", m.nodes_where(lambda x, y, z: _close(x, 0)))
+        lines += _nset("MIDPLANE", m.nodes_where(lambda x, y, z: _close(z, 0)))
+        lines += _nset(
+            "C", m.nodes_where(lambda x, y, z: _close(x, self.WIDTH) and _close(y, middle))
+        )
+        lines += _material(self.E, self.NU)
+        lines += ["*BOUNDARY", "CLAMP,1,2", "MIDPLANE,3,3", "*STEP", "*STATIC", "*CLOAD"]
+        lines += [f"{n},2,{f[1]:.12g}" for n, f in sorted(loads.items())]
+        lines += ["*NODE PRINT,NSET=C", "U", "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+        return Case(self.name, kind, level, self.WIDTH / level, m.dof, "\n".join(lines), {})
+
+    def extract(self, case, dat, frd):
+        rows = outputs.dat_block(dat, "displacements (vx,vy,vz) for set C").rows
+        return {"tip_deflection": sum(row[1] for row in rows) / len(rows)}
+
+
 BENCHMARKS = {
     b.name: b
     for b in (
@@ -1701,6 +2063,7 @@ BENCHMARKS = {
         CantileverSections(),
         ConcentricCylinders(),
         ConcentricCylindersOuterSlave(),
+        CooksMembrane(),
         ElasticaCantilever(),
         GravityBar(),
         Hertz(),
@@ -1708,6 +2071,10 @@ BENCHMARKS = {
         Kirsch(),
         Lame(),
         LameSphere(),
+        CurvedBeam(),
+        *(NearlyIncompressibleCylinder(nu) for nu in (0.49, 0.499, 0.4999)),
+        *(StraightBeam(shape) for shape in StraightBeam.LEAN),
+        TwistedBeam(),
         NafemsLE1(),
         NafemsLE10(),
         NafemsR0031_1(),

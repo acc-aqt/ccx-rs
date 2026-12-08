@@ -305,7 +305,12 @@ def summarize(rows):
         )
         rate = observed_rate(series, NOISE_FLOOR[family])
         finest = series[-1]["error_ccx_rs"]
-        accurate = abs(finest) <= benchmark.finest_limit
+        limit = benchmark.finest_limit
+        accurate = limit is None or abs(finest) <= limit
+        if rate is not None:
+            rate_label = f"{rate:.2f}"
+        else:
+            rate_label = "exact" if abs(finest) <= NOISE_FLOOR[family] else "-"
         exception = EXCEPTIONS.get((bench, kind, quantity), "")
         summary.append(
             {
@@ -315,10 +320,10 @@ def summarize(rows):
                 "levels": " ".join(str(r["level"]) for r in series),
                 "finest_dof": series[-1]["dof"],
                 "expected_rate": "" if expected is None else expected,
-                "observed_rate": "exact" if rate is None else f"{rate:.2f}",
+                "observed_rate": rate_label,
                 "rate_ok": rate is None or expected is None or rate >= expected - RATE_SLACK,
                 "finest_error": finest,
-                "finest_limit": benchmark.finest_limit,
+                "finest_limit": "" if limit is None else limit,
                 "finest_ok": accurate,
                 "max_ccx_rs_vs_ccx_error_diff": max(
                     abs(r["error_ccx_rs"] - r["error_ccx"]) for r in series
@@ -398,6 +403,8 @@ def main():
         ok = s["outputs_agree"] and (criteria or bool(s["exception"]))
         failed |= not ok
         verdict = "ok" if criteria and s["outputs_agree"] else "waived" if ok else "FAIL"
+        if ok and s["expected_rate"] == "" and s["finest_limit"] == "":
+            verdict = "reported"  # no criterion: the ratio to the reference is the result
         print(
             f"{s['benchmark']:12} {s['element']:7} {s['quantity']:17} {s['observed_rate']:>6} "
             f"{s['expected_rate']!s:>4} {s['finest_error']:+11.3e}  {str(s['outputs_agree']):5}  {verdict}"

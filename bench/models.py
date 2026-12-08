@@ -59,6 +59,7 @@ MEDIA = {
     "nafems_r0031_1": Media(4, "isometric", ISOMETRIC),
 }
 
+_RATIO_ONLY = "a reported series on the coarse meshes of its paper: the report has its ratio table"
 SKIPPED = {
     "cantilever_sections": "same model as cantilever (one extra print request)",
     "concentric_cylinders": "same shape as lame, in two bodies",
@@ -66,6 +67,14 @@ SKIPPED = {
     "elastica_cantilever": "NLGEOM: the deformation GIF scales a linear displacement field",
     "hertz": "the contact zone is a tenth of the side of the model: the media would not show it",
     "inflated_cylinder": "NLGEOM: the deformation GIF scales a linear displacement field",
+    "cooks_membrane": _RATIO_ONLY,
+    "mh_curved_beam": _RATIO_ONLY,
+    "mh_twisted_beam": _RATIO_ONLY,
+    **{f"mh_cylinder_nu{digits}": _RATIO_ONLY for digits in ("49", "499", "4999")},
+    **{
+        f"mh_straight_beam_{shape}": _RATIO_ONLY
+        for shape in ("rectangular", "trapezoidal", "parallelogram")
+    },
 }
 
 
