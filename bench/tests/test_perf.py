@@ -70,6 +70,30 @@ def test_one_command_writes_a_verified_timed_row_per_solver_and_thread_count(tmp
             assert all(p == "" for p in phases)
 
 
+def test_each_row_names_the_linear_solver_and_ordering_it_measured(tmp_path):
+    rows = run_perf(tmp_path, "--ccx-rs-solvers", "faer")
+    assert {(r["solver"], r["threads"], r["linear_solver"], r["ordering"]) for r in rows} == {
+        ("ccx", "1", "spooles", ""),
+        ("ccx", "2", "spooles", ""),
+        ("ccx-rs", "1", "faer", "nd"),
+        ("ccx-rs", "2", "faer", "nd"),
+    }
+    assert all(r["verified"] == "yes" and r["median_s"] for r in rows)
+
+
+def test_appending_to_a_csv_without_linear_solver_columns_reads_them_as_before(tmp_path):
+    old_columns = [c for c in perf.COLUMNS if c not in ("linear_solver", "ordering")]
+    with open(tmp_path / "perf.csv", "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=old_columns, restval="")
+        writer.writeheader()
+        writer.writerow({"case": "old", "solver": "ccx", "threads": "1", "verified": "yes"})
+        writer.writerow({"case": "old", "solver": "ccx-rs", "threads": "1", "verified": "yes"})
+    rows = run_perf(tmp_path, "--append")
+    old = {r["solver"]: (r["linear_solver"], r["ordering"]) for r in rows if r["case"] == "old"}
+    assert old == {"ccx": ("spooles", ""), "ccx-rs": ("faer", "nd")}
+    assert len(rows) == 6
+
+
 def test_a_solver_that_disagrees_with_the_reference_is_not_timed(tmp_path):
     # A ccx stand-in that runs ccx and then corrupts every displacement it wrote.
     fake = tmp_path / "bad_ccx"
@@ -83,3 +107,16 @@ def test_a_solver_that_disagrees_with_the_reference_is_not_timed(tmp_path):
     ccx_rows = [r for r in rows if r["solver"] == "ccx"]
     assert ccx_rows and all(r["verified"] != "yes" and r["times_s"] == "" for r in ccx_rows)
     assert all(r["verified"] == "yes" for r in rows if r["solver"] == "ccx-rs")
+
+
+def test_the_environment_file_records_the_linear_solvers_next_to_the_machine(tmp_path):
+    environment = tmp_path / "environment.csv"
+    run_perf(tmp_path, "--ccx-rs-solvers", "faer", "--environment", str(environment))
+    with open(environment) as f:
+        values = {row["key"]: row["value"] for row in csv.DictReader(f)}
+    for key in ("ccx-rs commit", "ccx version", "machine", "cores", "memory", "rustc"):
+        assert values[key], key
+    assert values["ccx linear solver"] == "SPOOLES"
+    assert values["ccx-rs linear solvers"] == "faer"
+    for key in ("pastix version", "pastix BLAS", "BLAS threads (PaStiX runs)"):
+        assert values[key] == "not measured", key
