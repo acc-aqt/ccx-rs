@@ -127,6 +127,46 @@ cooks_membrane,C3D4,tip_deflection,2 4 8 16 32,6534,,1.76,True,-0.03535601001669
 cooks_membrane,C3D10,tip_deflection,2 4 8 16 32,38025,,2.04,True,-0.0003569838619922867,,True,0.0,0.000143,True,
 cooks_membrane,C3D6,tip_deflection,2 4 8 16 32,6534,,1.75,True,-0.03472328881469108,,True,0.0,0.0,True,
 cooks_membrane,C3D15,tip_deflection,2 4 8 16 32,28617,,1.99,True,-0.00036853088480799965,,True,0.0,0.000142,True,
+coupled_cantilever,C3D8,root_stress,2 4 8 16,70227,1.0,1.30,True,0.008320000000000011,0.01,True,0.0,0.771,True,
+coupled_cantilever,C3D8,tip_deflection,2 4 8 16,70227,2.0,1.99,True,-0.0019491601562499853,0.01,True,4.101562500117943e-07,0.771,True,
+coupled_cantilever,C3D8R,root_stress,2 4 8 16,70227,1.0,0.95,True,0.06594999999999997,0.01,False,0.0,0.804,True,"one integration point at the element centre and ccx copies it to all 8 nodes, so the nodal stress at the root top fibre is the stress at (h/2, H/2-h/2): a first-order offset of about h/H (6.6% at n=16; rate 1 as expected)"
+coupled_cantilever,C3D8R,tip_deflection,2 4 8 16,70227,2.0,2.01,True,0.0024185937500000457,0.01,True,4.101562500117943e-07,0.804,True,
+coupled_cantilever,C3D20,root_stress,1 2 4 8,37395,2.0,2.05,True,6.725490196079894e-05,0.01,True,0.0,0.851,True,
+coupled_cantilever,C3D20,tip_deflection,1 2 4 8,37395,3.0,3.95,True,-9.765624994859806e-08,0.01,True,0.0,0.851,True,
+coupled_cantilever,C3D20R,root_stress,2 4 8,37395,2.0,exact,True,3.666666666670911e-05,0.01,True,0.0,0.769,True,
+coupled_cantilever,C3D20R,tip_deflection,2 4 8,37395,3.0,exact,True,-9.765624994859806e-08,0.01,True,0.0,0.769,True,
+coupled_cantilever,C3D4,root_stress,2 4 8 16,70227,1.0,1.68,True,0.020924901960784306,0.01,False,0.0,0.812,True,"linear tetrahedra: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+coupled_cantilever,C3D4,tip_deflection,2 4 8 16,70227,2.0,1.94,True,-0.013233789062500036,0.01,False,0.0,0.812,True,"linear tetrahedra: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+coupled_cantilever,C3D10,root_stress,1 2 4 8,70227,2.0,2.04,True,0.0005168627450980238,0.01,True,1.9607843144812693e-07,0.804,True,
+coupled_cantilever,C3D10,tip_deflection,1 2 4 8,70227,3.0,3.76,True,-1.7382812499957753e-06,0.01,True,0.0,0.804,True,
+coupled_cantilever,C3D6,root_stress,2 4 8 16,70227,1.0,1.68,True,0.020476666666666612,0.01,False,0.0,0.806,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+coupled_cantilever,C3D6,tip_deflection,2 4 8 16,70227,2.0,1.94,True,-0.013258808593749958,0.01,False,4.10156250012228e-07,0.806,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+coupled_cantilever,C3D15,root_stress,1 2 4 8,46035,2.0,2.04,True,0.0004966666666665939,0.01,True,0.0,0.769,True,
+coupled_cantilever,C3D15,tip_deflection,1 2 4 8,46035,3.0,3.90,True,-1.7382812499957753e-06,0.01,True,0.0,0.769,True,
+coupling_end_moment,C3D8,end_deflection,2 4 8 16,70227,2.0,1.99,True,-0.0021065999999999863,0.01,True,0.0,0.000165,True,
+coupling_end_moment,C3D8,end_rotation,2 4 8 16,70227,2.0,1.99,True,-0.0021079999999999537,0.01,True,0.0,0.000165,True,
+coupling_end_moment,C3D8,fibre_stress,2 4 8 16,70227,1.0,0.55,False,-0.00844578431372554,0.01,True,0.0,0.000165,True,"the error of the nodal stress at the top fibre of the root changes its sign between the levels (+4.7%, -0.7%, -1.2%, -0.8% at n=2, 4, 8, 16), so it has no rate; it meets the 1% limit at n=16. The rotation and the deflection meet both criteria"
+coupling_end_moment,C3D8R,end_deflection,2 4 8 16,70227,2.0,2.01,True,0.0023789999999999922,0.01,True,0.0,0.0137,True,
+coupling_end_moment,C3D8R,end_rotation,2 4 8 16,70227,2.0,2.01,True,0.0023789999999999922,0.01,True,0.0,0.0137,True,
+coupling_end_moment,C3D8R,fibre_stress,2 4 8 16,70227,1.0,0.95,True,0.060039313725490234,0.01,False,0.0,0.0137,True,"one integration point at the element centre and ccx copies it to all 8 nodes, so the nodal stress at the top fibre is the stress at y = H/2-h/2: a first-order offset of about h/H (6.0% at n=16; rate 1 as expected). The rotation and the deflection meet both criteria"
+coupling_end_moment,C3D20,end_deflection,1 2 4 8,37395,3.0,exact,True,3.999999999837467e-07,0.01,True,0.0,0.000229,True,
+coupling_end_moment,C3D20,end_rotation,1 2 4 8,37395,3.0,exact,True,-9.999999999593667e-07,0.01,True,0.0,0.000229,True,
+coupling_end_moment,C3D20,fibre_stress,1 2 4 8,37395,2.0,exact,True,-2.647058823489109e-06,0.01,True,0.0,0.000229,True,
+coupling_end_moment,C3D20R,end_deflection,2 4 8,37395,3.0,exact,True,3.999999999837467e-07,0.01,True,0.0,6.27e-05,True,
+coupling_end_moment,C3D20R,end_rotation,2 4 8,37395,3.0,exact,True,-9.999999999593667e-07,0.01,True,0.0,6.27e-05,True,
+coupling_end_moment,C3D20R,fibre_stress,2 4 8,37395,2.0,exact,True,3.499999999993027e-05,0.01,True,0.0,6.27e-05,True,
+coupling_end_moment,C3D4,end_deflection,2 4 8 16,70227,2.0,1.91,True,-0.016226999999999964,0.01,False,0.0,0.0017,True,"linear tetrahedra: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+coupling_end_moment,C3D4,end_rotation,2 4 8 16,70227,2.0,1.91,True,-0.016482705882352906,0.01,False,0.0,0.0017,True,"linear tetrahedra: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+coupling_end_moment,C3D4,fibre_stress,2 4 8 16,70227,1.0,1.78,True,0.015848137254902025,0.01,False,0.0,0.0017,True,"linear tetrahedra: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+coupling_end_moment,C3D10,end_deflection,1 2 4 8,70227,3.0,exact,True,3.999999999837467e-07,0.01,True,0.0,8.03e-05,True,
+coupling_end_moment,C3D10,end_rotation,1 2 4 8,70227,3.0,exact,True,-9.999999999593667e-07,0.01,True,0.0,8.03e-05,True,
+coupling_end_moment,C3D10,fibre_stress,1 2 4 8,70227,2.0,exact,True,9.215686274425631e-06,0.01,True,0.0,8.03e-05,True,
+coupling_end_moment,C3D6,end_deflection,2 4 8 16,70227,2.0,1.93,True,-0.015053800000000034,0.01,False,0.0,0.0139,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+coupling_end_moment,C3D6,end_rotation,2 4 8 16,70227,2.0,1.93,True,-0.015057999999999912,0.01,False,0.0,0.0139,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+coupling_end_moment,C3D6,fibre_stress,2 4 8 16,70227,1.0,1.77,True,0.015226470588235277,0.01,False,0.0,0.0139,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+coupling_end_moment,C3D15,end_deflection,1 2 4 8,46035,3.0,exact,True,3.999999999837467e-07,0.01,True,0.0,6.57e-05,True,
+coupling_end_moment,C3D15,end_rotation,1 2 4 8,46035,3.0,exact,True,-9.999999999593667e-07,0.01,True,0.0,6.57e-05,True,
+coupling_end_moment,C3D15,fibre_stress,1 2 4 8,46035,2.0,exact,True,8.333333333325754e-06,0.01,True,0.0,6.57e-05,True,
 creep_cylinder,C3D8,bore_hoop_stress,4 8 16 32,12870,,0.92,True,0.9642806270176021,0.03,False,0.0,4.82e-08,True,"C3D8: creep flow keeps the volume, which the element cannot follow at every integration point (volumetric locking). It answers with a pressure that alternates from point to point, and the extrapolation to a surface node, with elements on one side only, keeps it: st - sr at the bore, which is free of the pressure, meets the limit, and the error of the hoop stress falls with the mesh at the rate given. ccx 2.24 gives the same values, and C3D20R meets the limit"
 creep_cylinder,C3D8,bore_stress_difference,4 8 16 32,12870,,1.41,True,-0.004782299789190273,0.03,True,0.0,4.82e-08,True,
 creep_cylinder,C3D8,outer_hoop_stress,4 8 16 32,12870,,1.03,True,-0.07025500645974245,0.03,False,0.0,4.82e-08,True,"C3D8: creep flow keeps the volume, which the element cannot follow at every integration point (volumetric locking). It answers with a pressure that alternates from point to point, and the extrapolation to a surface node, with elements on one side only, keeps it: st - sr at the bore, which is free of the pressure, meets the limit, and the error of the hoop stress falls with the mesh at the rate given. ccx 2.24 gives the same values, and C3D20R meets the limit"
@@ -207,6 +247,30 @@ cyclic_bar_kinematic,C3D6,stress_at_second_reversal,1 2,81,,0.00,True,0.00039093
 cyclic_bar_kinematic,C3D15,stress_at_end,1 2,279,,0.00,True,0.0005105311355310617,0.001,True,0.0,0.0149,True,
 cyclic_bar_kinematic,C3D15,stress_at_first_reversal,1 2,279,,0.00,True,0.0002758974358973551,0.001,True,0.0,0.0149,True,
 cyclic_bar_kinematic,C3D15,stress_at_second_reversal,1 2,279,,0.00,True,0.00039093406593401444,0.001,True,0.0,0.0149,True,
+distributing_end_moment,C3D8,fibre_stress,2 4 8 16,70227,1.0,0.55,False,-0.00844578431372554,0.01,True,0.0,0.0138,True,"the error of the nodal stress at the top fibre of the root changes its sign between the levels (+4.7%, -0.7%, -1.2%, -0.8% at n=2, 4, 8, 16), so it has no rate; it meets the 1% limit at n=16. The rotation and the deflection meet both criteria"
+distributing_end_moment,C3D8,section_deflection,2 4 8 16,70227,2.0,1.99,True,-0.00210722222222214,0.01,True,0.0,0.0138,True,
+distributing_end_moment,C3D8,section_rotation,2 4 8 16,70227,2.0,1.99,True,-0.0021068333333334557,0.01,True,0.0,0.0138,True,
+distributing_end_moment,C3D8R,fibre_stress,2 4 8 16,70227,1.0,0.95,True,0.060039313725490234,0.01,False,0.0,0.644,True,"one integration point at the element centre and ccx copies it to all 8 nodes, so the nodal stress at the top fibre is the stress at y = H/2-h/2: a first-order offset of about h/H (6.0% at n=16; rate 1 as expected). The rotation and the deflection meet both criteria"
+distributing_end_moment,C3D8R,section_deflection,2 4 8 16,70227,2.0,2.01,True,0.0023805555555555654,0.01,True,0.0,0.644,True,
+distributing_end_moment,C3D8R,section_rotation,2 4 8 16,70227,2.0,2.01,True,0.0023796862745097992,0.01,True,0.0,0.644,True,
+distributing_end_moment,C3D20,fibre_stress,1 2 4 8,37395,2.0,exact,True,-2.647058823489109e-06,0.01,True,0.0,0.00139,True,
+distributing_end_moment,C3D20,section_deflection,1 2 4 8,37395,3.0,3.35,True,5.555555555329816e-07,0.01,True,0.0,0.00139,True,
+distributing_end_moment,C3D20,section_rotation,1 2 4 8,37395,3.0,11.55,True,1.666666665789407e-07,0.01,True,0.0,0.00139,True,
+distributing_end_moment,C3D20R,fibre_stress,2 4 8,37395,2.0,exact,True,3.499999999993027e-05,0.01,True,0.0,0.000163,True,
+distributing_end_moment,C3D20R,section_deflection,2 4 8,37395,3.0,exact,True,5.555555555329816e-07,0.01,True,0.0,0.000163,True,
+distributing_end_moment,C3D20R,section_rotation,2 4 8,37395,3.0,exact,True,1.666666665789407e-07,0.01,True,0.0,0.000163,True,
+distributing_end_moment,C3D4,fibre_stress,2 4 8 16,70227,1.0,1.78,True,0.015848137254902025,0.01,False,0.0,0.0017,True,"linear tetrahedra: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+distributing_end_moment,C3D4,section_deflection,2 4 8 16,70227,2.0,1.91,True,-0.016060555555555585,0.01,False,0.0,0.0017,True,"linear tetrahedra: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+distributing_end_moment,C3D4,section_rotation,2 4 8 16,70227,2.0,1.91,True,-0.016254862745097996,0.01,False,0.0,0.0017,True,"linear tetrahedra: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+distributing_end_moment,C3D10,fibre_stress,1 2 4 8,70227,2.0,exact,True,9.215686274425631e-06,0.01,True,0.0,0.00139,True,
+distributing_end_moment,C3D10,section_deflection,1 2 4 8,70227,3.0,exact,True,5.555555555329816e-07,0.01,True,0.0,0.00139,True,
+distributing_end_moment,C3D10,section_rotation,1 2 4 8,70227,3.0,exact,True,1.666666665789407e-07,0.01,True,0.0,0.00139,True,
+distributing_end_moment,C3D6,fibre_stress,2 4 8 16,70227,1.0,1.77,True,0.015226470588235277,0.01,False,0.0,0.0145,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+distributing_end_moment,C3D6,section_deflection,2 4 8 16,70227,2.0,1.93,True,-0.015033888888888809,0.01,False,0.0,0.0145,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+distributing_end_moment,C3D6,section_rotation,2 4 8 16,70227,2.0,1.93,True,-0.01485788235294118,0.01,False,0.0,0.0145,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+distributing_end_moment,C3D15,fibre_stress,1 2 4 8,46035,2.0,exact,True,8.333333333325754e-06,0.01,True,0.0,0.000166,True,
+distributing_end_moment,C3D15,section_deflection,1 2 4 8,46035,3.0,exact,True,5.555555555329816e-07,0.01,True,0.0,0.000166,True,
+distributing_end_moment,C3D15,section_rotation,1 2 4 8,46035,3.0,8.08,True,1.666666665789407e-07,0.01,True,0.0,0.000166,True,
 elastica_cantilever,C3D20,tip_deflection,1 2 4,21795,,-0.02,True,0.002295424147854037,0.01,True,0.0,2.49e-07,True,
 elastica_cantilever,C3D20,tip_shortening,1 2 4,21795,,-0.01,True,-0.004416708167330584,0.01,True,0.0,2.49e-07,True,
 elastica_cantilever,C3D20R,tip_deflection,2 4,21795,,-0.01,True,0.0022964374012078674,0.01,True,0.0,3.59e-07,True,
@@ -447,6 +511,50 @@ lame_sphere,C3D6,bore_radial_stress,4 8 16 32,107811,1.0,0.97,True,0.06117081488
 lame_sphere,C3D15,bore_hoop_stress,2 4 8 16,69411,2.0,1.76,True,-0.0012576973797186212,0.01,True,0.0,1e-05,True,
 lame_sphere,C3D15,bore_radial_displacement,2 4 8 16,69411,3.0,3.05,True,-1.1025653741707966e-05,0.01,True,0.0,1e-05,True,
 lame_sphere,C3D15,bore_radial_stress,2 4 8 16,69411,2.0,1.82,True,0.003906047362383305,0.01,True,0.0,1e-05,True,
+limited_bar,C3D8,end_displacement,1 2,675,,exact,True,-4.584763444796857e-08,0.0001,True,0.0,0.885,True,
+limited_bar,C3D8,limited_stress,1 2,675,,exact,True,-1.7283338931626652e-09,0.0001,True,2.7826171108552366e-07,0.885,True,
+limited_bar,C3D8R,end_displacement,1 2,675,,exact,True,-4.584763444796857e-08,0.0001,True,0.0,0.885,True,
+limited_bar,C3D8R,limited_stress,1 2,675,,exact,True,2.765333746169432e-08,0.0001,True,2.488800397306667e-07,0.885,True,
+limited_bar,C3D4,end_displacement,1 2,675,,exact,True,-4.584763444796857e-08,0.0001,True,0.0,0.885,True,
+limited_bar,C3D4,limited_stress,1 2,675,,exact,True,9.448223705179185e-08,0.0001,True,2.6501115333047013e-07,0.885,True,
+limited_bar,C3D6,end_displacement,1 2,675,,exact,True,-4.584763444796857e-08,0.0001,True,0.0,0.885,True,
+limited_bar,C3D6,limited_stress,1 2,675,,exact,True,6.222000969122125e-08,0.0001,True,1.417233560605786e-07,0.885,True,
+linked_bar,C3D8,anchor_displacement,1 2,675,,0.00,True,2.488574951389157e-06,0.0001,True,0.0,1.21e-08,True,
+linked_bar,C3D8,bar_stress,1 2,675,,exact,True,2.8169367566532144e-08,0.0001,True,0.0,1.21e-08,True,
+linked_bar,C3D8,bar_stretch,1 2,675,,exact,True,8.365281570766206e-08,0.0001,True,0.0,1.21e-08,True,
+linked_bar,C3D8R,anchor_displacement,1 2,675,,0.00,True,2.488574951389157e-06,0.0001,True,0.0,4.23e-09,True,
+linked_bar,C3D8R,bar_stress,1 2,675,,exact,True,2.8169367566532144e-08,0.0001,True,0.0,4.23e-09,True,
+linked_bar,C3D8R,bar_stretch,1 2,675,,exact,True,8.365281570766206e-08,0.0001,True,0.0,4.23e-09,True,
+linked_bar,C3D20,anchor_displacement,1 2,2355,,0.00,True,2.488574951389157e-06,0.0001,True,0.0,5.32e-08,True,
+linked_bar,C3D20,bar_stress,1 2,2355,,exact,True,2.8169367566532144e-08,0.0001,True,0.0,5.32e-08,True,
+linked_bar,C3D20,bar_stretch,1 2,2355,,exact,True,8.365281570766206e-08,0.0001,True,0.0,5.32e-08,True,
+linked_bar,C3D20R,anchor_displacement,1 2,2355,,0.00,True,2.488574951389157e-06,0.0001,True,0.0,2.85e-08,True,
+linked_bar,C3D20R,bar_stress,1 2,2355,,exact,True,2.8169367566532144e-08,0.0001,True,0.0,2.85e-08,True,
+linked_bar,C3D20R,bar_stretch,1 2,2355,,exact,True,8.365281570766206e-08,0.0001,True,0.0,2.85e-08,True,
+linked_bar,C3D4,anchor_displacement,1 2,675,,0.00,True,2.488574951389157e-06,0.0001,True,0.0,1.93e-08,True,
+linked_bar,C3D4,bar_stress,1 2,675,,exact,True,2.8169367566532144e-08,0.0001,True,0.0,1.93e-08,True,
+linked_bar,C3D4,bar_stretch,1 2,675,,exact,True,8.365281570766206e-08,0.0001,True,0.0,1.93e-08,True,
+linked_bar,C3D10,anchor_displacement,1 2,4131,,0.00,True,2.488574951389157e-06,0.0001,True,0.0,4.77e-08,True,
+linked_bar,C3D10,bar_stress,1 2,4131,,exact,True,2.8169367566532144e-08,0.0001,True,0.0,4.77e-08,True,
+linked_bar,C3D10,bar_stretch,1 2,4131,,exact,True,8.365281570766206e-08,0.0001,True,0.0,4.77e-08,True,
+linked_bar,C3D6,anchor_displacement,1 2,675,,0.00,True,2.488574951389157e-06,0.0001,True,0.0,5.33e-09,True,
+linked_bar,C3D6,bar_stress,1 2,675,,exact,True,2.8169367566532144e-08,0.0001,True,0.0,5.33e-09,True,
+linked_bar,C3D6,bar_stretch,1 2,675,,exact,True,8.365281570766206e-08,0.0001,True,0.0,5.33e-09,True,
+linked_bar,C3D15,anchor_displacement,1 2,2835,,0.00,True,2.488574951389157e-06,0.0001,True,0.0,4.34e-08,True,
+linked_bar,C3D15,bar_stress,1 2,2835,,exact,True,2.8169367566532144e-08,0.0001,True,0.0,4.34e-08,True,
+linked_bar,C3D15,bar_stretch,1 2,2835,,exact,True,8.365281570766206e-08,0.0001,True,0.0,4.34e-08,True,
+mean_rotation_bending,C3D8,section_rotation,2 4 8 16,70227,2.0,1.99,True,-0.0019496250000000442,0.01,True,0.0,8.93e-06,True,
+mean_rotation_bending,C3D8R,section_rotation,2 4 8 16,70227,2.0,2.01,True,0.0025058750000000584,0.01,True,0.0,4.04e-06,True,
+mean_rotation_bending,C3D20,section_rotation,1 2 4 8,37395,3.0,exact,True,-1.2499999993420552e-07,0.01,True,0.0,9.78e-06,True,
+mean_rotation_bending,C3D20R,section_rotation,2 4 8,37395,3.0,exact,True,-1.2499999993420552e-07,0.01,True,0.0,1.33e-05,True,
+mean_rotation_bending,C3D4,section_rotation,2 4 8 16,70227,2.0,1.94,True,-0.013462874999999975,0.01,False,0.0,0.587,True,"linear tetrahedra: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+mean_rotation_bending,C3D10,section_rotation,1 2 4 8,70227,3.0,exact,True,-1.2499999993420552e-07,0.01,True,0.0,9.25e-06,True,
+mean_rotation_bending,C3D6,section_rotation,2 4 8 16,70227,2.0,1.94,True,-0.01348737499999998,0.01,False,0.0,6.68e-06,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+mean_rotation_bending,C3D15,section_rotation,1 2 4 8,46035,3.0,exact,True,-1.2499999993420552e-07,0.01,True,0.0,4.83e-06,True,
+mean_rotation_roll,C3D20,section_rotation,1 2 4,21795,,exact,True,4.660381634833618e-08,0.01,True,0.0,1.17e-06,True,
+mean_rotation_roll,C3D20R,section_rotation,2 4,21795,,exact,True,4.660381634833618e-08,0.01,True,0.0,2.81e-06,True,
+mean_rotation_roll,C3D10,section_rotation,1 2 4,39123,,exact,True,4.660381634833618e-08,0.01,True,0.0,2.08e-06,True,
+mean_rotation_roll,C3D15,section_rotation,1 2 4,26595,,exact,True,4.660381634833618e-08,0.01,True,0.0,3.2e-06,True,
 mh_curved_beam,C3D8,in_plane_shear,1,84,,-,True,-0.9267598065033202,,True,0.0,0.000156,True,
 mh_curved_beam,C3D8,out_of_plane_shear,1,84,,-,True,-0.7686834926324172,,True,0.0,0.000156,True,
 mh_curved_beam,C3D8R,in_plane_shear,1,84,,-,True,-0.946016710556446,,True,5.724753782132552e-09,0.478,True,
@@ -646,6 +754,42 @@ plastic_sphere,C3D6,outer_radial_displacement,4 8 16,14739,,1.57,True,-0.0220274
 plastic_sphere,C3D15,bore_hoop_stress,2 4 8,9747,,1.60,True,0.03708929228032213,0.05,True,0.0,0.0,True,
 plastic_sphere,C3D15,outer_hoop_stress,2 4 8,9747,,0.66,True,-0.0010311164815374194,0.05,True,0.0,0.0,True,
 plastic_sphere,C3D15,outer_radial_displacement,2 4 8,9747,,1.84,True,-0.0007993283429330988,0.05,True,0.0,0.0,True,
+rigid_end_moment,C3D8,end_deflection,2 4 8 16,70227,2.0,1.99,True,-0.0019493799999999728,0.01,True,0.0,5.74e-06,True,
+rigid_end_moment,C3D8,end_rotation,2 4 8 16,70227,2.0,1.99,True,-0.0019494499999999845,0.01,True,0.0,5.74e-06,True,
+rigid_end_moment,C3D8,fibre_stress,2 4 8 16,70227,1.0,1.97,True,0.0019866666666666787,0.01,True,0.0,5.74e-06,True,
+rigid_end_moment,C3D8R,end_deflection,2 4 8 16,70227,2.0,2.01,True,0.002506260000000038,0.01,True,0.0,3.3e-06,True,
+rigid_end_moment,C3D8R,end_rotation,2 4 8 16,70227,2.0,2.01,True,0.0025064000000000856,0.01,True,0.0,3.3e-06,True,
+rigid_end_moment,C3D8R,fibre_stress,2 4 8 16,70227,1.0,0.95,True,0.06015000000000005,0.01,False,0.0,3.3e-06,True,"one integration point at the element centre and ccx copies it to all 8 nodes, so the nodal stress at the top fibre is the stress at y = H/2-h/2: a first-order offset of about h/H (6.0% at n=16; rate 1 as expected). The rotation and the deflection meet both criteria"
+rigid_end_moment,C3D20,end_deflection,1 2 4 8,37395,3.0,exact,True,-1.9999999989472883e-08,0.01,True,0.0,3.76e-06,True,
+rigid_end_moment,C3D20,end_rotation,1 2 4 8,37395,3.0,exact,True,4.999999997368221e-08,0.01,True,0.0,3.76e-06,True,
+rigid_end_moment,C3D20,fibre_stress,1 2 4 8,37395,2.0,exact,True,-2.647058823489109e-06,0.01,True,0.0,3.76e-06,True,
+rigid_end_moment,C3D20R,end_deflection,2 4 8,37395,3.0,exact,True,-1.9999999989472883e-08,0.01,True,0.0,1.42e-06,True,
+rigid_end_moment,C3D20R,end_rotation,2 4 8,37395,3.0,exact,True,4.999999997368221e-08,0.01,True,0.0,1.42e-06,True,
+rigid_end_moment,C3D20R,fibre_stress,2 4 8,37395,2.0,exact,True,3.499999999993027e-05,0.01,True,0.0,1.42e-06,True,
+rigid_end_moment,C3D4,end_deflection,2 4 8 16,70227,2.0,1.94,True,-0.013462979999999986,0.01,False,0.0,0.587,True,"linear tetrahedra: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+rigid_end_moment,C3D4,end_rotation,2 4 8 16,70227,2.0,1.94,True,-0.013463049999999973,0.01,False,0.0,0.587,True,"linear tetrahedra: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+rigid_end_moment,C3D4,fibre_stress,2 4 8 16,70227,1.0,1.94,True,0.013890392156862769,0.01,False,0.0,0.587,True,"linear tetrahedra: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+rigid_end_moment,C3D10,end_deflection,1 2 4 8,70227,3.0,exact,True,-1.9999999989472883e-08,0.01,True,0.0,3.33e-06,True,
+rigid_end_moment,C3D10,end_rotation,1 2 4 8,70227,3.0,exact,True,4.999999997368221e-08,0.01,True,0.0,3.33e-06,True,
+rigid_end_moment,C3D10,fibre_stress,1 2 4 8,70227,2.0,exact,True,9.215686274425631e-06,0.01,True,0.0,3.33e-06,True,
+rigid_end_moment,C3D6,end_deflection,2 4 8 16,70227,2.0,1.94,True,-0.013487479999999913,0.01,False,0.0,6.22e-06,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+rigid_end_moment,C3D6,end_rotation,2 4 8 16,70227,2.0,1.94,True,-0.013487549999999949,0.01,False,0.0,6.22e-06,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+rigid_end_moment,C3D6,fibre_stress,2 4 8 16,70227,1.0,1.94,True,0.013486666666666642,0.01,False,0.0,6.22e-06,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
+rigid_end_moment,C3D15,end_deflection,1 2 4 8,46035,3.0,exact,True,-1.9999999989472883e-08,0.01,True,0.0,2.18e-06,True,
+rigid_end_moment,C3D15,end_rotation,1 2 4 8,46035,3.0,exact,True,4.999999997368221e-08,0.01,True,0.0,2.18e-06,True,
+rigid_end_moment,C3D15,fibre_stress,1 2 4 8,46035,2.0,exact,True,8.333333333325754e-06,0.01,True,0.0,2.18e-06,True,
+rigid_end_roll,C3D20,end_deflection,1 2 4,21795,,0.00,True,-0.0007759299805347227,0.01,True,0.0,3.39e-06,True,
+rigid_end_roll,C3D20,end_moment,1 2 4,21795,,-0.01,True,-0.003053727498549116,0.01,True,0.0,3.39e-06,True,
+rigid_end_roll,C3D20,end_shortening,1 2 4,21795,,0.00,True,-0.0013593815238651407,0.01,True,0.0,3.39e-06,True,
+rigid_end_roll,C3D20R,end_deflection,2 4,21795,,0.00,True,-0.0007759299805347227,0.01,True,0.0,2.35e-06,True,
+rigid_end_roll,C3D20R,end_moment,2 4,21795,,-0.00,True,-0.0030548916032757697,0.01,True,0.0,2.35e-06,True,
+rigid_end_roll,C3D20R,end_shortening,2 4,21795,,0.00,True,-0.0013593815238651407,0.01,True,0.0,2.35e-06,True,
+rigid_end_roll,C3D10,end_deflection,1 2 4,39123,,-0.00,True,-0.0007757729009020213,0.01,True,0.0,3.52e-06,True,
+rigid_end_roll,C3D10,end_moment,1 2 4,39123,,-0.01,True,-0.0030531454461859547,0.01,True,0.0,3.52e-06,True,
+rigid_end_roll,C3D10,end_shortening,1 2 4,39123,,0.01,True,-0.0013596567177044455,0.01,True,0.0,3.52e-06,True,
+rigid_end_roll,C3D15,end_deflection,1 2 4,26595,,-0.01,True,-0.0007757729009020213,0.01,True,0.0,5.84e-06,True,
+rigid_end_roll,C3D15,end_moment,1 2 4,26595,,-0.01,True,-0.0030496531320059936,0.01,True,0.0,5.84e-06,True,
+rigid_end_roll,C3D15,end_shortening,1 2 4,26595,,0.01,True,-0.0013596567177044455,0.01,True,0.0,5.84e-06,True,
 rotating_bar,C3D8,root_stress,2 4 8 16,56355,1.0,1.60,True,-0.00012101910828028953,0.01,True,0.0,1.73e-07,True,
 rotating_bar,C3D8,tip_displacement,2 4 8 16,56355,2.0,exact,True,-2.189490437456388e-08,0.01,True,0.0,1.73e-07,True,
 rotating_bar,C3D8R,root_stress,2 4 8 16,56355,1.0,2.00,True,-0.00011961408767332191,0.01,True,0.0,2.24e-07,True,
@@ -686,6 +830,30 @@ rotating_disk,C3D6,midwall_radial_stress,4 8 16 32 64 128,198918,1.0,2.00,True,1
 rotating_disk,C3D15,bore_hoop_stress,2 4 8 16 32,56745,2.0,1.82,True,-9.634410475065953e-05,0.01,True,0.0,1.8e-07,True,
 rotating_disk,C3D15,bore_radial_displacement,2 4 8 16 32,56745,3.0,3.09,True,-2.339308604790083e-07,0.01,True,0.0,1.8e-07,True,
 rotating_disk,C3D15,midwall_radial_stress,2 4 8 16 32,56745,2.0,2.01,True,0.0003889308260074364,0.01,True,0.0,1.8e-07,True,
+tied_cylinders,C3D8,bore_hoop_stress,4 8 16 32 64,225420,,0.98,True,0.004574522053833653,0.01,True,0.0,0.56,True,
+tied_cylinders,C3D8,interface_radial_stress,4 8 16 32 64,225420,,1.01,True,-0.021213250346961407,0.01,False,2.20574034037746e-09,0.56,True,"linear C3D8: the radial stress at the tied interface is a first-order nodal value of a stress with the gradient 2 B / b^3 = 0.8 p per unit radius; the error halves every level (rate 1.01) to 2.12% at n=64 (the finest level), 1% needs n of about 140. ccx 2.24 gives the same values; the hoop stress at the bore and the displacement of the outer surface meet the limit"
+tied_cylinders,C3D8,outer_radial_displacement,4 8 16 32 64,225420,,1.87,True,-2.025022727312804e-05,0.01,True,0.0,0.56,True,
+tied_cylinders,C3D8R,bore_hoop_stress,4 8 16 32 64,225420,,0.99,True,-0.00621726899671935,0.01,True,0.0,0.00303,True,
+tied_cylinders,C3D8R,interface_radial_stress,4 8 16 32 64,225420,,1.00,True,-0.01201864534358623,0.01,False,0.0,0.00303,True,"linear C3D8R: the radial stress at the tied interface is a first-order nodal value of a stress with the gradient 2 B / b^3 = 0.8 p per unit radius; the error halves every level (rate 1.00) to 1.20% at n=64 (the finest level), 1% needs n of about 80. ccx 2.24 gives the same values; the hoop stress at the bore and the displacement of the outer surface meet the limit"
+tied_cylinders,C3D8R,outer_radial_displacement,4 8 16 32 64,225420,,1.71,True,-1.3816897798066755e-05,0.01,True,0.0,0.00303,True,
+tied_cylinders,C3D20,bore_hoop_stress,4 8 16,51042,,1.83,True,0.0002990689329238649,0.01,True,0.0,0.00299,True,
+tied_cylinders,C3D20,interface_radial_stress,4 8 16,51042,,-0.82,True,-0.007628321928697672,0.01,True,0.0,0.00299,True,
+tied_cylinders,C3D20,outer_radial_displacement,4 8 16,51042,,1.00,True,-2.0562683223363848e-05,0.01,True,0.0,0.00299,True,
+tied_cylinders,C3D20R,bore_hoop_stress,4 8 16,51042,,1.82,True,-0.00033273013262250976,0.01,True,0.0,3e-06,True,
+tied_cylinders,C3D20R,interface_radial_stress,4 8 16,51042,,2.82,True,-2.0630932859652214e-05,0.01,True,0.0,3e-06,True,
+tied_cylinders,C3D20R,outer_radial_displacement,4 8 16,51042,,1.00,True,-2.5393022024782398e-05,0.01,True,0.0,3e-06,True,
+tied_cylinders,C3D4,bore_hoop_stress,4 8 16 32 64,225420,,1.00,True,-0.002550505625115784,0.01,True,0.0,0.229,True,
+tied_cylinders,C3D4,interface_radial_stress,4 8 16 32 64,225420,,1.00,True,-0.015342593733841845,0.01,False,4.603956105242446e-15,0.229,True,"linear C3D4: the radial stress at the tied interface is a first-order nodal value of a stress with the gradient 2 B / b^3 = 0.8 p per unit radius; the error halves every level (rate 1.00) to 1.53% at n=64 (the finest level), 1% needs n of about 100. ccx 2.24 gives the same values; the hoop stress at the bore and the displacement of the outer surface meet the limit"
+tied_cylinders,C3D4,outer_radial_displacement,4 8 16 32 64,225420,,1.95,True,-3.9317706717943636e-05,0.01,True,0.0,0.229,True,
+tied_cylinders,C3D10,bore_hoop_stress,4 8 16,86130,,1.95,True,-0.00012855779934548082,0.01,True,0.0,3e-05,True,
+tied_cylinders,C3D10,interface_radial_stress,4 8 16,86130,,0.82,True,0.001032894199592087,0.01,True,0.0,3e-05,True,
+tied_cylinders,C3D10,outer_radial_displacement,4 8 16,86130,,0.99,True,-1.5811190966623182e-05,0.01,True,0.0,3e-05,True,
+tied_cylinders,C3D6,bore_hoop_stress,4 8 16 32 64,225420,,0.99,True,-0.0025850430821712962,0.01,True,0.0,0.0291,True,
+tied_cylinders,C3D6,interface_radial_stress,4 8 16 32 64,225420,,1.00,True,-0.014974062177237728,0.01,False,5.855682605471202e-11,0.0291,True,"linear C3D6: the radial stress at the tied interface is a first-order nodal value of a stress with the gradient 2 B / b^3 = 0.8 p per unit radius; the error halves every level (rate 1.00) to 1.50% at n=64 (the finest level), 1% needs n of about 100. ccx 2.24 gives the same values; the hoop stress at the bore and the displacement of the outer surface meet the limit"
+tied_cylinders,C3D6,outer_radial_displacement,4 8 16 32 64,225420,,1.95,True,-3.9356388959698326e-05,0.01,True,0.0,0.0291,True,
+tied_cylinders,C3D15,bore_hoop_stress,4 8 16,64866,,1.91,True,-0.00015969252516438248,0.01,True,0.0,0.00299,True,
+tied_cylinders,C3D15,interface_radial_stress,4 8 16,64866,,0.80,True,0.0013038939087595867,0.01,True,0.0,0.00299,True,
+tied_cylinders,C3D15,outer_radial_displacement,4 8 16,64866,,0.99,True,-1.8189566951812607e-05,0.01,True,0.0,0.00299,True,
 torsion,C3D8,max_shear_stress,4 8 16 32 64 128,99846,1.0,1.75,True,-7.574245999160672e-05,0.01,True,0.0,6.68e-07,True,
 torsion,C3D8,torque,4 8 16 32 64 128,99846,2.0,2.00,True,5.3717991354960566e-05,0.01,True,0.0,6.68e-07,True,
 torsion,C3D8R,max_shear_stress,4 8 16 32 64 128,99846,1.0,0.99,True,-0.011521415198272798,0.01,False,0.0,3.86e-08,True,"one integration point at the element centre and ccx copies it to all 8 nodes, so the nodal stress at the middle of a side is the stress half an element inside the section: the error halves every level (rate 0.99) to 1.15% at n=128 (100k DOF, the finest level), 1% needs n of about 150. The torque meets both criteria"
