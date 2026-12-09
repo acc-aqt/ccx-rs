@@ -1,0 +1,375 @@
+//! Hand-written declarations of the PaStiX 6.5.0 / spm 1.3.0 / Open MPI C API this crate
+//! uses, and the safe types around them. Every name, signature, constant and layout was taken
+//! from the installed headers (`pastix.h`, `pastix/api.h`, `pastix/order.h`, `spm.h`,
+//! `spm/const.h`, `mpi.h`); the layouts are checked at compile time below.
+
+use std::ffi::{c_char, c_int, c_void};
+use std::mem::{offset_of, size_of};
+use std::ptr;
+use std::sync::Once;
+
+use crate::solver::SolverError;
+
+/// `pastix_int_t` and `spm_int_t`: neither `PASTIX_INT64` nor `SPM_INT64` is defined in the
+/// installed `config.h`, so both are C `int`.
+pub type Int = i32;
+
+/// `MPI_Comm` in Open MPI: `struct ompi_communicator_t *`.
+type Comm = *mut c_void;
+
+/// `pastix_data_t`, opaque.
+#[repr(C)]
+struct PastixData {
+    _private: [u8; 0],
+}
+
+/// Open MPI's `struct ompi_predefined_communicator_t`, opaque: only its address is used.
+#[repr(C)]
+struct PredefinedCommunicator {
+    _private: [u8; 0],
+}
+
+/// `spmatrix_t`.
+#[repr(C)]
+#[allow(non_snake_case)]
+struct SpmMatrix {
+    mtxtype: c_int,
+    flttype: c_int,
+    fmttype: c_int,
+    baseval: Int,
+    gN: Int,
+    n: Int,
+    gnnz: Int,
+    nnz: Int,
+    gNexp: Int,
+    nexp: Int,
+    gnnzexp: Int,
+    nnzexp: Int,
+    dof: Int,
+    dofs: *mut Int,
+    layout: c_int,
+    colptr: *mut Int,
+    rowptr: *mut Int,
+    loc2glob: *mut Int,
+    values: *mut c_void,
+    glob2loc: *mut Int,
+    clustnum: c_int,
+    clustnbr: c_int,
+    comm: Comm,
+    replicated: c_int,
+}
+
+/// `pastix_order_t`.
+#[repr(C)]
+struct Order {
+    baseval: Int,
+    vertnbr: Int,
+    cblknbr: Int,
+    permtab: *mut Int,
+    peritab: *mut Int,
+    rangtab: *mut Int,
+    treetab: *mut Int,
+    selevtx: *mut i8,
+    sndenbr: Int,
+    sndetab: *mut Int,
+    peritab_exp: *mut Int,
+}
+
+// Sizes and offsets as the C compiler lays them out with the installed headers.
+const _: () = {
+    assert!(size_of::<SpmMatrix>() == 136);
+    assert!(offset_of!(SpmMatrix, baseval) == 12);
+    assert!(offset_of!(SpmMatrix, nnzexp) == 44);
+    assert!(offset_of!(SpmMatrix, dofs) == 56);
+    assert!(offset_of!(SpmMatrix, layout) == 64);
+    assert!(offset_of!(SpmMatrix, colptr) == 72);
+    assert!(offset_of!(SpmMatrix, values) == 96);
+    assert!(offset_of!(SpmMatrix, comm) == 120);
+    assert!(offset_of!(SpmMatrix, replicated) == 128);
+    assert!(size_of::<Order>() == 80);
+    assert!(offset_of!(Order, permtab) == 16);
+    assert!(offset_of!(Order, sndenbr) == 56);
+    assert!(offset_of!(Order, peritab_exp) == 72);
+};
+
+// pastix_iparm_t, pastix_dparm_t
+const IPARM_SIZE: usize = 80;
+const DPARM_SIZE: usize = 26;
+const IPARM_VERBOSE: usize = 0;
+const IPARM_NNZEROS: usize = 2;
+const IPARM_ORDERING: usize = 8;
+const IPARM_FACTORIZATION: usize = 43;
+const IPARM_SCHEDULER: usize = 55;
+const IPARM_THREAD_NBR: usize = 56;
+
+const PASTIX_VERBOSE_NOT: Int = 0;
+const PASTIX_ORDER_PERSONAL: Int = 2;
+const PASTIX_FACT_LLT: Int = 3;
+const PASTIX_SCHED_STATIC: Int = 1;
+const PASTIX_SUCCESS: c_int = 0;
+
+const SPM_SYMMETRIC: c_int = 112;
+const SPM_DOUBLE: c_int = 3;
+const SPM_CSC: c_int = 0;
+
+const MPI_THREAD_MULTIPLE: c_int = 3;
+
+unsafe extern "C" {
+    fn pastixInitParam(iparm: *mut Int, dparm: *mut f64);
+    fn pastixInitWithAffinity(
+        pastix_data: *mut *mut PastixData,
+        comm: Comm,
+        iparm: *mut Int,
+        dparm: *mut f64,
+        bindtab: *const c_int,
+    );
+    fn pastixFinalize(pastix_data: *mut *mut PastixData);
+    fn pastix_subtask_order(
+        pastix_data: *mut PastixData,
+        spm: *const SpmMatrix,
+        myorder: *mut Order,
+    ) -> c_int;
+    fn pastix_subtask_symbfact(pastix_data: *mut PastixData) -> c_int;
+    fn pastix_subtask_reordering(pastix_data: *mut PastixData) -> c_int;
+    fn pastix_subtask_blend(pastix_data: *mut PastixData) -> c_int;
+    fn pastix_task_numfact(pastix_data: *mut PastixData, spm: *mut SpmMatrix) -> c_int;
+    fn pastix_task_solve(
+        pastix_data: *mut PastixData,
+        m: Int,
+        nrhs: Int,
+        b: *mut c_void,
+        ldb: Int,
+    ) -> c_int;
+    fn pastixBlasSetNumThreadsOne() -> c_int;
+
+    fn spmInit(spm: *mut SpmMatrix);
+    fn spmAlloc(spm: *mut SpmMatrix);
+    fn spmExit(spm: *mut SpmMatrix);
+    fn spmUpdateComputedFields(spm: *mut SpmMatrix);
+
+    fn MPI_Initialized(flag: *mut c_int) -> c_int;
+    fn MPI_Init_thread(
+        argc: *mut c_int,
+        argv: *mut *mut *mut c_char,
+        required: c_int,
+        provided: *mut c_int,
+    ) -> c_int;
+    /// `MPI_COMM_WORLD` is the address of this global.
+    static ompi_mpi_comm_world: PredefinedCommunicator;
+}
+
+static PROCESS_SETUP: Once = Once::new();
+
+/// Initializes MPI and pins BLAS to one thread, once per process.
+pub fn start() {
+    world();
+}
+
+/// `MPI_COMM_WORLD`, after initializing MPI (as a singleton, without `mpirun`) and pinning
+/// BLAS to one thread, once per process. ccx-rs initializes MPI itself and never finalizes
+/// it: PaStiX would otherwise finalize it with its last instance, and MPI cannot be
+/// initialized twice in a process.
+fn world() -> Comm {
+    PROCESS_SETUP.call_once(|| {
+        // SAFETY: plain MPI and PaStiX calls with valid out-pointers, run once.
+        unsafe {
+            let mut initialized = 0;
+            MPI_Initialized(&mut initialized);
+            if initialized == 0 {
+                let mut provided = 0;
+                MPI_Init_thread(
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    MPI_THREAD_MULTIPLE,
+                    &mut provided,
+                );
+            }
+            pastixBlasSetNumThreadsOne();
+        }
+    });
+    (&raw const ompi_mpi_comm_world).cast_mut().cast()
+}
+
+fn check(code: c_int, step: &str) -> Result<(), SolverError> {
+    if code == PASTIX_SUCCESS {
+        Ok(())
+    } else {
+        Err(SolverError::Failed(format!(
+            "PaStiX {step} failed with code {code}"
+        )))
+    }
+}
+
+/// A symmetric matrix in spm's format, with spm-allocated arrays.
+pub struct Spm(Box<SpmMatrix>);
+
+impl Spm {
+    /// The symmetric matrix with one triangle in base-0 compressed columns (`col_ptr`,
+    /// `row_idx`, `values`).
+    pub fn symmetric_csc(
+        col_ptr: &[Int],
+        row_idx: &[Int],
+        values: &[f64],
+    ) -> Result<Self, SolverError> {
+        let too_large = |_| SolverError::Failed("the matrix is too large for spm".into());
+        let n = Int::try_from(col_ptr.len() - 1).map_err(too_large)?;
+        let nnz = Int::try_from(row_idx.len()).map_err(too_large)?;
+        world();
+        // SAFETY: an all-zero spmatrix_t (integers and null pointers) is what spmInit expects
+        // to overwrite; the arrays spmAlloc returns are checked for null and have the sizes
+        // it allocates for a CSC matrix of `n` rows and `nnz` entries with one dof.
+        unsafe {
+            let mut spm = Box::new(std::mem::zeroed::<SpmMatrix>());
+            spmInit(&mut *spm);
+            spm.mtxtype = SPM_SYMMETRIC;
+            spm.flttype = SPM_DOUBLE;
+            spm.fmttype = SPM_CSC;
+            spm.baseval = 0;
+            spm.n = n;
+            spm.nnz = nnz;
+            spm.dof = 1;
+            spmUpdateComputedFields(&mut *spm);
+            spmAlloc(&mut *spm);
+            let spm = Self(spm);
+            if spm.0.colptr.is_null() || spm.0.rowptr.is_null() || spm.0.values.is_null() {
+                return Err(SolverError::Failed(
+                    "spm could not allocate the matrix".into(),
+                ));
+            }
+            ptr::copy_nonoverlapping(col_ptr.as_ptr(), spm.0.colptr, col_ptr.len());
+            ptr::copy_nonoverlapping(row_idx.as_ptr(), spm.0.rowptr, row_idx.len());
+            ptr::copy_nonoverlapping(values.as_ptr(), spm.0.values.cast(), values.len());
+            Ok(spm)
+        }
+    }
+}
+
+impl Drop for Spm {
+    fn drop(&mut self) {
+        // SAFETY: the matrix was set up by spmInit/spmAlloc and is freed once.
+        unsafe { spmExit(&mut *self.0) }
+    }
+}
+
+/// One PaStiX instance (`pastix_data_t`) with its parameter arrays, which PaStiX keeps
+/// pointers to.
+pub struct Instance {
+    data: *mut PastixData,
+    iparm: Box<[Int; IPARM_SIZE]>,
+    _dparm: Box<[f64; DPARM_SIZE]>,
+}
+
+impl Instance {
+    /// An LLᵀ instance on `threads` threads with the static scheduler, printing nothing.
+    pub fn new(threads: usize) -> Result<Self, SolverError> {
+        // No thread is bound to a core (macOS cannot bind threads).
+        let unbound: Vec<c_int> = vec![-1; threads];
+        let threads = Int::try_from(threads)
+            .map_err(|_| SolverError::Failed(format!("{threads} threads is too many")))?;
+        let comm = world();
+        let (mut iparm, mut dparm) = parameters(threads);
+        let mut data = ptr::null_mut();
+        // SAFETY: the parameter arrays have PaStiX's sizes and live in boxes that move into
+        // the instance, which finalizes PaStiX before they are freed; `unbound` has an entry
+        // per thread and is only read during the call.
+        unsafe {
+            pastixInitWithAffinity(
+                &mut data,
+                comm,
+                iparm.as_mut_ptr(),
+                dparm.as_mut_ptr(),
+                unbound.as_ptr(),
+            )
+        };
+        if data.is_null() {
+            return Err(SolverError::Failed("PaStiX could not start".into()));
+        }
+        Ok(Self {
+            data,
+            iparm,
+            _dparm: dparm,
+        })
+    }
+
+    /// Orders `spm` with the elimination order `permutation` (`permutation[old] = new`) and
+    /// its inverse, then runs the symbolic factorization and mapping.
+    pub fn analyze_with_order(
+        &mut self,
+        spm: &Spm,
+        permutation: &[Int],
+        inverse: &[Int],
+    ) -> Result<(), SolverError> {
+        self.iparm[IPARM_ORDERING] = PASTIX_ORDER_PERSONAL;
+        let mut order = Order {
+            baseval: 0,
+            vertnbr: spm.0.n,
+            cblknbr: 0,
+            permtab: permutation.as_ptr().cast_mut(),
+            peritab: inverse.as_ptr().cast_mut(),
+            rangtab: ptr::null_mut(),
+            treetab: ptr::null_mut(),
+            selevtx: ptr::null_mut(),
+            sndenbr: 0,
+            sndetab: ptr::null_mut(),
+            peritab_exp: ptr::null_mut(),
+        };
+        // SAFETY: with a personal ordering of base 0, PaStiX only copies `permtab` and
+        // `peritab` (n entries each) out of `order`.
+        let code = unsafe { pastix_subtask_order(self.data, &*spm.0, &mut order) };
+        check(code, "ordering")?;
+        self.symbolic_factorization()
+    }
+
+    /// Symbolic factorization, reordering and mapping, after the ordering.
+    fn symbolic_factorization(&mut self) -> Result<(), SolverError> {
+        // SAFETY: an initialized instance that has been ordered.
+        unsafe {
+            check(pastix_subtask_symbfact(self.data), "symbolic factorization")?;
+            check(pastix_subtask_reordering(self.data), "reordering")?;
+            check(pastix_subtask_blend(self.data), "mapping")
+        }
+    }
+
+    /// Stored entries of L, the diagonal included: PaStiX counts the strictly lower part.
+    pub fn factor_values(&self, size: usize) -> Result<usize, SolverError> {
+        usize::try_from(self.iparm[IPARM_NNZEROS])
+            .map(|strictly_lower| strictly_lower + size)
+            .map_err(|_| SolverError::Failed("PaStiX's nnz(L) overflowed".into()))
+    }
+
+    /// Numerical factorization of `spm`, which must be the analyzed matrix.
+    pub fn factorize(&mut self, spm: &mut Spm) -> Result<(), SolverError> {
+        // SAFETY: an analyzed instance and the matrix it analyzed.
+        let code = unsafe { pastix_task_numfact(self.data, &mut *spm.0) };
+        check(code, "factorization")
+    }
+
+    /// Solves in place with the factorization.
+    pub fn solve(&mut self, x: &mut [f64]) -> Result<(), SolverError> {
+        let n = Int::try_from(x.len())
+            .map_err(|_| SolverError::Failed("the system is too large for PaStiX".into()))?;
+        // SAFETY: a factorized instance of order `n` and a right-hand side of `n` entries.
+        let code = unsafe { pastix_task_solve(self.data, n, 1, x.as_mut_ptr().cast(), n) };
+        check(code, "solve")
+    }
+}
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        // SAFETY: the instance was started by pastixInit and is finalized once.
+        unsafe { pastixFinalize(&mut self.data) }
+    }
+}
+
+/// PaStiX's parameters for an LLᵀ on `threads` threads with the static scheduler.
+fn parameters(threads: Int) -> (Box<[Int; IPARM_SIZE]>, Box<[f64; DPARM_SIZE]>) {
+    let mut iparm = Box::new([0; IPARM_SIZE]);
+    let mut dparm = Box::new([0.0; DPARM_SIZE]);
+    // SAFETY: arrays of the sizes PaStiX fills.
+    unsafe { pastixInitParam(iparm.as_mut_ptr(), dparm.as_mut_ptr()) };
+    iparm[IPARM_VERBOSE] = PASTIX_VERBOSE_NOT;
+    iparm[IPARM_FACTORIZATION] = PASTIX_FACT_LLT;
+    iparm[IPARM_SCHEDULER] = PASTIX_SCHED_STATIC;
+    iparm[IPARM_THREAD_NBR] = threads;
+    (iparm, dparm)
+}

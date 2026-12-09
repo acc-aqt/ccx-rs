@@ -69,8 +69,13 @@ impl Selection {
     pub fn build(self, threads: usize) -> Result<Box<dyn LinearSolver>> {
         match self {
             Self::Faer => Ok(Box::new(FaerCholesky::new(threads))),
+            #[cfg(feature = "pastix")]
+            Self::Pastix(ordering) => Ok(Box::new(super::pastix::PastixCholesky::new(
+                threads, ordering,
+            ))),
+            #[cfg(not(feature = "pastix"))]
             Self::Pastix(_) => Err(Error::Environment(
-                "the PaStiX linear solver is not implemented yet".into(),
+                "ccx-rs was built without the `pastix` Cargo feature".into(),
             )),
         }
     }
