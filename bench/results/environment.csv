@@ -2,6 +2,7 @@ key,value
 measured (date),2026-12-08T22:52:55+00:00
 ccx-rs commit,2a9ec59
 ccx version,CalculiX 2.24 (/Users/alexandercarrels/micromamba/envs/calculix-bench/bin/ccx)
+ccx solver,SPOOLES
 machine,Apple M2 Pro
 os,Darwin 27.2.0 (arm64)
 cores,10

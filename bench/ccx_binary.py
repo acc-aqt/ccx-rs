@@ -6,6 +6,8 @@ import subprocess
 from pathlib import Path
 
 DEFAULT_CCX = Path.home() / "micromamba/envs/calculix-bench/bin/ccx"
+# The direct solver the calculix-bench ccx is built with; speed ratios are against it.
+DEFAULT_CCX_SOLVER = "SPOOLES"
 DEFAULT_CGX = Path.home() / "src/cgx/CalculiX/cgx_2.24/src/cgx"
 CCX_RS = Path(__file__).resolve().parent.parent / "target/release/ccx-rs"
 

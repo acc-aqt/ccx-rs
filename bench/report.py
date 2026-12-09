@@ -10,7 +10,9 @@ report with PNG plots in <report dir>/plots. By default the existing CSVs are re
   models    bench/models.py (model picture and GIFs per benchmark, after accuracy)
   suite     every in-scope test-suite deck vs its stored ccx 2.24 reference    ~10 s
   perf      bench/perf.py under caffeinate (full sweep, 1 and 10 threads)      ~1-2 h
-Re-measuring also rewrites <results>/environment.csv (machine, commit, ccx version).
+Re-measuring also rewrites <results>/environment.csv (machine, commit, ccx version and its
+solver, given by --ccx-solver). Every speed ratio names that solver: ccx's direct solvers differ a
+lot in speed.
 
 The models step writes model_<benchmark>.png, deform_<benchmark>.gif and refine_<benchmark>.gif
 into the plots folder; they are committed, and a plain run only links the ones that exist. It
@@ -46,7 +48,7 @@ import model_picture
 import models
 import outputs
 from benchmarks import BENCHMARKS
-from ccx_binary import CCX_RS, DEFAULT_CCX, DEFAULT_CGX, ccx_version
+from ccx_binary import CCX_RS, DEFAULT_CCX, DEFAULT_CCX_SOLVER, DEFAULT_CGX, ccx_version
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.ticker import NullFormatter
 
@@ -165,7 +167,7 @@ def command_output(command):
         return ""
 
 
-def collect_environment(ccx):
+def collect_environment(ccx, ccx_solver):
     commit = command_output(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"]) or "unknown"
     solver_sources = ["src", "Cargo.toml", "Cargo.lock"]
     if command_output(["git", "-C", str(REPO), "status", "--porcelain", "--"] + solver_sources):
@@ -177,6 +179,7 @@ def collect_environment(ccx):
         "ccx version": f"CalculiX {version} ({ccx})"
         if (version := ccx_version(ccx))
         else "unknown",
+        "ccx solver": ccx_solver,
         "machine": command_output(["sysctl", "-n", "machdep.cpu.brand_string"])
         or platform.processor(),
         "os": f"{platform.system()} {platform.release()} ({platform.machine()})",
@@ -196,6 +199,14 @@ def write_environment(path, environment):
 
 def read_environment(path):
     return {row["key"]: row["value"] for row in read_csv(path)}
+
+
+def ccx_solver(environment):
+    return environment.get("ccx solver", "solver not recorded")
+
+
+def ccx_label(environment):
+    return f"ccx 2.24 ({ccx_solver(environment)})"
 
 
 # ---------------------------------------------------------------- re-measuring
@@ -598,7 +609,7 @@ def plot_phases(perf, path):
     save(fig, path)
 
 
-def plot_speedup(perf, path):
+def plot_speedup(perf, ccx, path):
     threads = sorted({int(r["threads"]) for r in perf})
     kinds = sorted({r["kind"] for r in perf if r["source"] == "sweep"})
     fig, axes = new_figure(
@@ -606,7 +617,7 @@ def plot_speedup(perf, path):
         len(threads),
         9,
         3.4,
-        "ccx 2.24 time / ccx-rs time",
+        f"{ccx} time / ccx-rs time",
         "median wall clock at the same thread count; above 1 = ccx-rs faster",
     )
     for j, t in enumerate(threads):
@@ -1157,14 +1168,15 @@ def perf_cases(perf):
     return sorted(cases.values(), key=lambda r: (r["source"] != "sweep", r["kind"], int(r["dofs"])))
 
 
-def performance_section(perf, plots):
+def performance_section(perf, environment, plots):
+    ccx_name = ccx_label(environment)
     loads = [number(r["load_avg_1m"]) for r in perf if number(r["load_avg_1m"]) is not None]
     dates = sorted(r["date"] for r in perf if r["date"])
     threads = sorted({int(r["threads"]) for r in perf})
     out = [
         "## Performance",
         "",
-        f"bench/perf.py, measured {dates[0][:16]} to {dates[-1][:16]} UTC on an otherwise idle "
+        f"bench/perf.py, ccx-rs against {ccx_name}, measured {dates[0][:16]} to {dates[-1][:16]} UTC on an otherwise idle "
         f"machine (no other workload; run under `caffeinate` so the machine cannot sleep; 1-minute "
         f"load average {min(loads):.2f}-{max(loads):.2f} when each timing started; this is the harness's "
         "own load: the 1-minute average decays slowly after the preceding verification and "
@@ -1197,7 +1209,7 @@ def performance_section(perf, plots):
     ]
     header = ["case", "DOF"]
     for t in threads:
-        header += [f"ccx {t}t", f"ccx-rs {t}t", f"speed-up {t}t"]
+        header += [f"{ccx_name} {t}t", f"ccx-rs {t}t", f"speed-up {t}t"]
     header += ["RSS ccx 1t (MB)", "RSS ccx-rs 1t (MB)"]
     body = []
     for r in perf_cases(perf):
@@ -1217,7 +1229,7 @@ def performance_section(perf, plots):
     out += [
         table(header, body),
         "",
-        "Speed-up = ccx time / ccx-rs time at the same thread count.",
+        f"Speed-up = {ccx_name} time / ccx-rs time at the same thread count.",
         "",
     ]
     unverified = [r for r in perf if r["verified"] != "yes"]
@@ -1245,12 +1257,12 @@ def performance_section(perf, plots):
         "maximum resident set size, log-log",
         plots / "memory.png",
     )
-    plot_speedup(perf, plots / "speedup.png")
+    plot_speedup(perf, ccx_name, plots / "speedup.png")
     plot_phases(perf, plots / "phases.png")
     out += [
         figure_link(plots, "timing.png", "wall-clock time scaling"),
         "",
-        figure_link(plots, "speedup.png", "speed-up of ccx-rs over ccx"),
+        figure_link(plots, "speedup.png", f"speed-up of ccx-rs over {ccx_name}"),
         "",
         figure_link(plots, "memory.png", "peak memory scaling"),
         "",
@@ -1321,7 +1333,8 @@ def factor_extrapolation(perf, target):
     return best
 
 
-def soft_goal_section(perf):
+def soft_goal_section(perf, environment):
+    ccx_name = ccx_label(environment)
     out = [
         "## Soft performance goal",
         "",
@@ -1340,21 +1353,22 @@ def soft_goal_section(perf):
         return out + ["Not evaluated: no verified 1-thread timings at that size."]
     slower = [c for c in checked if c[3] > c[2]]
     phases = {r["case"]: r for r in perf if r["solver"] == "ccx-rs" and int(r["threads"]) == 1}
-    out.append(f"Soft goal: **{'NOT MET' if slower else 'MET'}**")
+    out.append(f"Soft goal: **{'NOT MET' if slower else 'MET'}** against {ccx_name}")
     out.append("")
     if slower:
         out.append("Shortfall:")
         for case, dofs, ccx, rs in slower:
             phase, share = dominant_phase(phases[case])
             out.append(
-                f"- {case} ({dofs:,} DOF): ccx-rs {rs:.2f} s vs ccx {ccx:.2f} s, {rs / ccx:.2f}x "
+                f"- {case} ({dofs:,} DOF): ccx-rs {rs:.2f} s vs {ccx_name} {ccx:.2f} s, "
+                f"{rs / ccx:.2f}x "
                 f"slower; {phase} takes {100 * share:.0f}% of the ccx-rs run."
             )
         out.append("")
     faster = [c for c in checked if c[3] <= c[2]]
     if faster:
         out.append(
-            "ccx-rs is no slower in: "
+            f"ccx-rs is no slower than {ccx_name} in: "
             + ", ".join(f"{case} ({ccx / rs:.2f}x faster)" for case, _, ccx, rs in faster)
             + "."
         )
@@ -1366,7 +1380,8 @@ def soft_goal_section(perf):
         f"factorization ({largest[0]}, ccx-rs 1 thread: {phase} {100 * share:.0f}% of the run). "
         "ccx-rs factors with faer's supernodal Cholesky after a nested-dissection ordering by "
         "recursive coordinate bisection (src/ordering.rs; it replaced AMD, which needed 5x the "
-        "factorization work on C3D20R at 100k DOF); ccx 2.24 uses SPOOLES. Assembly, ordering "
+        f"factorization work on C3D20R at 100k DOF); ccx 2.24 factors with "
+        f"{ccx_solver(environment)}. Assembly, ordering "
         "and stress recovery are a few percent each. With 10 threads the factorization "
         "parallelises in both solvers, while ccx-rs assembly and recovery are still "
         "sequential: that is the main remaining hotspot. At <= 10k DOF ccx-rs gains nothing "
@@ -1469,8 +1484,8 @@ def build_report(results, suite_dir, report, environment, notes):
     expected_failures = read_expected_failures(suite_dir / "expected_failures.txt")
     plots = report.parent / "plots"
     plots.mkdir(parents=True, exist_ok=True)
-    performance = performance_section(perf, plots)
-    soft_goal = soft_goal_section(perf)
+    performance = performance_section(perf, environment, plots)
+    soft_goal = soft_goal_section(perf, environment)
     lines = [
         "# ccx-rs v1 benchmark report",
         "",
@@ -1502,6 +1517,11 @@ def main():
     parser.add_argument("--report", type=Path, default=REPO / "bench/REPORT.md")
     parser.add_argument("--notes", type=Path, default=NOTES)
     parser.add_argument("--ccx", type=Path, default=Path(os.environ.get("CCX", DEFAULT_CCX)))
+    parser.add_argument(
+        "--ccx-solver",
+        help=f"direct solver the --ccx binary is built with, recorded when re-measuring "
+        f"(default {DEFAULT_CCX_SOLVER} for the calculix-bench ccx, else unknown)",
+    )
     parser.add_argument("--cgx", type=Path, default=DEFAULT_CGX)
     args = parser.parse_args()
     rerun = set(HARNESSES) if args.rerun == "all" else {h for h in args.rerun.split(",") if h}
@@ -1513,9 +1533,10 @@ def main():
             f"--rerun models needs {', '.join(missing)}; see the cgx build guide {models.CGX_GUIDE}"
         )
     environment_file = args.results / "environment.csv"
+    solver = args.ccx_solver or (DEFAULT_CCX_SOLVER if args.ccx == DEFAULT_CCX else "unknown")
     if rerun:
         build_release()
-        write_environment(environment_file, collect_environment(args.ccx))
+        write_environment(environment_file, collect_environment(args.ccx, solver))
     if "accuracy" in rerun:
         run_accuracy(args.results)
     if "models" in rerun:
@@ -1526,7 +1547,7 @@ def main():
         run_suite(args.results, args.suite_dir, CCX_RS)
     if "perf" in rerun:
         run_perf(args.results)
-    environment = read_environment(environment_file) or collect_environment(args.ccx)
+    environment = read_environment(environment_file) or collect_environment(args.ccx, solver)
     build_report(args.results, args.suite_dir, args.report, environment, read_notes(args.notes))
     print(f"wrote {args.report} and plots in {args.report.parent / 'plots'}")
 

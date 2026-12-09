@@ -163,10 +163,12 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
-def make_results(tmp_path, ccx_rs_100k_1t=4.0):
+def make_results(tmp_path, ccx_rs_100k_1t=4.0, environment=None):
     results, suite = tmp_path / "results", tmp_path / "suite"
     results.mkdir()
     suite.mkdir()
+    if environment:
+        write_csv(results / "environment.csv", [{"key": k, "value": v} for k, v in environment])
     write_csv(
         results / "accuracy.csv",
         [
@@ -494,6 +496,34 @@ def test_environment_metadata_is_recorded(tmp_path):
         "date",
     ):
         assert key in environment.lower(), key
+
+
+def test_without_environment_csv_the_ccx_solver_defaults_to_spooles(tmp_path):
+    text, _ = generate(tmp_path)
+    assert "| ccx solver | SPOOLES |" in section(text, "Environment")
+
+
+def test_every_speed_up_names_the_ccx_solver_recorded_in_environment_csv(tmp_path):
+    environment = [("ccx version", "CalculiX 2.24 (fixture)"), ("ccx solver", "PaStiX")]
+    text, _ = generate(tmp_path, environment=environment)
+    ccx_name = "ccx 2.24 (PaStiX)"
+    assert "| ccx solver | PaStiX |" in section(text, "Environment")
+    soft_goal_line = next(
+        line for line in section(text, "Summary").splitlines() if "Soft goal" in line
+    )
+    assert ccx_name in soft_goal_line
+    performance = section(text, "Performance")
+    assert ccx_name in performance.split("|")[0]
+    header = next(line for line in performance.splitlines() if line.startswith("| case "))
+    assert f"{ccx_name} 1t" in header and f"{ccx_name} 10t" in header
+    assert f"Speed-up = {ccx_name} time / ccx-rs time" in performance
+    assert f"![speed-up of ccx-rs over {ccx_name}]" in performance
+    goal = section(text, "Soft performance goal")
+    assert (
+        f"no slower than {ccx_name} in: C3D10_100k" in goal
+        and "ccx 2.24 factors with PaStiX" in goal
+    )
+    assert "SPOOLES" not in text
 
 
 def test_suite_tolerances_are_read_per_deck(tmp_path):
