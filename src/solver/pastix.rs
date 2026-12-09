@@ -51,9 +51,13 @@ impl PastixCholesky {
         }
     }
 
-    /// Checks the numerical factorization before it is used to solve. A failed factorization
-    /// is already an error of [`ffi::Instance::factorize`]; nothing else is checked yet.
-    fn check_factorization(&self, _instance: &ffi::Instance) -> Result<(), SolverError> {
+    /// Checks the numerical factorization before it is used to solve. A replaced (static)
+    /// pivot means a pivot below ccx-rs's tolerance on the unit-diagonal matrix: the system
+    /// is singular, as faer reports it.
+    fn check_factorization(&self, instance: &ffi::Instance) -> Result<(), SolverError> {
+        if instance.static_pivots() > 0 {
+            return Err(SolverError::Singular);
+        }
         Ok(())
     }
 }

@@ -8,7 +8,7 @@ use std::mem::{offset_of, size_of};
 use std::ptr;
 use std::sync::Once;
 
-use crate::solver::SolverError;
+use crate::solver::{PIVOT_TOLERANCE, SolverError};
 
 /// `pastix_int_t` and `spm_int_t`: neither `PASTIX_INT64` nor `SPM_INT64` is defined in the
 /// installed `config.h`, so both are C `int`.
@@ -99,8 +99,10 @@ const IPARM_VERBOSE: usize = 0;
 const IPARM_NNZEROS: usize = 2;
 const IPARM_ORDERING: usize = 8;
 const IPARM_FACTORIZATION: usize = 43;
+const IPARM_STATIC_PIVOTING: usize = 45;
 const IPARM_SCHEDULER: usize = 55;
 const IPARM_THREAD_NBR: usize = 56;
+const DPARM_EPSILON_MAGN_CTRL: usize = 3;
 
 const PASTIX_VERBOSE_NOT: Int = 0;
 const PASTIX_ORDER_PERSONAL: Int = 2;
@@ -337,6 +339,11 @@ impl Instance {
             .map_err(|_| SolverError::Failed("PaStiX's nnz(L) overflowed".into()))
     }
 
+    /// Pivots the last factorization replaced because they were below the pivot threshold.
+    pub fn static_pivots(&self) -> Int {
+        self.iparm[IPARM_STATIC_PIVOTING]
+    }
+
     /// Numerical factorization of `spm`, which must be the analyzed matrix.
     pub fn factorize(&mut self, spm: &mut Spm) -> Result<(), SolverError> {
         // SAFETY: an analyzed instance and the matrix it analyzed.
@@ -371,5 +378,8 @@ fn parameters(threads: Int) -> (Box<[Int; IPARM_SIZE]>, Box<[f64; DPARM_SIZE]>) 
     iparm[IPARM_FACTORIZATION] = PASTIX_FACT_LLT;
     iparm[IPARM_SCHEDULER] = PASTIX_SCHED_STATIC;
     iparm[IPARM_THREAD_NBR] = threads;
+    // A negative value is an absolute pivot threshold (a positive one would be relative to
+    // the matrix's Frobenius norm): a pivot with |a| below it is replaced and counted.
+    dparm[DPARM_EPSILON_MAGN_CTRL] = -PIVOT_TOLERANCE;
     (iparm, dparm)
 }
