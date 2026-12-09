@@ -49,11 +49,14 @@ from benchmarks import BENCHMARKS
 from ccx_binary import CCX_RS, DEFAULT_CCX, DEFAULT_CGX, ccx_version
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.ticker import NullFormatter
+from perf import read_perf
 
 REPO = Path(__file__).resolve().parent.parent
 PYTHON = sys.executable
 PHASES = ["parse", "assemble", "order", "factorize", "solve", "recovery", "write"]
 SOFT_GOAL_DOFS = 100_000
+# Linear solvers the report compares; perf rows of any other (PaStiX experiment) are ignored.
+REPORTED_SOLVERS = ("spooles", "faer")
 HARNESSES = ("accuracy", "models", "suite", "perf")
 NOTES = REPO / "docs/ccx-notes.toml"
 
@@ -1463,7 +1466,7 @@ def headline(summary, classification, expected_failures):
 def build_report(results, suite_dir, report, environment, notes):
     rows = read_csv(results / "accuracy.csv")
     summary = read_csv(results / "accuracy_summary.csv")
-    perf = read_csv(results / "perf.csv")
+    perf = [r for r in read_perf(results / "perf.csv") if r["linear_solver"] in REPORTED_SOLVERS]
     suite = read_csv(results / "suite.csv")
     classification = read_classification(suite_dir / "classification.txt")
     expected_failures = read_expected_failures(suite_dir / "expected_failures.txt")

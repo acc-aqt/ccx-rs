@@ -163,7 +163,7 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
-def make_results(tmp_path, ccx_rs_100k_1t=4.0):
+def make_results(tmp_path, ccx_rs_100k_1t=4.0, extra_perf=()):
     results, suite = tmp_path / "results", tmp_path / "suite"
     results.mkdir()
     suite.mkdir()
@@ -192,7 +192,7 @@ def make_results(tmp_path, ccx_rs_100k_1t=4.0):
         ],
     )
     write_csv(results / "accuracy_summary.csv", SUMMARY)
-    write_csv(results / "perf.csv", perf_rows(ccx_rs_100k_1t))
+    write_csv(results / "perf.csv", perf_rows(ccx_rs_100k_1t) + list(extra_perf))
     write_csv(results / "suite.csv", SUITE)
     (suite / "classification.txt").write_text(CLASSIFICATION)
     (suite / "expected_failures.txt").write_text(EXPECTED_FAILURES)
@@ -705,3 +705,20 @@ def test_a_picture_only_benchmark_is_not_linked_again_under_the_convergence_plot
     text = "\n".join(report.accuracy_section(rows, summary, plots))
     assert "convergence_cooks_membrane.png" in text
     assert "model_cooks_membrane.png" not in text
+
+
+def test_rows_of_another_linear_solver_leave_the_performance_sections_unchanged(tmp_path):
+    pastix = [
+        dict(
+            perf_row("C3D10_100k", 100_000, "ccx-rs", threads, 0.01, 10.0),
+            linear_solver="pastix",
+            ordering="scotch",
+        )
+        for threads in (1, 10)
+    ]
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "pastix").mkdir()
+    plain, _ = generate(tmp_path / "plain")
+    with_pastix, _ = generate(tmp_path / "pastix", extra_perf=pastix)
+    for heading in ("Performance", "Soft performance goal"):
+        assert section(with_pastix, heading) == section(plain, heading)
