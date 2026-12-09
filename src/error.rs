@@ -12,6 +12,8 @@ pub enum Error {
     },
     /// Bad command line: the message is the usage line.
     Usage(String),
+    /// A bad value of an environment variable that configures ccx-rs.
+    Environment(String),
     Io(String),
     /// The stiffness matrix is singular (rigid-body modes or unconnected DOFs).
     Singular,
@@ -52,6 +54,7 @@ impl fmt::Display for Error {
                 )
             }
             Error::Usage(usage) => write!(f, "{usage}"),
+            Error::Environment(message) => write!(f, "*ERROR in environment: {message}"),
             Error::Io(message) => write!(f, "*ERROR: {message}"),
             Error::Singular => write!(
                 f,

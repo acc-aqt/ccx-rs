@@ -2,7 +2,8 @@
 //! Usage: `ccx-rs -i job [--timing]` reads `job.inp` and writes `job.dat`, `job.frd` and the
 //! status file `job.sta` (attempts and iterations per increment);
 //! `--timing` prints wall-clock time per phase to stderr. The solver uses `OMP_NUM_THREADS` threads
-//! (default: all cores), like ccx.
+//! (default: all cores), like ccx. `CCX_RS_SOLVER=faer|pastix` (default faer) picks the linear
+//! solver and, for PaStiX, `CCX_RS_PASTIX_ORDERING=ccx-rs|scotch` (default ccx-rs) its ordering.
 //! `ccx-rs --check -i job` only reads the deck: exit 0 iff it is within the supported
 //! feature set (nothing is solved or written).
 
@@ -31,13 +32,14 @@ pub use elements::supported_element_labels;
 pub use error::{Error, Result};
 pub use input::{DeckSource, Diagnostic, Handling, KEYWORDS, Keyword};
 pub use model::ElementType;
-use solver::FaerCholesky;
+use solver::Selection;
 use timing::{PhaseTimes, timed};
 
 /// Runs ccx-rs with the command-line arguments (without the program name).
 pub fn run(args: Vec<String>) -> Result<()> {
     let start = Instant::now();
     let options = Options::parse(&args)?;
+    let linear_solver = Selection::from_env()?;
     let threads = solver_threads();
     if threads > 1 {
         // Fails only if the pool already exists, which cannot happen this early.
@@ -45,7 +47,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             .num_threads(threads)
             .build_global();
     }
-    let solver = FaerCholesky::new(threads);
+    let solver = linear_solver.build(threads)?;
     let mut times = PhaseTimes::default();
     let job = &options.job;
     let input_path = format!("{job}.inp");
@@ -67,7 +69,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     });
     let mut step_writing = Duration::ZERO;
     let mut stopped = false;
-    let outcome = analysis::run_steps(&deck, &solver, &mut times, |event| {
+    let outcome = analysis::run_steps(&deck, solver.as_ref(), &mut times, |event| {
         match event {
             StepEvent::Started(number, step) => {
                 let procedure = match step.procedure {
@@ -127,7 +129,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
     outcome?;
     println!(" Job finished");
     if options.timing {
-        eprint!("\n{}", times.report(threads, start.elapsed()));
+        eprint!(
+            "\n{}",
+            times.report(threads, linear_solver, start.elapsed())
+        );
     }
     Ok(())
 }
@@ -149,25 +154,30 @@ pub struct Analysis {
 pub fn analyze(source: &DeckSource, main: &str) -> Result<Analysis> {
     let mut diagnostics = Vec::new();
     let deck = input::read_deck(source, main, &mut diagnostics)?;
-    let solver = FaerCholesky::new(solver_threads());
+    let solver = Selection::from_env()?.build(solver_threads())?;
     let mut steps = Vec::new();
     let mut attempts = Vec::new();
-    analysis::run_steps(&deck, &solver, &mut PhaseTimes::default(), |event| {
-        match event {
-            StepEvent::Increment(StepOutcome { solved, .. }) => {
-                if steps
-                    .last()
-                    .is_some_and(|last: &SolvedStep| last.number == solved.number)
-                {
-                    steps.pop();
+    analysis::run_steps(
+        &deck,
+        solver.as_ref(),
+        &mut PhaseTimes::default(),
+        |event| {
+            match event {
+                StepEvent::Increment(StepOutcome { solved, .. }) => {
+                    if steps
+                        .last()
+                        .is_some_and(|last: &SolvedStep| last.number == solved.number)
+                    {
+                        steps.pop();
+                    }
+                    steps.push(solved);
                 }
-                steps.push(solved);
+                StepEvent::Attempt(attempt) => attempts.push(attempt),
+                _ => {}
             }
-            StepEvent::Attempt(attempt) => attempts.push(attempt),
-            _ => {}
-        }
-        Ok(())
-    })?;
+            Ok(())
+        },
+    )?;
     Ok(Analysis {
         diagnostics,
         steps,

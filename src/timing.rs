@@ -2,6 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::solver::Selection;
+
 #[derive(Debug, Default)]
 pub struct PhaseTimes {
     pub parse: Duration,
@@ -29,7 +31,7 @@ pub fn timed<T>(phase: &mut Duration, f: impl FnOnce() -> T) -> T {
 }
 
 impl PhaseTimes {
-    pub fn report(&self, threads: usize, total: Duration) -> String {
+    pub fn report(&self, threads: usize, linear_solver: Selection, total: Duration) -> String {
         let rows = [
             ("parse", self.parse),
             ("assemble", self.assemble),
@@ -41,7 +43,14 @@ impl PhaseTimes {
             ("total", total),
         ];
         let mut text = format!(
-            " ccx-rs timing (wall clock, s)\n   threads   {threads:>12}\n   nnz_l     {:>12}\n",
+            " ccx-rs timing (wall clock, s)\n   linear_solver {:>8}\n",
+            linear_solver.name()
+        );
+        if let Some(ordering) = linear_solver.ordering() {
+            text += &format!("   ordering  {ordering:>12}\n");
+        }
+        text += &format!(
+            "   threads   {threads:>12}\n   nnz_l     {:>12}\n",
             self.factor_values
         );
         for (name, duration) in rows {

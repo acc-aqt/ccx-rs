@@ -5,6 +5,10 @@ edition = "2024"
 description = "Rust reimplementation of the CalculiX finite element solver"
 license = "GPL-2.0-or-later"
 
+[features]
+# PaStiX as a second linear solver (CCX_RS_SOLVER=pastix); off by default.
+pastix = []
+
 [dependencies]
 faer = "0.24.4"
 rayon = "1.12.0"

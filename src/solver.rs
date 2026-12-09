@@ -16,8 +16,10 @@ use faer::{Conj, MatMut, Par, Side};
 use crate::ordering;
 use crate::timing::{PhaseTimes, timed};
 
+mod selection;
 mod unsymmetric;
 
+pub use selection::Selection;
 pub use unsymmetric::UnsymmetricMatrix;
 
 /// Symmetric matrix stored as its upper triangle (row <= col) in compressed sparse columns
