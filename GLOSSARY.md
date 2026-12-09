@@ -341,7 +341,8 @@ _Avoid_: benchmark
 
 **Speed ratio**:
 The wall time of ccx-rs divided by that of ccx, for one perf case and thread count, measured in
-the same session. Below 1 means ccx-rs is faster.
+the same session. Below 1 means ccx-rs is faster. It holds only for the direct solver ccx was
+built with (SPOOLES for the calculix-bench ccx), so it is always shown with that solver named.
 _Avoid_: speedup (which is per solver, over thread counts)
 
 **Soft goal**:
