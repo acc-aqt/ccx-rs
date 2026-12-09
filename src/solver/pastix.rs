@@ -45,9 +45,7 @@ impl PastixCholesky {
                 let (order, inverse) = elimination_order(matrix);
                 instance.analyze_with_order(spm, &indices(&inverse)?, &indices(&order)?)
             }
-            PastixOrdering::Scotch => Err(SolverError::Failed(
-                "the Scotch ordering for PaStiX is not implemented yet".into(),
-            )),
+            PastixOrdering::Scotch => instance.analyze_with_scotch(spm),
         }
     }
 

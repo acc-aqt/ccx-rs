@@ -103,6 +103,7 @@ const IPARM_SCHEDULER: usize = 55;
 const IPARM_THREAD_NBR: usize = 56;
 
 const PASTIX_VERBOSE_NOT: Int = 0;
+const PASTIX_ORDER_SCOTCH: Int = 0;
 const PASTIX_ORDER_PERSONAL: Int = 2;
 const PASTIX_FACT_LLT: Int = 3;
 const PASTIX_SCHED_STATIC: Int = 1;
@@ -316,6 +317,17 @@ impl Instance {
         // SAFETY: with a personal ordering of base 0, PaStiX only copies `permtab` and
         // `peritab` (n entries each) out of `order`.
         let code = unsafe { pastix_subtask_order(self.data, &*spm.0, &mut order) };
+        check(code, "ordering")?;
+        self.symbolic_factorization()
+    }
+
+    /// Orders `spm` with PaStiX's own Scotch ordering, then runs the symbolic factorization
+    /// and mapping.
+    pub fn analyze_with_scotch(&mut self, spm: &Spm) -> Result<(), SolverError> {
+        self.iparm[IPARM_ORDERING] = PASTIX_ORDER_SCOTCH;
+        // SAFETY: an initialized instance and spm; with no order passed back (null), PaStiX
+        // keeps the ordering it computes in the instance.
+        let code = unsafe { pastix_subtask_order(self.data, &*spm.0, ptr::null_mut()) };
         check(code, "ordering")?;
         self.symbolic_factorization()
     }
