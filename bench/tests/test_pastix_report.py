@@ -15,6 +15,8 @@ FIELDS = [
     "threads",
     "verified",
     "median_s",
+    "min_s",
+    "max_s",
     "nnz_l",
     "order",
     "factorize",
@@ -32,6 +34,8 @@ def row(solver, linear_solver, ordering, threads, median, factorize="", order=""
         "threads": threads,
         "verified": "yes",
         "median_s": median,
+        "min_s": median and f"{float(median) * 0.98:.4f}",
+        "max_s": median and f"{float(median) * 1.03:.4f}",
         "nnz_l": nnz_l,
         "order": order,
         "factorize": factorize,
@@ -107,3 +111,15 @@ def test_an_unverified_configuration_shows_no_time_and_is_listed(tmp_path):
     )
     assert table_line(report, "C3D20R_100k", "91488", "1", "18.654", "6.316", "–", "–", "–")
     assert "no: u differs" in report
+
+
+def test_the_wall_time_spread_and_the_single_run_phases_are_shown(tmp_path):
+    report = build_report(
+        tmp_path,
+        [
+            row("ccx", "spooles", "", "10", "6.707"),
+            row("ccx-rs", "faer", "nd", "10", "3.269", "2.209", "0.222", "121361085"),
+        ],
+    )
+    assert table_line(report, "C3D20R_100k", "91488", "10", "6.573–6.908", "3.204–3.367", "–", "–")
+    assert "single run" in report

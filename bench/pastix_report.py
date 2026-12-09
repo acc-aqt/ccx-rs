@@ -4,7 +4,7 @@
         --environment bench/results/pastix_environment.csv --out bench/results/pastix_perf.md
 
 Tables per case and thread count: wall time of ccx (SPOOLES), ccx-rs with faer and ccx-rs with
-PaStiX on each ordering; the ordering (analysis) and factorize phases; nnz(L). Ratios are faer's
+PaStiX on each ordering, with the spread of the timed runs; the ordering (analysis) and factorize phases; nnz(L). Ratios are faer's
 time over the faster PaStiX ordering's, so above 1 means PaStiX is faster. Unverified
 configurations have no time and are listed at the end.
 """
@@ -24,6 +24,10 @@ CONFIGURATIONS = {
 FAER = ("faer", "nd")
 PASTIX = [("pastix", "nd"), ("pastix", "scotch")]
 MISSING = "–"
+PHASE_NOTE = (
+    "From a single run (the verification run before the timed runs), not a median: "
+    "differences of a few percent are within noise."
+)
 
 
 def configuration(row):
@@ -81,6 +85,17 @@ def wall_table(groups):
     return table(header, lines)
 
 
+def spread(row):
+    low, high = number(row, "min_s"), number(row, "max_s")
+    return MISSING if low is None or high is None else f"{low:.3f}–{high:.3f}"
+
+
+def spread_table(groups):
+    header = ["case", "DOF", "threads", *CONFIGURATIONS.values()]
+    lines = [[*key, *(spread(runs.get(c)) for c in CONFIGURATIONS)] for key, runs in groups.items()]
+    return table(header, lines)
+
+
 def phase_table(groups, field, ratio):
     solvers = [FAER, *PASTIX]
     header = ["case", "DOF", "threads", *(CONFIGURATIONS[c] for c in solvers)]
@@ -132,9 +147,13 @@ def build_report(rows, environment_path):
         else "",
         "## Wall time",
         wall_table(groups),
+        "## Wall time spread (fastest–slowest timed run)",
+        spread_table(groups),
         "## Factorize",
+        PHASE_NOTE,
         phase_table(groups, "factorize", ratio=True),
         "## Ordering and symbolic analysis",
+        PHASE_NOTE,
         phase_table(groups, "order", ratio=False),
         "## nnz(L)",
         fill_table(groups),
