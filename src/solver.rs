@@ -16,6 +16,8 @@ use faer::{Conj, MatMut, Par, Side};
 use crate::ordering;
 use crate::timing::{PhaseTimes, timed};
 
+#[cfg(feature = "pastix")]
+mod pastix;
 mod selection;
 mod unsymmetric;
 
@@ -270,12 +272,7 @@ fn symbolic_factorization(
 ) -> Result<SymbolicCholesky<usize>, SolverError> {
     let n = matrix.size;
     let symbolic = timed(&mut times.order, || {
-        let order =
-            ordering::nested_dissection(&matrix.col_ptr, &matrix.row_idx, &matrix.positions);
-        let mut inverse = vec![0; n];
-        for (new, &old) in order.iter().enumerate() {
-            inverse[old] = new;
-        }
+        let (order, inverse) = elimination_order(matrix);
         let perm = PermRef::new_checked(&order, &inverse, n);
         factorize_symbolic_cholesky(
             SymbolicSparseColMatRef::new_checked(n, n, &matrix.col_ptr, None, &matrix.row_idx),
@@ -290,6 +287,17 @@ fn symbolic_factorization(
     .map_err(|e| failed(&e))?;
     times.factor_values += symbolic.len_val();
     Ok(symbolic)
+}
+
+/// ccx-rs's nested-dissection elimination order: `order[new] = old` and its inverse,
+/// `inverse[old] = new`.
+fn elimination_order(matrix: &SymmetricMatrix) -> (Vec<usize>, Vec<usize>) {
+    let order = ordering::nested_dissection(&matrix.col_ptr, &matrix.row_idx, &matrix.positions);
+    let mut inverse = vec![0; matrix.size];
+    for (new, &old) in order.iter().enumerate() {
+        inverse[old] = new;
+    }
+    (order, inverse)
 }
 
 /// LLᵀ for positive definite systems; LBLᵀ with Bunch-Kaufman pivoting within supernodes for
@@ -418,20 +426,38 @@ impl FaerCholesky {
     }
 }
 
-/// The matrix scaled to unit diagonal, D^-1/2·A·D^-1/2, and D^-1/2; with `indefinite`, D
-/// holds the magnitudes of the diagonal (1 for a zero entry), so negative and zero diagonal
-/// entries are allowed.
+/// The matrix scaled to unit diagonal, D^-1/2·A·D^-1/2, and D^-1/2 (see [`scale_to_unit_diagonal`]).
 fn scaled_matrix(
-    matrix: SymmetricMatrix,
+    mut matrix: SymmetricMatrix,
     indefinite: bool,
 ) -> Result<(SparseColMat<usize, f64>, Vec<f64>), SolverError> {
+    let scale = scale_to_unit_diagonal(&mut matrix, indefinite)?;
     let SymmetricMatrix {
         size,
         col_ptr,
         row_idx,
-        mut values,
+        values,
         ..
     } = matrix;
+    let symbolic = SymbolicSparseColMat::new_checked(size, size, col_ptr, None, row_idx);
+    Ok((SparseColMat::new(symbolic, values), scale))
+}
+
+/// Scales `matrix` in place to unit diagonal, D^-1/2·A·D^-1/2, and returns D^-1/2; with
+/// `indefinite`, D holds the magnitudes of the diagonal (1 for a zero entry), so negative and
+/// zero diagonal entries are allowed.
+fn scale_to_unit_diagonal(
+    matrix: &mut SymmetricMatrix,
+    indefinite: bool,
+) -> Result<Vec<f64>, SolverError> {
+    let SymmetricMatrix {
+        size,
+        col_ptr,
+        row_idx,
+        values,
+        ..
+    } = matrix;
+    let size = *size;
     let mut scale = vec![0.0; size];
     for col in 0..size {
         let diagonal = match row_idx[col_ptr[col]..col_ptr[col + 1]].last() {
@@ -452,8 +478,7 @@ fn scaled_matrix(
             values[k] *= scale[row_idx[k]] * scale[col];
         }
     }
-    let symbolic = SymbolicSparseColMat::new_checked(size, size, col_ptr, None, row_idx);
-    Ok((SparseColMat::new(symbolic, values), scale))
+    Ok(scale)
 }
 
 #[cfg(test)]
