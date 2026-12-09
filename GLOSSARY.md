@@ -348,6 +348,12 @@ _Avoid_: speedup (which is per solver, over thread counts)
 A speed ratio of at most 1 at one thread for every perf case of at least 100k degrees of
 freedom.
 
+**Linear solver**:
+The library that factors and solves the stiffness system: faer in ccx-rs (or, as an experiment,
+PaStiX, chosen with `CCX_RS_SOLVER`), SPOOLES in the ccx baseline. Not the solver, which is ccx
+or ccx-rs as a whole.
+_Avoid_: solver (for the library)
+
 ## Roadmap and releases
 
 **Roadmap**:
