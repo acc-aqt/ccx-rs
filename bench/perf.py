@@ -8,10 +8,21 @@ ccx-rs with --timing for the phase breakdown) and its .dat/.frd checked against 
 reference with the spec gate (outputs.compare). Only a configuration that agrees is timed
 with hyperfine (that first run is the warm-up). Rows go to the CSV as they finish.
 
+Linear solvers: ccx factors with SPOOLES. ccx-rs is timed once per --ccx-rs-solvers entry
+(CCX_RS_SOLVER in its environment): faer (default), and pastix once per --pastix-ordering entry
+(CCX_RS_PASTIX_ORDERING: ccx-rs, the nested dissection faer factors with, or scotch, PaStiX's
+own), with OPENBLAS_NUM_THREADS=1. PaStiX needs `cargo build --release --features pastix`.
+Each configuration runs in its own work dir and is verified before it is timed; the run stops
+if ccx-rs's --timing report names another linear solver. The CSV's linear_solver (spooles,
+faer, pastix) and ordering (nd, scotch; empty for ccx) columns say what each row measured;
+a CSV without them reads as spooles / faer / nd.
+
 Usage (repo root, calculix-bench python, after `cargo build --release`):
   python3 bench/perf.py [--sizes 1000,10000,100000,300000] [--kinds C3D10,C3D20R]
                         [--threads 1,10] [--runs 5] [--no-real] [--no-sweep] [--append]
-                        [--out bench/results/perf.csv] [--work DIR] [--ccx PATH] [--reference PATH]
+                        [--ccx-rs-solvers faer,pastix] [--pastix-ordering ccx-rs,scotch]
+                        [--out bench/results/perf.csv]
+                        [--work DIR] [--ccx PATH] [--reference PATH]
 Run it on an otherwise idle machine that cannot sleep (`caffeinate -dimsu python3 ...`):
 hyperfine measures wall time, so a system sleep inflates a run (visible as max_s >> median_s).
 """
@@ -34,6 +45,10 @@ from ccx_binary import CCX_RS, DEFAULT_CCX
 
 REPO = Path(__file__).resolve().parent.parent
 REAL_DECKS = REPO / "bench/decks"
+# --pastix-ordering value (CCX_RS_PASTIX_ORDERING) -> the CSV's ordering column.
+PASTIX_ORDERINGS = {"ccx-rs": "nd", "scotch": "scotch"}
+# Keeps BLAS to one thread next to PaStiX's own threads.
+BLAS_THREADS = {"OPENBLAS_NUM_THREADS": "1"}
 PHASES = ["parse", "assemble", "order", "factorize", "solve", "recovery", "write", "total"]
 COLUMNS = (
     [
@@ -44,6 +59,8 @@ COLUMNS = (
         "dofs",
         "equations",
         "solver",
+        "linear_solver",
+        "ordering",
         "threads",
         "verified",
         "runs",
@@ -59,6 +76,21 @@ COLUMNS = (
     + PHASES
     + ["load_avg_1m", "date"]
 )
+
+
+def read_perf(path):
+    """The rows of a perf CSV ([] if there is none). A CSV written before the linear_solver and
+    ordering columns measured ccx with SPOOLES and ccx-rs with faer on its nested dissection."""
+    if not path.exists():
+        return []
+    with open(path) as f:
+        rows = list(csv.DictReader(f))
+    for row in rows:
+        if not row.get("linear_solver"):
+            ccx = row["solver"] == "ccx"
+            row["linear_solver"] = "spooles" if ccx else "faer"
+            row["ordering"] = "" if ccx else "nd"
+    return rows
 
 
 def size_label(dofs):
@@ -83,11 +115,31 @@ def cases(kinds, sizes, real):
             yield deck.stem, kind, "real", text
 
 
-def run_once(exe, workdir, threads, timing):
+def configurations(ccx, ccx_rs_solvers, pastix_orderings):
+    """(solver, linear solver, ordering, binary, environment variables) of every timed
+    configuration: ccx, then ccx-rs once per linear solver (PaStiX once per ordering)."""
+    yield "ccx", "spooles", "", ccx, {}
+    for linear_solver in ccx_rs_solvers:
+        if linear_solver == "faer":
+            yield "ccx-rs", "faer", "nd", CCX_RS, {"CCX_RS_SOLVER": "faer"}
+            continue
+        for ordering in pastix_orderings:
+            variables = {
+                "CCX_RS_SOLVER": "pastix",
+                "CCX_RS_PASTIX_ORDERING": ordering,
+                **BLAS_THREADS,
+            }
+            yield "ccx-rs", "pastix", PASTIX_ORDERINGS[ordering], CCX_RS, variables
+
+
+def environment(threads, variables):
+    return dict(os.environ, OMP_NUM_THREADS=str(threads), **variables)
+
+
+def run_once(exe, workdir, env, timing):
     """One run under /usr/bin/time -l: (stdout, stderr, peak RSS in MB). Raises on failure.
     ccx-rs prints its --timing report on stderr, followed by /usr/bin/time's lines."""
     command = ["/usr/bin/time", "-l", str(exe), "-i", "job"] + (["--timing"] if timing else [])
-    env = dict(os.environ, OMP_NUM_THREADS=str(threads))
     result = subprocess.run(command, cwd=workdir, env=env, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"{exe} failed ({result.returncode}): {result.stderr[-500:]}")
@@ -112,6 +164,17 @@ def phase_times(stderr):
     return {name: values[name] for name in names}
 
 
+def timed_linear_solver(stderr):
+    """The linear solver and CCX_RS_PASTIX_ORDERING ("" for faer) the `--timing` report names."""
+    report = stderr.split(" ccx-rs timing", 1)[1]
+    values = {"ordering": ""}
+    for line in report.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) == 2 and fields[0] in ("linear_solver", "ordering"):
+            values[fields[0]] = fields[1]
+    return values["linear_solver"], values["ordering"]
+
+
 def agreement(workdir, reference):
     """'yes' if workdir's results pass the gate against the reference dir, else why not."""
     for suffix, read in (("dat", outputs.read_dat), ("frd", outputs.read_frd)):
@@ -123,11 +186,10 @@ def agreement(workdir, reference):
     return "yes"
 
 
-def hyperfine(exe, workdir, threads, runs):
+def hyperfine(exe, workdir, env, runs):
     """Wall-clock times (s) of `runs` runs: {times, median, mean, stddev, min, max}
     (hyperfine 2.x JSON schema)."""
     export = workdir / "hyperfine.json"
-    env = dict(os.environ, OMP_NUM_THREADS=str(threads))
     subprocess.run(
         [
             "hyperfine",
@@ -165,7 +227,7 @@ def measure(case, kind, source, deck, args, write_row):
     reference = base / "reference"
     prepare(reference, deck)
     reference_stdout, reference_stderr, reference_rss = run_once(
-        args.reference, reference, 1, timing=False
+        args.reference, reference, environment(1, {}), timing=False
     )
     nodes = len(re.findall(r"^\d+\s*,", deck.split("*ELEMENT")[0], re.MULTILINE))
     common = {
@@ -176,23 +238,37 @@ def measure(case, kind, source, deck, args, write_row):
         "dofs": 3 * nodes,
         "equations": equations(reference_stdout),
     }
-    for solver, exe in (("ccx", args.ccx), ("ccx-rs", CCX_RS)):
+    for solver, linear_solver, ordering, exe, variables in configurations(
+        args.ccx, args.ccx_rs_solvers, args.pastix_ordering
+    ):
+        label = solver if linear_solver in ("spooles", "faer") else f"{solver}-pastix-{ordering}"
         for threads in args.threads:
-            workdir = base / f"{solver}_t{threads}"
-            row = dict(common, solver=solver, threads=threads)
+            workdir = base / f"{label}_t{threads}"
+            env = environment(threads, variables)
+            row = dict(
+                common,
+                solver=solver,
+                linear_solver=linear_solver,
+                ordering=ordering,
+                threads=threads,
+            )
             if solver == "ccx" and threads == 1 and args.ccx == args.reference:
                 workdir, stderr, rss = reference, reference_stderr, reference_rss
             else:
                 prepare(workdir, deck)
-                _, stderr, rss = run_once(exe, workdir, threads, timing=solver == "ccx-rs")
+                _, stderr, rss = run_once(exe, workdir, env, timing=solver == "ccx-rs")
             row["peak_rss_mb"] = f"{rss:.1f}"
             if solver == "ccx-rs":
-                times = phase_times(stderr)
-                row.update(times)
+                expected = (linear_solver, variables.get("CCX_RS_PASTIX_ORDERING", ""))
+                if timed_linear_solver(stderr) != expected:
+                    raise RuntimeError(
+                        f"{workdir}: ccx-rs ran {timed_linear_solver(stderr)}, not {expected}"
+                    )
+                row.update(phase_times(stderr))
             row["verified"] = agreement(workdir, reference)
             if row["verified"] == "yes":
                 row["load_avg_1m"] = f"{os.getloadavg()[0]:.2f}"
-                result = hyperfine(exe, workdir, threads, args.runs)
+                result = hyperfine(exe, workdir, env, args.runs)
                 row.update(
                     runs=len(result["times"]),
                     median_s=f"{result['median']:.4f}",
@@ -205,7 +281,7 @@ def measure(case, kind, source, deck, args, write_row):
             row["date"] = datetime.now(UTC).isoformat(timespec="seconds")
             write_row(row)
             print(
-                f"{case:>14} {solver:>6} t={threads:<3} verified={row['verified'][:60]} "
+                f"{case:>14} {label:>20} t={threads:<3} verified={row['verified'][:60]} "
                 f"median={row.get('median_s', '-')} s rss={row['peak_rss_mb']} MB",
                 flush=True,
             )
@@ -219,6 +295,16 @@ def main():
     parser.add_argument("--kinds", default="C3D10,C3D20R")
     parser.add_argument("--threads", default="1,10")
     parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument(
+        "--ccx-rs-solvers",
+        default="faer",
+        help="linear solvers ccx-rs is timed with (CCX_RS_SOLVER): faer, pastix",
+    )
+    parser.add_argument(
+        "--pastix-ordering",
+        default="ccx-rs",
+        help="orderings PaStiX is timed with (CCX_RS_PASTIX_ORDERING): ccx-rs, scotch",
+    )
     parser.add_argument("--no-real", action="store_true", help="skip bench/decks")
     parser.add_argument("--no-sweep", action="store_true", help="only the real decks")
     parser.add_argument(
@@ -235,6 +321,12 @@ def main():
     args = parser.parse_args()
     args.reference = args.reference or args.ccx
     args.threads = [int(t) for t in args.threads.split(",")]
+    args.ccx_rs_solvers = args.ccx_rs_solvers.split(",")
+    args.pastix_ordering = args.pastix_ordering.split(",")
+    if unknown := set(args.ccx_rs_solvers) - {"faer", "pastix"}:
+        parser.error(f"unknown --ccx-rs-solvers {', '.join(sorted(unknown))}")
+    if unknown := set(args.pastix_ordering) - set(PASTIX_ORDERINGS):
+        parser.error(f"unknown --pastix-ordering {', '.join(sorted(unknown))}")
     if not CCX_RS.exists():
         sys.exit(f"{CCX_RS} missing: run `cargo build --release` first")
     if args.work is None:
@@ -242,10 +334,7 @@ def main():
     args.work = args.work.resolve()
     args.out.parent.mkdir(parents=True, exist_ok=True)
 
-    rows = []
-    if args.append and args.out.exists():
-        with open(args.out) as f:
-            rows = list(csv.DictReader(f))
+    rows = read_perf(args.out) if args.append else []
 
     def write_row(row):
         rows.append(row)
