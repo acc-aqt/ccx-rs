@@ -15,13 +15,15 @@ own), with OPENBLAS_NUM_THREADS=1. PaStiX needs `cargo build --release --feature
 Each configuration runs in its own work dir and is verified before it is timed; the run stops
 if ccx-rs's --timing report names another linear solver. The CSV's linear_solver (spooles,
 faer, pastix) and ordering (nd, scotch; empty for ccx) columns say what each row measured;
-a CSV without them reads as spooles / faer / nd.
+a CSV without them reads as spooles / faer / nd. --environment writes the run's environment
+(report.py's keys plus the linear solvers, PaStiX version, its BLAS and the BLAS thread
+setting) to a key,value CSV.
 
 Usage (repo root, calculix-bench python, after `cargo build --release`):
   python3 bench/perf.py [--sizes 1000,10000,100000,300000] [--kinds C3D10,C3D20R]
                         [--threads 1,10] [--runs 5] [--no-real] [--no-sweep] [--append]
                         [--ccx-rs-solvers faer,pastix] [--pastix-ordering ccx-rs,scotch]
-                        [--out bench/results/perf.csv]
+                        [--out bench/results/perf.csv] [--environment PATH]
                         [--work DIR] [--ccx PATH] [--reference PATH]
 Run it on an otherwise idle machine that cannot sleep (`caffeinate -dimsu python3 ...`):
 hyperfine measures wall time, so a system sleep inflates a run (visible as max_s >> median_s).
@@ -287,6 +289,55 @@ def measure(case, kind, source, deck, args, write_row):
             )
 
 
+def pkg_config(*options):
+    """pkg-config's answer for PaStiX ("" if it has none), looking in $PASTIX_DIR first."""
+    env = dict(os.environ)
+    if pastix_dir := env.get("PASTIX_DIR"):
+        env["PKG_CONFIG_PATH"] = os.pathsep.join(
+            filter(None, [f"{pastix_dir}/lib/pkgconfig", env.get("PKG_CONFIG_PATH")])
+        )
+    try:
+        result = subprocess.run(
+            ["pkg-config", *options, "pastix"], env=env, capture_output=True, text=True
+        )
+    except OSError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def pastix_blas(libs):
+    for flag, name in (("openblas", "OpenBLAS"), ("Accelerate", "Accelerate"), ("mkl", "MKL")):
+        if flag in libs:
+            return name
+    return "unknown"
+
+
+def linear_solver_environment(ccx_rs_solvers, pastix_orderings):
+    """The environment.csv keys of the linear solvers this run measures."""
+    measured = [
+        f"pastix (orderings {', '.join(pastix_orderings)})" if s == "pastix" else s
+        for s in ccx_rs_solvers
+    ]
+    values = {"ccx linear solver": "SPOOLES", "ccx-rs linear solvers": "; ".join(measured)}
+    if "pastix" not in ccx_rs_solvers:
+        keys = ("pastix version", "pastix BLAS", "BLAS threads (PaStiX runs)")
+        return values | dict.fromkeys(keys, "not measured")
+    return values | {
+        "pastix version": pkg_config("--modversion") or "unknown",
+        "pastix BLAS": pastix_blas(pkg_config("--libs", "--static")),
+        "BLAS threads (PaStiX runs)": " ".join(f"{k}={v}" for k, v in BLAS_THREADS.items()),
+    }
+
+
+def write_environment(path, ccx, ccx_rs_solvers, pastix_orderings):
+    """report.py's environment keys plus the linear solvers', as a key,value CSV."""
+    import report  # imported here: report imports this module
+
+    environment = report.collect_environment(ccx)
+    environment |= linear_solver_environment(ccx_rs_solvers, pastix_orderings)
+    report.write_environment(path, environment)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -313,6 +364,7 @@ def main():
         help="keep the rows already in --out (resume an interrupted run)",
     )
     parser.add_argument("--out", type=Path, default=REPO / "bench/results/perf.csv")
+    parser.add_argument("--environment", type=Path, help="write the run's environment.csv here")
     parser.add_argument("--work", type=Path, help="keep run directories here")
     parser.add_argument("--ccx", type=Path, default=DEFAULT_CCX, help="timed ccx binary")
     parser.add_argument(
@@ -334,6 +386,8 @@ def main():
     args.work = args.work.resolve()
     args.out.parent.mkdir(parents=True, exist_ok=True)
 
+    if args.environment:
+        write_environment(args.environment, args.ccx, args.ccx_rs_solvers, args.pastix_ordering)
     rows = read_perf(args.out) if args.append else []
 
     def write_row(row):

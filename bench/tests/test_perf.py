@@ -107,3 +107,16 @@ def test_a_solver_that_disagrees_with_the_reference_is_not_timed(tmp_path):
     ccx_rows = [r for r in rows if r["solver"] == "ccx"]
     assert ccx_rows and all(r["verified"] != "yes" and r["times_s"] == "" for r in ccx_rows)
     assert all(r["verified"] == "yes" for r in rows if r["solver"] == "ccx-rs")
+
+
+def test_the_environment_file_records_the_linear_solvers_next_to_the_machine(tmp_path):
+    environment = tmp_path / "environment.csv"
+    run_perf(tmp_path, "--ccx-rs-solvers", "faer", "--environment", str(environment))
+    with open(environment) as f:
+        values = {row["key"]: row["value"] for row in csv.DictReader(f)}
+    for key in ("ccx-rs commit", "ccx version", "machine", "cores", "memory", "rustc"):
+        assert values[key], key
+    assert values["ccx linear solver"] == "SPOOLES"
+    assert values["ccx-rs linear solvers"] == "faer"
+    for key in ("pastix version", "pastix BLAS", "BLAS threads (PaStiX runs)"):
+        assert values[key] == "not measured", key
