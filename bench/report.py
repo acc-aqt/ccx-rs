@@ -1185,11 +1185,14 @@ def performance_section(perf, plots):
         "",
         "Real decks: the NAFEMS LE10 fine meshes (C3D20 and C3D20R) from the calculix-models "
         "project, with only *EL PRINT S, COORD reduced to S. Those meshes are mapped, not "
-        "unstructured. No other calculix-models deck is within v1 scope (`ccx-rs --check`): "
-        "the I-beam and tube benchmarks (also mapped meshes) use *COUPLING / *DISTRIBUTING "
-        "COUPLING, the lens-cap studies use *HYPERELASTIC (their mesh include files have no "
-        "step), and the tennis-impact studies use *SPRING. So no unstructured real deck could "
-        "be timed.",
+        "unstructured. The I-beam and tube benchmarks (also mapped meshes, loaded through "
+        "*COUPLING with *DISTRIBUTING or through *DISTRIBUTING COUPLING) pass `ccx-rs --check` "
+        "since the constraint cards are supported, and all their mesh levels are within the gate "
+        "against ccx 2.24; they are not in bench/decks yet, so they were not timed. No other "
+        "calculix-models deck passes `ccx-rs --check`: the lens-cap studies use *SPRING and "
+        "*RIGID BODY in a deck with a *CONTACT PAIR (their mesh include files have no step), "
+        "and the tennis-impact studies use *SPRING, *MASS and *DYNAMIC. So no unstructured "
+        "real deck could be timed.",
         "",
     ]
     header = ["case", "DOF"]
