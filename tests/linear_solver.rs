@@ -47,7 +47,12 @@ fn pastix_without_the_feature_names_the_missing_feature() {
 #[test]
 fn the_timing_report_names_the_linear_solver() {
     for env in [&[][..], &[("CCX_RS_SOLVER", "faer")][..]] {
-        let run = common::run_stored_deck_with("c3d20r_pressure", &["--timing"], env);
+        let run = common::run_stored_deck_unsetting(
+            "c3d20r_pressure",
+            &["--timing"],
+            env,
+            &["CCX_RS_SOLVER", "CCX_RS_PASTIX_ORDERING"],
+        );
         common::assert_run_matches_ccx("c3d20r_pressure", &run);
         let report = run.stderr.split_once(" ccx-rs timing").unwrap().1;
         assert!(report.contains("\n   linear_solver     faer\n"), "{report}");

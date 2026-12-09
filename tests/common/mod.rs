@@ -112,7 +112,21 @@ pub fn run_deck_with_args(job: &str, deck: &str, extra_args: &[&str]) -> JobRun 
 
 /// Runs `ccx-rs <args> -i <job>` in `dir` with extra environment variables.
 fn run_in(dir: tempfile::TempDir, job: &str, args: &[&str], env: &[(&str, &str)]) -> JobRun {
-    let output = Command::new(env!("CARGO_BIN_EXE_ccx-rs"))
+    run_in_with(dir, job, args, env, &[])
+}
+
+fn run_in_with(
+    dir: tempfile::TempDir,
+    job: &str,
+    args: &[&str],
+    env: &[(&str, &str)],
+    unset: &[&str],
+) -> JobRun {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ccx-rs"));
+    for name in unset {
+        command.env_remove(name);
+    }
+    let output = command
         .args(args)
         .args(["-i", job])
         .envs(env.iter().copied())
@@ -137,6 +151,17 @@ pub fn run_stored_deck(name: &str) -> JobRun {
 /// Like `run_stored_deck`, with extra command-line arguments (before `-i <job>`) and extra
 /// environment variables.
 pub fn run_stored_deck_with(name: &str, args: &[&str], env: &[(&str, &str)]) -> JobRun {
+    run_stored_deck_unsetting(name, args, env, &[])
+}
+
+/// Like `run_stored_deck_with`, with the variables in `unset` removed from the environment
+/// ccx-rs inherits from the test run.
+pub fn run_stored_deck_unsetting(
+    name: &str,
+    args: &[&str],
+    env: &[(&str, &str)],
+    unset: &[&str],
+) -> JobRun {
     let dir = tempfile::tempdir().expect("create temp dir");
     let deck = repo_path(&format!("tests/decks/{name}.inp"));
     std::fs::copy(&deck, dir.path().join(format!("{name}.inp"))).expect("copy deck");
@@ -144,7 +169,7 @@ pub fn run_stored_deck_with(name: &str, args: &[&str], env: &[(&str, &str)]) -> 
     if support.is_dir() {
         copy_dir(&support, &dir.path().join(name));
     }
-    run_in(dir, name, args, env)
+    run_in_with(dir, name, args, env, unset)
 }
 
 fn copy_dir(from: &Path, to: &Path) {
