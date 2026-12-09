@@ -54,3 +54,25 @@ fn the_timing_report_names_the_linear_solver() {
         assert!(!report.contains("ordering"), "{report}");
     }
 }
+
+#[cfg(feature = "pastix")]
+#[test]
+fn the_timing_report_names_pastix_scotch_and_its_fill() {
+    let env = [
+        ("CCX_RS_SOLVER", "pastix"),
+        ("CCX_RS_PASTIX_ORDERING", "scotch"),
+    ];
+    let run = common::run_stored_deck_with("c3d20r_pressure", &["--timing"], &env);
+    common::assert_run_matches_ccx("c3d20r_pressure", &run);
+    let report = run.stderr.split_once(" ccx-rs timing").unwrap().1;
+    assert!(report.contains("\n   linear_solver   pastix\n"), "{report}");
+    assert!(report.contains("\n   ordering        scotch\n"), "{report}");
+    let nnz_l: usize = report
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("nnz_l"))
+        .expect("an nnz_l line")
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(nnz_l > 0, "{report}");
+}
