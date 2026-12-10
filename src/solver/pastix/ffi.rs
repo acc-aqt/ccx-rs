@@ -239,6 +239,7 @@ impl Spm {
         row_idx: &[Int],
         values: &[f64],
     ) -> Result<Self, SolverError> {
+        check_csc(col_ptr, row_idx, values)?;
         let too_large = |_| SolverError::Failed("the matrix is too large for spm".into());
         let n = Int::try_from(col_ptr.len() - 1).map_err(too_large)?;
         let nnz = Int::try_from(row_idx.len()).map_err(too_large)?;
@@ -269,6 +270,57 @@ impl Spm {
             ptr::copy_nonoverlapping(values.as_ptr(), spm.0.values.cast(), values.len());
             Ok(spm)
         }
+    }
+}
+
+/// Checks that `col_ptr`, `row_idx` and `values` are base-0 compressed columns of a square
+/// matrix: spm and PaStiX index with them unchecked.
+fn check_csc(col_ptr: &[Int], row_idx: &[Int], values: &[f64]) -> Result<(), SolverError> {
+    let invalid = |what: &str| {
+        Err(SolverError::Failed(format!(
+            "invalid matrix for spm: {what}"
+        )))
+    };
+    let Some(&last) = col_ptr.last() else {
+        return invalid("no column pointers");
+    };
+    if values.len() != row_idx.len() {
+        return invalid("as many values as row indices are needed");
+    }
+    if col_ptr[0] != 0
+        || col_ptr.windows(2).any(|w| w[0] > w[1])
+        || usize::try_from(last) != Ok(row_idx.len())
+    {
+        return invalid("the column pointers must rise from 0 to the number of entries");
+    }
+    let n = col_ptr.len() - 1;
+    if row_idx
+        .iter()
+        .any(|&row| usize::try_from(row).map_or(true, |row| row >= n))
+    {
+        return invalid("a row index is out of range");
+    }
+    Ok(())
+}
+
+/// Checks that `permutation` and `inverse` are permutations of `0..n` and inverse to each
+/// other: PaStiX indexes with them unchecked.
+fn check_permutation(permutation: &[Int], inverse: &[Int], n: Int) -> Result<(), SolverError> {
+    let lengths_match =
+        usize::try_from(n).is_ok_and(|n| permutation.len() == n && inverse.len() == n);
+    let inverse_to_each_other = permutation.iter().enumerate().all(|(old, &new)| {
+        usize::try_from(new)
+            .ok()
+            .and_then(|new| inverse.get(new))
+            .is_some_and(|&back| usize::try_from(back) == Ok(old))
+    });
+    if lengths_match && inverse_to_each_other {
+        Ok(())
+    } else {
+        Err(SolverError::Failed(format!(
+            "the elimination order is not a permutation of the matrix's {n} unknowns with its \
+             inverse"
+        )))
     }
 }
 
@@ -331,6 +383,7 @@ impl Instance {
         permutation: &[Int],
         inverse: &[Int],
     ) -> Result<(), SolverError> {
+        check_permutation(permutation, inverse, self.spm.0.n)?;
         self.iparm[IPARM_ORDERING] = PASTIX_ORDER_PERSONAL;
         let mut order = Order {
             baseval: 0,
@@ -393,11 +446,17 @@ impl Instance {
         check(code, "factorization")
     }
 
-    /// Solves in place with the factorization.
+    /// Solves in place with the factorization; `x` has an entry per unknown.
     pub fn solve(&mut self, x: &mut [f64]) -> Result<(), SolverError> {
-        let n = Int::try_from(x.len())
-            .map_err(|_| SolverError::Failed("the system is too large for PaStiX".into()))?;
-        // SAFETY: a factorized instance of order `n` and a right-hand side of `n` entries.
+        let n = self.spm.0.n;
+        if usize::try_from(n) != Ok(x.len()) {
+            return Err(SolverError::Failed(format!(
+                "a right-hand side of {} entries for {n} unknowns",
+                x.len()
+            )));
+        }
+        // SAFETY: an instance of order `n` and a right-hand side of `n` entries; PaStiX fails
+        // with an error code if the instance has not been factorized.
         let code = unsafe { pastix_task_solve(self.data, n, 1, x.as_mut_ptr().cast(), n) };
         check(code, "solve")
     }
@@ -424,4 +483,31 @@ fn parameters(threads: Int) -> (Box<[Int; IPARM_SIZE]>, Box<[f64; DPARM_SIZE]>) 
     // the matrix's Frobenius norm): a pivot with |a| below it is replaced and counted.
     dparm[DPARM_EPSILON_MAGN_CTRL] = -PIVOT_TOLERANCE;
     (iparm, dparm)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_compressed_columns_and_rejects_broken_ones() {
+        assert!(check_csc(&[0, 1, 3], &[0, 0, 1], &[1.0, 2.0, 3.0]).is_ok());
+        assert!(check_csc(&[0], &[], &[]).is_ok());
+        assert!(check_csc(&[], &[], &[]).is_err());
+        assert!(check_csc(&[0, 1, 3], &[0, 0, 1], &[1.0, 2.0]).is_err());
+        assert!(check_csc(&[0, 2, 1], &[0, 0], &[1.0, 2.0]).is_err());
+        assert!(check_csc(&[0, 1, 2], &[0, 1, 1], &[1.0, 2.0, 3.0]).is_err());
+        assert!(check_csc(&[0, 1, 2], &[0, 2], &[1.0, 2.0]).is_err());
+        assert!(check_csc(&[0, 1, 2], &[0, -1], &[1.0, 2.0]).is_err());
+    }
+
+    #[test]
+    fn accepts_only_a_permutation_with_its_inverse() {
+        assert!(check_permutation(&[2, 0, 1], &[1, 2, 0], 3).is_ok());
+        assert!(check_permutation(&[2, 0, 1], &[1, 2, 0], 4).is_err());
+        assert!(check_permutation(&[2, 0, 1], &[1, 2], 3).is_err());
+        assert!(check_permutation(&[0, 0, 1], &[0, 2, 1], 3).is_err());
+        assert!(check_permutation(&[3, 0, 1], &[1, 2, 0], 3).is_err());
+        assert!(check_permutation(&[-1, 0, 1], &[1, 2, 0], 3).is_err());
+    }
 }
