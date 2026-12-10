@@ -39,15 +39,14 @@ impl PastixCholesky {
     fn analyze(
         &self,
         instance: &mut ffi::Instance,
-        spm: &ffi::Spm,
         matrix: &SymmetricMatrix,
     ) -> Result<(), SolverError> {
         match self.ordering {
             PastixOrdering::CcxRs => {
                 let (order, inverse) = elimination_order(matrix);
-                instance.analyze_with_order(spm, &indices(&inverse)?, &indices(&order)?)
+                instance.analyze_with_order(&indices(&inverse)?, &indices(&order)?)
             }
-            PastixOrdering::Scotch => instance.analyze_with_scotch(spm),
+            PastixOrdering::Scotch => instance.analyze_with_scotch(),
         }
     }
 
@@ -72,18 +71,18 @@ impl LinearSolver for PastixCholesky {
         if matrix.size == 0 {
             return Ok(Vec::new());
         }
-        let (scale, mut spm) = timed(&mut times.assemble, || {
+        let (scale, spm) = timed(&mut times.assemble, || {
             let scale = scale_to_unit_diagonal(&mut matrix, false)?;
             let spm = upper_csc(&matrix)?;
             Ok::<_, SolverError>((scale, spm))
         })?;
         let mut instance = timed(&mut times.order, || {
-            let mut instance = ffi::Instance::new(self.threads)?;
-            self.analyze(&mut instance, &spm, &matrix)?;
+            let mut instance = ffi::Instance::new(spm, self.threads)?;
+            self.analyze(&mut instance, &matrix)?;
             Ok::<_, SolverError>(instance)
         })?;
         times.factor_values += instance.factor_values(matrix.size)?;
-        timed(&mut times.factorize, || instance.factorize(&mut spm))?;
+        timed(&mut times.factorize, || instance.factorize())?;
         self.check_factorization(&instance)?;
         let mut x: Vec<f64> = rhs.iter().zip(&scale).map(|(b, s)| b * s).collect();
         timed(&mut times.solve, || instance.solve(&mut x))?;

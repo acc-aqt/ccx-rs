@@ -279,17 +279,21 @@ impl Drop for Spm {
     }
 }
 
-/// One PaStiX instance (`pastix_data_t`) with its parameter arrays, which PaStiX keeps
-/// pointers to.
+/// One PaStiX instance (`pastix_data_t`) with the matrix it solves and its parameter arrays,
+/// all of which PaStiX keeps pointers to: the ordering stores the matrix in the instance
+/// (`pastix_data->csc`) and the solve reads it. Dropping the instance finalizes PaStiX before
+/// its fields are freed.
 pub struct Instance {
     data: *mut PastixData,
+    spm: Spm,
     iparm: Box<[Int; IPARM_SIZE]>,
     _dparm: Box<[f64; DPARM_SIZE]>,
 }
 
 impl Instance {
-    /// An LLᵀ instance on `threads` threads with the static scheduler, printing nothing.
-    pub fn new(threads: usize) -> Result<Self, SolverError> {
+    /// An LLᵀ instance for `spm` on `threads` threads with the static scheduler, printing
+    /// nothing.
+    pub fn new(spm: Spm, threads: usize) -> Result<Self, SolverError> {
         // No thread is bound to a core (macOS cannot bind threads).
         let unbound: Vec<c_int> = vec![-1; threads];
         let threads = Int::try_from(threads)
@@ -314,23 +318,23 @@ impl Instance {
         }
         Ok(Self {
             data,
+            spm,
             iparm,
             _dparm: dparm,
         })
     }
 
-    /// Orders `spm` with the elimination order `permutation` (`permutation[old] = new`) and
-    /// its inverse, then runs the symbolic factorization and mapping.
+    /// Orders the matrix with the elimination order `permutation` (`permutation[old] = new`)
+    /// and its inverse, then runs the symbolic factorization and mapping.
     pub fn analyze_with_order(
         &mut self,
-        spm: &Spm,
         permutation: &[Int],
         inverse: &[Int],
     ) -> Result<(), SolverError> {
         self.iparm[IPARM_ORDERING] = PASTIX_ORDER_PERSONAL;
         let mut order = Order {
             baseval: 0,
-            vertnbr: spm.0.n,
+            vertnbr: self.spm.0.n,
             cblknbr: 0,
             permtab: permutation.as_ptr().cast_mut(),
             peritab: inverse.as_ptr().cast_mut(),
@@ -343,18 +347,18 @@ impl Instance {
         };
         // SAFETY: with a personal ordering of base 0, PaStiX only copies `permtab` and
         // `peritab` (n entries each) out of `order`.
-        let code = unsafe { pastix_subtask_order(self.data, &*spm.0, &mut order) };
+        let code = unsafe { pastix_subtask_order(self.data, &*self.spm.0, &mut order) };
         check(code, "ordering")?;
         self.symbolic_factorization()
     }
 
-    /// Orders `spm` with PaStiX's own Scotch ordering, then runs the symbolic factorization
-    /// and mapping.
-    pub fn analyze_with_scotch(&mut self, spm: &Spm) -> Result<(), SolverError> {
+    /// Orders the matrix with PaStiX's own Scotch ordering, then runs the symbolic
+    /// factorization and mapping.
+    pub fn analyze_with_scotch(&mut self) -> Result<(), SolverError> {
         self.iparm[IPARM_ORDERING] = PASTIX_ORDER_SCOTCH;
         // SAFETY: an initialized instance and spm; with no order passed back (null), PaStiX
         // keeps the ordering it computes in the instance.
-        let code = unsafe { pastix_subtask_order(self.data, &*spm.0, ptr::null_mut()) };
+        let code = unsafe { pastix_subtask_order(self.data, &*self.spm.0, ptr::null_mut()) };
         check(code, "ordering")?;
         self.symbolic_factorization()
     }
@@ -381,10 +385,11 @@ impl Instance {
         self.iparm[IPARM_STATIC_PIVOTING]
     }
 
-    /// Numerical factorization of `spm`, which must be the analyzed matrix.
-    pub fn factorize(&mut self, spm: &mut Spm) -> Result<(), SolverError> {
-        // SAFETY: an analyzed instance and the matrix it analyzed.
-        let code = unsafe { pastix_task_numfact(self.data, &mut *spm.0) };
+    /// Numerical factorization of the analyzed matrix.
+    pub fn factorize(&mut self) -> Result<(), SolverError> {
+        // SAFETY: the instance's own matrix; PaStiX fails with an error code if the instance
+        // has not been analyzed.
+        let code = unsafe { pastix_task_numfact(self.data, &mut *self.spm.0) };
         check(code, "factorization")
     }
 
