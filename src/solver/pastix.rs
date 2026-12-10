@@ -24,13 +24,15 @@ pub struct PastixCholesky {
 }
 
 impl PastixCholesky {
-    pub fn new(threads: usize, ordering: PastixOrdering) -> Self {
-        ffi::start();
-        Self {
+    /// Starts MPI here rather than in the first solve, so that a failure shows before the
+    /// deck is read and the start-up time is not counted in a solve's phases.
+    pub fn new(threads: usize, ordering: PastixOrdering) -> crate::Result<Self> {
+        ffi::start().map_err(crate::Error::SolverFailed)?;
+        Ok(Self {
             threads,
             ordering,
             faer: FaerCholesky::new(threads),
-        }
+        })
     }
 
     /// Orders the matrix and runs PaStiX's symbolic factorization and mapping.

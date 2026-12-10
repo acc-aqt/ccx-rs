@@ -72,7 +72,7 @@ impl Selection {
             #[cfg(feature = "pastix")]
             Self::Pastix(ordering) => Ok(Box::new(super::pastix::PastixCholesky::new(
                 threads, ordering,
-            ))),
+            )?)),
             #[cfg(not(feature = "pastix"))]
             Self::Pastix(_) => Err(Error::Environment(
                 "ccx-rs was built without the `pastix` Cargo feature".into(),

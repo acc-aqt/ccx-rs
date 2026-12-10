@@ -6,7 +6,7 @@
 use std::ffi::{c_char, c_int, c_void};
 use std::mem::{offset_of, size_of};
 use std::ptr;
-use std::sync::Once;
+use std::sync::OnceLock;
 
 use crate::solver::{PIVOT_TOLERANCE, SolverError};
 
@@ -115,6 +115,7 @@ const SPM_SYMMETRIC: c_int = 112;
 const SPM_DOUBLE: c_int = 3;
 const SPM_CSC: c_int = 0;
 
+const MPI_SUCCESS: c_int = 0;
 const MPI_THREAD_MULTIPLE: c_int = 3;
 
 unsafe extern "C" {
@@ -157,40 +158,64 @@ unsafe extern "C" {
         required: c_int,
         provided: *mut c_int,
     ) -> c_int;
+    fn MPI_Query_thread(provided: *mut c_int) -> c_int;
     /// `MPI_COMM_WORLD` is the address of this global.
     static ompi_mpi_comm_world: PredefinedCommunicator;
 }
 
-static PROCESS_SETUP: Once = Once::new();
+static PROCESS_SETUP: OnceLock<Result<(), String>> = OnceLock::new();
 
-/// Initializes MPI and pins BLAS to one thread, once per process.
-pub fn start() {
-    world();
+/// Initializes MPI (as a singleton, without `mpirun`) and pins BLAS to one thread, once per
+/// process; later calls return the first call's outcome. Fails if MPI does not start with
+/// `MPI_THREAD_MULTIPLE`: PaStiX instances may run on several threads at once (the test
+/// binaries do). ccx-rs initializes MPI itself and never finalizes it: PaStiX would otherwise
+/// finalize it with its last instance, and MPI cannot be initialized twice in a process.
+pub fn start() -> Result<(), String> {
+    PROCESS_SETUP.get_or_init(set_up_process).clone()
 }
 
-/// `MPI_COMM_WORLD`, after initializing MPI (as a singleton, without `mpirun`) and pinning
-/// BLAS to one thread, once per process. ccx-rs initializes MPI itself and never finalizes
-/// it: PaStiX would otherwise finalize it with its last instance, and MPI cannot be
-/// initialized twice in a process.
-fn world() -> Comm {
-    PROCESS_SETUP.call_once(|| {
-        // SAFETY: plain MPI and PaStiX calls with valid out-pointers, run once.
-        unsafe {
-            let mut initialized = 0;
-            MPI_Initialized(&mut initialized);
-            if initialized == 0 {
-                let mut provided = 0;
-                MPI_Init_thread(
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    MPI_THREAD_MULTIPLE,
-                    &mut provided,
-                );
-            }
-            pastixBlasSetNumThreadsOne();
+/// `MPI_COMM_WORLD`, after [`start`].
+fn world() -> Result<Comm, SolverError> {
+    start().map_err(SolverError::Failed)?;
+    Ok((&raw const ompi_mpi_comm_world).cast_mut().cast())
+}
+
+/// What [`start`] does, run once per process by its `OnceLock`.
+fn set_up_process() -> Result<(), String> {
+    let mpi = |code: c_int, call: &str| {
+        if code == MPI_SUCCESS {
+            Ok(())
+        } else {
+            Err(format!("{call} failed with code {code}"))
         }
-    });
-    (&raw const ompi_mpi_comm_world).cast_mut().cast()
+    };
+    let mut initialized = 0;
+    let mut provided = 0;
+    // SAFETY: MPI calls with valid out-pointers (MPI_Init_thread accepts null argc and argv),
+    // initializing MPI only if nothing has.
+    unsafe {
+        mpi(MPI_Initialized(&mut initialized), "MPI_Initialized")?;
+        if initialized == 0 {
+            let code = MPI_Init_thread(
+                ptr::null_mut(),
+                ptr::null_mut(),
+                MPI_THREAD_MULTIPLE,
+                &mut provided,
+            );
+            mpi(code, "MPI_Init_thread")?;
+        } else {
+            mpi(MPI_Query_thread(&mut provided), "MPI_Query_thread")?;
+        }
+    }
+    if provided < MPI_THREAD_MULTIPLE {
+        return Err(format!(
+            "MPI provides thread support level {provided}, PaStiX needs \
+             MPI_THREAD_MULTIPLE ({MPI_THREAD_MULTIPLE})"
+        ));
+    }
+    // SAFETY: a plain call, after MPI is initialized.
+    unsafe { pastixBlasSetNumThreadsOne() };
+    Ok(())
 }
 
 fn check(code: c_int, step: &str) -> Result<(), SolverError> {
@@ -217,7 +242,7 @@ impl Spm {
         let too_large = |_| SolverError::Failed("the matrix is too large for spm".into());
         let n = Int::try_from(col_ptr.len() - 1).map_err(too_large)?;
         let nnz = Int::try_from(row_idx.len()).map_err(too_large)?;
-        world();
+        start().map_err(SolverError::Failed)?;
         // SAFETY: an all-zero spmatrix_t (integers and null pointers) is what spmInit expects
         // to overwrite; the arrays spmAlloc returns are checked for null and have the sizes
         // it allocates for a CSC matrix of `n` rows and `nnz` entries with one dof.
@@ -269,7 +294,7 @@ impl Instance {
         let unbound: Vec<c_int> = vec![-1; threads];
         let threads = Int::try_from(threads)
             .map_err(|_| SolverError::Failed(format!("{threads} threads is too many")))?;
-        let comm = world();
+        let comm = world()?;
         let (mut iparm, mut dparm) = parameters(threads);
         let mut data = ptr::null_mut();
         // SAFETY: the parameter arrays have PaStiX's sizes and live in boxes that move into
