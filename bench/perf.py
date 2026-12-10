@@ -262,10 +262,9 @@ def measure(case, kind, source, deck, args, write_row):
             row["peak_rss_mb"] = f"{rss:.1f}"
             if solver == "ccx-rs":
                 expected = (linear_solver, variables.get("CCX_RS_PASTIX_ORDERING", ""))
-                if timed_linear_solver(stderr) != expected:
-                    raise RuntimeError(
-                        f"{workdir}: ccx-rs ran {timed_linear_solver(stderr)}, not {expected}"
-                    )
+                ran = timed_linear_solver(stderr)
+                if ran != expected:
+                    raise RuntimeError(f"{workdir}: ccx-rs ran {ran}, not {expected}")
                 row.update(phase_times(stderr))
             row["verified"] = agreement(workdir, reference)
             if row["verified"] == "yes":
