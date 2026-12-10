@@ -49,16 +49,16 @@ impl PastixCholesky {
             PastixOrdering::Scotch => instance.analyze_with_scotch(),
         }
     }
+}
 
-    /// Checks the numerical factorization before it is used to solve. A replaced (static)
-    /// pivot means a pivot below ccx-rs's tolerance on the unit-diagonal matrix: the system
-    /// is singular, as faer reports it.
-    fn check_factorization(&self, instance: &ffi::Instance) -> Result<(), SolverError> {
-        if instance.static_pivots() > 0 {
-            return Err(SolverError::Singular);
-        }
-        Ok(())
+/// Checks the numerical factorization before it is used to solve. A replaced (static) pivot
+/// means a pivot below ccx-rs's tolerance on the unit-diagonal matrix: the system is singular,
+/// as faer reports it.
+fn check_factorization(instance: &ffi::Instance) -> Result<(), SolverError> {
+    if instance.static_pivots() > 0 {
+        return Err(SolverError::Singular);
     }
+    Ok(())
 }
 
 impl LinearSolver for PastixCholesky {
@@ -83,7 +83,7 @@ impl LinearSolver for PastixCholesky {
         })?;
         times.factor_values += instance.factor_values(matrix.size)?;
         timed(&mut times.factorize, || instance.factorize())?;
-        self.check_factorization(&instance)?;
+        check_factorization(&instance)?;
         let mut x: Vec<f64> = rhs.iter().zip(&scale).map(|(b, s)| b * s).collect();
         timed(&mut times.solve, || instance.solve(&mut x))?;
         Ok(x.iter().zip(&scale).map(|(y, s)| y * s).collect())
