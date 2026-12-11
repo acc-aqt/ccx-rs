@@ -272,8 +272,9 @@ def test_reported_series_get_a_model_picture_only():
     reported = {name for name, b in BENCHMARKS.items() if b.finest_limit is None}
     # as mh_cylinder_nu49 and cooks_membrane
     same_model = {"mh_cylinder_nu499", "mh_cylinder_nu4999", "cooks_membrane_plane_stress"}
-    assert set(models.PICTURES) == reported - same_model
-    assert same_model <= set(models.SKIPPED)
+    shells = {"pinched_cylinder", "scordelis_lo_roof"}
+    assert set(models.PICTURES) == reported - same_model - shells
+    assert same_model | shells <= set(models.SKIPPED)
     for name, picture in models.PICTURES.items():
         assert picture.level in BENCHMARKS[name].levels("C3D8"), name
         assert models.media_files(name) == {f"model_{name}.png": f"model of {name}"}
