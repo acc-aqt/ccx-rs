@@ -445,10 +445,14 @@ impl DeckReader {
             return Err(error);
         }
         for element in &self.model.elements {
-            let material = element.material.ok_or_else(|| {
-                Error::Model(format!("element {} has no *SOLID SECTION", element.id))
-            })?;
-            materials::check_law(&self.model.materials[material])?;
+            let materials = self.model.materials_of(element);
+            if materials.is_empty() {
+                let message = format!("element {} has no *SOLID SECTION", element.id);
+                return Err(Error::Model(message));
+            }
+            for material in materials {
+                materials::check_law(&self.model.materials[material])?;
+            }
         }
         add_shell_orientations(&mut self.model);
         materials::check_laws_in_steps(&self.model, &steps)?;
@@ -459,12 +463,14 @@ impl DeckReader {
         });
         for (id, label) in density_loads {
             let element = &self.model.elements[self.model.element_index[id]];
-            let material = self.model.material_of(element);
-            if material.density.is_none() {
-                return Err(Error::Model(format!(
-                    "element {id} has a {label} load but material {} has no *DENSITY",
-                    material.name
-                )));
+            for material in self.model.materials_of(element) {
+                let material = &self.model.materials[material];
+                if material.density.is_none() {
+                    return Err(Error::Model(format!(
+                        "element {id} has a {label} load but material {} has no *DENSITY",
+                        material.name
+                    )));
+                }
             }
         }
         let mut model = self.model;

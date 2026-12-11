@@ -11,7 +11,9 @@ use crate::constraints::Equations;
 use crate::elements::Family;
 use crate::error::{Error, Result};
 use crate::material::{Axes, cross, dot, normalized};
-use crate::model::{Dof, Layers, Model, NodeId, Orientation, Step, StructuralElement};
+use crate::model::{
+    Dof, Layers, Model, NodeId, Orientation, ShellOrientation, Step, StructuralElement,
+};
 
 /// A normal that is shorter is none (gen3dnor.f).
 const SMALLEST_NORMAL: f64 = 1e-10;
@@ -73,18 +75,60 @@ impl ShellGroup {
         Ok((group, others.into_iter().map(|k| places[k]).collect()))
     }
 
-    /// Makes the expanded nodes of the shells at `node`.
+    /// Makes the expanded nodes of the shells at `node`. With a composite shell there are as
+    /// many for each layer as for the whole thickness, for the `most_layers` of any shell of
+    /// the deck (gen3dnor.f).
     pub(super) fn add_nodes(
         &self,
         model: &mut Model,
         node: NodeId,
+        most_layers: usize,
         expanded: &mut BTreeMap<Place, Layers>,
     ) {
         let at = model.node(node).expect("validated node");
         let middle = std::array::from_fn(|i| at[i] + self.to_middle[i]);
         let layers = add_layers(model, middle, self.to_top);
         expanded.extend(self.places.iter().map(|&place| (place, layers)));
+        let composite = |&(index, _): &Place| !model.structural_elements[&index].layers.is_empty();
+        if !self.places.iter().any(composite) {
+            return;
+        }
+        for _ in 0..3 * most_layers {
+            model.add_node(middle);
+        }
+        // Where the layers of several shells differ, the highest element counts (gen3dfrom2d.f).
+        for &(index, _) in &self.places {
+            let mut below = 0.0;
+            let total: f64 = layer_thicknesses(model, index).iter().sum();
+            for (number, thickness) in layer_thicknesses(model, index).into_iter().enumerate() {
+                let nodes = layers.of_layer(number);
+                let heights = [below, below + thickness / 2.0, below + thickness];
+                for (id, height) in [nodes.bottom, nodes.middle, nodes.top]
+                    .into_iter()
+                    .zip(heights)
+                {
+                    let side = 2.0 * height / total - 1.0;
+                    model.nodes[id] =
+                        Some(std::array::from_fn(|i| middle[i] + side * self.to_top[i]));
+                }
+                below += thickness;
+            }
+        }
     }
+}
+
+fn layer_thicknesses(model: &Model, index: usize) -> Vec<f64> {
+    let layers = model.structural_elements[&index].layers.iter();
+    layers.map(|layer| layer.thickness).collect()
+}
+
+/// The largest number of layers of a composite shell in the deck; zero without any.
+pub(super) fn most_layers(model: &Model) -> usize {
+    let elements = model.structural_elements.values();
+    elements
+        .map(|element| element.layers.len())
+        .max()
+        .unwrap_or(0)
 }
 
 /// For each node of shells the group of them there.
@@ -137,25 +181,51 @@ fn unit_normal(model: &Model, node: NodeId, (index, local): Place) -> Result<[f6
     Ok(normal.map(|x| x / size))
 }
 
-/// Gives each shell the orientation ccx makes for it, in which its material and the local
-/// output are (gen3dfrom2d.f).
+/// Gives each shell and each layer of one the orientation ccx makes for it, in which its
+/// material and the local output are (gen3dfrom2d.f).
 pub fn add_shell_orientations(model: &mut Model) {
-    let orientations: Vec<(usize, Orientation)> = shells(model)
-        .filter_map(|(index, element)| {
-            let origin = element.spec.at_origin(&original_coords(model, element));
-            let (name, axes) = match &element.orientation {
-                Some(given) => (given.name.as_str(), given.axes.axes_at(origin.position)),
-                None => ("", GLOBAL_AXES),
-            };
-            let axes = axes_in_shell(normalized(origin.normal)?, &axes)?;
-            let name = format!("{name}_shell_{:010}", model.elements[index].id);
-            Some((index, Orientation { name, axes }))
-        })
-        .collect();
-    for (index, orientation) in orientations {
-        model.elements[index].orientation = Some(model.orientations.len());
-        model.orientations.push(orientation);
+    let indices: Vec<usize> = shells(model).map(|(index, _)| index).collect();
+    for index in indices {
+        let shell = &model.structural_elements[&index];
+        let own = orientation_in_shell(model, index, shell.orientation.as_ref());
+        let of_layers: Vec<Option<Orientation>> = shell
+            .layers
+            .iter()
+            .map(|layer| orientation_in_shell(model, index, layer.orientation.as_ref()))
+            .collect();
+        model.elements[index].orientation = add_orientation(model, own);
+        let of_layers: Vec<Option<usize>> = of_layers
+            .into_iter()
+            .map(|orientation| add_orientation(model, orientation))
+            .collect();
+        let shell = model.structural_elements.get_mut(&index).expect("a shell");
+        for (layer, axes) in shell.layers.iter_mut().zip(of_layers) {
+            layer.axes = axes;
+        }
     }
+}
+
+/// Adds `orientation`, if there is one, to the model; returns its index.
+fn add_orientation(model: &mut Model, orientation: Option<Orientation>) -> Option<usize> {
+    model.orientations.push(orientation?);
+    Some(model.orientations.len() - 1)
+}
+
+/// The orientation of the shell with this index for the `*ORIENTATION` `given`.
+fn orientation_in_shell(
+    model: &Model,
+    index: usize,
+    given: Option<&ShellOrientation>,
+) -> Option<Orientation> {
+    let element = &model.structural_elements[&index];
+    let origin = element.spec.at_origin(&original_coords(model, element));
+    let (name, axes) = match given {
+        Some(given) => (given.name.as_str(), given.axes.axes_at(origin.position)),
+        None => ("", GLOBAL_AXES),
+    };
+    let axes = axes_in_shell(normalized(origin.normal)?, &axes)?;
+    let name = format!("{name}_shell_{:010}", model.elements[index].id);
+    Some(Orientation { name, axes })
 }
 
 /// `axes` turned into the plane with the unit normal `normal`: the first axis is projected on

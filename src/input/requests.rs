@@ -94,20 +94,25 @@ impl DeckReader {
     fn check_energy_density(&self, set: &str) -> std::result::Result<(), String> {
         for id in &self.model.element_sets[set] {
             let element = &self.model.elements[self.model.element_index[id]];
-            let material = element.material.ok_or_else(|| {
-                format!("{ENERGY_DENSITY}: element {id} has no *SOLID SECTION before this card")
-            })?;
-            let material = &self.model.materials[material];
-            let has = match &material.law {
-                Some(LawDefinition::Elastic(_)) => continue,
-                Some(law) => law.cards(),
-                None => "no law",
-            };
-            return Err(format!(
-                "{ENERGY_DENSITY} is supported for linear elastic material only, and material \
-                 {} of element {id} has {has}",
-                material.name
-            ));
+            let materials = self.model.materials_of(element);
+            if materials.is_empty() {
+                return Err(format!(
+                    "{ENERGY_DENSITY}: element {id} has no *SOLID SECTION before this card"
+                ));
+            }
+            for material in materials {
+                let material = &self.model.materials[material];
+                let has = match &material.law {
+                    Some(LawDefinition::Elastic(_)) => continue,
+                    Some(law) => law.cards(),
+                    None => "no law",
+                };
+                return Err(format!(
+                    "{ENERGY_DENSITY} is supported for linear elastic material only, and \
+                     material {} of element {id} has {has}",
+                    material.name
+                ));
+            }
         }
         Ok(())
     }

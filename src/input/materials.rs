@@ -11,10 +11,10 @@ use crate::elements::Family;
 use crate::error::{Error, Result};
 use crate::material::{self, Axes};
 use crate::model::{
-    AnisotropicConstants, Creep, CylindricalOrientation, Elastic, ElementId, HardeningPoint,
-    IsotropicElastic, LawDefinition, Material, Model, Norton, Orientation, OrthotropicPlastic,
-    Plastic, Procedure, RambergOsgood, ShellOrientation, Step, Transform, TransformKind,
-    UserMaterial,
+    AnisotropicConstants, CompositeLayer, Creep, CylindricalOrientation, Elastic, ElementId,
+    HardeningPoint, IsotropicElastic, LawDefinition, Material, Model, Norton, Orientation,
+    OrthotropicPlastic, Plastic, Procedure, RambergOsgood, ShellOrientation, Step, Transform,
+    TransformKind, UserMaterial,
 };
 
 impl DeckReader {
@@ -717,10 +717,18 @@ impl DeckReader {
         Ok(())
     }
 
-    /// `*SHELL SECTION` (ccx shellsections.f) with one material: one data line with the
-    /// thickness. With `NODAL THICKNESS` ccx takes the next line as that data line whatever it
-    /// is, and ignores it.
+    /// `*SHELL SECTION` (ccx shellsections.f).
     pub(super) fn read_shell_section(&mut self, card: &Card) -> Result<()> {
+        if card.params.iter().any(|p| p.name == "COMPOSITE") {
+            self.read_composite_section(card)
+        } else {
+            self.read_plain_shell_section(card)
+        }
+    }
+
+    /// `*SHELL SECTION` with one material: one data line with the thickness. With `NODAL
+    /// THICKNESS` ccx takes the next line as that data line whatever it is, and ignores it.
+    fn read_plain_shell_section(&mut self, card: &Card) -> Result<()> {
         card.check_params(&[
             "ELSET",
             "MATERIAL",
@@ -729,13 +737,7 @@ impl DeckReader {
             "NODALTHICKNESS",
         ])?;
         let offset = offset_param(card)?.unwrap_or(0.0);
-        let orientation = match card.param("ORIENTATION") {
-            None => None,
-            Some(name) => Some(ShellOrientation {
-                name: name.to_string(),
-                axes: self.named_axes(card, name, "a *SHELL SECTION")?,
-            }),
-        };
+        let orientation = self.shell_orientation(card, card.param("ORIENTATION"))?;
         let nodal_thickness = card.params.iter().any(|p| p.name == "NODALTHICKNESS");
         let material = self.section_material(card)?;
         let ids = self.section_elements(card)?;
@@ -752,8 +754,99 @@ impl DeckReader {
         if thickness <= 0.0 && !nodal_thickness {
             return Err(line.error(format!("the thickness {thickness} is not positive")));
         }
-        let nodal_thickness = nodal_thickness.then(|| Rc::new(card.clone()));
-        for id in ids {
+        let layer = CompositeLayer {
+            thickness,
+            material,
+            orientation,
+            axes: None,
+        };
+        self.give_shell_section(card, &ids, offset, &[layer])?;
+        if nodal_thickness {
+            let card = Rc::new(card.clone());
+            for id in &ids {
+                let index = self.model.element_index[id];
+                self.with_nodal_thickness.insert(index, Rc::clone(&card));
+            }
+        }
+        Ok(())
+    }
+
+    /// `*SHELL SECTION, COMPOSITE`: one data line `thickness, , material, orientation` per
+    /// layer, from the bottom up. A layer without an orientation has that of the line before,
+    /// the first one that of the card.
+    fn read_composite_section(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["ELSET", "COMPOSITE", "ORIENTATION", "OFFSET"])?;
+        let offset = offset_param(card)?.unwrap_or(0.0);
+        let mut orientation = self.shell_orientation(card, card.param("ORIENTATION"))?;
+        let mut layers = Vec::new();
+        for line in &card.data {
+            let field = |index: usize| line.fields.get(index).map_or("", String::as_str);
+            if !field(1).is_empty() {
+                return Err(
+                    line.error("the second field of a layer, which ccx ignores, must be blank")
+                );
+            }
+            if line.fields.iter().skip(4).any(|field| !field.is_empty()) {
+                return Err(line.error(
+                    "the data line of a layer holds the thickness, a blank field, the material \
+                     and the orientation only",
+                ));
+            }
+            let thickness = line.real(0)?;
+            if thickness <= 0.0 {
+                return Err(line.error(format!("the thickness {thickness} is not positive")));
+            }
+            let material = self
+                .material_named(field(2))
+                .ok_or_else(|| line.error(format!("material {} is not defined", field(2))))?;
+            let named = Some(field(3)).filter(|name| !name.is_empty());
+            if named.is_some() {
+                orientation = self.shell_orientation(card, named)?;
+            }
+            layers.push(CompositeLayer {
+                thickness,
+                material,
+                orientation: orientation.clone(),
+                axes: None,
+            });
+        }
+        if layers.is_empty() {
+            return Err(card.error("*SHELL SECTION, COMPOSITE needs a data line per layer"));
+        }
+        let ids = self.section_elements(card)?;
+        for &id in &ids {
+            let spec = self
+                .model
+                .structural_element(id)
+                .map(|element| element.spec);
+            if !spec.is_some_and(|spec| ["S6", "S8R"].contains(&spec.label)) {
+                return Err(card.error(format!(
+                    "*SHELL SECTION: element {id} is not an S6 or S8R element, the only ones \
+                     that may be COMPOSITE"
+                )));
+            }
+        }
+        self.give_shell_section(card, &ids, offset, &layers)
+    }
+
+    /// Gives the shells `ids` a section of `layers`, from the bottom up; of one layer it is an
+    /// ordinary shell.
+    fn give_shell_section(
+        &mut self,
+        card: &Card,
+        ids: &[ElementId],
+        offset: f64,
+        layers: &[CompositeLayer],
+    ) -> Result<()> {
+        let mut composites = ids.iter();
+        if let Some(id) = composites.find(|&&id| !self.model.composite_layers(id).is_empty()) {
+            // ccx would keep those layers of the first section that the second one lacks.
+            return Err(card.error(format!(
+                "a second section for the composite shell element {id} is not supported"
+            )));
+        }
+        let thickness = layers.iter().map(|layer| layer.thickness).sum();
+        for &id in ids {
             let index = self.model.element_index.get(&id).copied();
             let element = index.and_then(|i| self.model.structural_elements.get_mut(&i));
             let shell = element.filter(|element| element.spec.family == Family::Shell);
@@ -764,23 +857,41 @@ impl DeckReader {
             };
             element.thickness.fill(thickness);
             element.offset = offset;
-            element.orientation = orientation.clone();
-            match &nodal_thickness {
-                Some(card) => self.with_nodal_thickness.insert(index, Rc::clone(card)),
-                None => self.with_nodal_thickness.remove(&index),
-            };
-            self.model.elements[index].material = Some(material);
+            element.orientation = layers[0].orientation.clone();
+            if layers.len() > 1 {
+                element.layers = layers.to_vec();
+            }
+            self.with_nodal_thickness.remove(&index);
+            self.model.elements[index].material = Some(layers[0].material);
         }
         Ok(())
+    }
+
+    /// The orientation with the name `name`, if one is given, for the shells of `card`.
+    fn shell_orientation(
+        &self,
+        card: &Card,
+        name: Option<&str>,
+    ) -> Result<Option<ShellOrientation>> {
+        let Some(name) = name else {
+            return Ok(None);
+        };
+        Ok(Some(ShellOrientation {
+            name: name.to_string(),
+            axes: self.named_axes(card, name, "a *SHELL SECTION")?,
+        }))
     }
 
     /// The index of the material that `MATERIAL=` of a section card names.
     fn section_material(&self, card: &Card) -> Result<usize> {
         let name = card.required_param("MATERIAL")?;
-        let mut materials = self.model.materials.iter();
-        materials
-            .position(|m| m.name == name)
+        self.material_named(name)
             .ok_or_else(|| card.error(format!("material {name} is not defined")))
+    }
+
+    fn material_named(&self, name: &str) -> Option<usize> {
+        let mut materials = self.model.materials.iter();
+        materials.position(|material| material.name == name)
     }
 
     /// The elements in the set that `ELSET=` of a section card names.
@@ -864,7 +975,11 @@ pub(super) fn check_laws_in_steps(model: &Model, steps: &[Step]) -> Result<()> {
     let sections: BTreeSet<(usize, bool)> = model
         .elements
         .iter()
-        .filter_map(|element| Some((element.material?, element.orientation.is_some())))
+        .flat_map(|element| {
+            let oriented = element.orientation.is_some();
+            let materials = model.materials_of(element);
+            materials.into_iter().map(move |index| (index, oriented))
+        })
         .collect();
     for (index, step) in steps.iter().enumerate() {
         for &(material, oriented) in &sections {

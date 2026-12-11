@@ -198,12 +198,81 @@ fn options_of_the_section_that_are_not_supported_are_errors() {
         "*DISTRIBUTION,NAME=D\n,1,0,0,0,1,0\n1,0,1,0,1,0,0\n*ORIENTATION,NAME=O\nD\n*MATERIAL,",
     );
     assert_rejected(&distributed, &["orientation O", "*DISTRIBUTION", "line"]);
-    assert_rejected(&with("COMPOSITE"), &["*SHELLSECTION", "COMPOSITE"]);
     assert_rejected(&with("OFFSET=X"), &["OFFSET=X is not a number"]);
     for data in ["", "0.\n", "-1.\n", "0.1,3\n", "0.1\n0.2\n"] {
         let deck = square().replace("MATERIAL=M\n0.1\n", &format!("MATERIAL=M\n{data}"));
         assert_rejected(&deck, &["line", "thickness"]);
     }
+}
+
+/// A square of one S8R element with a composite section of the layers `layers`.
+fn composite(parameters: &str, layers: &str) -> String {
+    pulled_square("S8R", "1,1,2,3,4,5,6,7,8\n").replace(
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M\n0.1\n",
+        &format!("*SHELL SECTION,ELSET=EALL,COMPOSITE{parameters}\n{layers}"),
+    )
+}
+
+/// Pulled along the plate, each layer of a symmetric composite is strained alike and carries the
+/// stress of its own material.
+#[test]
+fn the_layers_of_a_pulled_composite_plate_carry_the_stress_of_their_material() {
+    let deck = pulled_square("S6", "1,1,2,3,5,6,9\n2,1,3,4,9,7,8\n").replace(
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M\n0.1\n",
+        &format!(
+            "*MATERIAL,NAME=STIFF\n*ELASTIC\n{},0.3\n\
+             *SHELL SECTION,ELSET=EALL,COMPOSITE\n0.03,,M\n0.04,,STIFF\n0.03,,M\n",
+            3.0 * YOUNG
+        ),
+    );
+    let analysis = succeeded(solve_text("composite.inp", &deck));
+    for points in &analysis.steps[0].result.integration_points {
+        assert_eq!(points.len(), 18);
+        for (index, point) in points.iter().enumerate() {
+            let expected = if index / 6 == 1 { 3.0 } else { 1.0 };
+            let expected = [0.0, 0.0, expected, 0.0, 0.0, 0.0];
+            for (actual, expected) in point.stress.iter().zip(expected) {
+                assert!(
+                    (actual - expected).abs() < 1e-9,
+                    "{index}: {:?}",
+                    point.stress
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn what_composite_sections_do_not_take_is_an_error() {
+    assert_rejected(
+        &pulled_square("S8", "1,1,2,3,4,5,6,7,8\n")
+            .replace("MATERIAL=M\n0.1\n", "COMPOSITE\n.05,,M\n.05,,M\n"),
+        &["element 1 is not an S6 or S8R element"],
+    );
+    let layers = ".05,,M\n.05,,M\n";
+    assert_rejected(&composite(",NODAL THICKNESS", layers), &["NODALTHICKNESS"]);
+    assert_rejected(&composite(",MATERIAL=M", layers), &["MATERIAL"]);
+    assert_rejected(
+        &composite("", ".05,1,M\n.05,,M\n"),
+        &["line", "second field"],
+    );
+    assert_rejected(
+        &composite("", ".05,,M\n.05,,M,,1\n"),
+        &["line", "orientation only"],
+    );
+    assert_rejected(&composite("", ".05,,M\n0.,,M\n"), &["line", "thickness 0"]);
+    assert_rejected(&composite("", ".05,,M\n.05,,X\n"), &["line", "material X"]);
+    assert_rejected(&composite("", ".05,,M\n.05,,M,O\n"), &["orientation O"]);
+    assert_rejected(&composite("", ""), &["a data line per layer"]);
+    let twice = composite("", layers).replacen(
+        "*BOUNDARY",
+        "*SHELL SECTION,ELSET=EALL,MATERIAL=M\n.1\n*BOUNDARY",
+        1,
+    );
+    assert_rejected(
+        &twice,
+        &["a second section for the composite shell element 1"],
+    );
 }
 
 #[test]

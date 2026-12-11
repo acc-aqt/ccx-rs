@@ -109,6 +109,12 @@ A node the expansion creates.
 **Original node**:
 A node of a structural element as the deck gives it.
 
+**Composite shell**:
+A shell of layers, each with its own thickness, material and orientation, from the bottom up
+(`*SHELL SECTION, COMPOSITE`). Its expansion is one solid, whose layers are integrated
+separately; the output shows a solid per layer.
+_Avoid_: laminate, ply (for a layer)
+
 **Knot**:
 An original node where expansions with different directions, thicknesses or types meet. Its
 expanded nodes move as one, by a translation and, where a shell or beam is involved, a rotation

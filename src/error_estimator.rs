@@ -8,15 +8,19 @@
 use crate::analysis::StepResult;
 use crate::elements::ErrorHeuristic;
 use crate::expansion::take_mean_over_thickness;
-use crate::model::Model;
+use crate::model::{Element, Model};
 
 /// Estimated stress error in percent, indexed by node id (zero for unused nodes). Midside
 /// nodes get the mean of their edge corners, element by element (later elements win), and the
 /// original nodes of structural elements the mean over the thickness, unless the output shows
-/// the expanded nodes.
+/// the expanded nodes. Composite shells have none.
 pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
     let mut relative_spread = vec![0.0_f64; model.nodes.len()];
+    let is_composite = |element: &Element| !model.composite_layers(element.id).is_empty();
     for (element, points) in model.elements.iter().zip(&result.integration_points) {
+        if is_composite(element) {
+            continue;
+        }
         let spread = principal_stress_spread(points.iter().map(|p| p.stress));
         for &node in &element.nodes[..element.kind.spec().vertices] {
             relative_spread[node] = relative_spread[node].max(spread);
@@ -24,6 +28,9 @@ pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
     }
     let mut error = vec![[0.0_f64]; model.nodes.len()];
     for (index, element) in model.elements.iter().enumerate() {
+        if is_composite(element) {
+            continue;
+        }
         let spec = element.kind.spec();
         let heuristic = match model.structural_elements.get(&index) {
             Some(structural) => structural.spec.error_heuristic(),
@@ -34,7 +41,7 @@ pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
             error[node] = [error[node][0].max(estimate)];
         }
     }
-    for element in &model.elements {
+    for element in model.elements.iter().filter(|e| !is_composite(e)) {
         let spec = element.kind.spec();
         for (offset, [a, b]) in spec.midside_edges.iter().enumerate() {
             let midside = element.nodes[spec.vertices + offset];

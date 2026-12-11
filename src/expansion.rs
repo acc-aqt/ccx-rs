@@ -175,6 +175,7 @@ fn number_expanded_nodes(
     let mut layers: BTreeMap<Place, Layers> = BTreeMap::new();
     let mut section_nodes: BTreeMap<Place, [NodeId; 8]> = BTreeMap::new();
     let mut joints = Vec::new();
+    let most_layers = shell::most_layers(model);
     for node in original_nodes(model) {
         let mut middles = Vec::new();
         if let Some(places) = places.get(&node) {
@@ -194,7 +195,7 @@ fn number_expanded_nodes(
             membrane::add_nodes(model, node, places, &mut layers);
         }
         if let Some(group) = shells.get(&node) {
-            group.add_nodes(model, node, &mut layers);
+            group.add_nodes(model, node, most_layers, &mut layers);
         }
     }
     for (&index, element) in &mut model.structural_elements {
@@ -325,8 +326,8 @@ fn replace_by_solids(model: &mut Model) {
     }
 }
 
-/// The nodes of the solid of a 2D element, a membrane or a shell, in its order (gen3dfrom2d.f).
-fn layered_solid_nodes(spec: &StructuralSpec, layers: &[Layers]) -> Vec<NodeId> {
+/// The nodes of the solid of a 2D element, a membrane, a shell or a layer of one, in its order (gen3dfrom2d.f).
+pub fn layered_solid_nodes(spec: &StructuralSpec, layers: &[Layers]) -> Vec<NodeId> {
     let (vertices, midsides) = layers.split_at(spec.vertices);
     let mut nodes: Vec<NodeId> = vertices.iter().map(|at| at.bottom).collect();
     nodes.extend(vertices.iter().map(|at| at.top));

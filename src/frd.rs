@@ -6,11 +6,11 @@ use std::fmt::Write as _;
 
 use crate::analysis::{ContactElementResult, IntegrationPointResult, StepResult};
 use crate::contact;
-use crate::elements::{self, Family};
+use crate::elements::{self, ElementType, Family, composite};
 use crate::error_estimator;
-use crate::expansion::take_mean_over_thickness;
+use crate::expansion::{layered_solid_nodes, take_mean_over_thickness};
 use crate::material;
-use crate::model::{CIRCLE_TO_WEDGE, Element, Model, NodeId, Step, to_local};
+use crate::model::{CIRCLE_TO_WEDGE, Element, ElementId, Model, NodeId, Step, to_local};
 
 /// The `.frd` file being built: header and mesh first, then per-step result blocks.
 pub struct FrdWriter {
@@ -31,9 +31,17 @@ impl FrdWriter {
     pub fn new(model: &Model, heading: &[String]) -> Self {
         let mut used = vec![false; model.nodes.len()];
         for index in 0..model.elements.len() {
-            let (_, nodes) = file_element(model, index);
-            for node in nodes {
-                used[node] = true;
+            if model.composite_layers(model.elements[index].id).is_empty() || !model.expanded_output
+            {
+                let (_, nodes) = file_element(model, index);
+                for node in nodes {
+                    used[node] = true;
+                }
+            }
+            for (_, nodes) in layer_solids(model, index) {
+                for node in nodes {
+                    used[node] = true;
+                }
             }
         }
         let used_nodes = (0..used.len()).filter(|&n| used[n]).collect();
@@ -207,26 +215,46 @@ impl FrdWriter {
         writeln!(out, " -3").unwrap();
     }
 
-    /// Elements in ascending number, as ccx stores them by number.
+    /// Elements in ascending number, as ccx stores them by number. The solids of the layers of
+    /// composite shells stand in place of these, with numbers from the highest one of the deck
+    /// on; the header counts the shells.
     fn write_elements(&mut self, model: &Model) {
         let mut order: Vec<usize> = (0..model.elements.len()).collect();
         order.sort_by_key(|&index| model.elements[index].id);
-        let out = &mut self.out;
-        writeln!(out, "    3C{:>30}{:>38}", order.len(), 1).unwrap();
+        writeln!(self.out, "    3C{:>30}{:>38}", order.len(), 1).unwrap();
+        let mut highest = order.last().map_or(0, |&index| model.elements[index].id);
         for index in order {
             let element = &model.elements[index];
-            let (code, nodes) = file_element(model, index);
-            let material = element.material.expect("validated section") + 1;
-            writeln!(out, " -1{:>10}{:>5}{:>5}{material:>5}", element.id, code, 0).unwrap();
-            for line in nodes.chunks(10) {
-                write!(out, " -2").unwrap();
-                for node in line {
-                    write!(out, "{node:>10}").unwrap();
-                }
-                writeln!(out).unwrap();
+            let layers = model.composite_layers(element.id);
+            let first = element.material.expect("validated section");
+            if layers.is_empty() {
+                let (code, nodes) = file_element(model, index);
+                self.write_element(element.id, code, first, &nodes);
+            }
+            for (layer, (code, nodes)) in layers.iter().zip(layer_solids(model, index)) {
+                highest += 1;
+                // frd.c: each solid of an S6 has the material of the lowest layer.
+                let material = match element.kind {
+                    ElementType::C3D15 => first,
+                    _ => layer.material,
+                };
+                self.write_element(highest, code, material, &nodes);
             }
         }
-        writeln!(out, " -3").unwrap();
+        writeln!(self.out, " -3").unwrap();
+    }
+
+    /// One element, with the material of this index in the model.
+    fn write_element(&mut self, id: ElementId, code: u8, material: usize, nodes: &[NodeId]) {
+        let out = &mut self.out;
+        writeln!(out, " -1{id:>10}{code:>5}{:>5}{:>5}", 0, material + 1).unwrap();
+        for line in nodes.chunks(10) {
+            write!(out, " -2").unwrap();
+            for node in line {
+                write!(out, "{node:>10}").unwrap();
+            }
+            writeln!(out).unwrap();
+        }
     }
 
     /// `1PSTEP` and `100CL` lines (frdheader.c) for a block over all used nodes.
@@ -443,6 +471,21 @@ fn file_element(model: &Model, index: usize) -> (u8, Vec<NodeId>) {
     }
 }
 
+/// The solids of the layers of the element with this index in the model, as [`file_element`]
+/// gives an element, from the bottom up; none unless it is a composite shell.
+fn layer_solids(model: &Model, index: usize) -> Vec<(u8, Vec<NodeId>)> {
+    let Some(shell) = model.structural_elements.get(&index) else {
+        return Vec::new();
+    };
+    let spec = shell.spec.solid.spec();
+    let solid = |number| {
+        let nodes = layered_solid_nodes(shell.spec, &shell.layer_nodes(number));
+        let nodes = spec.frd_node_order.iter().map(|&i| nodes[i]);
+        (spec.frd_code, nodes.collect())
+    };
+    (0..shell.layers.len()).map(solid).collect()
+}
+
 /// The forces as written: in a deck with axisymmetric elements, shown on their original nodes,
 /// those of the full circle (ccx frd.c).
 fn file_forces<'a>(model: &Model, forces: &'a [[f64; 3]]) -> Cow<'a, [[f64; 3]]> {
@@ -469,7 +512,8 @@ fn output_axes(model: &Model, values: &[[f64; 3]], local: bool) -> Vec<[f64; 3]>
 }
 
 /// ccx extrapolate.f: each element extrapolates its integration-point values to its nodes;
-/// a node gets the plain mean over the elements containing it, and unless the output shows the
+/// those of a layer of a composite shell to the nodes of its solid, and none to the expanded
+/// nodes; a node gets the plain mean over the elements containing it, and unless the output shows the
 /// expanded nodes an original node of structural elements the mean of its expanded nodes over
 /// the thickness. Indexed by node id.
 pub(crate) fn nodal_average(
@@ -479,14 +523,32 @@ pub(crate) fn nodal_average(
 ) -> Vec<[f64; 6]> {
     let mut sums = vec![[0.0; 6]; model.nodes.len()];
     let mut counts = vec![0_u32; model.nodes.len()];
-    for (element, points) in model.elements.iter().zip(&result.integration_points) {
-        let at_points: Vec<[f64; 6]> = points.iter().map(&pick).collect();
-        let at_nodes = elements::extrapolate_to_nodes(element.kind, &at_points);
-        for (&node, value) in element.nodes.iter().zip(at_nodes) {
+    let mut add = |nodes: &[NodeId], values: Vec<[f64; 6]>| {
+        for (&node, value) in nodes.iter().zip(values) {
             for (sum, v) in sums[node].iter_mut().zip(value) {
                 *sum += v;
             }
             counts[node] += 1;
+        }
+    };
+    let elements = model.elements.iter().zip(&result.integration_points);
+    for (index, (element, points)) in elements.enumerate() {
+        let at_points: Vec<[f64; 6]> = points.iter().map(&pick).collect();
+        match model.structural_elements.get(&index) {
+            Some(shell) if !shell.layers.is_empty() => {
+                let layers = at_points.chunks(points.len() / shell.layers.len());
+                for (number, at_points) in layers.enumerate() {
+                    let nodes = layered_solid_nodes(shell.spec, &shell.layer_nodes(number));
+                    add(
+                        &nodes,
+                        composite::extrapolate_layer(element.kind, at_points),
+                    );
+                }
+            }
+            _ => {
+                let values = elements::extrapolate_to_nodes(element.kind, &at_points);
+                add(&element.nodes, values);
+            }
         }
     }
     for (sum, &count) in sums.iter_mut().zip(&counts) {

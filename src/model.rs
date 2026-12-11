@@ -16,9 +16,11 @@ pub struct Element {
     pub kind: ElementType,
     /// The nodes the deck gives, then the mode nodes ([`Model::add_mode_nodes`]).
     pub nodes: Vec<NodeId>,
-    /// Index into `Model::materials`, assigned by `*SOLID SECTION`.
+    /// Index into `Model::materials`, assigned by `*SOLID SECTION`; of a composite shell that
+    /// of its lowest layer.
     pub material: Option<usize>,
-    /// Index into `Model::orientations`, assigned by `*SOLID SECTION, ORIENTATION=`.
+    /// Index into `Model::orientations`, assigned by `*SOLID SECTION, ORIENTATION=`; of a
+    /// composite shell that of its lowest layer.
     pub orientation: Option<usize>,
 }
 
@@ -48,7 +50,29 @@ pub struct StructuralElement {
     pub offset: f64,
     /// `ORIENTATION=` of a shell, from which the orientation of the element is made.
     pub orientation: Option<ShellOrientation>,
+    /// The layers of a composite shell, from the bottom up; empty for any other element.
+    pub layers: Vec<CompositeLayer>,
     pub expanded: ExpandedNodes,
+}
+
+impl StructuralElement {
+    /// The expanded nodes of layer `number` (from 0) at each original node.
+    pub fn layer_nodes(&self, number: usize) -> Vec<Layers> {
+        let nodes = self.expanded.layers().iter();
+        nodes.map(|at| at.of_layer(number)).collect()
+    }
+}
+
+/// A layer of a composite shell: a data line of `*SHELL SECTION, COMPOSITE`.
+#[derive(Debug, Clone)]
+pub struct CompositeLayer {
+    pub thickness: f64,
+    /// Index into `Model::materials`.
+    pub material: usize,
+    /// The `*ORIENTATION` of the layer, from which that at `axes` is made.
+    pub orientation: Option<ShellOrientation>,
+    /// Index into `Model::orientations`; `None` until the whole deck is read.
+    pub axes: Option<usize>,
 }
 
 /// The `*ORIENTATION` that a `*SHELL SECTION` names.
@@ -91,6 +115,19 @@ pub struct Layers {
     pub bottom: NodeId,
     pub middle: NodeId,
     pub top: NodeId,
+}
+
+impl Layers {
+    /// Those of layer `number` (from 0) of composite shells, if these are those of the whole
+    /// thickness. Their numbers follow (gen3dnor.f).
+    pub fn of_layer(self, number: usize) -> Layers {
+        let shift = 3 * (number + 1);
+        Layers {
+            bottom: self.bottom + shift,
+            middle: self.middle + shift,
+            top: self.top + shift,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -648,6 +685,22 @@ impl Model {
     /// The structural element with the id `id`.
     pub fn structural_element(&self, id: ElementId) -> Option<&StructuralElement> {
         self.structural_elements.get(self.element_index.get(&id)?)
+    }
+
+    /// The layers of the composite shell with the id `id`, from the bottom up; none for any
+    /// other element.
+    pub fn composite_layers(&self, id: ElementId) -> &[CompositeLayer] {
+        let element = self.structural_element(id);
+        element.map_or(&[], |element| &element.layers)
+    }
+
+    /// The indices of the materials of `element`: one per layer of a composite shell, from the
+    /// bottom up. None for an element without a section.
+    pub fn materials_of(&self, element: &Element) -> Vec<usize> {
+        match self.composite_layers(element.id) {
+            [] => element.material.into_iter().collect(),
+            layers => layers.iter().map(|layer| layer.material).collect(),
+        }
     }
 
     /// Whether the deck has a shell element.

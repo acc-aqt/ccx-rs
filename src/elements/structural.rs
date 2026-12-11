@@ -69,6 +69,11 @@ impl StructuralSpec {
     /// The vector normal to the element at its original node `local`, of any length
     /// (norshell3.f to norshell8.f). `coords` are those of the original nodes.
     pub fn normal(&self, coords: &[[f64; 3]], local: usize) -> [f64; 3] {
+        self.sample(coords, self.local_coordinates(local)).normal
+    }
+
+    /// The local coordinates of its original node `local`.
+    pub fn local_coordinates(&self, local: usize) -> [f64; 2] {
         const TRIANGLE: [[f64; 2]; 6] = [
             [0.0, 0.0],
             [1.0, 0.0],
@@ -78,12 +83,11 @@ impl StructuralSpec {
             [0.0, 0.5],
         ];
         const QUAD_MIDSIDES: [[f64; 2]; 4] = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]];
-        let at = match self.vertices {
+        match self.vertices {
             3 => TRIANGLE[local],
             _ if local < 4 => QUAD4_CORNERS[local],
             _ => QUAD_MIDSIDES[local - 4],
-        };
-        self.sample(coords, at).normal
+        }
     }
 
     /// The element where its local coordinates are zero: at the centre of a quadrilateral, at

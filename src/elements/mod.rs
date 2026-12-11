@@ -10,6 +10,7 @@ mod c3d6;
 mod c3d8;
 mod c3d8i;
 mod c3d8r;
+pub mod composite;
 mod face;
 mod isoparametric;
 mod spec;

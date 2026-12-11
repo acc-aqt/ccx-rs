@@ -7,14 +7,15 @@ use crate::constraints::{Affine, DofMap, Equations};
 use crate::contact::ContactElement;
 use crate::elements::{
     self, BodyForce, ElementState, ElementStiffness, ElementType, Evaluation, Family, Kinematics,
-    PointState, Rotation,
+    PointState, Rotation, composite,
 };
 use crate::error::{Error, Result};
 use crate::expansion::take_original_results;
 use crate::input::Deck;
 use crate::material::{self, Axes, ElasticityMatrix, LinearElastic, Response, Time};
 use crate::model::{
-    Dof, Element, ElementId, LawDefinition, Model, NodeId, Procedure, Step, to_global, to_local,
+    CompositeLayer, Dof, Element, ElementId, LawDefinition, Material, Model, NodeId, Procedure,
+    Step, to_global, to_local,
 };
 use crate::nonlinear;
 use crate::solver::{BlockMatrix, LinearSolver, SolverError, SymmetricMatrix, UnsymmetricMatrix};
@@ -581,9 +582,24 @@ pub(crate) fn external_forces(model: &Model, step: &Step) -> Result<Vec<[f64; 3]
         .collect();
     for id in loaded {
         let element = &model.elements[model.element_index[&id]];
-        let force = body_force(model, step, element);
-        let f = elements::body_forces(element.kind, &element_coords(model, element), &force)
-            .map_err(|e| element_error(element, e))?;
+        let coords = element_coords(model, element);
+        let f = match model.composite_layers(id) {
+            [] => {
+                let force = body_force(step, element, model.material_of(element));
+                elements::body_forces(element.kind, &coords, &force)
+            }
+            layers => {
+                let layers: Vec<(f64, BodyForce)> = layers
+                    .iter()
+                    .map(|layer| {
+                        let material = &model.materials[layer.material];
+                        (layer.thickness, body_force(step, element, material))
+                    })
+                    .collect();
+                composite::body_forces(element.kind, &coords, &layers)
+            }
+        };
+        let f = f.map_err(|e| element_error(element, e))?;
         scatter(&mut forces, &element.nodes, &f);
     }
     Ok(forces)
@@ -632,11 +648,11 @@ pub(crate) fn add_concentrated_load(
     }
 }
 
-/// The body force per unit volume of an element (ccx mafillsm.f, e_c3d.f): density times
+/// The body force per unit volume of `material` in an element (ccx mafillsm.f, e_c3d.f): density times
 /// gravity and centrifugal acceleration, plus BX/BY/BZ. ccx drops a centrifugal load whose
 /// density times speed squared is not positive.
-fn body_force(model: &Model, step: &Step, element: &Element) -> BodyForce {
-    let density = model.material_of(element).density.unwrap_or(0.0);
+fn body_force(step: &Step, element: &Element, material: &Material) -> BodyForce {
+    let density = material.density.unwrap_or(0.0);
     let gravity = step.gravity.get(&element.id).copied().unwrap_or_default();
     let volume_force = step
         .volume_forces
@@ -680,6 +696,11 @@ fn element_orientation<'a>(model: &'a Model, element: &Element) -> Option<&'a Ax
         .map(|index| &model.orientations[index].axes)
 }
 
+/// The material axes of a layer of a composite shell.
+fn layer_orientation<'a>(model: &'a Model, layer: &CompositeLayer) -> Option<&'a Axes> {
+    layer.axes.map(|index| &model.orientations[index].axes)
+}
+
 fn element_error(element: &Element, message: String) -> Error {
     Error::Model(format!("element {}: {message}", element.id))
 }
@@ -687,13 +708,33 @@ fn element_error(element: &Element, message: String) -> Error {
 /// The stiffness of an element in a linear step, whose materials are all linear elastic: no
 /// other law reaches the direct path.
 fn element_stiffness(model: &Model, element: &Element) -> Result<ElementStiffness> {
-    let Some(LawDefinition::Elastic(elastic)) = &model.material_of(element).law else {
+    let coords = element_coords(model, element);
+    let stiffness = match model.composite_layers(element.id) {
+        [] => {
+            let orientation = element_orientation(model, element);
+            let law = linear_elastic(model.material_of(element), orientation);
+            elements::stiffness(element.kind, &coords, &law.d, law.hourglass_modulus)
+        }
+        layers => {
+            let layers: Vec<(f64, ElasticityMatrix)> = layers
+                .iter()
+                .map(|layer| {
+                    let material = &model.materials[layer.material];
+                    let law = linear_elastic(material, layer_orientation(model, layer));
+                    (layer.thickness, law.d)
+                })
+                .collect();
+            composite::stiffness(element.kind, &coords, &layers)
+        }
+    };
+    stiffness.map_err(|e| element_error(element, e))
+}
+
+fn linear_elastic(material: &Material, orientation: Option<&Axes>) -> LinearElastic {
+    let Some(LawDefinition::Elastic(elastic)) = &material.law else {
         unreachable!("a linear step has linear-elastic materials only");
     };
-    let law = LinearElastic::of(elastic, element_orientation(model, element));
-    let coords = element_coords(model, element);
-    elements::stiffness(element.kind, &coords, &law.d, law.hourglass_modulus)
-        .map_err(|e| element_error(element, e))
+    LinearElastic::of(elastic, orientation)
 }
 
 fn element_displacements(element: &Element, displacements: &[[f64; 3]]) -> Vec<f64> {
@@ -745,13 +786,11 @@ pub(crate) fn element_state(
     committed: Option<&[PointState]>,
     previous_tangent: Option<&ElasticityMatrix>,
 ) -> Result<ElementState> {
-    let orientation = element_orientation(model, element);
-    let law = material::law_of(model.material_of(element), orientation);
     let linear_from = iterate
         .linear_from
         .map(|start| element_displacements(element, start));
-    let evaluation = Evaluation {
-        law: law.as_ref(),
+    let evaluation = |law, orientation| Evaluation {
+        law,
         kinematics: iterate.kinematics,
         response: iterate.response,
         time: iterate.time,
@@ -761,13 +800,33 @@ pub(crate) fn element_state(
         linear_from: linear_from.as_deref(),
         previous_tangent,
     };
-    elements::element_state(
-        element.kind,
-        &element_coords(model, element),
-        &element_displacements(element, displacements),
-        &evaluation,
-    )
-    .map_err(|e| element_error(element, e))
+    let coords = element_coords(model, element);
+    let displacements = element_displacements(element, displacements);
+    let state = match model.composite_layers(element.id) {
+        [] => {
+            let orientation = element_orientation(model, element);
+            let law = material::law_of(model.material_of(element), orientation);
+            let evaluation = evaluation(law.as_ref(), orientation);
+            elements::element_state(element.kind, &coords, &displacements, &evaluation)
+        }
+        layers => {
+            let laws: Vec<_> = layers
+                .iter()
+                .map(|layer| {
+                    let orientation = layer_orientation(model, layer);
+                    let law = material::law_of(&model.materials[layer.material], orientation);
+                    (law, orientation)
+                })
+                .collect();
+            let layers: Vec<(f64, Evaluation)> = layers
+                .iter()
+                .zip(&laws)
+                .map(|(layer, (law, axes))| (layer.thickness, evaluation(law.as_ref(), *axes)))
+                .collect();
+            composite::element_state(element.kind, &coords, &displacements, &layers)
+        }
+    };
+    state.map_err(|e| element_error(element, e))
 }
 
 /// Output values of an integration point: the Cauchy stress, the strain with tensor shear

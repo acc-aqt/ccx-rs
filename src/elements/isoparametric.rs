@@ -25,7 +25,7 @@ pub trait Shape {
 }
 
 pub fn stiffness(
-    shape: &impl Shape,
+    shape: &(impl Shape + ?Sized),
     rule: &[Point],
     coords: &[[f64; 3]],
     d: &ElasticityMatrix,
@@ -50,10 +50,24 @@ pub fn element_state(
     coords: &[[f64; 3]],
     u: &[f64],
 ) -> Result<ElementState, String> {
-    let mut state = empty_state(coords.len(), rule.len());
-    for &(point, weight) in rule {
-        let (dn, det) = shape.global_derivatives(coords, point)?;
-        add_point(&mut state, evaluation, &dn, det, weight, u)?;
+    layered_element_state(shape, &[(rule, evaluation)], coords, u)
+}
+
+/// [`element_state`] of an element that is evaluated in another way at the points of each of
+/// its `layers`. The points of the layers follow each other.
+pub fn layered_element_state(
+    shape: &(impl Shape + ?Sized),
+    layers: &[(&[Point], &Evaluation<'_>)],
+    coords: &[[f64; 3]],
+    u: &[f64],
+) -> Result<ElementState, String> {
+    let points = layers.iter().map(|(rule, _)| rule.len()).sum();
+    let mut state = empty_state(coords.len(), points);
+    for &(rule, evaluation) in layers {
+        for &(point, weight) in rule {
+            let (dn, det) = shape.global_derivatives(coords, point)?;
+            add_point(&mut state, evaluation, &dn, det, weight, u)?;
+        }
     }
     mirror_upper_blocks(&mut state.tangent.values, 3 * coords.len());
     Ok(state)
@@ -403,7 +417,7 @@ fn node_b(&[dx, dy, dz]: &[f64; 3]) -> NodeB {
 
 /// `f_a = sum_ip N_a * f(x_ip) * det J * w`, `x_ip = sum_a N_a x_a`.
 pub fn body_forces(
-    shape: &impl Shape,
+    shape: &(impl Shape + ?Sized),
     rule: &[Point],
     coords: &[[f64; 3]],
     force: &BodyForce,
@@ -428,7 +442,11 @@ pub fn interpolate(n: &[f64], coords: &[[f64; 3]]) -> [f64; 3] {
 }
 
 /// Global coordinates `x = Σ N_a x_a` of the points of `rule`, in rule order.
-pub fn point_coordinates(shape: &impl Shape, rule: &[Point], coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
+pub fn point_coordinates(
+    shape: &(impl Shape + ?Sized),
+    rule: &[Point],
+    coords: &[[f64; 3]],
+) -> Vec<[f64; 3]> {
     rule.iter()
         .map(|&(point, _)| interpolate(&shape.values(point), coords))
         .collect()
