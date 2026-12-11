@@ -6,8 +6,8 @@ use super::cards::Card;
 use super::history::{ElementFileLabel, Request};
 use crate::error::{Error, Result};
 use crate::model::{
-    ContactOutput, ContactPrint, ElementOutput, ElementPrint, LawDefinition, Model, NodeOutput,
-    NodePrint, PrintRequest, SectionPrint, Step, Totals,
+    ContactOutput, ContactPrint, ElementOutput, ElementPrint, LawDefinition, NodeOutput, NodePrint,
+    PrintRequest, SectionPrint, Step, Totals,
 };
 
 impl DeckReader {
@@ -397,21 +397,6 @@ fn global_param(card: &Card, default: bool) -> Result<bool> {
         Some("NO") => Ok(false),
         Some(other) => Err(card.error(format!("unsupported GLOBAL={other}"))),
     }
-}
-
-/// What is not handled yet of the `.frd` file of a deck with structural elements.
-pub(super) fn check_structural_output(model: &Model, steps: &[Step]) -> Result<()> {
-    if model.structural_elements.is_empty() {
-        return Ok(());
-    }
-    if steps.iter().any(|step| step.files.stress_error) {
-        return Err(Error::Model(
-            "the stress error estimate (*EL FILE with ERR, or with S and no NOE after it) is \
-             not supported in a deck with structural elements"
-                .to_string(),
-        ));
-    }
-    Ok(())
 }
 
 const ENERGY_DENSITY: &str = "*EL PRINT output ENER";

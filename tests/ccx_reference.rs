@@ -1452,6 +1452,21 @@ fn t3d3_output_3d() {
     common::assert_deck_matches_ccx("t3d3_output_3d");
 }
 
+#[test]
+fn the_stress_error_estimate_of_structural_elements_matches_ccx() {
+    for family in [
+        "plane_strain",
+        "plane_stress",
+        "axisymmetric",
+        "truss",
+        "membrane",
+    ] {
+        for output in ["", "_output_3d"] {
+            common::assert_deck_matches_ccx(&format!("error_estimator_{family}{output}"));
+        }
+    }
+}
+
 /// Hand-written decks whose reference output is stored ahead of scope: the gate's readers
 /// must accept it, and ccx-rs must still reject the deck.
 #[test]

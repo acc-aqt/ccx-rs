@@ -1,7 +1,7 @@
 //! The fixed facts of each structural element type, one descriptor per type.
 
 use super::face::{FaceShape, QUAD4_CORNERS};
-use super::{ElementType, face_sample};
+use super::{ElementType, ErrorHeuristic, face_sample};
 
 /// What is fixed for a type of structural element, whatever the mesh.
 #[derive(Debug)]
@@ -47,6 +47,23 @@ impl StructuralSpec {
 
     pub fn quadratic(&self) -> bool {
         self.nodes > self.vertices
+    }
+
+    /// How errorestimator.f converts the spread in the solid of the element: hexahedra of plane
+    /// and axisymmetric elements, and M3D4, have heuristics of their own.
+    pub fn error_heuristic(&self) -> ErrorHeuristic {
+        let plane = !self.membrane() && !self.truss();
+        match self.solid {
+            ElementType::C3D8 => ErrorHeuristic::Linear(74.074),
+            ElementType::C3D20 if plane => ErrorHeuristic::Bilinear {
+                knee: 0.325,
+                low_slope: 9.538,
+                high_slope: 53.695,
+                high_offset: 14.351,
+            },
+            ElementType::C3D20R if plane => ErrorHeuristic::Linear(54.054),
+            solid => solid.spec().error_heuristic,
+        }
     }
 
     /// The vector normal to the element at its original node `local`, of any length

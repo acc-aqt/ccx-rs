@@ -315,11 +315,6 @@ fn the_parameter_output_needs_structural_elements() {
 }
 
 #[test]
-fn the_stress_error_estimate_is_an_error() {
-    assert_rejected(&square("", "*EL FILE\nS\n"), &["stress error estimate"]);
-}
-
-#[test]
 fn a_distributed_load_is_an_error() {
     for load in ["1,P1,1.", "EALL,GRAV,9.81,0.,-1.,0."] {
         let step = format!("*DLOAD\n{load}\n");

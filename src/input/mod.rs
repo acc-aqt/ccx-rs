@@ -456,7 +456,6 @@ impl DeckReader {
         }
         let mut model = self.model;
         let mut equations = self.equations;
-        requests::check_structural_output(&model, &steps)?;
         expand(&mut model, &mut equations, &mut steps)?;
         model.add_mode_nodes();
         // ccx makes the MPCs of the ties once the cards of the first step are read
