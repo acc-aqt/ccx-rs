@@ -3,12 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use super::{Place, by_element_id, elements_2d};
+use super::{Place, Term, add_mpc, by_element_id, elements_2d, tie_mean};
 use crate::constraints::Equations;
-use crate::elements::Family;
+use crate::elements::{Family, StructuralSpec};
 use crate::error::{Error, Result};
 use crate::material::{cross, dot};
-use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, StructuralElement};
+use crate::model::{Model, NodeId};
 
 /// The expanded nodes of an original node: the corners of the cross-section, which come
 /// first, and then the middles of its edges.
@@ -83,7 +83,7 @@ impl CrossSection {
 
     /// Makes the expanded nodes, and the rotation node of the cross-section, which nothing
     /// is tied to.
-    pub(super) fn add_nodes(&self, model: &mut Model) -> Vec<NodeId> {
+    pub(super) fn add_nodes(&self, model: &mut Model) -> [NodeId; 8] {
         let at = model.node(self.node).expect("validated node");
         let half = 0.5 * self.side;
         let expanded = POSITIONS.map(|position| {
@@ -91,7 +91,7 @@ impl CrossSection {
             model.add_node(std::array::from_fn(|i| at[i] + half * offset[i]))
         });
         model.add_node(self.tangent);
-        expanded.to_vec()
+        expanded
     }
 
     fn combine(&self, [a, b]: [f64; 2]) -> [f64; 3] {
@@ -99,11 +99,11 @@ impl CrossSection {
         std::array::from_fn(|i| a * first[i] + b * second[i])
     }
 
-    /// The MPC that the corners do not turn about the axis of the truss in the mean. Its
-    /// terms are those of ccx's mean rotation but for a factor. The first corner is the
+    /// The terms of the MPC that the corners do not turn about the axis of the truss in the
+    /// mean. They are those of ccx's mean rotation but for a factor. The first corner is the
     /// dependent node of the MPCs of [`tie_corners`], so the dependent DOF is one that keeps
     /// a coefficient when those are put in.
-    fn no_mean_rotation(&self, corners: &[NodeId]) -> Equation {
+    fn no_mean_rotation(&self, corners: &[NodeId]) -> Vec<Term> {
         let turns: Vec<[f64; 3]> = POSITIONS[..CORNERS]
             .iter()
             .map(|&position| cross(self.tangent, self.combine(position)))
@@ -116,12 +116,10 @@ impl CrossSection {
             .filter(|&place| place != dependent)
             .collect();
         places.insert(0, dependent);
-        let terms = places.into_iter().map(|(corner, direction)| EquationTerm {
-            node: corners[corner],
-            dof: direction + 1,
-            coefficient: turns[corner][direction],
-        });
-        Equation::homogeneous(terms.collect())
+        let term = |(corner, direction): (usize, usize)| {
+            (corners[corner], direction + 1, turns[corner][direction])
+        };
+        places.into_iter().map(term).collect()
     }
 }
 
@@ -153,38 +151,28 @@ pub(super) fn cross_sections(model: &Model) -> Result<BTreeMap<NodeId, Vec<Cross
 
 /// The original node moves as the mean of the corners, a hinge between elements. In a deck
 /// with 2D elements the corners have no mean displacement in z.
-pub(super) fn tie_corners(model: &Model, equations: &mut Equations) -> Result<()> {
+pub(super) fn tie_corners(
+    model: &Model,
+    equations: &mut Equations,
+    sections: &BTreeMap<NodeId, Vec<CrossSection>>,
+) -> Result<()> {
     let in_plane = elements_2d(model).next().is_some();
-    for section in cross_sections(model)?.into_values().flatten() {
+    for section in sections.values().flatten() {
         let (index, local) = section.place;
-        let corners = &model.structural_elements[&index].expanded[local][..CORNERS];
+        let element = &model.structural_elements[&index];
+        let corners = &element.expanded.cross_sections()[local][..CORNERS];
         for dof in 1..=3 {
             let hinged = dof < 3 || !in_plane;
-            let equation = mean(corners, hinged.then_some(section.node), dof);
-            equations.push(equation).map_err(Error::Model)?;
+            tie_mean(equations, corners, hinged.then_some(section.node), dof)?;
         }
-        let equation = section.no_mean_rotation(corners);
-        equations.push(equation).map_err(Error::Model)?;
+        add_mpc(equations, section.no_mean_rotation(corners))?;
     }
     Ok(())
 }
 
-/// The MPC that the mean of `dof` of the corners is that of `original`, or zero.
-fn mean(corners: &[NodeId], original: Option<NodeId>, dof: Dof) -> Equation {
-    let corners = corners.iter().map(|&node| (node, 1.0));
-    let original = original.map(|node| (node, -(CORNERS as f64)));
-    let terms = corners
-        .chain(original)
-        .map(|(node, coefficient)| EquationTerm {
-            node,
-            dof,
-            coefficient,
-        });
-    Equation::homogeneous(terms.collect())
-}
-
-/// The nodes of the solid, in its order (gen3dfrom1d.f).
-pub(super) fn solid_nodes(element: &StructuralElement) -> Vec<NodeId> {
+/// The nodes of the solid, in its order (gen3dfrom1d.f). `sections` are the expanded nodes of
+/// the truss at each original node.
+pub(super) fn solid_nodes(spec: &StructuralSpec, sections: &[[NodeId; 8]]) -> Vec<NodeId> {
     const BRICK: [[usize; 2]; 8] = [
         [1, 0],
         [1, 2],
@@ -209,10 +197,9 @@ pub(super) fn solid_nodes(element: &StructuralElement) -> Vec<NodeId> {
         [6, 2],
         [6, 0],
     ];
-    let quadratic = element.spec.quadratic();
-    let midsides: &[[usize; 2]] = if quadratic { &MIDSIDES } else { &[] };
-    let last = element.nodes.len() - 1;
+    let midsides: &[[usize; 2]] = if spec.quadratic() { &MIDSIDES } else { &[] };
+    let last = sections.len() - 1;
     (BRICK.iter().chain(midsides))
-        .map(|&[number, end]| element.expanded[end.min(last)][number - 1])
+        .map(|&[number, end]| sections[end.min(last)][number - 1])
         .collect()
 }

@@ -4,7 +4,7 @@ use super::cards::{Card, DataLine};
 use super::{DeckReader, positive_id};
 use crate::elements::{COUPLING_ELEMENT_LABEL, Family, StructuralSpec};
 use crate::error::Result;
-use crate::model::{CIRCLE_TO_WEDGE, Element, ElementType, StructuralElement};
+use crate::model::{CIRCLE_TO_WEDGE, Element, ElementType, ExpandedNodes, StructuralElement};
 
 /// The thickness of a plane element whose section gives none (gen3delem.f).
 pub(super) const DEFAULT_THICKNESS: f64 = 1.0;
@@ -101,7 +101,7 @@ impl DeckReader {
                     spec,
                     nodes: nodes.clone(),
                     thickness: vec![thickness; node_count],
-                    expanded: Vec::new(),
+                    expanded: ExpandedNodes::Layers(Vec::new()),
                 };
                 let index = self.model.elements.len();
                 self.model.structural_elements.insert(index, element);

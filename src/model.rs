@@ -43,9 +43,42 @@ pub struct StructuralElement {
     pub nodes: Vec<NodeId>,
     /// The thickness at each original node; of a truss the side of its square cross-section.
     pub thickness: Vec<f64>,
-    /// The expanded nodes of each original node: bottom, middle and top, or the eight of the
-    /// cross-section of a truss, its corners first. Empty before the expansion.
-    pub expanded: Vec<Vec<NodeId>>,
+    pub expanded: ExpandedNodes,
+}
+
+/// The expanded nodes of each original node of a structural element.
+#[derive(Debug, Clone)]
+pub enum ExpandedNodes {
+    /// Of a 2D element or a membrane. Empty before the expansion, for any element.
+    Layers(Vec<Layers>),
+    /// Of a truss: the cross-section at each original node, its corners first.
+    CrossSections(Vec<[NodeId; 8]>),
+}
+
+impl ExpandedNodes {
+    /// Those of a 2D element or a membrane; none for a truss.
+    pub fn layers(&self) -> &[Layers] {
+        match self {
+            ExpandedNodes::Layers(layers) => layers,
+            ExpandedNodes::CrossSections(_) => &[],
+        }
+    }
+
+    /// Those of a truss; none for a 2D element or a membrane.
+    pub fn cross_sections(&self) -> &[[NodeId; 8]] {
+        match self {
+            ExpandedNodes::Layers(_) => &[],
+            ExpandedNodes::CrossSections(sections) => sections,
+        }
+    }
+}
+
+/// The expanded nodes of an original node over the thickness.
+#[derive(Debug, Clone, Copy)]
+pub struct Layers {
+    pub bottom: NodeId,
+    pub middle: NodeId,
+    pub top: NodeId,
 }
 
 #[derive(Debug, Clone, Copy)]
