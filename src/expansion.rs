@@ -60,7 +60,7 @@ pub fn expand(
     membrane::tie_middles(model, equations, steps)?;
     shell::tie_original_nodes(model, equations, &knots, steps)?;
     beam::tie_original_nodes(model, equations, steps)?;
-    truss::tie_corners(model, equations, &sections)?;
+    truss::tie_corners(model, equations, &sections, steps)?;
     hold_middles_in_plane(model, steps);
     Ok(warnings)
 }
@@ -723,7 +723,7 @@ mod tests {
         let corners = |id: usize| model.elements[model.element_index[&id]].mesh_nodes();
         assert_eq!(corners(1), [4, 13, 14, 5, 7, 16, 15, 6]);
         assert_eq!(corners(2), [22, 31, 32, 23, 25, 34, 33, 24]);
-        // Four cross-sections of eight nodes and a rotation node, then the mode nodes.
+        // Four cross-sections of eight nodes and an axis node, then the mode nodes.
         assert_eq!(model.nodes.len(), 4 + 4 * 9 + 6);
         assert_eq!(model.node(4), Some([0.25, -0.5 * 0.5_f64.sqrt(), -0.25]));
     }
@@ -776,10 +776,14 @@ mod tests {
                 (1, 2, -4.0)
             ]
         );
-        // A rotation about the axis breaks the MPC, one about another does not.
+        // A rotation about the axis breaks the MPC, one about another does not. Its angle is
+        // on DOF 1 of the axis node, held at zero.
         let rotation = &equations[3];
+        let (angle, corners) = rotation.terms.split_last().unwrap();
+        assert_eq!((angle.node, angle.dof), (12, 1));
+        assert_eq!(deck.steps[0].prescribed_displacements[&(12, 1)], 0.0);
         let violation = |axis: [f64; 3]| -> f64 {
-            let terms = rotation.terms.iter();
+            let terms = corners.iter();
             let values = terms.map(|t| {
                 let x = deck.model.node(t.node).unwrap();
                 let turned = crate::material::cross(axis, x);
