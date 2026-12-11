@@ -119,9 +119,27 @@ fn original_nodes(model: &Model) -> BTreeSet<NodeId> {
     elements.flat_map(|e| e.nodes.iter().copied()).collect()
 }
 
+/// Elements share expanded nodes only within a family (gen3dnor.f).
+fn check_same_family(model: &Model) -> Result<()> {
+    let mut first_at: BTreeMap<NodeId, &StructuralElement> = BTreeMap::new();
+    for element in model.structural_elements.values() {
+        for &node in &element.nodes {
+            let first = first_at.entry(node).or_insert(element).spec;
+            if first.family() != element.spec.family() {
+                return Err(Error::Model(format!(
+                    "{} and {} elements share node {node}, which is not supported",
+                    first.label, element.spec.label
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Makes the expanded nodes: per original node, by ascending id, three new ids from the
 /// highest id of the deck on, also where no solid uses the middle one (gen3dnor.f).
 fn number_expanded_nodes(model: &mut Model) -> Result<()> {
+    check_same_family(model)?;
     let mut thicknesses: BTreeMap<NodeId, f64> = BTreeMap::new();
     for element in model.structural_elements.values() {
         for (&node, &thickness) in element.nodes.iter().zip(&element.thickness) {
@@ -161,15 +179,23 @@ fn replace_by_solids(model: &mut Model) {
     }
 }
 
-/// Plane strain: the bottom and top nodes move with the middle one (gen3dfrom2d.f). An
-/// original node that elements share is tied once.
+/// The bottom and top nodes move with the middle one, in plane stress only in the plane
+/// (gen3dfrom2d.f). Linear plane stress elements have no middle nodes to hold them in place
+/// over the thickness: their bottom and top nodes move by opposite amounts. An original node
+/// that elements share is tied once.
 fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
     let mut elements: Vec<_> = model.structural_elements.iter().collect();
     elements.sort_by_key(|(index, _)| model.elements[**index].id);
-    for nodes in elements.iter().flat_map(|(_, element)| &element.expanded) {
-        for outer in [nodes[BOTTOM], nodes[TOP]] {
-            for dof in 1..=3 {
-                tie(equations, outer, nodes[MIDDLE], dof)?;
+    for (_, element) in elements {
+        let plane_stress = element.spec.plane_stress();
+        for nodes in &element.expanded {
+            for outer in [nodes[BOTTOM], nodes[TOP]] {
+                for dof in 1..=if plane_stress { 2 } else { 3 } {
+                    tie(equations, outer, nodes[MIDDLE], dof)?;
+                }
+                if plane_stress && !element.spec.quadratic() && outer == nodes[BOTTOM] {
+                    add_tie(equations, (outer, 3, 1.0), (nodes[TOP], 3, 1.0))?;
+                }
             }
         }
     }
@@ -207,15 +233,25 @@ fn tie_original_nodes(model: &Model, equations: &mut Equations, steps: &[Step]) 
 
 /// Ties `dof` of `node` to that of `to` by an MPC, unless an MPC has it as dependent DOF.
 fn tie(equations: &mut Equations, node: NodeId, to: NodeId, dof: Dof) -> Result<()> {
-    if equations.is_dependent(node, dof) {
+    add_tie(equations, (node, dof, 1.0), (to, dof, -1.0))
+}
+
+/// Adds the MPC that the sum of two terms (node, DOF, coefficient) is zero, unless an MPC has
+/// the DOF of the first one as dependent DOF.
+fn add_tie(
+    equations: &mut Equations,
+    dependent: (NodeId, Dof, f64),
+    independent: (NodeId, Dof, f64),
+) -> Result<()> {
+    if equations.is_dependent(dependent.0, dependent.1) {
         return Ok(());
     }
-    let term = |node, coefficient| EquationTerm {
+    let term = |(node, dof, coefficient)| EquationTerm {
         node,
         dof,
         coefficient,
     };
-    let equation = Equation::homogeneous(vec![term(node, 1.0), term(to, -1.0)]);
+    let equation = Equation::homogeneous(vec![term(dependent), term(independent)]);
     equations.push(equation).map_err(Error::Model)
 }
 
@@ -385,6 +421,42 @@ mod tests {
         let held = [6, 9, 12, 15].map(|node| prescribed.get(&(node, 3)));
         assert_eq!(held, [Some(&0.0); 4]);
         assert_eq!(prescribed.len(), 3 + 4);
+    }
+
+    /// The MPCs that the expansion gives one element, as `node.dof` with their signs.
+    fn signed_ties(element: &str) -> Vec<String> {
+        let nodes = "1,0,0,0\n2,2,0,0\n3,0,2,0\n4,1,0,0\n5,1,1,0\n6,0,1,0\n";
+        let deck = read(nodes, &format!("*ELEMENT,TYPE={element}\n"), "").unwrap();
+        let equations = deck.equations.as_slice().iter();
+        let terms = equations.map(|equation| {
+            let terms = equation.terms.iter();
+            let terms = terms.map(|t| format!("{:+}*{}.{}", t.coefficient, t.node, t.dof));
+            terms.collect::<Vec<_>>().join(" ")
+        });
+        terms.collect()
+    }
+
+    #[test]
+    fn linear_plane_stress_elements_stretch_symmetrically_over_the_thickness() {
+        let ties = signed_ties("CPS3\n1,1,2,3");
+        assert_eq!(
+            ties[..5],
+            [
+                "+1*7.1 -1*8.1",
+                "+1*7.2 -1*8.2",
+                "+1*7.3 +1*9.3",
+                "+1*9.1 -1*8.1",
+                "+1*9.2 -1*8.2",
+            ]
+        );
+        assert_eq!(ties.len(), 3 * 5);
+    }
+
+    #[test]
+    fn quadratic_plane_stress_elements_are_free_over_the_thickness() {
+        let ties = signed_ties("CPS6\n1,1,2,3,4,5,6");
+        assert_eq!(ties.len(), 6 * 4);
+        assert!(ties.iter().all(|tie| !tie.contains(".3")), "{ties:?}");
     }
 
     #[test]

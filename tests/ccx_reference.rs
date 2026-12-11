@@ -1370,6 +1370,21 @@ fn cpe8r() {
 }
 
 #[test]
+fn cps3() {
+    common::assert_deck_matches_ccx("cps3");
+}
+
+#[test]
+fn cps4r() {
+    common::assert_deck_matches_ccx("cps4r");
+}
+
+#[test]
+fn cps6() {
+    common::assert_deck_matches_ccx("cps6");
+}
+
+#[test]
 fn plane_elements_and_a_solid_are_written_with_their_original_nodes_like_ccx() {
     common::assert_deck_matches_ccx("output_2d");
 }

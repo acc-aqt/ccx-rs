@@ -22,6 +22,16 @@ impl StructuralSpec {
         STRUCTURAL_SPECS.iter().find(|spec| spec.label == label)
     }
 
+    /// The first three letters of the label (ccx's lakon(1:3)): CPE for plane strain, CPS for
+    /// plane stress.
+    pub fn family(&self) -> &'static str {
+        &self.label[..3]
+    }
+
+    pub fn plane_stress(&self) -> bool {
+        self.family() == "CPS"
+    }
+
     pub fn quadratic(&self) -> bool {
         self.nodes > self.vertices
     }
@@ -44,11 +54,17 @@ const fn spec(
 }
 
 /// Every supported structural element type (ccx gen3dfrom2d.f).
-pub static STRUCTURAL_SPECS: [StructuralSpec; 6] = [
+pub static STRUCTURAL_SPECS: [StructuralSpec; 12] = [
     spec("CPE3", 3, 3, ElementType::C3D6, 7),
     spec("CPE4", 4, 4, ElementType::C3D8, 9),
     spec("CPE4R", 4, 4, ElementType::C3D8R, 9),
     spec("CPE6", 6, 3, ElementType::C3D15, 8),
     spec("CPE8", 8, 4, ElementType::C3D20, 10),
     spec("CPE8R", 8, 4, ElementType::C3D20R, 10),
+    spec("CPS3", 3, 3, ElementType::C3D6, 7),
+    spec("CPS4", 4, 4, ElementType::C3D8, 9),
+    spec("CPS4R", 4, 4, ElementType::C3D8R, 9),
+    spec("CPS6", 6, 3, ElementType::C3D15, 8),
+    spec("CPS8", 8, 4, ElementType::C3D20, 10),
+    spec("CPS8R", 8, 4, ElementType::C3D20R, 10),
 ];

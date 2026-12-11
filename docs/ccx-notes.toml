@@ -89,7 +89,7 @@ note = "Rectangular element orientations for an *ORIENTATION used by a *SOLID SE
 
 [items."*DLOAD"]
 partial = true
-note = "Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a *BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. Under NLGEOM a pressure Pn follows the deformed face as in ccx's static steps: it acts on the geometry of the previous iteration and adds nothing to the tangent stiffness. A nonlinear step takes no PnNP or CENTRIF loads (a CENTRIF load removed by OP=NEW ramps down over the step that removes it and stops counting after it) and no AMPLITUDE= on GRAV, CENTRIF or BX/BY/BZ (*STEP, AMPLITUDE=STEP applies their full value from the first increment). No NEWTON, non-uniform (user subroutine) or edge loads."
+note = "Uniform face pressure Pn (on elements, element sets or surfaces; on a plane stress element Pn is the pressure on edge n, and a set with such elements must hold no others), PnNP with the pressure given by a *BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. Under NLGEOM a pressure Pn follows the deformed face as in ccx's static steps: it acts on the geometry of the previous iteration and adds nothing to the tangent stiffness. A nonlinear step takes no PnNP or CENTRIF loads (a CENTRIF load removed by OP=NEW ramps down over the step that removes it and stops counting after it) and no AMPLITUDE= on GRAV, CENTRIF or BX/BY/BZ (*STEP, AMPLITUDE=STEP applies their full value from the first increment). No NEWTON, non-uniform (user subroutine) or edge loads."
 
 [items."*DSLOAD"]
 partial = true
@@ -109,7 +109,7 @@ note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature;
 
 [items."*ELEMENT"]
 partial = true
-note = "TYPE= one of the supported element types, with ELSET=. No PARENT=. Plane strain elements (CPE3, CPE4, CPE4R, CPE6, CPE8, CPE8R) must lie in the plane z=0 and are expanded into solid elements and MPCs as in ccx (gen3delem.f), with ccx's numbers for the expanded nodes. Errors in a deck with them: *DLOAD or *SURFACE on them, different thicknesses at a node, a node shared with a solid element, an *ORIENTATION on their section, a *TRANSFORM on their nodes, the stress error estimate in the .frd, and *CONTACT PAIR, *TIE, *COUPLING, *MPC, *RIGID BODY or DCOUP3D anywhere in the deck."
+note = "TYPE= one of the supported element types, with ELSET=. No PARENT=. Plane strain (CPE3, CPE4, CPE4R, CPE6, CPE8, CPE8R) and plane stress elements (CPS3, CPS4, CPS4R, CPS6, CPS8, CPS8R) must lie in the plane z=0 and are expanded into solid elements and MPCs as in ccx (gen3delem.f), with ccx's numbers for the expanded nodes. Errors in a deck with them: *SURFACE or *DLOAD on them (but a pressure Pn on plane stress elements), different thicknesses or plane strain and plane stress elements at a node, a node shared with a solid element, an *ORIENTATION on their section, a *TRANSFORM on their nodes, the stress error estimate in the .frd, and *CONTACT PAIR, *TIE, *COUPLING, *MPC, *RIGID BODY or DCOUP3D anywhere in the deck."
 
 [items."C3D8I"]
 note = "The linear brick with incompatible modes, in linear and NLGEOM steps. As in ccx each element gets three more nodes at its centre, numbered after all others, whose displacements are nine more unknowns of the system; they carry no load and are not written to the .dat and .frd."
@@ -175,7 +175,7 @@ note = "SOF, SOM and SOAREA (all three print the same force and moment statistic
 
 [items."*SOLID SECTION"]
 partial = true
-note = "ELSET=, MATERIAL= and ORIENTATION=. For plane strain elements one data line with the thickness, 1 if it is missing or zero, as in ccx. OFFSET= with the value zero only: ccx ignores any value with a warning. No NODAL THICKNESS."
+note = "ELSET=, MATERIAL= and ORIENTATION=. For plane strain and plane stress elements one data line with the thickness, 1 if it is missing or zero, as in ccx. OFFSET= with the value zero only: ccx ignores any value with a warning. No NODAL THICKNESS."
 
 [items."*STATIC"]
 partial = true
