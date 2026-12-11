@@ -1503,6 +1503,11 @@ fn a_shallow_arch_of_plane_trusses_pushed_down_under_nlgeom_matches_ccx() {
 }
 
 #[test]
+fn a_tripod_of_trusses_pushed_down_under_nlgeom_matches_ccx() {
+    common::assert_deck_matches_ccx("truss_nlgeom_tripod");
+}
+
+#[test]
 fn boundary_fixed_holds_original_nodes_at_their_mean_displacement_like_ccx() {
     common::assert_deck_matches_ccx("cax_boundary_fixed");
     common::assert_deck_matches_ccx("m3d8_boundary_fixed");
