@@ -1602,6 +1602,11 @@ fn beams_of_every_type_match_ccx() {
 }
 
 #[test]
+fn pipes_and_boxes_with_walls_of_different_thickness_match_ccx() {
+    common::assert_deck_matches_ccx("beam_pipe_box_output_3d");
+}
+
+#[test]
 fn beams_that_share_nodes_with_a_solid_match_ccx() {
     common::assert_deck_matches_ccx("beam_solid_output_2d");
 }

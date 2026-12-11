@@ -7,14 +7,14 @@ use std::rc::Rc;
 use super::cards::{Card, DataLine, parse_fortran_real};
 use super::sets::DEFAULT_THICKNESS;
 use super::{DeckReader, Distribution, positive_id};
-use crate::elements::Family;
+use crate::elements::{Family, SectionPoints};
 use crate::error::{Error, Result};
 use crate::material::{self, Axes, normalized};
 use crate::model::{
     AnisotropicConstants, BeamSection, BeamShape, CompositeLayer, Creep, CylindricalOrientation,
-    Elastic, ElementId, HardeningPoint, IsotropicElastic, LawDefinition, Material, Model, Norton,
-    Orientation, OrthotropicPlastic, Plastic, Procedure, RambergOsgood, ShellOrientation, Step,
-    Transform, TransformKind, UserMaterial,
+    Elastic, ElementId, ElementType, HardeningPoint, IsotropicElastic, LawDefinition, Material,
+    Model, Norton, Orientation, OrthotropicPlastic, Plastic, Procedure, RambergOsgood,
+    ShellOrientation, Step, Transform, TransformKind, UserMaterial,
 };
 
 /// A direction that is shorter is none (beamsections.f).
@@ -919,15 +919,16 @@ impl DeckReader {
         Ok(())
     }
 
-    /// `*BEAM SECTION` (ccx beamsections.f): one data line with the thickness in the first
-    /// direction of the section and, if it differs, the one in the second direction; then the
-    /// first direction, if it is not -z.
+    /// `*BEAM SECTION` (ccx beamsections.f, beamgeneralsections.f): one data line with the
+    /// sizes of the section (see [`section_sizes`]); then the first direction, if it is not -z.
     pub(super) fn read_beam_section(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["ELSET", "MATERIAL", "SECTION"])?;
         // ccx reads the first four characters.
         let shape = match card.required_param("SECTION")? {
             section if section.starts_with("RECT") => BeamShape::Rectangle,
             section if section.starts_with("CIRC") => BeamShape::Circle,
+            section if section.starts_with("PIPE") => BeamShape::Pipe,
+            section if section.starts_with("BOX") => BeamShape::Box,
             other => return Err(card.error(format!("unsupported SECTION={other}"))),
         };
         let material = self.section_material(card)?;
@@ -942,19 +943,7 @@ impl DeckReader {
                 ));
             }
         };
-        if line.fields.iter().skip(2).any(|field| !field.is_empty()) {
-            return Err(line.error("a *BEAM SECTION has two thicknesses at most"));
-        }
-        let thickness = line.real(0)?;
-        let second_thickness = match line.fields.len() {
-            1 => thickness,
-            _ => line.real(1)?,
-        };
-        for thickness in [thickness, second_thickness] {
-            if thickness <= 0.0 {
-                return Err(line.error(format!("the thickness {thickness} is not positive")));
-            }
-        }
+        let ([thickness, second_thickness], points) = section_sizes(shape, line)?;
         for id in ids {
             let index = self.model.element_index.get(&id).copied();
             let element = index.and_then(|i| self.model.structural_elements.get_mut(&i));
@@ -970,6 +959,17 @@ impl DeckReader {
                      section: use B32 or B32R",
                     element.spec.label
                 )));
+            }
+            if points != SectionPoints::Solid {
+                if element.spec.label != "B32R" {
+                    return Err(card.error(format!(
+                        "the {} element {id} cannot have a *BEAM SECTION of SECTION={}: only \
+                         B32R can",
+                        element.spec.label,
+                        card.required_param("SECTION")?
+                    )));
+                }
+                self.model.elements[index].kind = ElementType::C3D20RBeam(points);
             }
             element.thickness.fill(thickness);
             element.beam = Some(BeamSection {
@@ -1015,6 +1015,53 @@ impl DeckReader {
         let ids = self.model.element_sets.get(set).cloned();
         ids.ok_or_else(|| card.error(format!("element set {set} is not defined")))
     }
+}
+
+/// The thicknesses of the solid of a beam section, in its first and second direction, and the
+/// points over it, from its data line: of RECT and CIRC the thickness in the first direction
+/// and, if it differs, the one in the second; of PIPE the outer radius and the wall thickness;
+/// of BOX the sizes a and b in the two directions and the walls t1 to t4
+/// (beamgeneralsections.f, beamintscheme.f).
+fn section_sizes(shape: BeamShape, line: &DataLine) -> Result<([f64; 2], SectionPoints)> {
+    let count = match shape {
+        BeamShape::Rectangle | BeamShape::Circle | BeamShape::Pipe => 2,
+        BeamShape::Box => 6,
+    };
+    let mut beyond = line.fields.iter().skip(count);
+    if beyond.any(|field| !field.is_empty()) {
+        return Err(line.error(format!("this *BEAM SECTION has {count} sizes at most")));
+    }
+    let given = match shape {
+        BeamShape::Rectangle | BeamShape::Circle if line.fields.len() == 1 => 1,
+        _ => count,
+    };
+    let sizes = (0..given)
+        .map(|i| line.real(i))
+        .collect::<Result<Vec<f64>>>()?;
+    if let Some(size) = sizes.iter().find(|&&size| size <= 0.0) {
+        return Err(line.error(format!("the size {size} of the section is not positive")));
+    }
+    Ok(match (shape, sizes.as_slice()) {
+        (BeamShape::Pipe, &[radius, wall]) => {
+            if wall > radius {
+                return Err(line.error(format!(
+                    "the wall {wall} of the pipe is thicker than its radius {radius}"
+                )));
+            }
+            let inner_ratio = (radius - wall) / radius;
+            ([2.0 * radius; 2], SectionPoints::Pipe { inner_ratio })
+        }
+        (BeamShape::Box, &[a, b, t1, t2, t3, t4]) => {
+            if t1 + t3 >= a || t2 + t4 >= b {
+                return Err(line.error("the walls of the box fill it"));
+            }
+            let walls = [t1, t2, t3, t4];
+            ([a, b], SectionPoints::Box { a, b, walls })
+        }
+        (_, &[thickness]) => ([thickness; 2], SectionPoints::Solid),
+        (_, &[thickness, second]) => ([thickness, second], SectionPoints::Solid),
+        _ => unreachable!("the sizes are counted"),
+    })
 }
 
 /// The unit vector on the second data line of a `*BEAM SECTION`.
