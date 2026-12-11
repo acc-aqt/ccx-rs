@@ -5,4 +5,3 @@
 pret3 pre-tension on shells and beams (#224)
 pret3_set pre-tension on shells and beams (#224)
 pret7 pre-tension on shells and beams (#224)
-truss2 trusses in nonlinear steps (#222)
