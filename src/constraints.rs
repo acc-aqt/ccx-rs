@@ -20,7 +20,7 @@ pub(crate) use distributing::distribute_over_surface;
 pub(crate) use knot::{KnotNodes, tie_to_knot};
 pub(crate) use mean_displacement::couple_mean_displacement;
 pub(crate) use mean_rotation::{fix_mean_rotation, fix_section_rotation};
-pub(crate) use pretension::cut_along;
+pub(crate) use pretension::{cut_along, tie_ends};
 pub(crate) use rigid::fix_to_rigid_body;
 pub(crate) use tie::tie_slave_nodes;
 

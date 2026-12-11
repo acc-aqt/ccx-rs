@@ -57,6 +57,59 @@ pub(crate) fn cut_along(
     tie_sides(equations, &splits, normal, reference, !in_plane)
 }
 
+/// Ties the two ends of a beam element that a pre-tension section stands in for (ccx
+/// pretensionsections.f): DOF 1 of `reference` is how far they come closer along `normal`,
+/// by default the direction from the first end to the second. The dependent DOF is that of
+/// the largest component of the normal at the second end, else at the first, that no MPC
+/// has yet. The error is the message for the card.
+pub(crate) fn tie_ends(
+    model: &Model,
+    equations: &mut Equations,
+    ends: [NodeId; 2],
+    normal: Option<[f64; 3]>,
+    reference: NodeId,
+) -> Result<(), String> {
+    let [first, second] = ends;
+    let normal = match normal {
+        Some(normal) => normal,
+        None => {
+            let [from, to] = ends.map(|node| model.node(node).expect("validated node"));
+            unit(std::array::from_fn(|i| to[i] - from[i]))
+                .ok_or_else(|| format!("nodes {first} and {second} of the beam coincide"))?
+        }
+    };
+    let mut largest_first = [0, 1, 2];
+    largest_first.sort_by(|&a, &b| normal[b].abs().total_cmp(&normal[a].abs()));
+    for i in largest_first {
+        if normal[i].abs() < NO_COMPONENT {
+            continue;
+        }
+        let (dependent, other, sign) = if !equations.is_dependent(second, i + 1) {
+            (second, first, 1.0)
+        } else if !equations.is_dependent(first, i + 1) {
+            (first, second, -1.0)
+        } else {
+            continue;
+        };
+        let along = (0..3).map(|k| (i + k) % 3);
+        let along = along.filter(|&k| normal[k].abs() > NO_COMPONENT);
+        let mut terms: Vec<_> = along
+            .flat_map(|k| {
+                [
+                    term(dependent, k + 1, sign * normal[k]),
+                    term(other, k + 1, -sign * normal[k]),
+                ]
+            })
+            .collect();
+        terms.push(term(reference, 1, 1.0));
+        return equations.push(Equation::homogeneous(terms));
+    }
+    Err(format!(
+        "all DOFs of nodes {first} and {second} along the normal are already dependent DOFs \
+         of MPCs"
+    ))
+}
+
 /// The plane strain, axisymmetric or shell element of a face of a pre-tension section.
 fn element_of(model: &Model, id: ElementId) -> Result<&StructuralElement, String> {
     let element = model.structural_element(id);
@@ -377,6 +430,55 @@ mod tests {
             let error = shells(&format!("1,{face}"), "").map(|_| ()).unwrap_err();
             assert!(error.contains("edge"), "{error}");
         }
+    }
+
+    /// A B31 element from node 1 at the origin to node 2 at (0, 2, 0), cut by a section with
+    /// `normal`, after the cards `before`. Node 20 is the reference node.
+    fn beam(before: &str, normal: &str) -> Result<Deck, String> {
+        let deck = format!(
+            "*NODE\n1,0,0,0\n2,0,2,0\n3,1,0,0\n20,9,9,0\n*ELEMENT,TYPE=B31,ELSET=EB\n1,1,2\n\
+             *MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n\
+             *BEAM SECTION,ELSET=EB,MATERIAL=M,SECTION=RECT\n.1,.1\n0.,0.,1.\n{before}\
+             *PRE-TENSION SECTION,ELEMENT=1,NODE=20\n{normal}*STEP\n*STATIC\n*END STEP\n"
+        );
+        let source = DeckSource::in_memory([("job.inp", deck)]);
+        read_deck(&source, "job.inp", &mut Vec::new()).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_beam_element_gives_way_to_a_tie_between_its_nodes() {
+        let deck = beam("", "").unwrap();
+        assert!(deck.model.elements.is_empty());
+        assert!(deck.model.structural_elements.is_empty());
+        assert_eq!(deck.model.element_sets["EB"], []);
+        // The normal runs from node 1 to node 2; a positive offset shortens the beam.
+        let expected = vec![vec![(2, 2, 1.0), (1, 2, -1.0), (20, 1, 1.0)]];
+        assert_eq!(mpcs(&deck, 1), expected);
+    }
+
+    #[test]
+    fn the_tie_of_a_beam_takes_the_largest_component_of_the_normal_that_is_free() {
+        let deck = beam("", "3.,4.,0.\n").unwrap();
+        let expected = [
+            (2, 2, 0.8),
+            (1, 2, -0.8),
+            (2, 1, 0.6),
+            (1, 1, -0.6),
+            (20, 1, 1.0),
+        ];
+        let terms = &mpcs(&deck, 1)[0];
+        assert_eq!(terms.len(), expected.len());
+        for (term, expected) in terms.iter().zip(expected) {
+            assert_eq!((term.0, term.1), (expected.0, expected.1));
+            assert!((term.2 - expected.2).abs() < 1e-15, "{term:?}");
+        }
+        let taken = "*EQUATION\n2\n2,2,1.,3,2,-1.\n";
+        let deck = beam(taken, "").unwrap();
+        let expected = vec![(1, 2, -1.0), (2, 2, 1.0), (20, 1, 1.0)];
+        assert_eq!(mpcs(&deck, 2)[1], expected);
+        let both = "*EQUATION\n2\n2,2,1.,3,2,-1.\n2\n1,2,1.,3,2,-1.\n";
+        let error = beam(both, "").map(|_| ()).unwrap_err();
+        assert!(error.contains("all DOFs"), "{error}");
     }
 
     /// The MPCs of a section across `normal`.
