@@ -4,19 +4,23 @@
 
 mod membrane;
 mod results;
+mod shell;
 mod truss;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use results::{take_mean_displacements, take_mean_over_thickness, take_original_results};
+pub use shell::add_shell_orientations;
 
 use crate::constraints::Equations;
 use crate::elements::{Family, StructuralSpec};
 use crate::error::{Error, Result};
 use crate::model::{
-    Dof, Equation, EquationTerm, ExpandedNodes, Layers, Model, NodeId, Step, StructuralElement,
+    Dof, Element, Equation, EquationTerm, ExpandedNodes, Layers, Model, NodeId, Step,
+    StructuralElement,
 };
 use membrane::MembranePlace;
+use shell::ShellGroup;
 use truss::CrossSection;
 
 /// Thicknesses that differ by less are the same (gen3dnor.f).
@@ -32,14 +36,16 @@ pub fn expand(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) 
     check_lies_in_plane(model)?;
     check_families(model)?;
     let membranes = membrane::places(model)?;
+    let shells = shell::groups(model)?;
     let sections = truss::cross_sections(model)?;
-    let joints = number_expanded_nodes(model, &membranes, &sections);
+    let joints = number_expanded_nodes(model, &membranes, &shells, &sections);
     mark_unused_original_dofs(model, equations, &joints, steps);
     replace_by_solids(model);
     tie_joints(equations, &joints)?;
     tie_outer_nodes(model, equations)?;
     tie_original_nodes(model, equations, steps)?;
     membrane::tie_middles(model, equations, steps)?;
+    shell::tie_original_nodes(model, equations, steps)?;
     truss::tie_corners(model, equations, &sections)?;
     hold_middles_in_plane(model, steps);
     Ok(())
@@ -52,18 +58,32 @@ fn check_other_elements(model: &Model) -> Result<()> {
             "the DCOUP3D element {id} in a deck with structural elements is not supported"
         )));
     }
-    let originals = original_nodes(model);
-    let elements = model.elements.iter().enumerate();
-    for (_, element) in elements.filter(|(i, _)| !model.structural_elements.contains_key(i)) {
-        if let Some(node) = element.nodes.iter().find(|node| originals.contains(node)) {
-            return Err(Error::Model(format!(
-                "node {node} of the solid element {} also belongs to a structural element, which \
-                 is not supported",
-                element.id
-            )));
+    let mut families: BTreeMap<NodeId, &'static StructuralSpec> = BTreeMap::new();
+    for element in model.structural_elements.values() {
+        for &node in &element.nodes {
+            families.insert(node, element.spec);
+        }
+    }
+    for element in solid_elements(model) {
+        for node in &element.nodes {
+            let spec = families.get(node);
+            if let Some(spec) = spec.filter(|spec| spec.family != Family::Shell) {
+                return Err(Error::Model(format!(
+                    "node {node} of the solid element {} also belongs to a {} element, which is \
+                     not supported",
+                    element.id, spec.label
+                )));
+            }
         }
     }
     Ok(())
+}
+
+/// The elements of the deck that are no structural elements.
+fn solid_elements(model: &Model) -> impl Iterator<Item = &Element> {
+    let elements = model.elements.iter().enumerate();
+    let solids = elements.filter(|(index, _)| !model.structural_elements.contains_key(index));
+    solids.map(|(_, element)| element)
 }
 
 fn elements_2d(model: &Model) -> impl Iterator<Item = &StructuralElement> {
@@ -117,12 +137,13 @@ fn check_families(model: &Model) -> Result<()> {
 fn may_meet(a: Family, b: Family) -> bool {
     use Family::*;
     match (a, b) {
-        (PlaneStrain, PlaneStrain) | (Membrane, Membrane) | (Truss, Truss) => true,
+        (PlaneStrain, PlaneStrain) | (Membrane, Membrane) => true,
+        (Shell, Shell) | (Truss, Truss) => true,
         (PlaneStress | Axisymmetric, PlaneStress | Axisymmetric) => true,
         (PlaneStrain, PlaneStress | Axisymmetric) => false,
         (PlaneStress | Axisymmetric, PlaneStrain) => false,
         (Truss, other) | (other, Truss) => other.is_2d(),
-        (Membrane, _) | (_, Membrane) => false,
+        (Membrane | Shell, _) | (_, Membrane | Shell) => false,
     }
 }
 
@@ -137,10 +158,11 @@ struct Joint {
 /// highest id of the deck on, also where no solid uses the middle one (gen3dnor.f). 2D
 /// elements that differ at a node get their own, the highest element first; the others share
 /// them. Membranes do not: at a node of several membranes each one has its own, by ascending
-/// element id. So does each truss, after the 2D elements.
+/// element id. So does each truss, after the 2D elements. Shells share them.
 fn number_expanded_nodes(
     model: &mut Model,
     membranes: &BTreeMap<NodeId, Vec<MembranePlace>>,
+    shells: &BTreeMap<NodeId, ShellGroup>,
     sections: &BTreeMap<NodeId, Vec<CrossSection>>,
 ) -> Vec<Joint> {
     let places = places_2d(model);
@@ -165,6 +187,9 @@ fn number_expanded_nodes(
         if let Some(places) = membranes.get(&node) {
             membrane::add_nodes(model, node, places, &mut layers);
         }
+        if let Some(group) = shells.get(&node) {
+            group.add_nodes(model, node, &mut layers);
+        }
     }
     for (&index, element) in &mut model.structural_elements {
         let places = (0..element.nodes.len()).map(|local| (index, local));
@@ -172,9 +197,11 @@ fn number_expanded_nodes(
             Family::Truss => {
                 ExpandedNodes::CrossSections(places.map(|place| section_nodes[&place]).collect())
             }
-            Family::PlaneStrain | Family::PlaneStress | Family::Axisymmetric | Family::Membrane => {
-                ExpandedNodes::Layers(places.map(|place| layers[&place]).collect())
-            }
+            Family::PlaneStrain
+            | Family::PlaneStress
+            | Family::Axisymmetric
+            | Family::Membrane
+            | Family::Shell => ExpandedNodes::Layers(places.map(|place| layers[&place]).collect()),
         };
     }
     joints
@@ -292,7 +319,7 @@ fn replace_by_solids(model: &mut Model) {
     }
 }
 
-/// The nodes of the solid of a 2D element or a membrane, in its order (gen3dfrom2d.f).
+/// The nodes of the solid of a 2D element, a membrane or a shell, in its order (gen3dfrom2d.f).
 fn layered_solid_nodes(spec: &StructuralSpec, layers: &[Layers]) -> Vec<NodeId> {
     let (vertices, midsides) = layers.split_at(spec.vertices);
     let mut nodes: Vec<NodeId> = vertices.iter().map(|at| at.bottom).collect();
@@ -314,7 +341,7 @@ fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
             Family::PlaneStress => tie_plane_stress(element, equations)?,
             Family::Axisymmetric => tie_wedge_sides(element, equations)?,
             Family::Membrane => membrane::tie_original_nodes(element, equations)?,
-            Family::Truss => {}
+            Family::Shell | Family::Truss => {}
         }
     }
     Ok(())
@@ -409,28 +436,39 @@ fn tie_original_nodes(model: &Model, equations: &mut Equations, steps: &[Step]) 
     Ok(())
 }
 
-/// Notes in each step the DOFs of original nodes that only a later step uses. Those in an
-/// `*EQUATION` and those of the joints are used from the start.
+/// Notes in each step the DOFs of original nodes of 2D elements and shells that only a later
+/// step uses. Those in an `*EQUATION`, of the joints and of solid elements are used from the
+/// start.
 fn mark_unused_original_dofs(
     model: &Model,
     equations: &Equations,
     joints: &[Joint],
     steps: &mut [Step],
 ) {
-    let originals: BTreeSet<NodeId> = elements_2d(model)
-        .flat_map(|element| element.nodes.iter().copied())
-        .collect();
+    let mut tied_dofs: BTreeMap<NodeId, Dof> = BTreeMap::new();
+    for element in model.structural_elements.values() {
+        let dofs = match element.spec.family {
+            Family::PlaneStrain | Family::PlaneStress | Family::Axisymmetric => 2,
+            Family::Shell => 3,
+            Family::Membrane | Family::Truss => continue,
+        };
+        tied_dofs.extend(element.nodes.iter().map(|&node| (node, dofs)));
+    }
+    let is_tied = |&(node, dof): &(NodeId, Dof)| tied_dofs.get(&node).is_some_and(|&n| dof <= n);
     let used_by = |step: &Step| -> Vec<(NodeId, Dof)> {
         let boundaries = step.prescribed_displacements.keys();
         let used = boundaries.chain(step.concentrated_loads.keys()).copied();
-        used.filter(|(node, dof)| originals.contains(node) && *dof <= 2)
-            .collect()
+        used.filter(is_tied).collect()
     };
     let terms = equations.as_slice().iter().flat_map(|e| &e.terms);
     let joined = joints
         .iter()
         .flat_map(|joint| [(joint.original, 1), (joint.original, 2)]);
-    let mut used: BTreeSet<_> = terms.map(|t| (t.node, t.dof)).chain(joined).collect();
+    let in_solids = solid_elements(model)
+        .flat_map(|element| &element.nodes)
+        .flat_map(|&node| (1..=3).map(move |dof| (node, dof)));
+    let terms = terms.map(|term| (term.node, term.dof));
+    let mut used: BTreeSet<_> = terms.chain(joined).chain(in_solids).collect();
     let mut unused: BTreeSet<_> = steps.iter().flat_map(used_by).collect();
     for step in steps {
         used.extend(used_by(step));

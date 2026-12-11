@@ -469,8 +469,9 @@ fn output_axes(model: &Model, values: &[[f64; 3]], local: bool) -> Vec<[f64; 3]>
 }
 
 /// ccx extrapolate.f: each element extrapolates its integration-point values to its nodes;
-/// a node gets the plain mean over the elements containing it, and an original node of
-/// structural elements the mean of its expanded nodes over the thickness. Indexed by node id.
+/// a node gets the plain mean over the elements containing it, and unless the output shows the
+/// expanded nodes an original node of structural elements the mean of its expanded nodes over
+/// the thickness. Indexed by node id.
 pub(crate) fn nodal_average(
     model: &Model,
     result: &StepResult,
@@ -495,7 +496,9 @@ pub(crate) fn nodal_average(
             }
         }
     }
-    take_mean_over_thickness(model, &mut sums);
+    if !model.expanded_output {
+        take_mean_over_thickness(model, &mut sums);
+    }
     sums
 }
 

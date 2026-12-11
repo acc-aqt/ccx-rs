@@ -1,0 +1,56 @@
+** Two S4 elements on a C3D8 element, whose shared nodes are hinges. The second shell hangs
+** over, with its free nodes tied to each other by an *EQUATION along z; one of them is held
+** in the second step. OUTPUT=3D.
+*NODE, NSET=NALL
+1, 0, 0, 0
+2, 1, 0, 0
+3, 1, 1, 0
+4, 0, 1, 0
+5, 2, 0, 0
+6, 2, 1, 0
+31, 0, 0, -1
+32, 1, 0, -1
+33, 1, 1, -1
+34, 0, 1, -1
+*ELEMENT, TYPE=C3D8, ELSET=SOLID
+10, 31, 32, 33, 34, 1, 2, 3, 4
+*ELEMENT, TYPE=S4, ELSET=SHELL
+1, 1, 2, 3, 4
+2, 2, 5, 6, 3
+*ELSET, ELSET=EALL
+SOLID, SHELL
+*MATERIAL, NAME=STEEL
+*ELASTIC
+210000., 0.3
+*SOLID SECTION, ELSET=SOLID, MATERIAL=STEEL
+*SHELL SECTION, ELSET=SHELL, MATERIAL=STEEL
+0.1
+*BOUNDARY
+31, 1, 3
+32, 1, 3
+33, 1, 3
+34, 1, 3
+*EQUATION
+2
+5, 3, 1., 6, 3, -1.
+*STEP
+*STATIC
+*CLOAD
+6, 3, 2.
+5, 2, 3.
+3, 1, 5.
+*NODE FILE, OUTPUT=3D
+U, RF
+*EL FILE
+S, E
+*NODE PRINT, NSET=NALL
+U, RF
+*EL PRINT, ELSET=EALL
+S
+*END STEP
+*STEP
+*STATIC
+*BOUNDARY
+5, 2, 2, 0.001
+6, 3, 3, 0.002
+*END STEP

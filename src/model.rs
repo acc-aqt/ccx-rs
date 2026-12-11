@@ -49,14 +49,14 @@ pub struct StructuralElement {
 /// The expanded nodes of each original node of a structural element.
 #[derive(Debug, Clone)]
 pub enum ExpandedNodes {
-    /// Of a 2D element or a membrane. Empty before the expansion, for any element.
+    /// Of a 2D element, a membrane or a shell. Empty before the expansion, for any element.
     Layers(Vec<Layers>),
     /// Of a truss: the cross-section at each original node, its corners first.
     CrossSections(Vec<[NodeId; 8]>),
 }
 
 impl ExpandedNodes {
-    /// Those of a 2D element or a membrane; none for a truss.
+    /// Those of a 2D element, a membrane or a shell; none for a truss.
     pub fn layers(&self) -> &[Layers] {
         match self {
             ExpandedNodes::Layers(layers) => layers,
@@ -64,7 +64,7 @@ impl ExpandedNodes {
         }
     }
 
-    /// Those of a truss; none for a 2D element or a membrane.
+    /// Those of a truss; none for any other element.
     pub fn cross_sections(&self) -> &[[NodeId; 8]] {
         match self {
             ExpandedNodes::Layers(_) => &[],
@@ -360,7 +360,8 @@ pub struct Model {
     /// The deck's structural elements by their index in `elements`.
     pub structural_elements: BTreeMap<usize, StructuralElement>,
     /// `OUTPUT=3D`: the `.frd` file shows the solids and expanded nodes of the structural
-    /// elements, not the elements on their original nodes (`OUTPUT=2D`).
+    /// elements, not the elements on their original nodes (`OUTPUT=2D`). The default in a deck
+    /// with shells.
     pub expanded_output: bool,
     pub element_index: HashMap<ElementId, usize>,
     /// The `DCOUP3D` elements by their reference node, which is all they are: they have no
@@ -635,6 +636,12 @@ impl Model {
     /// The structural element with the id `id`.
     pub fn structural_element(&self, id: ElementId) -> Option<&StructuralElement> {
         self.structural_elements.get(self.element_index.get(&id)?)
+    }
+
+    /// Whether the deck has a shell element.
+    pub fn has_shells(&self) -> bool {
+        let mut elements = self.structural_elements.values();
+        elements.any(|element| element.spec.family == Family::Shell)
     }
 
     /// Whether `node` is an original node of a structural element.

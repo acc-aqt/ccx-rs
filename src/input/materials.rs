@@ -528,6 +528,15 @@ impl DeckReader {
                 "element {id} is a membrane element, which needs a *MEMBRANE SECTION"
             )));
         }
+        let shell = |id: &&ElementId| {
+            let element = self.model.structural_element(**id);
+            element.is_some_and(|element| element.spec.family == Family::Shell)
+        };
+        if let Some(id) = ids.iter().find(shell) {
+            return Err(card.error(format!(
+                "element {id} is a shell element, which needs a *SHELL SECTION"
+            )));
+        }
         let structural = ids
             .iter()
             .any(|&id| self.model.structural_element(id).is_some());
@@ -701,6 +710,48 @@ impl DeckReader {
                 )));
             };
             element.thickness.fill(thickness);
+            self.model.elements[index].material = Some(material);
+        }
+        Ok(())
+    }
+
+    /// `*SHELL SECTION` (ccx shellsections.f) with one material: one data line with the
+    /// thickness. With `NODAL THICKNESS` ccx takes the next line as that data line whatever it
+    /// is, and ignores it.
+    pub(super) fn read_shell_section(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["ELSET", "MATERIAL", "OFFSET", "NODALTHICKNESS"])?;
+        check_zero_offset(card, "*SHELL SECTION")?;
+        let nodal_thickness = card.params.iter().any(|p| p.name == "NODALTHICKNESS");
+        let material = self.section_material(card)?;
+        let ids = self.section_elements(card)?;
+        let [line] = card.data.as_slice() else {
+            return Err(card.error(
+                "*SHELL SECTION needs one data line with the thickness, also with NODAL \
+                 THICKNESS, where it has no effect",
+            ));
+        };
+        if line.fields.len() != 1 {
+            return Err(line.error("the data line of *SHELL SECTION holds the thickness only"));
+        }
+        let thickness = line.real(0)?;
+        if thickness <= 0.0 && !nodal_thickness {
+            return Err(line.error(format!("the thickness {thickness} is not positive")));
+        }
+        let nodal_thickness = nodal_thickness.then(|| Rc::new(card.clone()));
+        for id in ids {
+            let index = self.model.element_index.get(&id).copied();
+            let element = index.and_then(|i| self.model.structural_elements.get_mut(&i));
+            let shell = element.filter(|element| element.spec.family == Family::Shell);
+            let (Some(index), Some(element)) = (index, shell) else {
+                return Err(card.error(format!(
+                    "*SHELL SECTION: element {id} is not a shell element"
+                )));
+            };
+            element.thickness.fill(thickness);
+            match &nodal_thickness {
+                Some(card) => self.with_nodal_thickness.insert(index, Rc::clone(card)),
+                None => self.with_nodal_thickness.remove(&index),
+            };
             self.model.elements[index].material = Some(material);
         }
         Ok(())

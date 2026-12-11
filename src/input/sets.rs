@@ -83,6 +83,10 @@ impl DeckReader {
                          supported: only plane elements may stand beside axisymmetric ones"
                     )));
                 }
+                if spec.family == Family::Shell {
+                    // elements.f: the default for the output of the whole deck.
+                    self.model.expanded_output = true;
+                }
                 if spec.family == Family::Truss {
                     // ccx makes the mean rotation of its ends anew in every iteration.
                     self.nonlinear_only.get_or_insert_with(|| {

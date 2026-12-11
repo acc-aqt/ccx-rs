@@ -164,7 +164,13 @@ impl DeckReader {
     pub(super) fn read_element_file(&mut self, card: &Card) -> Result<()> {
         let supported = [&["S", "E", "PEEQ", "SDV", "ERR", "NOE"], CONVERTED_TO_PEEQ].concat();
         let parameters = ["GLOBAL", "FREQUENCY", "POSITION", "OUTPUT"];
-        let (labels, _) = file_labels(card, &supported, &parameters)?;
+        let (labels, global) = file_labels(card, &supported, &parameters)?;
+        if !global && self.model.has_shells() {
+            return Err(card.error(
+                "GLOBAL=NO on *EL FILE in a deck with shell elements, where ccx writes local \
+                 stresses and strains, is not supported",
+            ));
+        }
         self.read_file_nodes(card)?;
         // ccx noelfiles.f does not know the parameter and warns; its .frd holds values at the
         // nodes whatever the deck asks for.

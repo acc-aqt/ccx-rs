@@ -1,6 +1,6 @@
 //! The fixed facts of each structural element type, one descriptor per type.
 
-use super::face::{FaceShape, QUAD4_CORNERS};
+use super::face::{FaceSample, FaceShape, QUAD4_CORNERS};
 use super::{ElementType, ErrorHeuristic, face_sample};
 
 /// The families of structural elements, by how they are expanded.
@@ -10,6 +10,7 @@ pub enum Family {
     PlaneStress,
     Axisymmetric,
     Membrane,
+    Shell,
     Truss,
 }
 
@@ -18,7 +19,7 @@ impl Family {
     pub fn is_2d(self) -> bool {
         match self {
             Family::PlaneStrain | Family::PlaneStress | Family::Axisymmetric => true,
-            Family::Membrane | Family::Truss => false,
+            Family::Membrane | Family::Shell | Family::Truss => false,
         }
     }
 }
@@ -77,18 +78,28 @@ impl StructuralSpec {
             [0.0, 0.5],
         ];
         const QUAD_MIDSIDES: [[f64; 2]; 4] = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]];
+        let at = match self.vertices {
+            3 => TRIANGLE[local],
+            _ if local < 4 => QUAD4_CORNERS[local],
+            _ => QUAD_MIDSIDES[local - 4],
+        };
+        self.sample(coords, at).normal
+    }
+
+    /// The vector normal to the element where its local coordinates are zero, of any length: at
+    /// the centre of a quadrilateral, at the first node of a triangle. `coords` are those of the original nodes.
+    pub fn normal_at_origin(&self, coords: &[[f64; 3]]) -> [f64; 3] {
+        self.sample(coords, [0.0, 0.0]).normal
+    }
+
+    fn sample(&self, coords: &[[f64; 3]], at: [f64; 2]) -> FaceSample {
         let shape = match (self.vertices, self.quadratic()) {
             (3, false) => FaceShape::Tri3,
             (3, true) => FaceShape::Tri6,
             (_, false) => FaceShape::Quad4,
             (_, true) => FaceShape::Quad8,
         };
-        let at = match self.vertices {
-            3 => TRIANGLE[local],
-            _ if local < 4 => QUAD4_CORNERS[local],
-            _ => QUAD_MIDSIDES[local - 4],
-        };
-        face_sample(shape, coords, at, 1.0).normal
+        face_sample(shape, coords, at, 1.0)
     }
 }
 
@@ -111,7 +122,7 @@ const fn spec(
 }
 
 /// Every supported structural element type (ccx gen3dfrom2d.f, gen3dfrom1d.f).
-pub static STRUCTURAL_SPECS: [StructuralSpec; 27] = {
+pub static STRUCTURAL_SPECS: [StructuralSpec; 33] = {
     use Family::*;
     [
         spec("CAX3", Axisymmetric, 3, 3, ElementType::C3D6, 7),
@@ -138,6 +149,12 @@ pub static STRUCTURAL_SPECS: [StructuralSpec; 27] = {
         spec("M3D6", Membrane, 6, 3, ElementType::C3D15, 8),
         spec("M3D8", Membrane, 8, 4, ElementType::C3D20, 10),
         spec("M3D8R", Membrane, 8, 4, ElementType::C3D20R, 10),
+        spec("S3", Shell, 3, 3, ElementType::C3D6, 7),
+        spec("S4", Shell, 4, 4, ElementType::C3D8I, 9),
+        spec("S4R", Shell, 4, 4, ElementType::C3D8R, 9),
+        spec("S6", Shell, 6, 3, ElementType::C3D15, 8),
+        spec("S8", Shell, 8, 4, ElementType::C3D20, 10),
+        spec("S8R", Shell, 8, 4, ElementType::C3D20R, 10),
         spec("T2D2", Truss, 2, 2, ElementType::C3D8I, 11),
         spec("T3D2", Truss, 2, 2, ElementType::C3D8I, 11),
         spec("T3D3", Truss, 3, 2, ElementType::C3D20, 12),

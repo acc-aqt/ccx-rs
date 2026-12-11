@@ -12,7 +12,8 @@ use crate::model::Model;
 
 /// Estimated stress error in percent, indexed by node id (zero for unused nodes). Midside
 /// nodes get the mean of their edge corners, element by element (later elements win), and the
-/// original nodes of structural elements the mean over the thickness.
+/// original nodes of structural elements the mean over the thickness, unless the output shows
+/// the expanded nodes.
 pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
     let mut relative_spread = vec![0.0_f64; model.nodes.len()];
     for (element, points) in model.elements.iter().zip(&result.integration_points) {
@@ -41,7 +42,9 @@ pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
             error[midside] = [0.5 * (corner_a + corner_b)];
         }
     }
-    take_mean_over_thickness(model, &mut error);
+    if !model.expanded_output {
+        take_mean_over_thickness(model, &mut error);
+    }
     error.into_iter().flatten().collect()
 }
 

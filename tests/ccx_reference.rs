@@ -1489,6 +1489,30 @@ fn an_nlgeom_step_goes_on_from_the_mean_displacement_of_original_nodes_like_ccx(
     common::assert_deck_matches_ccx("cax_carry_over_nlgeom");
 }
 
+#[test]
+fn shells_of_every_type_match_ccx() {
+    for element_type in ["s3", "s4", "s4r", "s6", "s8", "s8r"] {
+        common::assert_deck_matches_ccx(&format!("shell_{element_type}"));
+    }
+    common::assert_deck_matches_ccx("shell_output_2d");
+}
+
+#[test]
+fn shells_under_nlgeom_match_ccx() {
+    common::assert_deck_matches_ccx("shell_nlgeom");
+}
+
+#[test]
+fn shells_with_nodal_thickness_match_ccx() {
+    common::assert_deck_matches_ccx("shell_nodal_thickness");
+}
+
+#[test]
+fn shells_that_share_nodes_with_a_solid_match_ccx() {
+    common::assert_deck_matches_ccx("shell_solid_output_2d");
+    common::assert_deck_matches_ccx("shell_solid_output_3d");
+}
+
 /// Hand-written decks whose reference output is stored ahead of scope: the gate's readers
 /// must accept it, and ccx-rs must still reject the deck.
 #[test]

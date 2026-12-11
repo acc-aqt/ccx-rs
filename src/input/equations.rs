@@ -9,7 +9,7 @@ use crate::constraints::{
     Equations, couple_mean_displacement, fix_mean_rotation, fix_to_rigid_body, keep_distance,
     keep_in_plane, keep_on_line, limit_distance,
 };
-use crate::elements::COUPLING_ELEMENT_LABEL;
+use crate::elements::{COUPLING_ELEMENT_LABEL, Family};
 use crate::error::Result;
 use crate::model::{Dof, EquationTerm, MeanRotation, Model, NodeId, RigidBody, Tie};
 
@@ -365,10 +365,14 @@ impl DeckReader {
             for node in set_nodes.unwrap_or_else(|| vec![terms[0].node]) {
                 terms[0].node = node;
                 let mut along_z = terms.iter().filter(|term| term.dof == 3);
-                if let Some(term) = along_z.find(|term| self.model.is_original_node(term.node)) {
+                let no_shell = |node| {
+                    let mut elements = self.model.structural_elements.values();
+                    elements.any(|e| e.spec.family != Family::Shell && e.nodes.contains(&node))
+                };
+                if let Some(term) = along_z.find(|term| no_shell(term.node)) {
                     return Err(header.error(format!(
-                        "an *EQUATION with DOF 3 of node {} of a structural element is not \
-                         supported",
+                        "an *EQUATION with DOF 3 of node {} of a structural element other than \
+                         a shell is not supported",
                         term.node
                     )));
                 }

@@ -24,7 +24,7 @@ use std::rc::Rc;
 use crate::constraints::{Equations, cascade, tie_slave_nodes};
 use crate::elements::COUPLING_ELEMENT_LABEL;
 use crate::error::{Error, Result};
-use crate::expansion::expand;
+use crate::expansion::{add_shell_orientations, expand};
 use crate::material::Axes;
 use crate::model::{
     ElementId, ElementOutput, LawDefinition, Material, Model, NodeId, PrintRequest, Step,
@@ -159,6 +159,7 @@ fn before_first_step(keyword: &str) -> Option<&'static str> {
         "*FRICTION" => Some("*FRICTION"),
         "*CONTACTPAIR" => Some("*CONTACT PAIR"),
         "*NODALTHICKNESS" => Some("*NODAL THICKNESS"),
+        "*SHELLSECTION" => Some("*SHELL SECTION"),
         "*COUPLING" => Some("*COUPLING"),
         _ => None,
     }
@@ -298,6 +299,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),
     Keyword::ordered("*NODALTHICKNESS", 100, DeckReader::read_nodal_thickness),
     Keyword::ordered("*MEMBRANESECTION", 100, DeckReader::read_membrane_section),
+    Keyword::ordered("*SHELLSECTION", 100, DeckReader::read_shell_section),
     Keyword::ordered("*BOUNDARY", 100, DeckReader::read_boundary),
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
     Keyword::ordered(
@@ -438,6 +440,7 @@ impl DeckReader {
             })?;
             materials::check_law(&self.model.materials[material])?;
         }
+        add_shell_orientations(&mut self.model);
         materials::check_laws_in_steps(&self.model, &steps)?;
         contact::check_steps(&self.model, &steps)?;
         let density_loads = steps.iter().flat_map(|step| {

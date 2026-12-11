@@ -333,7 +333,7 @@ pub fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn normalized(v: [f64; 3]) -> Option<[f64; 3]> {
+pub fn normalized(v: [f64; 3]) -> Option<[f64; 3]> {
     let length = dot(v, v).sqrt();
     (length > 0.0).then(|| v.map(|x| x / length))
 }

@@ -75,8 +75,8 @@ fn unsupported_keyword_names_keyword_and_line() {
 
 #[test]
 fn unsupported_element_type_names_type_and_line() {
-    let deck = MESH.replace("TYPE=C3D8,", "TYPE=S4,");
-    assert_fails_with(solve_text("elem.inp", &deck), &["S4", "line 10"]);
+    let deck = MESH.replace("TYPE=C3D8,", "TYPE=B21,");
+    assert_fails_with(solve_text("elem.inp", &deck), &["B21", "line 10"]);
 }
 
 const FIXED_BOTTOM: &str = "*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n";

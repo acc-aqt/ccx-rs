@@ -485,7 +485,7 @@ impl DeckReader {
             let element = self.model.structural_element(*id)?;
             let pressed = match element.spec.family {
                 Family::PlaneStress | Family::Axisymmetric => true,
-                Family::PlaneStrain | Family::Membrane | Family::Truss => false,
+                Family::PlaneStrain | Family::Membrane | Family::Shell | Family::Truss => false,
             };
             pressed.then_some(element.spec)
         };
