@@ -98,7 +98,9 @@ impl DeckReader {
     fn check_point_coordinates(&self, set: &str) -> std::result::Result<(), String> {
         let is_beam = |id: &&ElementId| {
             let element = self.model.element_index.get(id);
-            element.is_some_and(|&index| self.model.elements[index].kind == ElementType::C3D20RBeam)
+            element.is_some_and(|&index| {
+                matches!(self.model.elements[index].kind, ElementType::C3D20RBeam(_))
+            })
         };
         match self.model.element_sets[set].iter().find(is_beam) {
             Some(id) => Err(format!(

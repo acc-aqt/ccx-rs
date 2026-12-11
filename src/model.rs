@@ -103,6 +103,10 @@ pub enum BeamShape {
     Rectangle,
     /// `SECTION=CIRC`: an ellipse with the two thicknesses as its diameters.
     Circle,
+    /// `SECTION=PIPE`: in a square with the outer diameter as its sides.
+    Pipe,
+    /// `SECTION=BOX`: walls round a rectangle.
+    Box,
 }
 
 /// The expanded nodes of each original node of a structural element.
