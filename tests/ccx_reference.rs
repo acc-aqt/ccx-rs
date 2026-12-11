@@ -1518,6 +1518,15 @@ fn shells_that_share_nodes_with_a_solid_match_ccx() {
     common::assert_deck_matches_ccx("shell_solid_output_3d");
 }
 
+#[test]
+fn rotations_and_moments_on_shells_match_ccx() {
+    common::assert_deck_matches_ccx("shell_moment");
+    common::assert_deck_matches_ccx("shell_moment_near_normal");
+    common::assert_deck_matches_ccx("shell_rotation");
+    common::assert_deck_matches_ccx("shell_rotation_steps");
+    common::assert_deck_matches_ccx("shell_rotation_nlgeom");
+}
+
 /// Hand-written decks whose reference output is stored ahead of scope: the gate's readers
 /// must accept it, and ccx-rs must still reject the deck.
 #[test]

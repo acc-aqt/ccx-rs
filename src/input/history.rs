@@ -624,6 +624,17 @@ impl StepHistory {
         match definitions {
             Definitions::Boundaries { values, fixed } => {
                 if clear {
+                    // ccx removes the SPCs of the angles too, but goes on setting the SPCs at
+                    // their places in its list (gen3dboun.f), whatever they are by then.
+                    let rotation = loads.boundaries.keys().find(|&(_, dof)| dof > 3);
+                    if let Some((node, _)) = rotation
+                        && !self.finished.is_empty()
+                    {
+                        return Err(format!(
+                            "OP=NEW after a step with a rotation of a shell, at node {node}, is \
+                             not supported"
+                        ));
+                    }
                     loads.boundaries.clear();
                     self.fixed_boundaries.clear();
                 }

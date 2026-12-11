@@ -6,6 +6,17 @@ use super::{Equations, SMALL_DEPENDENT_COEFFICIENT, input_position, term};
 use crate::material::{cross, dot};
 use crate::model::{Dof, Equation, EquationTerm, MeanRotation, Model, NodeId};
 
+/// Whose mean rotation an MPC is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cloud {
+    /// The nodes of an `*MPC` MEANROT card.
+    Card,
+    /// The expanded nodes of a structural element at an original node (ccx MEANROTBS). One
+    /// on the rotation axis does not count. The last one never has the dependent DOF, so
+    /// that the MPCs of the original node can have it.
+    Section,
+}
+
 /// Makes the MPC of `rotation` and appends it to `equations`. With the axis a through the
 /// centre of the nodes and pᵢ the position of node i from that axis, the node turns by
 /// (a × pᵢ)·uᵢ / |pᵢ|² about it, linearised at the initial positions; the mean displacement
@@ -24,7 +35,7 @@ pub(crate) fn fix_mean_rotation(
     prescribed: impl Fn(NodeId, Dof) -> bool,
 ) -> Result<(), String> {
     let nodes = &rotation.nodes;
-    let coefficients = coefficients(model, rotation)?;
+    let coefficients = coefficients(model, rotation, Cloud::Card)?;
     let free = |node, dof| !equations.is_dependent(node, dof) && !prescribed(node, dof);
     let largest_free = |(index, &node): (usize, &NodeId)| {
         let candidates = (1..=3).filter(|&dof| free(node, dof));
@@ -46,6 +57,70 @@ pub(crate) fn fix_mean_rotation(
                 nodes[0]
             )
         })?;
+    push(
+        equations,
+        rotation,
+        &coefficients,
+        first,
+        dependent,
+        Cloud::Card,
+    )
+}
+
+/// Makes the MPC that the expanded nodes `rotation` of a structural element turn by the angle
+/// on DOF 1 of the axis node on average. Returns `false` and makes none if all of them lie on
+/// the rotation axis.
+pub(crate) fn fix_section_rotation(
+    model: &Model,
+    equations: &mut Equations,
+    rotation: &MeanRotation,
+) -> Result<bool, String> {
+    let coefficients = coefficients(model, rotation, Cloud::Section)?;
+    let Some((last, others)) = coefficients.split_last() else {
+        return Ok(false);
+    };
+    if coefficients.iter().flatten().all(|&c| c == 0.0) {
+        return Ok(false);
+    }
+    let largest_free = |(index, of_node): (usize, &[f64; 3])| {
+        let node = rotation.nodes[index];
+        let candidates = (1..=3).filter(|&dof| {
+            let coefficient = of_node[dof - 1];
+            coefficient.abs() > SMALL_DEPENDENT_COEFFICIENT
+                && coefficient * last[dof - 1] <= 0.0
+                && !equations.is_dependent(node, dof)
+        });
+        let size = |dof: Dof| of_node[dof - 1].abs();
+        let largest = candidates.reduce(|a, b| if size(b) > size(a) { b } else { a });
+        largest.map(|dof| (index, dof))
+    };
+    let (first, dependent) = others
+        .iter()
+        .enumerate()
+        .find_map(largest_free)
+        .ok_or("the other rotations and moments there leave no DOF for it")?;
+    push(
+        equations,
+        rotation,
+        &coefficients,
+        first,
+        dependent,
+        Cloud::Section,
+    )?;
+    Ok(true)
+}
+
+/// Appends the MPC with the `coefficients` of the nodes of `rotation`; DOF `dependent` of the
+/// node at the place `first` is the dependent one.
+fn push(
+    equations: &mut Equations,
+    rotation: &MeanRotation,
+    coefficients: &[[f64; 3]],
+    first: usize,
+    dependent: Dof,
+    cloud: Cloud,
+) -> Result<(), String> {
+    let nodes = &rotation.nodes;
     let mut order: Vec<usize> = (0..nodes.len()).collect();
     order.swap(0, first);
     let mut dofs = [1, 2, 3];
@@ -56,7 +131,10 @@ pub(crate) fn fix_mean_rotation(
         terms.extend(dofs.map(|dof| term(nodes[index], dof, coefficients[index][dof - 1])));
     }
     terms.push(term(rotation.axis_node, 1, -(nodes.len() as f64)));
-    equations.push_nonlinear(Equation::homogeneous(terms), NonlinearMpc::MeanRotation)
+    equations.push_nonlinear(
+        Equation::homogeneous(terms),
+        NonlinearMpc::MeanRotation(cloud),
+    )
 }
 
 /// The mean rotation for finite angles (ccx umpc_mean_rot.f), at `displacements` (by node
@@ -70,6 +148,7 @@ pub(crate) fn fix_mean_rotation(
 /// (the dependent DOF of an MPC or one with a boundary condition) names the new one, which
 /// then changes places with the first term. The error is a message.
 pub(super) fn linearised(
+    cloud: Cloud,
     model: &Model,
     displacements: &[[f64; 3]],
     terms: &[EquationTerm],
@@ -111,6 +190,9 @@ pub(super) fn linearised(
         let (was, is) = (from_axis(was), from_axis(is));
         let was_squared = dot(was, was);
         if was_squared < close {
+            if cloud == Cloud::Section {
+                continue;
+            }
             return Err(format!(
                 "node {node} of a mean rotation lies on the rotation axis through the centre \
                  of the nodes, which is not supported"
@@ -141,7 +223,7 @@ pub(super) fn linearised(
     let last = terms.len() - 1;
     terms[last].coefficient = -count;
     if terms[0].coefficient.abs() < SMALL_DEPENDENT_COEFFICIENT {
-        let place = new_dependent(&terms[..last], taken)?;
+        let place = new_dependent(cloud, &terms[..last], taken)?;
         terms.swap(0, place);
     }
     Ok(Linearisation {
@@ -156,14 +238,23 @@ pub(super) fn linearised(
 /// terms as they were and gives them the coefficients of each other (nonlinmpc.f), so here
 /// it has to be on the node of the first term.
 fn new_dependent(
+    cloud: Cloud,
     terms: &[EquationTerm],
     taken: &dyn Fn(NodeId, Dof) -> bool,
 ) -> Result<usize, String> {
     let first = terms[0];
+    let (candidates, last_node) = match cloud {
+        Cloud::Card => (terms, &[][..]),
+        Cloud::Section => terms.split_at(terms.len() - 3),
+    };
+    let against_last = |term: &EquationTerm| {
+        let of_last = last_node.iter().find(|last| last.dof == term.dof);
+        of_last.is_none_or(|last| term.coefficient * last.coefficient <= 0.0)
+    };
     let mut largest = SMALL_DEPENDENT_COEFFICIENT;
     let mut place = None;
-    for (index, term) in terms.iter().enumerate().skip(1) {
-        if term.coefficient.abs() > largest && !taken(term.node, term.dof) {
+    for (index, term) in candidates.iter().enumerate().skip(1) {
+        if term.coefficient.abs() > largest && against_last(term) && !taken(term.node, term.dof) {
             largest = term.coefficient.abs();
             place = Some(index);
         }
@@ -189,7 +280,11 @@ fn new_dependent(
 }
 
 /// The coefficients of the three DOFs of each node of `rotation`.
-fn coefficients(model: &Model, rotation: &MeanRotation) -> Result<Vec<[f64; 3]>, String> {
+fn coefficients(
+    model: &Model,
+    rotation: &MeanRotation,
+    cloud: Cloud,
+) -> Result<Vec<[f64; 3]>, String> {
     let position = |node: NodeId| input_position(model, node);
     let axis = position(rotation.axis_node);
     let length = dot(axis, axis).sqrt();
@@ -224,6 +319,10 @@ fn coefficients(model: &Model, rotation: &MeanRotation) -> Result<Vec<[f64; 3]>,
         let arm: [f64; 3] = std::array::from_fn(|i| arm[i] - along * axis[i]);
         let distance_squared = dot(arm, arm);
         if distance_squared < close {
+            if cloud == Cloud::Section {
+                turns.push([0.0; 3]);
+                continue;
+            }
             return Err(format!(
                 "node {node} lies on the rotation axis through the centre of the nodes, which \
                  is not supported"
@@ -241,7 +340,7 @@ fn coefficients(model: &Model, rotation: &MeanRotation) -> Result<Vec<[f64; 3]>,
 
 #[cfg(test)]
 mod tests {
-    use super::linearised;
+    use super::{Cloud, linearised};
     use crate::input::{Deck, DeckSource, read_deck};
     use crate::model::{Dof, EquationTerm, NodeId};
 
@@ -435,7 +534,7 @@ mod tests {
         let terms = &deck.equations.as_slice()[0].terms;
         let displacements = top_face_turned(&deck, 0.8, [0.3, -0.2, 0.1]);
 
-        let residual = linearised(&deck.model, &displacements, terms, &free)
+        let residual = linearised(Cloud::Card, &deck.model, &displacements, terms, &free)
             .unwrap()
             .residual;
 
@@ -449,7 +548,7 @@ mod tests {
         let mut displacements = top_face_turned(&deck, 0.8, [0.0; 3]);
         displacements[9][0] = 0.5;
 
-        let residual = linearised(&deck.model, &displacements, terms, &free)
+        let residual = linearised(Cloud::Card, &deck.model, &displacements, terms, &free)
             .unwrap()
             .residual;
 
@@ -464,7 +563,7 @@ mod tests {
         let linear = &deck.equations.as_slice()[0].terms;
         let at_rest = vec![[0.0; 3]; deck.model.nodes.len()];
 
-        let linearisation = linearised(&deck.model, &at_rest, linear, &free).unwrap();
+        let linearisation = linearised(Cloud::Card, &deck.model, &at_rest, linear, &free).unwrap();
 
         assert_terms(&terms_of(&linearisation.terms), &terms_of(linear));
         assert_eq!(linearisation.residual, 0.0);
@@ -484,12 +583,13 @@ mod tests {
         let residual_at = |node: NodeId, dof: Dof, shift: f64| {
             let mut moved = displacements.clone();
             moved[node][dof - 1] += shift;
-            let linearisation = linearised(&deck.model, &moved, terms, &free);
+            let linearisation = linearised(Cloud::Card, &deck.model, &moved, terms, &free);
             linearisation.unwrap().residual
         };
         let step = 1e-6;
 
-        let linearisation = linearised(&deck.model, &displacements, terms, &free).unwrap();
+        let linearisation =
+            linearised(Cloud::Card, &deck.model, &displacements, terms, &free).unwrap();
 
         let dofs = |terms: &[EquationTerm]| -> Vec<_> {
             terms.iter().map(|term| (term.node, term.dof)).collect()
@@ -523,7 +623,14 @@ mod tests {
         // turns about z by its displacement in direction 1 no more.
         let displacements = top_face_turned(&deck, -std::f64::consts::FRAC_PI_4, [0.0; 3]);
 
-        let turned = linearised(&deck.model, &displacements, terms, &of_another_node).unwrap();
+        let turned = linearised(
+            Cloud::Card,
+            &deck.model,
+            &displacements,
+            terms,
+            &of_another_node,
+        )
+        .unwrap();
 
         let dofs: Vec<_> = turned.terms.iter().map(|t| (t.node, t.dof)).collect();
         assert_eq!(dofs[..4], [(5, 2), (5, 1), (5, 3), (6, 1)]);
@@ -539,7 +646,7 @@ mod tests {
         terms.swap(0, 1);
         let at_rest = vec![[0.0; 3]; deck.model.nodes.len()];
 
-        let linearisation = linearised(&deck.model, &at_rest, &terms, &free).unwrap();
+        let linearisation = linearised(Cloud::Card, &deck.model, &at_rest, &terms, &free).unwrap();
 
         let first = linearisation.terms[..2].iter();
         let first: Vec<_> = first.map(|t| (t.node, t.dof, t.coefficient)).collect();
@@ -553,7 +660,8 @@ mod tests {
         let displacements = top_face_turned(&deck, -std::f64::consts::FRAC_PI_4, [0.0; 3]);
         let taken = |node: NodeId, _: Dof| node == 5;
 
-        let error = linearised(&deck.model, &displacements, terms, &taken).unwrap_err();
+        let error =
+            linearised(Cloud::Card, &deck.model, &displacements, terms, &taken).unwrap_err();
 
         assert!(
             error.contains("from node 5 to node") && error.contains("not supported"),
@@ -568,7 +676,8 @@ mod tests {
         let displacements = top_face_turned(&deck, -std::f64::consts::FRAC_PI_4, [0.0; 3]);
         let taken = |_: NodeId, _: Dof| true;
 
-        let error = linearised(&deck.model, &displacements, terms, &taken).unwrap_err();
+        let error =
+            linearised(Cloud::Card, &deck.model, &displacements, terms, &taken).unwrap_err();
 
         assert!(error.contains("no DOF"), "{error}");
     }

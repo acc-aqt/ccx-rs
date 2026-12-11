@@ -95,6 +95,10 @@ impl<K: Ord + Copy> LoadTable<K> {
         self.entries.contains_key(key)
     }
 
+    pub fn keys(&self) -> impl Iterator<Item = K> + '_ {
+        self.entries.keys().copied()
+    }
+
     /// True if an entry follows an amplitude other than `allowed`.
     pub fn uses_amplitudes_other_than(&self, allowed: Option<&LoadAmplitude>) -> bool {
         self.entries

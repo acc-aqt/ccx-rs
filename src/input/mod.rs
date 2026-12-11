@@ -19,7 +19,7 @@ mod source;
 mod steps;
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::constraints::{Equations, cascade, tie_slave_nodes};
@@ -136,6 +136,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         coupling: None,
         nodal_thickness: HashMap::new(),
         with_nodal_thickness: BTreeMap::new(),
+        shell_nodes: HashSet::new(),
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -398,6 +399,8 @@ struct DeckReader {
     nodal_thickness: HashMap<NodeId, f64>,
     /// The elements, by index, whose section has `NODAL THICKNESS`, with the section's card.
     with_nodal_thickness: BTreeMap<usize, Rc<Card>>,
+    /// The nodes of the shell elements, which have the DOFs 4 to 6.
+    shell_nodes: HashSet<NodeId>,
 }
 
 /// `*DISTRIBUTION`: one set of rectangular axes per data line, the first being the default.
@@ -466,7 +469,9 @@ impl DeckReader {
         }
         let mut model = self.model;
         let mut equations = self.equations;
-        expand(&mut model, &mut equations, &mut steps)?;
+        for warning in expand(&mut model, &mut equations, &mut steps)? {
+            self.diagnostics.push(Diagnostic::Warning(warning));
+        }
         model.add_mode_nodes();
         // ccx makes the MPCs of the ties once the cards of the first step are read
         // (CalculiX.c), so the boundary conditions of that step count as taken DOFs.

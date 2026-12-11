@@ -189,7 +189,7 @@ impl DeckReader {
             for node in nodes {
                 match self.distributed_load(node, dof, value) {
                     Some(forces) => definitions.extend(forces),
-                    None => definitions.push((self.translational_dof(data, node, dof)?, value)),
+                    None => definitions.push((self.loaded_dof(data, node, dof)?, value)),
                 }
             }
         }

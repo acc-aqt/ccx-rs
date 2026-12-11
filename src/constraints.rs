@@ -17,7 +17,7 @@ pub(crate) use coupling::{KinematicCard, couple_kinematically};
 pub(crate) use distance::limit_distance;
 pub(crate) use distributing::distribute_over_surface;
 pub(crate) use mean_displacement::couple_mean_displacement;
-pub(crate) use mean_rotation::fix_mean_rotation;
+pub(crate) use mean_rotation::{fix_mean_rotation, fix_section_rotation};
 pub(crate) use pretension::cut_along;
 pub(crate) use rigid::fix_to_rigid_body;
 pub(crate) use tie::tie_slave_nodes;
@@ -27,6 +27,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::error::{Error, Result};
 use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, Step};
 pub(crate) use geometric::{keep_distance, keep_in_plane, keep_on_line};
+use mean_rotation::Cloud;
 pub use nonlinear::StepPoint;
 use nonlinear::{Before, NonlinearMpc};
 
@@ -410,42 +411,62 @@ impl Equations {
         !self.nonlinear.is_empty()
     }
 
-    /// An iterating step takes its nonlinear MPCs apart from every other MPC: that a
-    /// nonlinear MPC has a dependent DOF of another MPC among its terms, or another MPC its
-    /// dependent DOF, is an error naming the DOF and the cards of the nonlinear MPCs. ccx
-    /// makes all MPCs anew in every iteration then (cascade.c, `icascade` 2).
-    pub fn check_nonlinear_apart(&self) -> std::result::Result<(), String> {
-        let card_of: HashMap<usize, &str> = (self.nonlinear.iter())
-            .map(|(index, mpc)| (*index, mpc.card()))
-            .collect();
+    /// Where a nonlinear MPC and another MPC depend on each other: one of the two has the
+    /// dependent DOF of the other among its terms. Each as the place of the MPC with that
+    /// term, the term, and the place of the other.
+    fn nonlinear_dependences(&self) -> Vec<(usize, EquationTerm, usize)> {
+        let nonlinear: HashSet<usize> = self.nonlinear.iter().map(|&(index, _)| index).collect();
         let dependent_of: HashMap<(NodeId, Dof), usize> = (self.list.iter().enumerate())
             .map(|(index, e)| ((e.dependent().node, e.dependent().dof), index))
             .collect();
-        for (index, equation) in self.list.iter().enumerate() {
-            for term in equation.independents() {
-                let Some(&other) = dependent_of.get(&(term.node, term.dof)) else {
-                    continue;
-                };
-                if !card_of.contains_key(&index) && !card_of.contains_key(&other) {
-                    continue;
-                }
-                let dependent = equation.dependent();
-                let with_term = match card_of.get(&index) {
-                    Some(card) => format!("the nonlinear MPC of {card}"),
-                    None => "the MPC".to_string(),
-                };
-                let with_dependent = match card_of.get(&other) {
-                    Some(card) => format!("the nonlinear MPC of {card}"),
-                    None => "another MPC".to_string(),
-                };
-                return Err(format!(
-                    "node {} in direction {} is a term of {with_term} whose dependent DOF is \
-                     node {} in direction {}, and the dependent DOF of {with_dependent}, so that \
-                     they depend on each other, which is not supported in a deck with a \
-                     nonlinear step",
-                    term.node, term.dof, dependent.node, dependent.dof
-                ));
+        let equations = self.list.iter().enumerate();
+        let terms =
+            equations.flat_map(|(index, e)| e.independents().iter().map(move |t| (index, *t)));
+        let dependences = terms.filter_map(|(index, term)| {
+            let other = *dependent_of.get(&(term.node, term.dof))?;
+            Some((index, term, other))
+        });
+        dependences
+            .filter(|(index, _, other)| nonlinear.contains(index) || nonlinear.contains(other))
+            .collect()
+    }
+
+    /// Whether a nonlinear MPC and another MPC depend on each other. ccx makes all MPCs anew
+    /// in every iteration then (cascade.c, `icascade` 2).
+    pub fn nonlinear_depend(&self) -> bool {
+        !self.nonlinear_dependences().is_empty()
+    }
+
+    /// An iterating step takes its nonlinear MPCs apart from every other MPC: that they
+    /// depend on each other is an error naming the DOF and the cards of the nonlinear MPCs.
+    /// Only the rotations of structural elements and linear MPCs may.
+    pub fn check_nonlinear_apart(&self) -> std::result::Result<(), String> {
+        let rotation =
+            |mpc: &NonlinearMpc| matches!(mpc, NonlinearMpc::MeanRotation(Cloud::Section));
+        let card_of: HashMap<usize, &str> = (self.nonlinear.iter())
+            .filter(|(_, mpc)| !rotation(mpc))
+            .map(|(index, mpc)| (*index, mpc.card()))
+            .collect();
+        for (index, term, other) in self.nonlinear_dependences() {
+            if !card_of.contains_key(&index) && !card_of.contains_key(&other) {
+                continue;
             }
+            let dependent = self.list[index].dependent();
+            let with_term = match card_of.get(&index) {
+                Some(card) => format!("the nonlinear MPC of {card}"),
+                None => "the MPC".to_string(),
+            };
+            let with_dependent = match card_of.get(&other) {
+                Some(card) => format!("the nonlinear MPC of {card}"),
+                None => "another MPC".to_string(),
+            };
+            return Err(format!(
+                "node {} in direction {} is a term of {with_term} whose dependent DOF is \
+                 node {} in direction {}, and the dependent DOF of {with_dependent}, so that \
+                 they depend on each other, which is not supported in a deck with a \
+                 nonlinear step",
+                term.node, term.dof, dependent.node, dependent.dof
+            ));
         }
         Ok(())
     }

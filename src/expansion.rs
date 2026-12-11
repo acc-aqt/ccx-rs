@@ -4,6 +4,7 @@
 
 mod membrane;
 mod results;
+mod rotations;
 mod shell;
 mod truss;
 
@@ -27,10 +28,14 @@ use truss::CrossSection;
 const SAME_THICKNESS: f64 = 1e-10;
 
 /// Expands the structural elements of a deck whose cards are all read. Elements keep their
-/// ids and places in the model; the MPCs come after those of the deck.
-pub fn expand(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) -> Result<()> {
+/// ids and places in the model; the MPCs come after those of the deck. Returns warnings.
+pub fn expand(
+    model: &mut Model,
+    equations: &mut Equations,
+    steps: &mut [Step],
+) -> Result<Vec<String>> {
     if model.structural_elements.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     check_other_elements(model)?;
     check_lies_in_plane(model)?;
@@ -39,6 +44,7 @@ pub fn expand(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) 
     let shells = shell::groups(model)?;
     let sections = truss::cross_sections(model)?;
     let joints = number_expanded_nodes(model, &membranes, &shells, &sections);
+    let warnings = rotations::turn_expanded_nodes(model, equations, steps)?;
     mark_unused_original_dofs(model, equations, &joints, steps);
     replace_by_solids(model);
     tie_joints(equations, &joints)?;
@@ -48,7 +54,7 @@ pub fn expand(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) 
     shell::tie_original_nodes(model, equations, steps)?;
     truss::tie_corners(model, equations, &sections)?;
     hold_middles_in_plane(model, steps);
-    Ok(())
+    Ok(warnings)
 }
 
 /// Fails on elements that are not handled in a deck with structural elements.

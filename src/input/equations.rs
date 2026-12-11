@@ -41,7 +41,11 @@ impl DeckReader {
             let value = if fixed { 0.0 } else { data.real(3)? };
             for node in nodes {
                 for dof in first..=last {
-                    definitions.push((self.translational_dof(data, node, dof)?, value));
+                    let key = self.loaded_dof(data, node, dof)?;
+                    if fixed && key.1 > 3 {
+                        return Err(data.error("FIXED cannot be used for rotations"));
+                    }
+                    definitions.push((key, value));
                 }
             }
         }

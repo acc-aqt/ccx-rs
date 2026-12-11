@@ -6,7 +6,7 @@
 use super::coordinates;
 use super::distance::DistMpc;
 use super::geometric::{BeamMpc, PlaneMpc, StraightMpc};
-use super::mean_rotation;
+use super::mean_rotation::{self, Cloud};
 use super::rigid::RigidMpc;
 use crate::model::{Dof, Equation, EquationTerm, Model, NodeId};
 
@@ -37,8 +37,9 @@ pub(crate) enum NonlinearMpc {
     Straight(StraightMpc),
     /// A node in the plane of three nodes (ccx PLANE).
     Plane(PlaneMpc),
-    /// `*MPC` MEANROT. What there is to know of it is in the terms of its MPC.
-    MeanRotation,
+    /// `*MPC` MEANROT, or a rotation or moment on a structural element. What else there is to
+    /// know of it is in the terms of its MPC.
+    MeanRotation(Cloud),
     /// Two nodes that come no farther apart than a limit (ccx DIST).
     Dist(DistMpc),
     /// A constraint given by what it is at some displacements, for the tests of what all
@@ -62,8 +63,8 @@ impl NonlinearMpc {
             NonlinearMpc::Beam(mpc) => mpc.linearised(model, displacements),
             NonlinearMpc::Straight(mpc) => mpc.linearised(model, displacements, before.point),
             NonlinearMpc::Plane(mpc) => Ok(mpc.linearised(model, displacements)),
-            NonlinearMpc::MeanRotation => {
-                mean_rotation::linearised(model, displacements, before.terms, before.taken)
+            NonlinearMpc::MeanRotation(cloud) => {
+                mean_rotation::linearised(*cloud, model, displacements, before.terms, before.taken)
             }
             NonlinearMpc::Dist(mpc) => mpc.linearised(model, displacements, before),
             #[cfg(test)]
@@ -78,7 +79,8 @@ impl NonlinearMpc {
             NonlinearMpc::Beam(_) => "an *MPC BEAM",
             NonlinearMpc::Straight(_) => "an *MPC STRAIGHT",
             NonlinearMpc::Plane(_) => "an *MPC PLANE",
-            NonlinearMpc::MeanRotation => "an *MPC MEANROT",
+            NonlinearMpc::MeanRotation(Cloud::Card) => "an *MPC MEANROT",
+            NonlinearMpc::MeanRotation(Cloud::Section) => "a rotation or moment",
             NonlinearMpc::Dist(_) => "an *MPC DIST",
             #[cfg(test)]
             NonlinearMpc::Given(_) => "a test",

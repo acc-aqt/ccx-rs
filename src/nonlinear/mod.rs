@@ -598,13 +598,14 @@ impl Equilibrium<'_> {
                     .linearised_at(model, &trial, self.prescribed, point)?
                     .equations;
                 let dofs = DofMap::new(model, mpcs, self.prescribed)?;
-                if dofs.same_unknowns(previous) {
+                if dofs.same_unknowns(previous) && !mpcs.nonlinear_depend() {
                     let unloaded = vec![[0.0; 3]; model.nodes.len()];
                     let reduced =
                         analysis::residual(model, previous, &states, &elements, &unloaded);
                     internal = Some(reduced);
                 } else {
-                    // A dependent DOF has changed (ccx `icascade`, remastruct.c): ccx puts
+                    // A dependent DOF has changed, or linear MPCs and nonlinear ones depend on
+                    // each other (ccx `icascade` 1 and 2, remastruct.c): ccx puts
                     // the displacements on the constraints as they are linearised now and
                     // takes the internal forces there.
                     unknowns = dofs.free_values(&trial);

@@ -1,5 +1,5 @@
 //! Shell elements through the in-process entry point: a patch in tension, a plate against the
-//! same plate of solids, and the errors for what is not supported.
+//! same plate of solids, a strip under an edge moment, and the errors for what is not supported.
 
 mod common;
 
@@ -225,11 +225,48 @@ fn a_section_in_a_step_is_an_error() {
     assert_rejected(&deck, &["*SHELL SECTION", "line"]);
 }
 
+/// A clamped strip under a moment at its other end bends to a circle: w = M x² / (2 E I).
+/// Without a Poisson effect the quadratic shells hold this exactly.
 #[test]
-fn rotations_and_moments_are_errors() {
-    for card in ["*BOUNDARY\n3,4,4", "*CLOAD\n3,4,1."] {
+fn a_clamped_plate_strip_bends_to_a_circle_under_an_edge_moment() {
+    const MOMENT: f64 = 0.1;
+    let mut held = String::new();
+    let mut loads = String::new();
+    for (row, share) in [(0, 1.0), (1, 4.0), (2, 1.0)] {
+        writeln!(held, "{},1,6", node(0, row, 2)).unwrap();
+        let end = node(2 * ELEMENTS, row, 2);
+        writeln!(loads, "{end},5,{}", MOMENT * share / 6.0).unwrap();
+    }
+    let inertia = WIDTH * THICKNESS.powi(3) / 12.0;
+    let deck = format!(
+        "{}*MATERIAL,NAME=M\n*ELASTIC\n{YOUNG},0.\n\
+         *SHELL SECTION,ELSET=EALL,MATERIAL=M\n{THICKNESS}\n*BOUNDARY\n{held}\
+         *STEP\n*STATIC\n*CLOAD\n{loads}*END STEP\n",
+        shell_strip("S8")
+    );
+    let analysis = succeeded(solve_text("strip.inp", &deck));
+    let displacements = &analysis.steps[0].result.displacements;
+    for (column, row) in [(ELEMENTS, 1), (ELEMENTS, 2), (2 * ELEMENTS, 0)] {
+        let along = LENGTH * column as f64 / (2 * ELEMENTS) as f64;
+        // The moment about y lowers the end.
+        let expected = -MOMENT * along.powi(2) / (2.0 * YOUNG * inertia);
+        let actual = displacements[node(column, row, 2)][2];
+        assert!(
+            (actual / expected - 1.0).abs() < 1e-6,
+            "{actual} instead of {expected} at {along}"
+        );
+    }
+}
+
+#[test]
+fn rotations_and_moments_at_nodes_without_rotations_are_errors() {
+    let solid = "*NODE\n11,0,0,-1\n12,1,0,-1\n13,0,1,-1\n14,0,0,-2\n\
+                 *ELEMENT,TYPE=C3D4,ELSET=SOLID\n2,11,13,12,14\n\
+                 *SOLID SECTION,ELSET=SOLID,MATERIAL=M\n*MATERIAL";
+    for card in ["*BOUNDARY\n11,4,4", "*CLOAD\n11,4,1."] {
         let deck = square().replace("*STATIC\n", &format!("*STATIC\n{card}\n"));
-        assert_rejected(&deck, &["degree of freedom 4 on node 3"]);
+        let deck = deck.replace("*MATERIAL", solid);
+        assert_rejected(&deck, &["line", "degree of freedom 4 on node 11"]);
     }
 }
 

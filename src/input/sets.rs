@@ -88,6 +88,7 @@ impl DeckReader {
                 if spec.family == Family::Shell {
                     // elements.f: the default for the output of the whole deck.
                     self.model.expanded_output = true;
+                    self.shell_nodes.extend(&nodes);
                 }
                 if spec.family == Family::Truss {
                     // ccx makes the mean rotation of its ends anew in every iteration.
