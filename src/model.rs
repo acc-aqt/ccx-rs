@@ -41,11 +41,11 @@ pub struct StructuralElement {
     pub spec: &'static StructuralSpec,
     /// Its original nodes.
     pub nodes: Vec<NodeId>,
-    /// The thickness at each original node.
+    /// The thickness at each original node; of a truss the side of its square cross-section.
     pub thickness: Vec<f64>,
-    /// The expanded nodes of each original node: bottom, middle and top. Empty before the
-    /// expansion.
-    pub expanded: Vec<[NodeId; 3]>,
+    /// The expanded nodes of each original node: bottom, middle and top, or the eight of the
+    /// cross-section of a truss, its corners first. Empty before the expansion.
+    pub expanded: Vec<Vec<NodeId>>,
 }
 
 #[derive(Debug, Clone, Copy)]

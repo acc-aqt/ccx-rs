@@ -40,9 +40,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**141 of 643 CalculiX test decks** (21.9%) pass the gate against ccx 2.24 (142 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
+**143 of 643 CalculiX test decks** (22.2%) pass the gate against ccx 2.24 (144 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
 
-Supported: 3 of 20 analysis procedures, 28 of 68 element types and 59 of 155 keywords (52 of these items partially; 17 more keywords are accepted but have no effect).
+Supported: 3 of 20 analysis procedures, 31 of 68 element types and 59 of 155 keywords (52 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -70,7 +70,7 @@ Supported: 3 of 20 analysis procedures, 28 of 68 element types and 59 of 155 key
 | `*VISCO` | Partial | A quasi-static step in which \*CREEP materials creep: the data line, DIRECT and the automatic incrementation of \*STATIC in a nonlinear step, and CETOL=, the largest creep strain an increment may add beyond what the creep rate at its start gives. An increment beyond it is cut back to 0.85 CETOL over that excess of its size (da of \*CONTROLS) once it has taken four iterations (i0), and stops a DIRECT step. CETOL= must be positive on the first \*VISCO and holds for later ones, as in ccx. Loads and prescribed displacements without an amplitude act at their full values from the start of the step, as in ccx; \*STEP, AMPLITUDE=RAMP, which would ramp them, is an error. NLGEOM on the card does nothing: ccx 2.24 does not know the parameter there (viscos.f reads SOLVER=, DIRECT and CETOL=), warns and runs the step with the kinematics of its \*STEP card, and so does ccx-rs, with a warning. CETOL limits only creep on isotropic \*ELASTIC: creep on orthotropic \*ELASTIC adds nothing to the criterion, as in ccx. The materials of a \*VISCO step must be ones a deck compares with ccx 2.24 in such a step: \*CREEP materials, linear elastic ones (a deck with only those and without NLGEOM solves the step as a linear static step, as ccx does) and, under NLGEOM, \*PLASTIC without \*CREEP on isotropic \*ELASTIC. Any other material law in a \*VISCO step is an error naming the material and the step (\*DEFORMATION PLASTICITY, \*HYPERELASTIC, \*HYPERFOAM, \*MOHR COULOMB, \*USER MATERIAL, \*PLASTIC without \*CREEP on orthotropic \*ELASTIC, and \*PLASTIC without \*CREEP on isotropic \*ELASTIC without NLGEOM, where ccx sizes the increments by a creep strain it never set). Negative minimum or maximum increments are not supported. | 7 | — |
 
 <details>
-<summary>Element types: 28 of 68 supported</summary>
+<summary>Element types: 31 of 68 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -137,9 +137,9 @@ Supported: 3 of 20 analysis procedures, 28 of 68 element types and 59 of 155 key
 | `SPRING1` | Not supported |  | 1 | 0 |
 | `SPRING2` | Not supported |  | 1 | 0 |
 | `SPRINGA` | Not supported |  | 15 | 0 |
-| `T2D2` | Not supported |  | 1 | 1 |
-| `T3D2` | Not supported |  | 2 | 1 |
-| `T3D3` | Not supported |  | 1 | 1 |
+| `T2D2` | Supported |  | 1 | — |
+| `T3D2` | Supported |  | 2 | — |
+| `T3D3` | Supported |  | 1 | — |
 | `U1` † | Not supported |  | 3 | 0 |
 | `US3` † | Not supported |  | 6 | 0 |
 
@@ -205,7 +205,7 @@ Supported: 3 of 20 analysis procedures, 28 of 68 element types and 59 of 155 key
 | `*ELASTIC` | Partial | All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature; as in ccx, constants 11-16 missing from the second ANISO line read as 0. As in ccx an \*ELASTIC after another card that gave the material a law (\*PLASTIC, \*USER MATERIAL, ...) replaces that law by linear elasticity, while the output keeps what the replaced card added: PEEQ and its number of state variables in SDV are still written, as zeros. No temperature tables. | 476 | — |
 | `*ELECTRICAL CONDUCTIVITY` | Accepted (no effect) | Only used by electromagnetic analyses, which ccx-rs does not support. | 3 | — |
 | `*ELECTROMAGNETICS` | Not supported |  | 3 | 0 |
-| `*ELEMENT` | Partial | TYPE= one of the supported element types, with ELSET=. No PARENT=. Plane strain (CPE3, CPE4, CPE4R, CPE6, CPE8, CPE8R) and plane stress elements (CPS3, CPS4, CPS4R, CPS6, CPS8, CPS8R) must lie in the plane z=0 and are expanded into solid elements and MPCs as in ccx (gen3delem.f), with ccx's numbers for the expanded nodes. Elements of different thickness at a node get their own expanded nodes there, which move together in the plane. Membrane elements (M3D3, M3D4, M3D4R, M3D6, M3D8, M3D8R) are expanded into solid elements hinged at the original nodes (gen3dmembrane.f). Errors in a deck with any of these elements: \*SURFACE or \*DLOAD on them (but a pressure Pn on plane stress elements), elements of two of these three families at a node, a node shared with a solid element, a \*BOUNDARY on a node of a quadratic membrane after the first step, an \*ORIENTATION on their section, a \*TRANSFORM on their nodes, the stress error estimate in the .frd, and \*CONTACT PAIR, \*TIE, \*COUPLING, \*MPC, \*RIGID BODY or DCOUP3D anywhere in the deck. | 637 | — |
+| `*ELEMENT` | Partial | TYPE= one of the supported element types, with ELSET=. No PARENT=. Plane strain (CPE3, CPE4, CPE4R, CPE6, CPE8, CPE8R) and plane stress elements (CPS3, CPS4, CPS4R, CPS6, CPS8, CPS8R) must lie in the plane z=0 and are expanded into solid elements and MPCs as in ccx (gen3delem.f), with ccx's numbers for the expanded nodes. Elements of different thickness at a node get their own expanded nodes there, which move together in the plane. Membrane elements (M3D3, M3D4, M3D4R, M3D6, M3D8, M3D8R) are expanded into solid elements hinged at the original nodes (gen3dmembrane.f), and so are truss elements (T2D2, T3D2, T3D3; gen3dtruss.f), which may stand at the nodes of plane elements. Errors in a deck with any of these elements: \*SURFACE or \*DLOAD on them (but a pressure Pn on plane stress elements), elements of two of the families plane strain, plane stress and membrane at a node, a membrane and a truss at a node, a truss in a deck with a nonlinear step, a node shared with a solid element, a \*BOUNDARY on a node of a quadratic membrane after the first step, an \*ORIENTATION on their section, a \*TRANSFORM on their nodes, the stress error estimate in the .frd, and \*CONTACT PAIR, \*TIE, \*COUPLING, \*MPC, \*RIGID BODY or DCOUP3D anywhere in the deck. | 637 | — |
 | `*ELEMENT OUTPUT` | Not supported |  | 0 | 0 |
 | `*ELSET` | Supported |  | 233 | — |
 | `*END STEP` | Supported |  | 642 | — |
@@ -255,7 +255,7 @@ Supported: 3 of 20 analysis procedures, 28 of 68 element types and 59 of 155 key
 | `*NO ANALYSIS` | Supported |  | 1 | — |
 | `*NODAL THICKNESS` | Partial | The thickness at a node or at the nodes of a set, for the plane elements whose \*SOLID SECTION has NODAL THICKNESS; a node of such an element without a positive thickness is an error. No second thickness. | 12 | — |
 | `*NODE` | Supported |  | 638 | — |
-| `*NODE FILE` | Partial | Outputs U and RF (NT gives a warning and no output, as in ccx without temperatures), with GLOBAL= and FREQUENCY=. OUTPUT= in a deck with structural elements: with 2D, the default for plane and membrane elements, the .frd file holds them on their original nodes, with values averaged over the thickness and summed forces; with 3D it holds the expanded nodes and the solid elements. As in ccx the last OUTPUT= in the first step decides for every file card of the deck. Without structural elements OUTPUT= is an error. No NSET or TIME POINTS. | 174 | — |
+| `*NODE FILE` | Partial | Outputs U and RF (NT gives a warning and no output, as in ccx without temperatures), with GLOBAL= and FREQUENCY=. OUTPUT= in a deck with structural elements: with 2D, the default for plane, membrane and truss elements, the .frd file holds them on their original nodes, with values averaged over the thickness and summed forces; with 3D it holds the expanded nodes and the solid elements. As in ccx the last OUTPUT= in the first step decides for every file card of the deck. Without structural elements OUTPUT= is an error. No NSET or TIME POINTS. | 174 | — |
 | `*NODE OUTPUT` | Not supported |  | 0 | 0 |
 | `*NODE PRINT` | Partial | Outputs U and RF (NT gives a warning and no output, as in ccx without temperatures), with NSET=, TOTALS=, GLOBAL= and FREQUENCY=. No TIME POINTS. | 401 | — |
 | `*NORMAL` | Not supported |  | 1 | 0 |
@@ -279,7 +279,7 @@ Supported: 3 of 20 analysis procedures, 28 of 68 element types and 59 of 155 key
 | `*SELECT CYCLIC SYMMETRY MODES` | Not supported |  | 24 | 0 |
 | `*SENSITIVITY` | Not supported |  | 27 | 0 |
 | `*SHELL SECTION` | Not supported |  | 42 | 0 |
-| `*SOLID SECTION` | Partial | ELSET=, MATERIAL= and ORIENTATION=. For plane strain and plane stress elements one data line with the thickness, 1 if it is missing or zero, as in ccx. OFFSET= with the value zero only: ccx ignores any value with a warning. For those elements also NODAL THICKNESS, without a data line: the thickness of each node is that of \*NODAL THICKNESS. | 476 | — |
+| `*SOLID SECTION` | Partial | ELSET=, MATERIAL= and ORIENTATION=. For plane strain and plane stress elements one data line with the thickness, 1 if it is missing or zero, as in ccx. OFFSET= with the value zero only: ccx ignores any value with a warning. For those elements also NODAL THICKNESS, without a data line: the thickness of each node is that of \*NODAL THICKNESS. For truss elements one data line with the area of the cross-section. | 476 | — |
 | `*SPECIFIC GAS CONSTANT` | Accepted (no effect) | Only used by gas network analyses, which ccx-rs does not support. | 67 | — |
 | `*SPECIFIC HEAT` | Accepted (no effect) | Heat-transfer material data: only used by thermal analyses, which ccx-rs does not support. | 34 | — |
 | `*SPRING` | Not supported |  | 17 | 0 |

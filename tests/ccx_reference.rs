@@ -1412,6 +1412,16 @@ fn m3d8r_one_element() {
     common::assert_deck_matches_ccx("m3d8r_one_element");
 }
 
+#[test]
+fn t3d3() {
+    common::assert_deck_matches_ccx("t3d3");
+}
+
+#[test]
+fn t3d3_output_3d() {
+    common::assert_deck_matches_ccx("t3d3_output_3d");
+}
+
 /// Hand-written decks whose reference output is stored ahead of scope: the gate's readers
 /// must accept it, and ccx-rs must still reject the deck.
 #[test]

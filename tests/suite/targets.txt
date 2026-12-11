@@ -5,5 +5,3 @@
 ax6 axisymmetric elements (#202)
 axial axisymmetric elements (#202)
 axiplane axisymmetric elements (#202)
-truss truss elements (#203)
-oneeltruss truss elements (#203)
