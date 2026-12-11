@@ -32,6 +32,9 @@ pub struct StepResult {
     /// The internal energy of each element (in `Model::elements` order; ccx ELSE): its energy
     /// per reference volume integrated over the element.
     pub element_energies: Vec<f64>,
+    /// The volume of each element in the reference configuration (in `Model::elements`
+    /// order; ccx EVOL): the sum of the volumes its integration points stand for.
+    pub element_volumes: Vec<f64>,
     /// The contact elements of the increment in the order ccx makes them: by slave face, then
     /// by slave integration point; with node-to-surface contact by slave node.
     pub contact: Vec<ContactElementResult>,
@@ -548,9 +551,11 @@ pub(crate) fn result_from_states(
     let mut forces = internal_forces(model, states, contact);
     let mut integration_points = Vec::with_capacity(model.elements.len());
     let mut element_energies = Vec::with_capacity(model.elements.len());
+    let mut element_volumes = Vec::with_capacity(model.elements.len());
     for state in states {
         integration_points.push(state.points.iter().map(output_point).collect());
         element_energies.push(state.points.iter().map(|p| p.energy * p.volume).sum());
+        element_volumes.push(state.points.iter().map(|p| p.volume).sum());
     }
     dofs.add_equation_reactions(&mut forces);
     let mut result = StepResult {
@@ -558,6 +563,7 @@ pub(crate) fn result_from_states(
         forces,
         integration_points,
         element_energies,
+        element_volumes,
         contact: contact.iter().map(|element| element.result).collect(),
     };
     take_original_results(model, dofs, &mut result);

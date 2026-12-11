@@ -4,6 +4,7 @@
 use super::DeckReader;
 use super::cards::Card;
 use super::history::{ElementFileLabel, Request};
+use crate::elements::Family;
 use crate::error::{Error, Result};
 use crate::model::{
     ContactOutput, ContactPrint, ElementId, ElementOutput, ElementPrint, ElementType,
@@ -73,6 +74,7 @@ impl DeckReader {
                     }
                     "CENT" => ElementOutput::Centrifugal,
                     "ELSE" => ElementOutput::InternalEnergy,
+                    "EVOL" => ElementOutput::Volume,
                     "ENER" => {
                         self.check_energy_density(&set)
                             .map_err(|message| data.error(message))?;
@@ -188,7 +190,7 @@ impl DeckReader {
 
     pub(super) fn read_element_file(&mut self, card: &Card) -> Result<()> {
         let supported = [&["S", "E", "PEEQ", "SDV", "ERR", "NOE"], CONVERTED_TO_PEEQ].concat();
-        let parameters = ["GLOBAL", "FREQUENCY", "POSITION", "OUTPUT"];
+        let parameters = ["GLOBAL", "FREQUENCY", "POSITION", "OUTPUT", "SECTIONFORCES"];
         let (labels, global) = file_labels(card, &supported, &parameters)?;
         if !global && self.model.has_shells() {
             return Err(card.error(
@@ -197,6 +199,9 @@ impl DeckReader {
             ));
         }
         self.read_file_nodes(card)?;
+        if card.params.iter().any(|p| p.name == "SECTIONFORCES") {
+            self.read_section_forces(card)?;
+        }
         // ccx noelfiles.f does not know the parameter and warns; its .frd holds values at the
         // nodes whatever the deck asks for.
         if card.params.iter().any(|p| p.name == "POSITION") {
@@ -222,6 +227,28 @@ impl DeckReader {
             })
             .collect();
         self.add_request(card, Request::ElementFile(labels))
+    }
+
+    /// `SECTION FORCES` (ccx noelfiles.f): beams and trusses write their section forces in
+    /// place of the stresses, on their original nodes, so the output must be `OUTPUT=2D` once
+    /// the card is read. ccx drops the parameter without a word when `OUTPUT=3D` follows it on
+    /// the card; here that is the error as well.
+    fn read_section_forces(&mut self, card: &Card) -> Result<()> {
+        let mut elements = self.model.structural_elements.values();
+        if !elements.any(|element| matches!(element.spec.family, Family::Beam | Family::Truss)) {
+            return Err(card.error(
+                "SECTION FORCES in a deck without beam or truss elements is not supported",
+            ));
+        }
+        if self.model.expanded_output {
+            return Err(card.error(
+                "SECTION FORCES and OUTPUT=3D are mutually exclusive, as in ccx: the output of \
+                 the deck must be set to OUTPUT=2D on this or an earlier file card of the \
+                 first step",
+            ));
+        }
+        self.model.section_forces = true;
+        Ok(())
     }
 
     /// `OUTPUT=` of a file card (ccx noelfiles.f): the last one in the first step holds for
@@ -607,7 +634,7 @@ mod tests {
 
     #[test]
     fn the_other_whole_element_outputs_of_el_print_are_still_errors_naming_label_and_line() {
-        for label in ["ELKE", "EVOL", "EMAS", "EBHE"] {
+        for label in ["ELKE", "EMAS", "EBHE"] {
             let error = read_error(&format!("*EL PRINT,ELSET=EALL,TOTALS=YES\n{label}"));
 
             assert!(

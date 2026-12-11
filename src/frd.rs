@@ -8,7 +8,7 @@ use crate::analysis::{ContactElementResult, IntegrationPointResult, StepResult};
 use crate::contact;
 use crate::elements::{self, ElementType, Family, composite};
 use crate::error_estimator;
-use crate::expansion::{layered_solid_nodes, take_mean_over_thickness};
+use crate::expansion::{layered_solid_nodes, take_mean_over_thickness, take_section_forces};
 use crate::material;
 use crate::model::{CIRCLE_TO_WEDGE, Element, ElementId, Model, NodeId, Step, to_local};
 
@@ -25,6 +25,9 @@ pub struct FrdWriter {
     kode: usize,
     /// Increment number within its step of the current output event (ccx `iinc`).
     increment: usize,
+    /// The displacements of the last output event, which ccx holds in `vold` when it writes a
+    /// linear step: the end of the step before. Kept for section forces only.
+    previous_displacements: Vec<[f64; 3]>,
 }
 
 impl FrdWriter {
@@ -51,6 +54,7 @@ impl FrdWriter {
             blocks: 0,
             kode: 0,
             increment: 0,
+            previous_displacements: vec![[0.0; 3]; model.nodes.len()],
         };
         writer.write_header(model, heading);
         writer.write_nodes(model);
@@ -76,7 +80,17 @@ impl FrdWriter {
             self.write_vector_block(step_number, time, "DISP", 'D', &values);
         }
         if files.stress {
-            let stress = nodal_average(model, result, |p| p.stress);
+            let mut stress = nodal_average(model, result, |p| p.stress);
+            if model.section_forces {
+                // ccx takes the end faces where `vold` puts them: in a nonlinear step at the
+                // solution, in a linear one at the end of the step before (results.c).
+                let geometry = if step.nonlinear() {
+                    &result.displacements
+                } else {
+                    &self.previous_displacements
+                };
+                take_section_forces(model, geometry, &mut stress);
+            }
             self.write_tensor_block(step_number, time, "STRESS", 'S', &stress);
         }
         if files.strain {
@@ -119,6 +133,10 @@ impl FrdWriter {
         if files.stress_error {
             let error = error_estimator::stress_error(model, result);
             self.write_scalar_block(step_number, time, "ERROR", "STR(%)", &error);
+        }
+        if model.section_forces {
+            self.previous_displacements
+                .clone_from(&result.displacements);
         }
     }
 

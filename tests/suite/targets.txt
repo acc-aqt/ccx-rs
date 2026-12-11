@@ -2,11 +2,3 @@
 # stores their ccx 2.24 reference output while they are still unsupported, so the gate finds it
 # once they come into scope. Remove a deck when it is in scope; the list is empty between epics.
 # Format: <deck name> <reason>. Read by scripts/classify_test_suite.py and tests/ccx_test_suite.rs.
-boxprofile2 SECTION FORCES and EVOL (#221)
-pret3 pre-tension on shells and beams (#224)
-pret3_set pre-tension on shells and beams (#224)
-pret7 pre-tension on shells and beams (#224)
-section SECTION FORCES and EVOL (#221)
-simplebeam SECTION FORCES and EVOL (#221)
-simplebeampipe5 SECTION FORCES and EVOL (#221)
-truss2 trusses in nonlinear steps (#222); also needs SECTION FORCES (#221)
