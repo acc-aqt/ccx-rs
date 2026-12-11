@@ -1,7 +1,7 @@
 //! The fixed facts of each structural element type, one descriptor per type.
 
 use super::face::{FaceSample, FaceShape, QUAD4_CORNERS};
-use super::{ElementType, ErrorHeuristic, face_sample};
+use super::{ElementType, ErrorHeuristic, SectionPoints, face_sample};
 
 /// The families of structural elements, by how they are expanded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +126,9 @@ const fn spec(
     }
 }
 
+/// The solid of a B32R beam, until its *BEAM SECTION says otherwise.
+const B32R_SOLID: ElementType = ElementType::C3D20RBeam(SectionPoints::Solid);
+
 /// Every supported structural element type (ccx gen3dfrom2d.f, gen3dfrom1d.f).
 pub static STRUCTURAL_SPECS: [StructuralSpec; 37] = {
     use Family::*;
@@ -133,7 +136,7 @@ pub static STRUCTURAL_SPECS: [StructuralSpec; 37] = {
         spec("B31", Beam, 2, 2, ElementType::C3D8I, 11),
         spec("B31R", Beam, 2, 2, ElementType::C3D8R, 11),
         spec("B32", Beam, 3, 2, ElementType::C3D20, 12),
-        spec("B32R", Beam, 3, 2, ElementType::C3D20RBeam, 12),
+        spec("B32R", Beam, 3, 2, B32R_SOLID, 12),
         spec("CAX3", Axisymmetric, 3, 3, ElementType::C3D6, 7),
         spec("CAX4", Axisymmetric, 4, 4, ElementType::C3D8, 9),
         spec("CAX4R", Axisymmetric, 4, 4, ElementType::C3D8R, 9),

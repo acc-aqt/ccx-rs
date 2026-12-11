@@ -1,11 +1,11 @@
 key,value
-measured (date),2026-12-11T23:08:32+00:00
-ccx-rs commit,5f2a2a8 (with uncommitted solver changes)
+measured (date),2026-12-11T23:16:01+00:00
+ccx-rs commit,8fe03b4 (with uncommitted solver changes)
 ccx version,CalculiX 2.24 (/Users/alexandercarrels/micromamba/envs/calculix-bench/bin/ccx)
 ccx solver,SPOOLES
 machine,Apple M2 Pro
 os,Darwin 27.2.0 (arm64)
 cores,10
 memory,16 GB
-"load average (1, 5, 15 min)",18.99 11.97 9.03
+"load average (1, 5, 15 min)",16.00 15.47 12.16
 rustc,rustc 1.100.0 (0ef1bc386 2026-11-09)

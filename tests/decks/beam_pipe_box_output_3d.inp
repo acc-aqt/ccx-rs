@@ -1,0 +1,54 @@
+** Two cantilevers of two B32R elements along x, held at x = 0: one with a pipe section, one
+** with a box whose four walls differ in thickness, its first direction turned about x. Each
+** end takes forces in all three directions and a moment about x. Default 3D output.
+*NODE, NSET=NALL
+1, 0, 0, 0
+2, 0.5, 0, 0
+3, 1, 0, 0
+4, 1.5, 0, 0
+5, 2, 0, 0
+11, 0, 1, 0
+12, 0.5, 1, 0
+13, 1, 1, 0
+14, 1.5, 1, 0
+15, 2, 1, 0
+*ELEMENT, TYPE=B32R, ELSET=PIPE
+1, 1, 2, 3
+2, 3, 4, 5
+*ELEMENT, TYPE=B32R, ELSET=BOX
+11, 11, 12, 13
+12, 13, 14, 15
+*ELSET, ELSET=EALL
+PIPE, BOX
+*MATERIAL, NAME=STEEL
+*ELASTIC
+210000., 0.3
+*BEAM SECTION, ELSET=PIPE, MATERIAL=STEEL, SECTION=PIPE
+0.1, 0.02
+0., 0., 1.
+*BEAM SECTION, ELSET=BOX, MATERIAL=STEEL, SECTION=BOX
+0.3, 0.2, 0.03, 0.02, 0.04, 0.01
+0., 0.6, 0.8
+*BOUNDARY
+1, 1, 6
+11, 1, 6
+*STEP
+*STATIC
+*CLOAD
+5, 1, 100.
+5, 2, 10.
+5, 3, -20.
+5, 4, 5.
+15, 1, 100.
+15, 2, 10.
+15, 3, -20.
+15, 4, 5.
+*NODE PRINT, NSET=NALL
+U, RF
+*EL PRINT, ELSET=EALL
+S
+*NODE FILE
+U, RF
+*EL FILE
+S, E
+*END STEP

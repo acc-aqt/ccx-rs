@@ -70,6 +70,78 @@ fn a_cantilever_bends_to_a_circle_under_an_end_moment() {
     }
 }
 
+/// The deflections at the middle and the end of a cantilever of B32R elements with `section`
+/// under a moment about `dof` at its end, with those of beam theory for the second moment of
+/// area `inertia`. The ends of a hollow section are held and loaded through the corners of the
+/// square around it, and the section deforms there: the cantilever is up to 0.11% softer, in
+/// ccx 2.24 as well.
+fn assert_bends_like_beam_theory(section: &str, dof: usize, inertia: f64) {
+    const MOMENT: f64 = 1e-3;
+    let end = 2 * ELEMENTS + 1;
+    let step = format!("*CLOAD\n{end},{dof},{MOMENT}\n");
+    let deck = cantilever("B32R", section, &step);
+    let analysis = succeeded(solve_text("beam.inp", &deck));
+    let displacements = &analysis.steps[0].result.displacements;
+    let across = if dof == 6 { 1 } else { 2 };
+    for node in [ELEMENTS + 1, end] {
+        let x = LENGTH * (node - 1) as f64 / (2 * ELEMENTS) as f64;
+        let expected = MOMENT * x * x / (2.0 * YOUNG * inertia);
+        let actual = displacements[node][across].abs();
+        assert!(
+            (actual / expected - 1.0).abs() < 2e-3,
+            "{section}: {actual} instead of {expected} at x = {x} under a moment about {dof}"
+        );
+    }
+}
+
+/// A pipe bends with I = pi (r^4 - r_i^4) / 4 about any axis.
+#[test]
+fn a_pipe_bends_like_beam_theory() {
+    let [outer, wall] = [0.1, 0.02];
+    let inner: f64 = outer - wall;
+    let inertia = std::f64::consts::PI * (outer.powi(4) - inner.powi(4)) / 4.0;
+    let section =
+        format!("*BEAM SECTION,ELSET=EALL,MATERIAL=M,SECTION=PIPE\n{outer},{wall}\n0.,0.,1.\n");
+    for dof in [5, 6] {
+        assert_bends_like_beam_theory(&section, dof, inertia);
+    }
+}
+
+/// The second moment of area of a box about its centroid, along the first of `[size, other]`:
+/// a rectangle `size` x `other` with the walls `[low, high]` across `size` and
+/// `[other_low, other_high]` across `other`, less the hole.
+fn box_inertia(
+    size: f64,
+    other: f64,
+    [low, high]: [f64; 2],
+    [other_low, other_high]: [f64; 2],
+) -> f64 {
+    let hole = [size - low - high, other - other_low - other_high];
+    let hole_middle = (low - high) / 2.0;
+    let area = size * other - hole[0] * hole[1];
+    let centroid = -hole[0] * hole[1] * hole_middle / area;
+    let outer = other * size.powi(3) / 12.0 + size * other * centroid.powi(2);
+    let inner =
+        hole[1] * hole[0].powi(3) / 12.0 + hole[0] * hole[1] * (hole_middle - centroid).powi(2);
+    outer - inner
+}
+
+/// A box with walls of four thicknesses: t1 to t4 at +1, +2, -1 and -2 of the section. ccx
+/// puts the points on the middle lines of the walls, which is exact for thin walls only: at
+/// these, 1% of the box, it costs less than the ends do.
+#[test]
+fn a_box_bends_like_beam_theory() {
+    let [a, b] = [0.2, 0.1];
+    let walls = [0.002, 0.001, 0.003, 0.0015];
+    let [t1, t2, t3, t4] = walls;
+    let section = format!(
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=M,SECTION=BOX\n{a},{b},{t1},{t2},{t3},{t4}\n0.,0.,1.\n"
+    );
+    // The first direction of the section is z: a moment about y bends the box across a.
+    assert_bends_like_beam_theory(&section, 5, box_inertia(a, b, [t3, t1], [t4, t2]));
+    assert_bends_like_beam_theory(&section, 6, box_inertia(b, a, [t4, t2], [t3, t1]));
+}
+
 fn assert_rejected(deck: &str, needles: &[&str]) {
     assert_fails_with(solve_text("beam.inp", deck), needles);
 }
@@ -84,10 +156,21 @@ fn a_circular_section_on_a_linear_beam_is_an_error() {
 }
 
 #[test]
+fn pipes_and_boxes_on_other_beams_than_b32r_are_an_error() {
+    let pipe = "*BEAM SECTION,ELSET=EALL,MATERIAL=M,SECTION=PIPE\n0.1,0.02\n";
+    let box_section =
+        "*BEAM SECTION,ELSET=EALL,MATERIAL=M,SECTION=BOX\n0.2,0.1,0.02,0.01,0.02,0.01\n";
+    for element_type in ["B31", "B31R", "B32"] {
+        for (section, name) in [(pipe, "SECTION=PIPE"), (box_section, "SECTION=BOX")] {
+            let deck = cantilever(element_type, section, "");
+            assert_rejected(&deck, &["line", element_type, name, "B32R"]);
+        }
+    }
+}
+
+#[test]
 fn what_beam_sections_do_not_support_is_an_error() {
     for (from, to, needle) in [
-        ("SECTION=RECT", "SECTION=PIPE", "SECTION=PIPE"),
-        ("SECTION=RECT", "SECTION=BOX", "SECTION=BOX"),
         ("SECTION=RECT", "SECTION=RECT,OFFSET1=0.5", "OFFSET1"),
         (
             "SECTION=RECT",
