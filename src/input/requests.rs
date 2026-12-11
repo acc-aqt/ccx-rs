@@ -6,8 +6,8 @@ use super::cards::Card;
 use super::history::{ElementFileLabel, Request};
 use crate::error::{Error, Result};
 use crate::model::{
-    ContactOutput, ContactPrint, ElementOutput, ElementPrint, LawDefinition, NodeOutput, NodePrint,
-    PrintRequest, SectionPrint, Step, Totals,
+    ContactOutput, ContactPrint, ElementId, ElementOutput, ElementPrint, ElementType,
+    LawDefinition, NodeOutput, NodePrint, PrintRequest, SectionPrint, Step, Totals,
 };
 
 impl DeckReader {
@@ -66,7 +66,11 @@ impl DeckReader {
                         ElementOutput::EquivalentPlasticStrain
                     }
                     "SDV" => ElementOutput::StateVariables,
-                    "COORD" => ElementOutput::Coordinates,
+                    "COORD" => {
+                        self.check_point_coordinates(&set)
+                            .map_err(|message| data.error(message))?;
+                        ElementOutput::Coordinates
+                    }
                     "CENT" => ElementOutput::Centrifugal,
                     "ELSE" => ElementOutput::InternalEnergy,
                     "ENER" => {
@@ -87,6 +91,21 @@ impl DeckReader {
             }
         }
         self.add_request(card, Request::ElementPrint(prints))
+    }
+
+    /// ccx finds the first 8 of the 50 points of a B32R beam only and prints anything for the
+    /// others (printoutint.f). The error is the message for the card.
+    fn check_point_coordinates(&self, set: &str) -> std::result::Result<(), String> {
+        let is_beam = |id: &&ElementId| {
+            let element = self.model.element_index.get(id);
+            element.is_some_and(|&index| self.model.elements[index].kind == ElementType::C3D20RBeam)
+        };
+        match self.model.element_sets[set].iter().find(is_beam) {
+            Some(id) => Err(format!(
+                "COORD on *EL PRINT for the B32R element {id} is not supported"
+            )),
+            None => Ok(()),
+        }
     }
 
     /// ENER on `*EL PRINT` for the element set `set` is written for linear elastic material;

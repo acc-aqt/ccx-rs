@@ -66,6 +66,7 @@ pub fn stiffness(
         ElementType::C3D15 => c3d15::stiffness(coords, d),
         ElementType::C3D20 => c3d20::stiffness(Integration::Full, coords, d),
         ElementType::C3D20R => c3d20::stiffness(Integration::Reduced, coords, d),
+        ElementType::C3D20RBeam => c3d20::stiffness(Integration::Beam, coords, d),
     }
 }
 
@@ -180,6 +181,7 @@ pub fn element_state(
         ElementType::C3D15 => c3d15::element_state(evaluation, coords, u),
         ElementType::C3D20 => c3d20::element_state(Integration::Full, evaluation, coords, u),
         ElementType::C3D20R => c3d20::element_state(Integration::Reduced, evaluation, coords, u),
+        ElementType::C3D20RBeam => c3d20::element_state(Integration::Beam, evaluation, coords, u),
     }
 }
 
@@ -202,7 +204,9 @@ pub fn pressure_forces(
         ElementType::C3D6 => c3d6::pressure_forces(coords, face, pressure),
         ElementType::C3D15 => c3d15::pressure_forces(coords, face, pressure),
         ElementType::C3D20 => c3d20::pressure_forces(coords, face, pressure),
-        ElementType::C3D20R => c3d20::pressure_forces(coords, face, pressure),
+        ElementType::C3D20R | ElementType::C3D20RBeam => {
+            c3d20::pressure_forces(coords, face, pressure)
+        }
     }
 }
 
@@ -275,6 +279,7 @@ pub fn body_forces(
         ElementType::C3D15 => c3d15::body_forces(coords, force),
         ElementType::C3D20 => c3d20::body_forces(Integration::Full, coords, force),
         ElementType::C3D20R => c3d20::body_forces(Integration::Reduced, coords, force),
+        ElementType::C3D20RBeam => c3d20::body_forces(Integration::Beam, coords, force),
     }
 }
 
@@ -290,6 +295,7 @@ pub fn integration_point_coordinates(kind: ElementType, coords: &[[f64; 3]]) -> 
         ElementType::C3D15 => c3d15::integration_point_coordinates(coords),
         ElementType::C3D20 => c3d20::integration_point_coordinates(Integration::Full, coords),
         ElementType::C3D20R => c3d20::integration_point_coordinates(Integration::Reduced, coords),
+        ElementType::C3D20RBeam => c3d20::integration_point_coordinates(Integration::Beam, coords),
     }
 }
 
@@ -305,6 +311,19 @@ pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f
         ElementType::C3D15 => c3d15::extrapolate(at_points),
         ElementType::C3D20 => c3d20::extrapolate(Integration::Full, at_points),
         ElementType::C3D20R => c3d20::extrapolate(Integration::Reduced, at_points),
+        ElementType::C3D20RBeam => {
+            c3d20::extrapolate(Integration::Reduced, points_for_nodes(kind, at_points))
+        }
+    }
+}
+
+/// The values of an element's integration points that ccx takes for the values at its nodes and
+/// the stress error: of a beam those that C3D20R has too, which come first (extrapolate.f,
+/// errorestimator.f).
+pub fn points_for_nodes<T>(kind: ElementType, points: &[T]) -> &[T] {
+    match kind {
+        ElementType::C3D20RBeam => &points[..8],
+        _ => points,
     }
 }
 

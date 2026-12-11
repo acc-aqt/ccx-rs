@@ -19,11 +19,11 @@ mod source;
 mod steps;
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use crate::constraints::{Equations, cascade, tie_slave_nodes};
-use crate::elements::COUPLING_ELEMENT_LABEL;
+use crate::elements::{COUPLING_ELEMENT_LABEL, Family};
 use crate::error::{Error, Result};
 use crate::expansion::{add_shell_orientations, expand};
 use crate::material::Axes;
@@ -136,7 +136,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         coupling: None,
         nodal_thickness: HashMap::new(),
         with_nodal_thickness: BTreeMap::new(),
-        shell_nodes: HashSet::new(),
+        rotating_nodes: HashMap::new(),
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -162,6 +162,7 @@ fn before_first_step(keyword: &str) -> Option<&'static str> {
         "*FRICTION" => Some("*FRICTION"),
         "*CONTACTPAIR" => Some("*CONTACT PAIR"),
         "*NODALTHICKNESS" => Some("*NODAL THICKNESS"),
+        "*BEAMSECTION" => Some("*BEAM SECTION"),
         "*SHELLSECTION" => Some("*SHELL SECTION"),
         "*COUPLING" => Some("*COUPLING"),
         _ => None,
@@ -302,6 +303,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),
     Keyword::ordered("*NODALTHICKNESS", 100, DeckReader::read_nodal_thickness),
     Keyword::ordered("*MEMBRANESECTION", 100, DeckReader::read_membrane_section),
+    Keyword::ordered("*BEAMSECTION", 100, DeckReader::read_beam_section),
     Keyword::ordered("*SHELLSECTION", 100, DeckReader::read_shell_section),
     Keyword::ordered("*BOUNDARY", 100, DeckReader::read_boundary),
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
@@ -399,8 +401,9 @@ struct DeckReader {
     nodal_thickness: HashMap<NodeId, f64>,
     /// The elements, by index, whose section has `NODAL THICKNESS`, with the section's card.
     with_nodal_thickness: BTreeMap<usize, Rc<Card>>,
-    /// The nodes of the shell elements, which have the DOFs 4 to 6.
-    shell_nodes: HashSet<NodeId>,
+    /// The nodes of the shell and beam elements, which have the DOFs 4 to 6, each with the
+    /// family.
+    rotating_nodes: HashMap<NodeId, Family>,
 }
 
 /// `*DISTRIBUTION`: one set of rectangular axes per data line, the first being the default.

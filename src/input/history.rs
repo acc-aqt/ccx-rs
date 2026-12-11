@@ -3,7 +3,7 @@
 //! and amplitudes, FIXED declarations, print and file requests, and the total time.
 //! Card readers parse fields and hand their definitions over; a Step comes out at its end.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::loads::{Amplitudes, BodyLoadKind, BodyLoadSlots, LoadDatabase};
@@ -218,6 +218,8 @@ pub struct StepHistory {
     /// `*BOUNDARY,FIXED` DOFs currently defined, with the number of steps finished when they
     /// were defined: their value is the displacement at the end of that step (0: zero).
     fixed_boundaries: BTreeMap<(NodeId, Dof), usize>,
+    /// The rotations that `*BOUNDARY, OP=NEW` removed after the step that fixed them.
+    removed_rotations: BTreeSet<(NodeId, Dof)>,
     /// Print requests in input order (ccx keeps node and element requests in one list).
     prints: Vec<PrintRequest>,
     files: FileRequests,
@@ -590,6 +592,14 @@ impl StepHistory {
         Ok(())
     }
 
+    /// The nodes of the rotations fixed in earlier steps that `*BOUNDARY, OP=NEW` would remove.
+    pub fn removable_rotations(&self) -> impl Iterator<Item = NodeId> + '_ {
+        let removable = !self.finished.is_empty() && !self.kinds_seen.contains(&CardKind::Boundary);
+        let boundaries = removable.then(|| self.loads.boundaries.keys());
+        let rotations = boundaries.into_iter().flatten().filter(|&(_, dof)| dof > 3);
+        rotations.map(|(node, _)| node)
+    }
+
     /// True if the `*BOUNDARY` cards read so far prescribe `dof` of `node`.
     pub fn has_boundary(&self, node: NodeId, dof: Dof) -> bool {
         self.loads.boundaries.contains(&(node, dof))
@@ -624,19 +634,22 @@ impl StepHistory {
         match definitions {
             Definitions::Boundaries { values, fixed } => {
                 if clear {
-                    // ccx removes the SPCs of the angles too, but goes on setting the SPCs at
-                    // their places in its list (gen3dboun.f), whatever they are by then.
-                    let rotation = loads.boundaries.keys().find(|&(_, dof)| dof > 3);
-                    if let Some((node, _)) = rotation
-                        && !self.finished.is_empty()
-                    {
-                        return Err(format!(
-                            "OP=NEW after a step with a rotation of a shell, at node {node}, is \
-                             not supported"
-                        ));
+                    if !self.finished.is_empty() {
+                        let rotations = loads.boundaries.keys().filter(|&(_, dof)| dof > 3);
+                        self.removed_rotations.extend(rotations);
                     }
                     loads.boundaries.clear();
                     self.fixed_boundaries.clear();
+                }
+                // ccx would make a second MPC for the same rotation, on no DOF that is left.
+                let again = values
+                    .iter()
+                    .find(|(key, _)| self.removed_rotations.contains(key));
+                if let Some(((node, dof), _)) = again {
+                    return Err(format!(
+                        "fixing DOF {dof} of node {node}, a rotation, again after *BOUNDARY, \
+                         OP=NEW in a step after the one that fixed it is not supported"
+                    ));
                 }
                 for (key, value) in values {
                     loads.boundaries.define(key, value, amplitude.clone())?;
@@ -855,6 +868,7 @@ impl StepHistory {
         };
         let step = Step {
             unused_original_dofs: Default::default(),
+            later_mpcs: Default::default(),
             procedure,
             time_period: step_time,
             nonlinear_geometry: self.nonlinear_geometry,

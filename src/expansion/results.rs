@@ -9,7 +9,8 @@ use crate::model::{ExpandedNodes, Model, NodeId, StructuralElement};
 
 impl StructuralElement {
     /// The expanded nodes of its original node `local` that the solid has, each with its
-    /// weight in the mean over the thickness, or over the corners of a truss (map3dto1d2d.f).
+    /// weight in the mean over the thickness, or over the corners of a truss or beam
+    /// (map3dto1d2d.f).
     fn weighted_nodes(&self, local: usize) -> Vec<(NodeId, f64)> {
         match &self.expanded {
             ExpandedNodes::CrossSections(sections) => {
@@ -32,8 +33,22 @@ impl StructuralElement {
         }
     }
 
+    /// The expanded nodes of its original node `local` whose forces add up to that of the
+    /// node: at an end of a quadratic truss or beam all the nodes of the section, else those
+    /// of the mean (map3dto1d2d.f).
+    fn summed_nodes(&self, local: usize) -> Vec<NodeId> {
+        match &self.expanded {
+            ExpandedNodes::CrossSections(sections) if self.spec.quadratic() && local != 1 => {
+                sections[local].to_vec()
+            }
+            _ => (self.weighted_nodes(local).into_iter())
+                .map(|(node, _)| node)
+                .collect(),
+        }
+    }
+
     /// How much it counts in the mean over the elements at a node. ccx counts each corner of
-    /// a truss like a whole element of another family (map3dto1d2d.f).
+    /// a truss or beam like a whole element of another family (map3dto1d2d.f).
     fn weight(&self) -> f64 {
         match &self.expanded {
             ExpandedNodes::CrossSections(_) => CORNERS as f64,
@@ -100,8 +115,7 @@ fn take_sum_over_thickness(model: &Model, values: &mut [[f64; 3]]) {
     let mut expanded: BTreeMap<NodeId, BTreeSet<NodeId>> = BTreeMap::new();
     for element in model.structural_elements.values() {
         for (local, &node) in element.nodes.iter().enumerate() {
-            let nodes = element.weighted_nodes(local);
-            let nodes = nodes.into_iter().map(|(node, _)| node);
+            let nodes = element.summed_nodes(local);
             expanded.entry(node).or_default().extend(nodes);
         }
     }

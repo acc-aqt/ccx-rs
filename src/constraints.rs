@@ -89,7 +89,12 @@ impl DofMap {
     pub fn new(model: &Model, equations: &Equations, step: &Step) -> Result<Self> {
         let spcs = SpcSet::new(model, equations, step)?;
         let node_count = model.nodes.len() + spcs.hidden_nodes;
-        let equations = cascade(spcs.equations.as_slice())?;
+        let mut equations = spcs.equations.list;
+        equations.retain(|equation| {
+            let EquationTerm { node, dof, .. } = *equation.dependent();
+            !step.later_mpcs.contains(&(node, dof))
+        });
+        let equations = cascade(&equations)?;
         let mut in_element = vec![false; node_count];
         for element in &model.elements {
             for &node in &element.nodes {

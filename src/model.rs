@@ -41,13 +41,16 @@ pub struct StructuralElement {
     pub spec: &'static StructuralSpec,
     /// Its original nodes.
     pub nodes: Vec<NodeId>,
-    /// The thickness at each original node; of a truss the side of its square cross-section.
+    /// The thickness at each original node; of a truss the side of its square cross-section,
+    /// of a beam the thickness in the first direction of its section.
     pub thickness: Vec<f64>,
     /// `OFFSET=` of a shell: how far its middle lies from its original nodes against its normal,
     /// in thicknesses.
     pub offset: f64,
     /// `ORIENTATION=` of a shell, from which the orientation of the element is made.
     pub orientation: Option<ShellOrientation>,
+    /// The section of a beam, once its `*BEAM SECTION` is read.
+    pub beam: Option<BeamSection>,
     pub expanded: ExpandedNodes,
 }
 
@@ -58,17 +61,35 @@ pub struct ShellOrientation {
     pub axes: Transform,
 }
 
+/// `*BEAM SECTION`: the cross-section of a beam besides its first thickness.
+#[derive(Debug, Clone, Copy)]
+pub struct BeamSection {
+    pub shape: BeamShape,
+    pub second_thickness: f64,
+    /// The first direction, which the cross-section is turned to as far as it goes across the
+    /// beam.
+    pub direction: [f64; 3],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BeamShape {
+    /// `SECTION=RECT`.
+    Rectangle,
+    /// `SECTION=CIRC`: an ellipse with the two thicknesses as its diameters.
+    Circle,
+}
+
 /// The expanded nodes of each original node of a structural element.
 #[derive(Debug, Clone)]
 pub enum ExpandedNodes {
     /// Of a 2D element, a membrane or a shell. Empty before the expansion, for any element.
     Layers(Vec<Layers>),
-    /// Of a truss: the cross-section at each original node, its corners first.
+    /// Of a truss or beam: the cross-section at each original node, its corners first.
     CrossSections(Vec<[NodeId; 8]>),
 }
 
 impl ExpandedNodes {
-    /// Those of a 2D element, a membrane or a shell; none for a truss.
+    /// Those of a 2D element, a membrane or a shell; none for a truss or beam.
     pub fn layers(&self) -> &[Layers] {
         match self {
             ExpandedNodes::Layers(layers) => layers,
@@ -76,7 +97,7 @@ impl ExpandedNodes {
         }
     }
 
-    /// Those of a truss; none for any other element.
+    /// Those of a truss or beam; none for any other element.
     pub fn cross_sections(&self) -> &[[NodeId; 8]] {
         match self {
             ExpandedNodes::Layers(_) => &[],
@@ -373,7 +394,7 @@ pub struct Model {
     pub structural_elements: BTreeMap<usize, StructuralElement>,
     /// `OUTPUT=3D`: the `.frd` file shows the solids and expanded nodes of the structural
     /// elements, not the elements on their original nodes (`OUTPUT=2D`). The default in a deck
-    /// with shells.
+    /// with shells or beams.
     pub expanded_output: bool,
     pub element_index: HashMap<ElementId, usize>,
     /// The `DCOUP3D` elements by their reference node, which is all they are: they have no
@@ -1098,6 +1119,8 @@ pub struct Step {
     /// The DOFs of original nodes that only a later step uses. ccx ties them to the model in
     /// that step; until then it writes the mean over the thickness for them.
     pub unused_original_dofs: BTreeSet<(NodeId, Dof)>,
+    /// The dependent DOFs of the MPCs that ccx makes in a later step only.
+    pub later_mpcs: BTreeSet<(NodeId, Dof)>,
     /// Concentrated loads active in the step, end-of-step values (amplitudes applied).
     pub concentrated_loads: BTreeMap<(NodeId, Dof), f64>,
     /// The prescribed displacements and concentrated loads above that follow an amplitude,

@@ -2,7 +2,7 @@
 //! `*RIGID BODY` and `*MPC`.
 
 use super::cards::{Card, DataLine, parse_fortran_real};
-use super::history::Definitions;
+use super::history::{Definitions, Op};
 use super::steps::op_param;
 use super::{DeckReader, positive_id};
 use crate::constraints::{
@@ -47,6 +47,17 @@ impl DeckReader {
                     }
                     definitions.push((key, value));
                 }
+            }
+        }
+        if op == Op::New {
+            // ccx removes the SPCs of the angles too, but goes on setting those of shells at
+            // their places in its list (gen3dboun.f), whatever they are by then.
+            let shell = |node: &NodeId| self.rotating_nodes.get(node) == Some(&Family::Shell);
+            if let Some(node) = self.history.removable_rotations().find(shell) {
+                return Err(card.error(format!(
+                    "OP=NEW after a step with a rotation of a shell, at node {node}, is not \
+                     supported"
+                )));
             }
         }
         let definitions = Definitions::Boundaries {
@@ -369,14 +380,17 @@ impl DeckReader {
             for node in set_nodes.unwrap_or_else(|| vec![terms[0].node]) {
                 terms[0].node = node;
                 let mut along_z = terms.iter().filter(|term| term.dof == 3);
-                let no_shell = |node| {
+                let no_rotations = |node| {
                     let mut elements = self.model.structural_elements.values();
-                    elements.any(|e| e.spec.family != Family::Shell && e.nodes.contains(&node))
+                    elements.any(|e| {
+                        !matches!(e.spec.family, Family::Shell | Family::Beam)
+                            && e.nodes.contains(&node)
+                    })
                 };
-                if let Some(term) = along_z.find(|term| no_shell(term.node)) {
+                if let Some(term) = along_z.find(|term| no_rotations(term.node)) {
                     return Err(header.error(format!(
                         "an *EQUATION with DOF 3 of node {} of a structural element other than \
-                         a shell is not supported",
+                         a shell or beam is not supported",
                         term.node
                     )));
                 }

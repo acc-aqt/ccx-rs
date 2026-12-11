@@ -1,0 +1,47 @@
+** A cantilever of two B32R elements with a rectangular section along y, held at one end; the
+** other end turns by a prescribed angle about z in the first step and takes a moment about
+** x and a force along z in the second. Default 3D output.
+*NODE, NSET=NALL
+1, 0, 0, 0
+2, 0, 0.5, 0
+3, 0, 1, 0
+4, 0, 1.5, 0
+5, 0, 2, 0
+*ELEMENT, TYPE=B32R, ELSET=EALL
+1, 1, 2, 3
+2, 3, 4, 5
+*MATERIAL, NAME=STEEL
+*ELASTIC
+210000., 0.3
+*BEAM SECTION, ELSET=EALL, MATERIAL=STEEL, SECTION=RECT
+0.1, 0.2
+1., 0., 0.
+*BOUNDARY
+1, 1, 6
+*STEP
+*STATIC
+*BOUNDARY
+5, 6, 6, 0.001
+*NODE PRINT, NSET=NALL
+U, RF
+*EL PRINT, ELSET=EALL
+S
+*NODE FILE
+U, RF
+*EL FILE
+S, E
+*END STEP
+*STEP
+*STATIC
+*CLOAD
+5, 4, 2.
+5, 3, 1.
+*NODE PRINT, NSET=NALL
+U, RF
+*EL PRINT, ELSET=EALL
+S
+*NODE FILE
+U, RF
+*EL FILE
+S, E
+*END STEP

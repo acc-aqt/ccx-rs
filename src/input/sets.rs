@@ -85,10 +85,11 @@ impl DeckReader {
                          supported: only plane elements may stand beside axisymmetric ones"
                     )));
                 }
-                if spec.family == Family::Shell {
+                if matches!(spec.family, Family::Shell | Family::Beam) {
                     // elements.f: the default for the output of the whole deck.
                     self.model.expanded_output = true;
-                    self.shell_nodes.extend(&nodes);
+                    let families = &mut self.rotating_nodes;
+                    families.extend(nodes.iter().map(|&node| (node, spec.family)));
                 }
                 if spec.family == Family::Truss {
                     // ccx makes the mean rotation of its ends anew in every iteration.
@@ -110,6 +111,7 @@ impl DeckReader {
                     thickness: vec![thickness; node_count],
                     offset: 0.0,
                     orientation: None,
+                    beam: None,
                     expanded: ExpandedNodes::Layers(Vec::new()),
                 };
                 let index = self.model.elements.len();

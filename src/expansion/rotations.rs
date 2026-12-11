@@ -3,11 +3,15 @@
 
 use std::collections::BTreeMap;
 
+use super::beam;
+use super::truss::CORNERS;
 use crate::constraints::{Equations, fix_section_rotation};
 use crate::elements::Family;
 use crate::error::{Error, Result};
 use crate::material::{cross, dot, normalized};
-use crate::model::{AmplitudeValue, Dof, LoadAmplitude, MeanRotation, Model, NodeId, Step};
+use crate::model::{
+    AmplitudeValue, Dof, Equation, LoadAmplitude, MeanRotation, Model, NodeId, Step,
+};
 
 /// A fixed rotation whose axis has a larger dot product with the normal of the shell has no
 /// effect: 2.6 degrees (gen3dboun.f).
@@ -46,11 +50,12 @@ pub(super) fn turn_expanded_nodes(
     steps: &mut [Step],
 ) -> Result<Vec<String>> {
     let turned = turned_nodes(model);
+    turn_beams(model, equations, steps)?;
     let mut angles: BTreeMap<NodeId, Vec<Angle>> = BTreeMap::new();
     let mut moments: BTreeMap<(NodeId, Dof), Option<NodeId>> = BTreeMap::new();
     let mut warnings = Vec::new();
     for step in steps {
-        for (node, mut rotations) in take_rotations(step) {
+        for (node, mut rotations) in take_rotations(model, step) {
             let angles = angles.entry(node).or_default();
             let at = &turned[&node];
             rotations.retain(|rotation| dot(rotation.axis, at.normal).abs() <= ALONG_NORMAL);
@@ -74,6 +79,87 @@ pub(super) fn turn_expanded_nodes(
         }
     }
     Ok(warnings)
+}
+
+/// Makes the mean rotation MPCs of the rotations and moments of beams: one of the corners of the
+/// cross-section for each, which then is on DOF 1 of a new node.
+fn turn_beams(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) -> Result<()> {
+    let mut corners: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
+    for (_, element) in beam::beams(model) {
+        for (&node, section) in element.nodes.iter().zip(element.expanded.cross_sections()) {
+            let in_order = section[..CORNERS].iter().rev();
+            corners.insert(node, in_order.copied().collect());
+        }
+    }
+    let of_beams = |(node, _): &(NodeId, Dof)| corners.contains_key(node);
+    let mut fixed: BTreeMap<(NodeId, Dof), NodeId> = BTreeMap::new();
+    let mut loaded: BTreeMap<(NodeId, Dof), NodeId> = BTreeMap::new();
+    for number in 0..steps.len() {
+        for key in rotational(
+            steps[number]
+                .prescribed_displacements
+                .keys()
+                .filter(|k| of_beams(k)),
+        ) {
+            let made = equations.as_slice().len();
+            let angle = angle_of(model, equations, &corners, &mut fixed, key, "rotation")?;
+            from_step(steps, number, &equations.as_slice()[made..]);
+            beam::keep_edges_straight(model, equations, steps, key.0, number)?;
+            let step = &mut steps[number];
+            move_key(&mut step.prescribed_displacements, key, Some(angle));
+            let amplitudes = &mut step.amplitude_values.prescribed_displacements;
+            move_key(amplitudes, key, Some(angle));
+        }
+        for key in rotational(
+            steps[number]
+                .concentrated_loads
+                .keys()
+                .filter(|k| of_beams(k)),
+        ) {
+            let made = equations.as_slice().len();
+            let angle = angle_of(model, equations, &corners, &mut loaded, key, "moment")?;
+            from_step(steps, number, &equations.as_slice()[made..]);
+            let step = &mut steps[number];
+            move_key(&mut step.concentrated_loads, key, Some(angle));
+            move_key(
+                &mut step.amplitude_values.concentrated_loads,
+                key,
+                Some(angle),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The node of the angle of `key`, a rotation or moment of a beam, made unless `angles` has it.
+fn angle_of(
+    model: &mut Model,
+    equations: &mut Equations,
+    corners: &BTreeMap<NodeId, Vec<NodeId>>,
+    angles: &mut BTreeMap<(NodeId, Dof), NodeId>,
+    key: (NodeId, Dof),
+    what: &str,
+) -> Result<NodeId> {
+    if let Some(&angle) = angles.get(&key) {
+        return Ok(angle);
+    }
+    let axis = rotation_axis(model, key);
+    let angle = add_angle(model, equations, &corners[&key.0], axis)
+        .and_then(|angle| angle.ok_or_else(|| "its axis holds all corners".to_string()))
+        .map_err(|reason| cannot_turn(what, key.0, &reason))?;
+    angles.insert(key, angle);
+    Ok(angle)
+}
+
+/// Leaves the MPCs `made` for the step with the number `step` out of the steps before it: ccx
+/// makes the MPCs of a rotation or moment of a beam when it reads the step (gen3dboun.f,
+/// gen3dforc.f), and in a nonlinear step even an MPC that holds nothing changes the iterations.
+fn from_step(steps: &mut [Step], step: usize, made: &[Equation]) {
+    for earlier in &mut steps[..step] {
+        let dependents = made.iter().map(Equation::dependent);
+        let dependents = dependents.map(|term| (term.node, term.dof));
+        earlier.later_mpcs.extend(dependents);
+    }
 }
 
 /// ccx usermpc.f.
@@ -114,7 +200,7 @@ fn move_key<V>(values: &mut BTreeMap<(NodeId, Dof), V>, key: (NodeId, Dof), to: 
     }
 }
 
-/// A fixed rotation about a global axis.
+/// A fixed rotation.
 struct Rotation {
     axis: [f64; 3],
     value: f64,
@@ -122,14 +208,14 @@ struct Rotation {
 }
 
 /// Takes the fixed rotations out of `step`, by node.
-fn take_rotations(step: &mut Step) -> BTreeMap<NodeId, Vec<Rotation>> {
+fn take_rotations(model: &Model, step: &mut Step) -> BTreeMap<NodeId, Vec<Rotation>> {
     let mut rotations: BTreeMap<NodeId, Vec<Rotation>> = BTreeMap::new();
     for key in rotational(step.prescribed_displacements.keys()) {
         let values = &mut step.prescribed_displacements;
         let value = values.remove(&key).expect("a key of the map");
         let amplitudes = &mut step.amplitude_values.prescribed_displacements;
         rotations.entry(key.0).or_default().push(Rotation {
-            axis: global_axis(key.1),
+            axis: rotation_axis(model, key),
             value,
             amplitude: amplitudes.remove(&key),
         });
@@ -137,8 +223,12 @@ fn take_rotations(step: &mut Step) -> BTreeMap<NodeId, Vec<Rotation>> {
     rotations
 }
 
-fn global_axis(dof: Dof) -> [f64; 3] {
-    std::array::from_fn(|i| if i + 4 == dof { 1.0 } else { 0.0 })
+/// The axis of a rotation or moment: global, or a local one of a transformed node.
+fn rotation_axis(model: &Model, (node, dof): (NodeId, Dof)) -> [f64; 3] {
+    match model.local_axes(node) {
+        Some(axes) => std::array::from_fn(|i| axes[i][dof - 4]),
+        None => std::array::from_fn(|i| if i + 4 == dof { 1.0 } else { 0.0 }),
+    }
 }
 
 /// Makes the angles at `node` that `rotations` need besides `angles`: one about the part of
@@ -164,7 +254,7 @@ fn add_angles(
             _ => continue,
         };
         let new = new.expect("axes across the normal");
-        let angle = add_angle(model, equations, turned, new)
+        let angle = add_angle(model, equations, &turned.nodes, new)
             .and_then(|made| made.ok_or_else(|| "its axis is the normal of the shell".to_string()));
         angles.push(Angle {
             axis: new,
@@ -177,7 +267,7 @@ fn add_angles(
 
 fn cannot_turn(what: &str, node: NodeId, reason: &str) -> Error {
     Error::Model(format!(
-        "a {what} at node {node} of a shell is not supported: {reason}"
+        "a {what} at node {node} of a shell or beam is not supported: {reason}"
     ))
 }
 
@@ -185,11 +275,11 @@ fn cannot_turn(what: &str, node: NodeId, reason: &str) -> Error {
 fn add_angle(
     model: &mut Model,
     equations: &mut Equations,
-    turned: &Turned,
+    nodes: &[NodeId],
     axis: [f64; 3],
 ) -> std::result::Result<Option<NodeId>, String> {
     let rotation = MeanRotation {
-        nodes: turned.nodes.to_vec(),
+        nodes: nodes.to_vec(),
         axis_node: model.add_node(axis),
     };
     let made = fix_section_rotation(model, equations, &rotation)?;
@@ -200,11 +290,12 @@ fn add_angle(
 fn add_moment(
     model: &mut Model,
     equations: &mut Equations,
-    (node, dof): (NodeId, Dof),
+    key: (NodeId, Dof),
     turned: &Turned,
 ) -> Result<Option<NodeId>> {
-    add_angle(model, equations, turned, global_axis(dof))
-        .map_err(|reason| cannot_turn("moment", node, &reason))
+    let axis = rotation_axis(model, key);
+    add_angle(model, equations, &turned.nodes, axis)
+        .map_err(|reason| cannot_turn("moment", key.0, &reason))
 }
 
 /// Gives the angles at `node` their values in `step`.

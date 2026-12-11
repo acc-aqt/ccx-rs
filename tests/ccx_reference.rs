@@ -1558,3 +1558,11 @@ fn decks_ahead_of_scope_have_a_readable_reference_and_are_rejected() {
         );
     }
 }
+
+#[test]
+fn beams_of_every_type_match_ccx() {
+    common::assert_deck_matches_ccx("beam_b31_output_3d");
+    common::assert_deck_matches_ccx("beam_b31r_output_2d");
+    common::assert_deck_matches_ccx("beam_b32_output_2d");
+    common::assert_deck_matches_ccx("beam_b32r_output_3d");
+}

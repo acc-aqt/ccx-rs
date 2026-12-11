@@ -2,6 +2,7 @@
 //! element on expanded nodes, tied by MPCs to its original nodes, before anything is solved.
 //! The solver sees solids only; [`take_original_results`] brings its results back.
 
+mod beam;
 mod membrane;
 mod results;
 mod rotations;
@@ -20,6 +21,7 @@ use crate::model::{
     Dof, Element, Equation, EquationTerm, ExpandedNodes, Layers, Model, NodeId, Step,
     StructuralElement,
 };
+use beam::BeamGroup;
 use membrane::MembranePlace;
 use shell::ShellGroup;
 use truss::CrossSection;
@@ -43,7 +45,8 @@ pub fn expand(
     let membranes = membrane::places(model)?;
     let shells = shell::groups(model)?;
     let sections = truss::cross_sections(model)?;
-    let joints = number_expanded_nodes(model, &membranes, &shells, &sections);
+    let beams = beam::groups(model)?;
+    let joints = number_expanded_nodes(model, &membranes, &shells, &sections, &beams);
     let warnings = rotations::turn_expanded_nodes(model, equations, steps)?;
     mark_unused_original_dofs(model, equations, &joints, steps);
     replace_by_solids(model);
@@ -52,6 +55,7 @@ pub fn expand(
     tie_original_nodes(model, equations, steps)?;
     membrane::tie_middles(model, equations, steps)?;
     shell::tie_original_nodes(model, equations, steps)?;
+    beam::tie_original_nodes(model, equations, steps)?;
     truss::tie_corners(model, equations, &sections)?;
     hold_middles_in_plane(model, steps);
     Ok(warnings)
@@ -73,7 +77,9 @@ fn check_other_elements(model: &Model) -> Result<()> {
     for element in solid_elements(model) {
         for node in &element.nodes {
             let spec = families.get(node);
-            if let Some(spec) = spec.filter(|spec| spec.family != Family::Shell) {
+            if let Some(spec) =
+                spec.filter(|spec| !matches!(spec.family, Family::Shell | Family::Beam))
+            {
                 return Err(Error::Model(format!(
                     "node {node} of the solid element {} also belongs to a {} element, which is \
                      not supported",
@@ -144,12 +150,12 @@ fn may_meet(a: Family, b: Family) -> bool {
     use Family::*;
     match (a, b) {
         (PlaneStrain, PlaneStrain) | (Membrane, Membrane) => true,
-        (Shell, Shell) | (Truss, Truss) => true,
+        (Shell, Shell) | (Beam, Beam) | (Truss, Truss) => true,
         (PlaneStress | Axisymmetric, PlaneStress | Axisymmetric) => true,
         (PlaneStrain, PlaneStress | Axisymmetric) => false,
         (PlaneStress | Axisymmetric, PlaneStrain) => false,
+        (Membrane | Shell | Beam, _) | (_, Membrane | Shell | Beam) => false,
         (Truss, other) | (other, Truss) => other.is_2d(),
-        (Membrane | Shell, _) | (_, Membrane | Shell) => false,
     }
 }
 
@@ -164,12 +170,13 @@ struct Joint {
 /// highest id of the deck on, also where no solid uses the middle one (gen3dnor.f). 2D
 /// elements that differ at a node get their own, the highest element first; the others share
 /// them. Membranes do not: at a node of several membranes each one has its own, by ascending
-/// element id. So does each truss, after the 2D elements. Shells share them.
+/// element id. So does each truss, after the 2D elements. Shells and beams share them.
 fn number_expanded_nodes(
     model: &mut Model,
     membranes: &BTreeMap<NodeId, Vec<MembranePlace>>,
     shells: &BTreeMap<NodeId, ShellGroup>,
     sections: &BTreeMap<NodeId, Vec<CrossSection>>,
+    beams: &BTreeMap<NodeId, BeamGroup>,
 ) -> Vec<Joint> {
     let places = places_2d(model);
     let mut layers: BTreeMap<Place, Layers> = BTreeMap::new();
@@ -196,11 +203,14 @@ fn number_expanded_nodes(
         if let Some(group) = shells.get(&node) {
             group.add_nodes(model, node, &mut layers);
         }
+        if let Some(group) = beams.get(&node) {
+            group.add_nodes(model, node, &mut section_nodes);
+        }
     }
     for (&index, element) in &mut model.structural_elements {
         let places = (0..element.nodes.len()).map(|local| (index, local));
         element.expanded = match element.spec.family {
-            Family::Truss => {
+            Family::Truss | Family::Beam => {
                 ExpandedNodes::CrossSections(places.map(|place| section_nodes[&place]).collect())
             }
             Family::PlaneStrain
@@ -347,7 +357,7 @@ fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
             Family::PlaneStress => tie_plane_stress(element, equations)?,
             Family::Axisymmetric => tie_wedge_sides(element, equations)?,
             Family::Membrane => membrane::tie_original_nodes(element, equations)?,
-            Family::Shell | Family::Truss => {}
+            Family::Shell | Family::Truss | Family::Beam => {}
         }
     }
     Ok(())
@@ -442,8 +452,8 @@ fn tie_original_nodes(model: &Model, equations: &mut Equations, steps: &[Step]) 
     Ok(())
 }
 
-/// Notes in each step the DOFs of original nodes of 2D elements and shells that only a later
-/// step uses. Those in an `*EQUATION`, of the joints and of solid elements are used from the
+/// Notes in each step the DOFs of original nodes of 2D elements, shells and beams that only a
+/// later step uses. Those in an `*EQUATION`, of the joints and of solid elements are used from the
 /// start.
 fn mark_unused_original_dofs(
     model: &Model,
@@ -455,7 +465,7 @@ fn mark_unused_original_dofs(
     for element in model.structural_elements.values() {
         let dofs = match element.spec.family {
             Family::PlaneStrain | Family::PlaneStress | Family::Axisymmetric => 2,
-            Family::Shell => 3,
+            Family::Shell | Family::Beam => 3,
             Family::Membrane | Family::Truss => continue,
         };
         tied_dofs.extend(element.nodes.iter().map(|&node| (node, dofs)));
@@ -700,6 +710,37 @@ mod tests {
         // Four cross-sections of eight nodes and a rotation node, then the mode nodes.
         assert_eq!(model.nodes.len(), 4 + 4 * 9 + 6);
         assert_eq!(model.node(4), Some([0.25, -0.5 * 0.5_f64.sqrt(), -0.25]));
+    }
+
+    /// Beams of `element_type` along z with a section of 0.5 along x and 0.25 along y.
+    fn beams(element_type: &str, elements: &str) -> Deck {
+        let deck = format!(
+            "*NODE,NSET=NALL\n1,0,0,0\n2,0,0,5\n3,0,0,10\n\
+             *ELEMENT,TYPE={element_type},ELSET=EALL\n{elements}\
+             *MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n\
+             *BEAM SECTION,ELSET=EALL,MATERIAL=M,SECTION=RECT\n0.5,0.25\n1.,0.,0.\n\
+             *STEP\n*STATIC\n*END STEP\n"
+        );
+        let source = DeckSource::in_memory([("job.inp", deck)]);
+        read_deck(&source, "job.inp", &mut Vec::new()).unwrap()
+    }
+
+    #[test]
+    fn beams_that_share_a_node_share_its_eight_expanded_nodes() {
+        // The nodes are those ccx 2.24 writes for these elements (jobname.12d).
+        let model = beams("B31", "2,2,3\n1,1,2\n").model;
+        let nodes = |id: usize| model.elements[model.element_index[&id]].mesh_nodes();
+        assert_eq!(nodes(1), [4, 12, 13, 5, 7, 15, 14, 6]);
+        assert_eq!(nodes(2), [12, 20, 21, 13, 15, 23, 22, 14]);
+        assert_eq!(model.node(4), Some([-0.25, 0.125, 0.0]));
+        assert_eq!(model.node(22), Some([0.25, -0.125, 10.0]));
+        let model = beams("B32", "1,1,2,3\n").model;
+        assert_eq!(
+            model.elements[0].mesh_nodes(),
+            [
+                4, 20, 21, 5, 7, 23, 22, 6, 12, 24, 13, 8, 15, 26, 14, 10, 11, 27, 25, 9
+            ]
+        );
     }
 
     #[test]

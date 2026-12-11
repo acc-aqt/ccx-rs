@@ -428,8 +428,8 @@ fn file_element(model: &Model, index: usize) -> (u8, Vec<NodeId>) {
     match model.structural_elements.get(&index) {
         Some(element) if !model.expanded_output => {
             let mut nodes = element.nodes.clone();
-            if element.spec.family == Family::Truss {
-                // The middle node of a T3D3 element comes last (frd.c).
+            if matches!(element.spec.family, Family::Truss | Family::Beam) {
+                // The middle node of a T3D3, B32 or B32R element comes last (frd.c).
                 nodes[1..].reverse();
             }
             (element.spec.frd_code, nodes)

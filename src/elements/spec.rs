@@ -19,6 +19,8 @@ pub enum ElementType {
     C3D15,
     C3D20,
     C3D20R,
+    /// The C3D20R a B32R beam expands into, with more integration points over the cross-section.
+    C3D20RBeam,
 }
 
 /// The `*ELEMENT, TYPE=` value of the element that names the reference node of a
@@ -340,12 +342,13 @@ impl ElementType {
             ElementType::C3D10 => &SPECS[5],
             ElementType::C3D15 => &SPECS[6],
             ElementType::C3D20 => &SPECS[7],
-            ElementType::C3D20R => &SPECS[8],
+            ElementType::C3D20R | ElementType::C3D20RBeam => &SPECS[8],
         }
     }
 
     pub fn all() -> impl Iterator<Item = ElementType> {
-        SPECS.iter().map(|spec| spec.kind)
+        let kinds = SPECS.iter().map(|spec| spec.kind);
+        kinds.chain([ElementType::C3D20RBeam])
     }
 
     pub fn from_label(label: &str) -> Option<Self> {

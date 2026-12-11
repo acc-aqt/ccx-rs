@@ -6,7 +6,7 @@
 //! elements) and converted into a stress error in percent by a per-element-type heuristic.
 
 use crate::analysis::StepResult;
-use crate::elements::ErrorHeuristic;
+use crate::elements::{ErrorHeuristic, points_for_nodes};
 use crate::expansion::take_mean_over_thickness;
 use crate::model::Model;
 
@@ -17,6 +17,7 @@ use crate::model::Model;
 pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
     let mut relative_spread = vec![0.0_f64; model.nodes.len()];
     for (element, points) in model.elements.iter().zip(&result.integration_points) {
+        let points = points_for_nodes(element.kind, points);
         let spread = principal_stress_spread(points.iter().map(|p| p.stress));
         for &node in &element.nodes[..element.kind.spec().vertices] {
             relative_spread[node] = relative_spread[node].max(spread);

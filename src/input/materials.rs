@@ -11,11 +11,14 @@ use crate::elements::Family;
 use crate::error::{Error, Result};
 use crate::material::{self, Axes};
 use crate::model::{
-    AnisotropicConstants, Creep, CylindricalOrientation, Elastic, ElementId, HardeningPoint,
-    IsotropicElastic, LawDefinition, Material, Model, Norton, Orientation, OrthotropicPlastic,
-    Plastic, Procedure, RambergOsgood, ShellOrientation, Step, Transform, TransformKind,
-    UserMaterial,
+    AnisotropicConstants, BeamSection, BeamShape, Creep, CylindricalOrientation, Elastic,
+    ElementId, HardeningPoint, IsotropicElastic, LawDefinition, Material, Model, Norton,
+    Orientation, OrthotropicPlastic, Plastic, Procedure, RambergOsgood, ShellOrientation, Step,
+    Transform, TransformKind, UserMaterial,
 };
+
+/// A direction that is shorter is none (beamsections.f).
+const SMALLEST_DIRECTION: f64 = 1e-10;
 
 impl DeckReader {
     /// `*TRANSFORM, NSET=, TYPE=R|C` with one line `a1,a2,a3,b1,b2,b3` (ccx transforms.f).
@@ -539,6 +542,15 @@ impl DeckReader {
                 "element {id} is a shell element, which needs a *SHELL SECTION"
             )));
         }
+        let beam = |id: &&ElementId| {
+            let element = self.model.structural_element(**id);
+            element.is_some_and(|element| element.spec.family == Family::Beam)
+        };
+        if let Some(id) = ids.iter().find(beam) {
+            return Err(card.error(format!(
+                "element {id} is a beam element, which needs a *BEAM SECTION"
+            )));
+        }
         let structural = ids
             .iter()
             .any(|&id| self.model.structural_element(id).is_some());
@@ -774,6 +786,69 @@ impl DeckReader {
         Ok(())
     }
 
+    /// `*BEAM SECTION` (ccx beamsections.f): one data line with the thickness in the first
+    /// direction of the section and, if it differs, the one in the second direction; then the
+    /// first direction, if it is not -z.
+    pub(super) fn read_beam_section(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["ELSET", "MATERIAL", "SECTION"])?;
+        // ccx reads the first four characters.
+        let shape = match card.required_param("SECTION")? {
+            section if section.starts_with("RECT") => BeamShape::Rectangle,
+            section if section.starts_with("CIRC") => BeamShape::Circle,
+            other => return Err(card.error(format!("unsupported SECTION={other}"))),
+        };
+        let material = self.section_material(card)?;
+        let ids = self.section_elements(card)?;
+        let (line, direction) = match card.data.as_slice() {
+            [line] => (line, [0.0, 0.0, -1.0]),
+            [line, second] => (line, beam_direction(second)?),
+            _ => {
+                return Err(card.error(
+                    "*BEAM SECTION needs one data line with the thicknesses and may have \
+                     another one with the first direction of the section",
+                ));
+            }
+        };
+        if line.fields.iter().skip(2).any(|field| !field.is_empty()) {
+            return Err(line.error("a *BEAM SECTION has two thicknesses at most"));
+        }
+        let thickness = line.real(0)?;
+        let second_thickness = match line.fields.len() {
+            1 => thickness,
+            _ => line.real(1)?,
+        };
+        for thickness in [thickness, second_thickness] {
+            if thickness <= 0.0 {
+                return Err(line.error(format!("the thickness {thickness} is not positive")));
+            }
+        }
+        for id in ids {
+            let index = self.model.element_index.get(&id).copied();
+            let element = index.and_then(|i| self.model.structural_elements.get_mut(&i));
+            let beam = element.filter(|element| element.spec.family == Family::Beam);
+            let (Some(index), Some(element)) = (index, beam) else {
+                return Err(
+                    card.error(format!("*BEAM SECTION: element {id} is not a beam element"))
+                );
+            };
+            if shape == BeamShape::Circle && !element.spec.quadratic() {
+                return Err(card.error(format!(
+                    "the {} element {id} is a linear beam, which cannot have a circular \
+                     section: use B32 or B32R",
+                    element.spec.label
+                )));
+            }
+            element.thickness.fill(thickness);
+            element.beam = Some(BeamSection {
+                shape,
+                second_thickness,
+                direction,
+            });
+            self.model.elements[index].material = Some(material);
+        }
+        Ok(())
+    }
+
     /// The index of the material that `MATERIAL=` of a section card names.
     fn section_material(&self, card: &Card) -> Result<usize> {
         let name = card.required_param("MATERIAL")?;
@@ -789,6 +864,19 @@ impl DeckReader {
         let ids = self.model.element_sets.get(set).cloned();
         ids.ok_or_else(|| card.error(format!("element set {set} is not defined")))
     }
+}
+
+/// The unit vector on the second data line of a `*BEAM SECTION`.
+fn beam_direction(line: &DataLine) -> Result<[f64; 3]> {
+    if line.fields.iter().skip(3).any(|field| !field.is_empty()) {
+        return Err(line.error("the first direction of a *BEAM SECTION has three components"));
+    }
+    let direction = [line.real(0)?, line.real(1)?, line.real(2)?];
+    let size = material::dot(direction, direction).sqrt();
+    if size < SMALLEST_DIRECTION {
+        return Err(line.error("the first direction of the *BEAM SECTION is zero"));
+    }
+    Ok(direction.map(|x| x / size))
 }
 
 /// Only zero is taken: ccx 2.24 ignores OFFSET= on `*SOLID SECTION` with a warning, and no

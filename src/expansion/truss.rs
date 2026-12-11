@@ -16,7 +16,7 @@ pub(super) const CORNERS: usize = 4;
 
 /// Where the expanded nodes lie, along the two directions of the cross-section, in half
 /// sides of it.
-const POSITIONS: [[f64; 2]; 8] = [
+pub(super) const POSITIONS: [[f64; 2]; 8] = [
     [-1.0, 1.0],
     [-1.0, -1.0],
     [1.0, -1.0],
@@ -51,30 +51,13 @@ impl CrossSection {
             .map(|&node| model.node(node).expect("validated node"))
             .collect();
         let last = x.len() - 1;
-        let weights = match (last, local) {
-            (2, 0) => vec![-1.5, 2.0, -0.5],
-            (2, 1) => vec![-0.5, 0.0, 0.5],
-            (2, _) => vec![0.5, -2.0, 1.5],
-            _ => vec![-0.5, 0.5],
-        };
-        let along = std::array::from_fn(|i| weights.iter().zip(&x).map(|(w, x)| w * x[i]).sum());
         let chord = std::array::from_fn(|i| x[last][i] - x[0][i]);
-        let node = element.nodes[local];
-        let direction = |v: [f64; 3]| {
-            let size = dot(v, v).sqrt();
-            if size < SMALLEST_TANGENT {
-                return Err(Error::Model(format!(
-                    "the {} element {} has no direction at node {node}",
-                    element.spec.label, model.elements[index].id
-                )));
-            }
-            Ok(v.map(|x| x / size))
-        };
-        let tangent = direction(along)?;
-        let second = direction(cross(tangent, across(direction(chord)?)))?;
+        let tangent = tangent(model, place)?;
+        let across = across(direction(model, place, chord)?);
+        let second = direction(model, place, cross(tangent, across))?;
         Ok(Self {
             place,
-            node,
+            node: element.nodes[local],
             tangent,
             edges: [cross(second, tangent), second],
             side: element.thickness[local],
@@ -121,6 +104,37 @@ impl CrossSection {
         };
         places.into_iter().map(term).collect()
     }
+}
+
+/// The unit vector along `v`, a direction of the element at `place`.
+fn direction(model: &Model, (index, local): Place, v: [f64; 3]) -> Result<[f64; 3]> {
+    let size = dot(v, v).sqrt();
+    if size < SMALLEST_TANGENT {
+        let element = &model.structural_elements[&index];
+        return Err(Error::Model(format!(
+            "the {} element {} has no direction at node {}",
+            element.spec.label, model.elements[index].id, element.nodes[local]
+        )));
+    }
+    Ok(v.map(|x| x / size))
+}
+
+/// The unit vector along a truss or a beam at one of its original nodes.
+pub(super) fn tangent(model: &Model, place: Place) -> Result<[f64; 3]> {
+    let (index, local) = place;
+    let nodes = &model.structural_elements[&index].nodes;
+    let weights = match (nodes.len(), local) {
+        (3, 0) => vec![-1.5, 2.0, -0.5],
+        (3, 1) => vec![-0.5, 0.0, 0.5],
+        (3, _) => vec![0.5, -2.0, 1.5],
+        _ => vec![-0.5, 0.5],
+    };
+    let mut along = [0.0; 3];
+    for (weight, &node) in weights.iter().zip(nodes) {
+        let x = model.node(node).expect("validated node");
+        along = std::array::from_fn(|i| along[i] + weight * x[i]);
+    }
+    direction(model, place, along)
 }
 
 /// The direction across a truss that its cross-section is aligned with (solidsections.f).
@@ -171,7 +185,7 @@ pub(super) fn tie_corners(
 }
 
 /// The nodes of the solid, in its order (gen3dfrom1d.f). `sections` are the expanded nodes of
-/// the truss at each original node.
+/// the truss or beam at each original node.
 pub(super) fn solid_nodes(spec: &StructuralSpec, sections: &[[NodeId; 8]]) -> Vec<NodeId> {
     const BRICK: [[usize; 2]; 8] = [
         [1, 0],

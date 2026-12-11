@@ -13,6 +13,9 @@ const NODES: usize = 20;
 pub enum Integration {
     Full,
     Reduced,
+    /// That of a beam with a rectangular or a circular section: 2 points along xi times 5x5 over
+    /// the cross-section (gauss3d13).
+    Beam,
 }
 
 /// Natural coordinates of the nodes: corners, then midsides 9(1-2) 10(2-3) 11(3-4) 12(4-1)
@@ -59,12 +62,43 @@ fn integration_points(integration: Integration) -> Vec<Point> {
     let rule: &[(f64, f64)] = match integration {
         Integration::Full => &[(-g3, 5.0 / 9.0), (0.0, 8.0 / 9.0), (g3, 5.0 / 9.0)],
         Integration::Reduced => &[(-g2, 1.0), (g2, 1.0)],
+        Integration::Beam => return beam_points(),
     };
     let mut points = Vec::with_capacity(rule.len().pow(3));
     for &(zeta, wz) in rule {
         for &(eta, wy) in rule {
             for &(xi, wx) in rule {
                 points.push(([xi, eta, zeta], wx * wy * wz));
+            }
+        }
+    }
+    points
+}
+
+/// gauss3d13: the points of C3D20R come first, then the others by xi, zeta and eta.
+fn beam_points() -> Vec<Point> {
+    // ccx gives eta and zeta, and through them the weights, to ten digits only.
+    const G2: f64 = 0.5773502692;
+    const RULE: [(f64, f64); 5] = [
+        (-0.9258200998, 0.197979797979797),
+        (-G2, 0.490909090909091),
+        (0.0, 0.622222222222222),
+        (G2, 0.490909090909091),
+        (0.9258200998, 0.197979797979797),
+    ];
+    let mut points = integration_points(Integration::Reduced);
+    let xis = [points[0].0[0], points[1].0[0]];
+    let own = |at: usize| at == 1 || at == 3;
+    for (point, weight) in &mut points {
+        *point = [point[0], G2.copysign(point[1]), G2.copysign(point[2])];
+        *weight = RULE[1].1 * RULE[1].1;
+    }
+    for xi in xis {
+        for (k, (zeta, along_zeta)) in RULE.into_iter().enumerate() {
+            for (j, (eta, along_eta)) in RULE.into_iter().enumerate() {
+                if !(own(j) && own(k)) {
+                    points.push(([xi, eta, zeta], along_eta * along_zeta));
+                }
             }
         }
     }
@@ -197,7 +231,7 @@ const A27: [[f64; 27]; NODES] = [
 pub fn extrapolate(integration: Integration, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     match integration {
         Integration::Full => super::extrapolate_with(&A27, at_points),
-        Integration::Reduced => {
+        Integration::Reduced | Integration::Beam => {
             let mut nodal = c3d8::extrapolate(at_points);
             super::push_midside_means(&mut nodal, ElementType::C3D20R.spec().midside_edges);
             nodal

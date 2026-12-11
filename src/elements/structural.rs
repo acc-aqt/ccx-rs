@@ -12,6 +12,7 @@ pub enum Family {
     Membrane,
     Shell,
     Truss,
+    Beam,
 }
 
 impl Family {
@@ -19,7 +20,7 @@ impl Family {
     pub fn is_2d(self) -> bool {
         match self {
             Family::PlaneStrain | Family::PlaneStress | Family::Axisymmetric => true,
-            Family::Membrane | Family::Shell | Family::Truss => false,
+            Family::Membrane | Family::Shell | Family::Truss | Family::Beam => false,
         }
     }
 }
@@ -122,9 +123,13 @@ const fn spec(
 }
 
 /// Every supported structural element type (ccx gen3dfrom2d.f, gen3dfrom1d.f).
-pub static STRUCTURAL_SPECS: [StructuralSpec; 33] = {
+pub static STRUCTURAL_SPECS: [StructuralSpec; 37] = {
     use Family::*;
     [
+        spec("B31", Beam, 2, 2, ElementType::C3D8I, 11),
+        spec("B31R", Beam, 2, 2, ElementType::C3D8R, 11),
+        spec("B32", Beam, 3, 2, ElementType::C3D20, 12),
+        spec("B32R", Beam, 3, 2, ElementType::C3D20RBeam, 12),
         spec("CAX3", Axisymmetric, 3, 3, ElementType::C3D6, 7),
         spec("CAX4", Axisymmetric, 4, 4, ElementType::C3D8, 9),
         spec("CAX4R", Axisymmetric, 4, 4, ElementType::C3D8R, 9),

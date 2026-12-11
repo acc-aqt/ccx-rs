@@ -263,7 +263,7 @@ impl DeckReader {
     /// The node and its DOF that stand for the DOF `dof` of `node` on a `*BOUNDARY`
     /// or `*CLOAD` line: the DOFs 4 to 6 of the reference node of a kinematic coupling are
     /// the DOFs 1 to 3 of its rotation node (ccx bounadd.f, forcadd.f). Those of a node of a
-    /// shell stay until the shell is expanded.
+    /// shell or beam stay until it is expanded.
     pub(super) fn loaded_dof(
         &self,
         data: &DataLine,
@@ -274,7 +274,7 @@ impl DeckReader {
             1..=3 => Ok((node, dof as Dof)),
             4..=6 => match self.model.rotation_node(node) {
                 Some(rotation) => Ok((rotation, dof as Dof - 3)),
-                None if self.shell_nodes.contains(&node) => Ok((node, dof as Dof)),
+                None if self.rotating_nodes.contains_key(&node) => Ok((node, dof as Dof)),
                 None if self.model.distributing_coupling(node).is_some() => {
                     Err(data.error(format!(
                         "unsupported degree of freedom {dof} on node {node}, the reference node \
@@ -284,7 +284,7 @@ impl DeckReader {
                 }
                 None => Err(data.error(format!(
                     "unsupported degree of freedom {dof} on node {node}, which is not the \
-                     reference node of a *COUPLING with *KINEMATIC or a node of a shell element"
+                     reference node of a *COUPLING with *KINEMATIC or a node of a shell or beam element"
                 ))),
             },
             _ => Err(data.error(format!("unsupported degree of freedom {dof}"))),
