@@ -1525,6 +1525,13 @@ fn shells_with_an_offset_match_ccx() {
 }
 
 #[test]
+fn composite_shells_match_ccx() {
+    common::assert_deck_matches_ccx("shell_composite");
+    common::assert_deck_matches_ccx("shell_composite_output_2d");
+    common::assert_deck_matches_ccx("shell_composite_nlgeom");
+}
+
+#[test]
 fn pressure_on_shells_matches_ccx() {
     common::assert_deck_matches_ccx("shell_pressure");
     common::assert_deck_matches_ccx("shell_pressure_nlgeom");
