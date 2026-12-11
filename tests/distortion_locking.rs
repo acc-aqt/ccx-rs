@@ -1,4 +1,4 @@
-//! Fast subset of the distorted-mesh and locking benchmarks (#156): the coarse meshes of
+//! Bending of C3D8I against C3D8, and a fast subset of the distorted-mesh and locking benchmarks (#156): the coarse meshes of
 //! MacNeal and Harder ("A proposed standard set of problems to test finite element accuracy",
 //! Finite Elements in Analysis and Design 1, 1985) and Cook's membrane, as decks from
 //! bench/benchmarks.py (`scripts/gen_benchmark_decks.py`), run through ccx-rs and checked
@@ -7,6 +7,8 @@
 //! type and mesh shape runs in bench/accuracy.py.
 
 mod common;
+
+use std::fmt::Write as _;
 
 /// Table 3 of the paper, tip displacement along the unit load: straight beam.
 const STRAIGHT_EXTENSION: f64 = 3.0e-5;
@@ -166,6 +168,55 @@ fn c3d20_on_a_four_by_four_cooks_membrane_is_within_two_percent() {
     let rows = &dat.block(0, "displacements (vx,vy,vz)", "C").rows;
     let deflection = rows.iter().map(|r| r.values[1]).sum::<f64>() / rows.len() as f64;
     assert_ratio("deflection at C", deflection / COOK_DEFLECTION, 1.0, 0.02);
+}
+
+/// Tip deflection over that of the Euler-Bernoulli beam of a cantilever of length 20 and unit
+/// square section, one element thick and ten long, under the end moment `E I kappa`.
+fn bent_strip_ratio(element_type: &str) -> f64 {
+    const ELEMENTS: usize = 10;
+    const LENGTH: f64 = 20.0;
+    const YOUNGS_MODULUS: f64 = 1000.0;
+    const CURVATURE: f64 = 1e-3;
+    let mut deck = String::from("*NODE\n");
+    for i in 0..=ELEMENTS {
+        let x = LENGTH * i as f64 / ELEMENTS as f64;
+        for (corner, (y, z)) in [(0, 0), (1, 0), (1, 1), (0, 1)].into_iter().enumerate() {
+            writeln!(deck, "{},{x},{y},{z}", 4 * i + corner + 1).unwrap();
+        }
+    }
+    writeln!(deck, "*ELEMENT,TYPE={element_type},ELSET=EALL").unwrap();
+    for i in 0..ELEMENTS {
+        let n = 4 * i;
+        let (near, far) = ([n + 1, n + 2, n + 3, n + 4], [n + 5, n + 6, n + 7, n + 8]);
+        let ids: Vec<String> = near.iter().chain(&far).map(ToString::to_string).collect();
+        writeln!(deck, "{},{}", i + 1, ids.join(",")).unwrap();
+    }
+    let tip = 4 * ELEMENTS;
+    // The moment E I kappa, I = 1/12, as a couple of forces on the edges z = 0 and z = 1.
+    let force = YOUNGS_MODULUS * CURVATURE / 12.0 / 2.0;
+    write!(
+        deck,
+        "*BOUNDARY\n1,1,3\n2,1,1\n2,3,3\n3,1,1\n4,1,1\n\
+         *MATERIAL,NAME=M\n*ELASTIC\n{YOUNGS_MODULUS},0.3\n\
+         *SOLID SECTION,ELSET=EALL,MATERIAL=M\n*STEP\n*STATIC\n*CLOAD\n\
+         {},1,{force}\n{},1,{force}\n{},1,-{force}\n{},1,-{force}\n*END STEP\n",
+        tip + 1,
+        tip + 2,
+        tip + 3,
+        tip + 4,
+    )
+    .unwrap();
+    let analysis = common::in_memory::succeeded(common::in_memory::solve_text("strip.inp", &deck));
+    let displacements = &analysis.steps[0].result.displacements;
+    let deflection = displacements[tip + 1][2];
+    deflection / (CURVATURE * LENGTH * LENGTH / 2.0)
+}
+
+#[test]
+fn c3d8i_bends_like_a_beam_where_c3d8_locks() {
+    assert_ratio("C3D8I", bent_strip_ratio("C3D8I"), 1.0, 0.01);
+    let locked = bent_strip_ratio("C3D8");
+    assert!(locked > 0.0 && locked < 0.5, "C3D8: ratio {locked}");
 }
 
 #[test]

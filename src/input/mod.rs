@@ -449,6 +449,7 @@ impl DeckReader {
         let mut equations = self.equations;
         requests::check_structural_output(&model, &steps, self.expanded_output)?;
         expand(&mut model, &mut equations, &mut steps)?;
+        model.add_mode_nodes();
         // ccx makes the MPCs of the ties once the cards of the first step are read
         // (CalculiX.c), so the boundary conditions of that step count as taken DOFs.
         let prescribed = steps.first().map(|step| &step.prescribed_displacements);

@@ -40,9 +40,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**131 of 643 CalculiX test decks** (20.4%) pass the gate against ccx 2.24 (132 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
+**133 of 643 CalculiX test decks** (20.7%) pass the gate against ccx 2.24 (134 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
 
-Supported: 3 of 20 analysis procedures, 15 of 68 element types and 57 of 155 keywords (50 of these items partially; 17 more keywords are accepted but have no effect).
+Supported: 3 of 20 analysis procedures, 16 of 68 element types and 57 of 155 keywords (50 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -53,10 +53,10 @@ Supported: 3 of 20 analysis procedures, 15 of 68 element types and 57 of 155 key
 | `*COMPLEX FREQUENCY` | Not supported |  | 2 | 0 |
 | `*COUPLED TEMPERATURE-DISPLACEMENT` | Not supported |  | 9 | 0 |
 | `*CRACK PROPAGATION` | Not supported |  | 5 | 0 |
-| `*DYNAMIC` | Not supported |  | 54 | 30 |
+| `*DYNAMIC` | Not supported |  | 54 | 31 |
 | `*ELECTROMAGNETICS` | Not supported |  | 3 | 0 |
 | `*FEASIBLE DIRECTION` | Not supported |  | 3 | 0 |
-| `*FREQUENCY` | Not supported |  | 90 | 13 |
+| `*FREQUENCY` | Not supported |  | 90 | 14 |
 | `*GREEN` | Not supported |  | 6 | 3 |
 | `*HEAT TRANSFER` | Not supported |  | 131 | 4 |
 | `*MODAL DYNAMIC` | Not supported |  | 19 | 0 |
@@ -70,7 +70,7 @@ Supported: 3 of 20 analysis procedures, 15 of 68 element types and 57 of 155 key
 | `*VISCO` | Partial | A quasi-static step in which \*CREEP materials creep: the data line, DIRECT and the automatic incrementation of \*STATIC in a nonlinear step, and CETOL=, the largest creep strain an increment may add beyond what the creep rate at its start gives. An increment beyond it is cut back to 0.85 CETOL over that excess of its size (da of \*CONTROLS) once it has taken four iterations (i0), and stops a DIRECT step. CETOL= must be positive on the first \*VISCO and holds for later ones, as in ccx. Loads and prescribed displacements without an amplitude act at their full values from the start of the step, as in ccx; \*STEP, AMPLITUDE=RAMP, which would ramp them, is an error. NLGEOM on the card does nothing: ccx 2.24 does not know the parameter there (viscos.f reads SOLVER=, DIRECT and CETOL=), warns and runs the step with the kinematics of its \*STEP card, and so does ccx-rs, with a warning. CETOL limits only creep on isotropic \*ELASTIC: creep on orthotropic \*ELASTIC adds nothing to the criterion, as in ccx. The materials of a \*VISCO step must be ones a deck compares with ccx 2.24 in such a step: \*CREEP materials, linear elastic ones (a deck with only those and without NLGEOM solves the step as a linear static step, as ccx does) and, under NLGEOM, \*PLASTIC without \*CREEP on isotropic \*ELASTIC. Any other material law in a \*VISCO step is an error naming the material and the step (\*DEFORMATION PLASTICITY, \*HYPERELASTIC, \*HYPERFOAM, \*MOHR COULOMB, \*USER MATERIAL, \*PLASTIC without \*CREEP on orthotropic \*ELASTIC, and \*PLASTIC without \*CREEP on isotropic \*ELASTIC without NLGEOM, where ccx sizes the increments by a creep strain it never set). Negative minimum or maximum increments are not supported. | 7 | — |
 
 <details>
-<summary>Element types: 15 of 68 supported</summary>
+<summary>Element types: 16 of 68 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -87,7 +87,7 @@ Supported: 3 of 20 analysis procedures, 15 of 68 element types and 57 of 155 key
 | `C3D4` | Supported |  | 0 | — |
 | `C3D6` | Supported |  | 2 | — |
 | `C3D8` | Supported |  | 97 | — |
-| `C3D8I` | Not supported |  | 5 | 2 |
+| `C3D8I` | Supported | The linear brick with incompatible modes, in linear and NLGEOM steps. As in ccx each element gets three more nodes at its centre, numbered after all others, whose displacements are nine more unknowns of the system; they carry no load and are not written to the .dat and .frd. | 5 | — |
 | `C3D8R` | Supported |  | 4 | — |
 | `CAX3` | Not supported |  | 0 | 0 |
 | `CAX4` | Not supported |  | 0 | 0 |
@@ -199,7 +199,7 @@ Supported: 3 of 20 analysis procedures, 15 of 68 element types and 57 of 155 key
 | `*DISTRIBUTIONTABLE` † | Not supported |  | 0 | 0 |
 | `*DLOAD` | Partial | Uniform face pressure Pn (on elements, element sets or surfaces), PnNP with the pressure given by a \*BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. Under NLGEOM a pressure Pn follows the deformed face as in ccx's static steps: it acts on the geometry of the previous iteration and adds nothing to the tangent stiffness. A nonlinear step takes no PnNP or CENTRIF loads (a CENTRIF load removed by OP=NEW ramps down over the step that removes it and stops counting after it) and no AMPLITUDE= on GRAV, CENTRIF or BX/BY/BZ (\*STEP, AMPLITUDE=STEP applies their full value from the first increment). No NEWTON, non-uniform (user subroutine) or edge loads. | 159 | — |
 | `*DSLOAD` | Partial | Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=; under NLGEOM it follows the deformed faces, as \*DLOAD Pn does. No PnNU or other labels, TIME DELAY, LOAD CASE, SECTOR, SUBMODEL, STEP or DATASET. | 4 | — |
-| `*DYNAMIC` | Not supported |  | 54 | 30 |
+| `*DYNAMIC` | Not supported |  | 54 | 31 |
 | `*EL FILE` | Partial | Outputs S, E, ERR, NOE, PEEQ, PE, CEEQ and SDV, with GLOBAL= and FREQUENCY=. POSITION= is accepted with a warning and has no effect whatever its value, as in ccx 2.24, which does not know the parameter and writes values at the nodes in any case. PEEQ is the equivalent plastic strain, a scalar (creep strain included), as in ccx, which writes its PEEQ for PE and CEEQ; in a deck without a plastic or creep material the request is dropped with a warning, as in ccx. SDV is the state variables of the material laws in ccx's number and order, extrapolated to the nodes like the stress; as in ccx every node gets as many as the material of the deck with the most has (the largest \*DEPVAR, 60 with the user material SINGLE_CRYSTAL and 24 with SINGLE_CRYSTAL_CREEP, 20 with \*PLASTIC or \*CREEP on orthotropic \*ELASTIC, 14 with \*CREEP and 13 with \*PLASTIC on isotropic \*ELASTIC, 7 with \*MOHR COULOMB, 1 with \*DEFORMATION PLASTICITY), with zeros where a law has fewer. OUTPUT=3D or 2D as on \*NODE FILE. No NSET or TIME POINTS. | 140 | — |
 | `*EL PRINT` | Partial | Outputs S, E, PEEQ, PE, CEEQ, SDV, COORD, CENT and ELSE, with ELSET=, TOTALS=, GLOBAL= and FREQUENCY=. SDV is the state variables of the material laws on one line per integration point, as many as on \*EL FILE and always in global axes, as in ccx. PEEQ is the equivalent plastic strain, a scalar (creep strain included), as in ccx, which writes its PEEQ for PE and CEEQ; in a deck without a plastic or creep material the request is dropped with a warning, as in ccx. ELSE is the internal energy of each element: the work of the stress on the mechanical strain per reference volume, summed over the increments by the trapezoidal rule as in ccx (resultsmech.f), integrated over the element; a linear step counts from the undeformed state. TOTALS=YES adds the total over the set and TOTALS=ONLY prints the total alone; as in ccx only ELSE has a total, and the other outputs print the same with any TOTALS. As in ccx a nonlinear step after the first step cannot be the first to request ELSE or ENER. ENER is that energy per reference volume at each integration point, for linear elastic material (\*ELASTIC of any TYPE), in steps that do not iterate and in nonlinear steps (NLGEOM). No ENER with another material law or for a material without one, no ELKE, EVOL, EMAS, EBHE or other outputs, and no TIME POINTS. | 183 | — |
 | `*ELASTIC` | Partial | All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature; as in ccx, constants 11-16 missing from the second ANISO line read as 0. As in ccx an \*ELASTIC after another card that gave the material a law (\*PLASTIC, \*USER MATERIAL, ...) replaces that law by linear elasticity, while the output keeps what the replaced card added: PEEQ and its number of state variables in SDV are still written, as zeros. No temperature tables. | 476 | — |
@@ -219,7 +219,7 @@ Supported: 3 of 20 analysis procedures, 15 of 68 element types and 57 of 155 key
 | `*FILTER` | Not supported |  | 14 | 0 |
 | `*FLUID CONSTANTS` | Accepted (no effect) | Only used by fluid and network analyses, which ccx-rs does not support. | 115 | — |
 | `*FLUID SECTION` | Not supported |  | 105 | 0 |
-| `*FREQUENCY` | Not supported |  | 90 | 13 |
+| `*FREQUENCY` | Not supported |  | 90 | 14 |
 | `*FRICTION` | Partial | Under a \*SURFACE INTERACTION, before the first step: a positive friction coefficient and the stick slope, the shear stress per tangential displacement of a contact point that sticks. A contact point (a slave integration point of a surface-to-surface pair, a slave node of a node-to-surface pair) sticks while its shear stress is below the friction coefficient times its pressure and slides at that stress from there (Coulomb friction, ccx springforc_f2f.f and springforc_n2f.f). With PRESSURE-OVERCLOSURE=TIED the surfaces never slide and the coefficient is not used. In a step only after a \*CHANGE FRICTION card, which it then belongs to. As in ccx the last line of the card counts. No stick slope that is not positive (ccx then takes half the first constant of the first material), and not for \*TIE. | 34 | — |
 | `*GAP` | Not supported |  | 2 | 0 |
 | `*GAP CONDUCTANCE` | Not supported |  | 3 | 0 |

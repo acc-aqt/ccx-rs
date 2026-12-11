@@ -8,7 +8,7 @@ use crate::contact;
 use crate::elements;
 use crate::error_estimator;
 use crate::material;
-use crate::model::{Model, Step, to_local};
+use crate::model::{Element, Model, Step, to_local};
 
 /// The `.frd` file being built: header and mesh first, then per-step result blocks.
 pub struct FrdWriter {
@@ -29,7 +29,7 @@ impl FrdWriter {
     pub fn new(model: &Model, heading: &[String]) -> Self {
         let mut used = vec![false; model.nodes.len()];
         for element in &model.elements {
-            for &node in &element.nodes {
+            for &node in element.mesh_nodes() {
                 used[node] = true;
             }
         }
@@ -112,8 +112,9 @@ impl FrdWriter {
 
     /// Appends ccx's output event for a run that stops without converging (storeresidual.f):
     /// the last iterate (DISP) and its residual forces (FORC) of increment `increment` of step
-    /// `step_number`, at the total time the attempt aimed at, written for every defined node, or in a deck with
-    /// structural elements for the nodes of the other output events.
+    /// `step_number`, at the total time the attempt aimed at, written for every node but the
+    /// mode nodes of the elements, or in a deck with structural elements for the nodes of the
+    /// other output events.
     /// The file is then left as [`FrdWriter::stop`] leaves it.
     pub fn write_unconverged(
         &mut self,
@@ -126,9 +127,11 @@ impl FrdWriter {
         self.kode += 1;
         self.increment = increment;
         if model.structural_elements.is_empty() {
-            self.used_nodes = (0..model.nodes.len())
-                .filter(|&node| model.node(node).is_some())
-                .collect();
+            let mut written: Vec<bool> = model.nodes.iter().map(Option::is_some).collect();
+            for &node in model.elements.iter().flat_map(Element::mode_nodes) {
+                written[node] = false;
+            }
+            self.used_nodes = (0..written.len()).filter(|&n| written[n]).collect();
         }
         self.write_vector_block(step_number, time, "DISP", 'D', displacements);
         self.write_vector_block(step_number, time, "FORC", 'F', residual);

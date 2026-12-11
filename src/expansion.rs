@@ -137,11 +137,8 @@ fn number_expanded_nodes(model: &mut Model) -> Result<()> {
     let mut expanded = BTreeMap::new();
     for (node, thickness) in thicknesses {
         let [x, y, _] = model.node(node).expect("validated node");
-        let first = model.nodes.len();
-        for z in [-0.5 * thickness, 0.0, 0.5 * thickness] {
-            model.nodes.push(Some([x, y, z]));
-        }
-        expanded.insert(node, [first, first + 1, first + 2]);
+        let layers = [-0.5 * thickness, 0.0, 0.5 * thickness];
+        expanded.insert(node, layers.map(|z| model.add_node([x, y, z])));
     }
     for element in model.structural_elements.values_mut() {
         element.expanded = element.nodes.iter().map(|node| expanded[node]).collect();

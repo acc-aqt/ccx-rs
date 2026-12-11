@@ -35,7 +35,7 @@ pub(crate) fn couple_kinematically(
     card: &KinematicCard,
 ) -> Result<(), String> {
     let reference = card.reference;
-    let rotation = new_node(model, input_position(model, reference));
+    let rotation = model.add_node(input_position(model, reference));
     let follows = |node, dof| RigidMpc {
         reference,
         rotation,
@@ -45,7 +45,7 @@ pub(crate) fn couple_kinematically(
     let mut duplicates = Vec::new();
     if card.orientation.is_some() {
         for &node in &card.nodes {
-            let duplicate = new_node(model, input_position(model, node));
+            let duplicate = model.add_node(input_position(model, node));
             for dof in 1..=3 {
                 fix_rigidly(model, equations, follows(duplicate, dof))?;
             }
@@ -110,12 +110,6 @@ fn local_link(
         ]
     });
     Some(Equation::homogeneous(terms.collect()))
-}
-
-/// A node that is not in the deck, with the next free number (ccx: nk+1).
-fn new_node(model: &mut Model, at: [f64; 3]) -> NodeId {
-    model.nodes.push(Some(at));
-    model.nodes.len() - 1
 }
 
 #[cfg(test)]

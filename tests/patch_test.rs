@@ -1,4 +1,4 @@
-//! C3D8 and C3D8R patch test: a distorted 2x2x2 mesh of the unit cube under uniaxial tension must
+//! C3D8, C3D8R and C3D8I patch test: a distorted 2x2x2 mesh of the unit cube under uniaxial tension must
 //! reproduce the exact linear displacement field (constant strain) of elasticity theory,
 //! and the exact constant stress and strain at every integration point.
 
@@ -68,4 +68,14 @@ fn distorted_c3d8r_patch_reproduces_uniaxial_strain_without_poisson_coupling() {
 #[test]
 fn distorted_c3d8r_patch_reproduces_uniaxial_strain_with_poisson_contraction() {
     assert_hex_patch("C3D8R", 1, 0.3);
+}
+
+#[test]
+fn distorted_c3d8i_patch_reproduces_uniaxial_strain_without_poisson_coupling() {
+    assert_hex_patch("C3D8I", 8, 0.0);
+}
+
+#[test]
+fn distorted_c3d8i_patch_reproduces_uniaxial_strain_with_poisson_contraction() {
+    assert_hex_patch("C3D8I", 8, 0.3);
 }

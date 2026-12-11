@@ -193,6 +193,18 @@ fn nlgeom_decks_take_the_attempts_and_iterations_of_ccx() {
     }
 }
 
+#[test]
+fn the_nlgeom_deck_of_c3d8i_takes_the_attempts_and_iterations_of_ccx() {
+    let run = common::run_suite_deck("dloadlinI");
+    let actual = common::sta::parse(&run.sta_text()).unwrap_or_else(|e| panic!("ccx-rs .sta: {e}"));
+    let reference = reference_attempts("dloadlinI");
+    assert!(
+        actual == reference,
+        "{}",
+        common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+    );
+}
+
 /// The decks of the user materials UNDO_NLGEOM_LIN_ISO_EL and UNDO_NLGEOM_LIN_EL, and of
 /// `*ELASTIC` after a `*USER MATERIAL` without constants. The tangent of the two laws is not
 /// the derivative of their stress, and UNDO_NLGEOM_LIN_EL gives no stress in the linear first

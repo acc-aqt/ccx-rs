@@ -111,6 +111,9 @@ note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature;
 partial = true
 note = "TYPE= one of the supported element types, with ELSET=. No PARENT=. Plane strain elements (CPE3, CPE4, CPE4R, CPE6, CPE8, CPE8R) must lie in the plane z=0 and are expanded into solid elements and MPCs as in ccx (gen3delem.f), with ccx's numbers for the expanded nodes. So far they need OUTPUT=3D on a *NODE FILE or *EL FILE of the first step. Errors in a deck with them: *DLOAD or *SURFACE on them, different thicknesses at a node, a node shared with a solid element, an *ORIENTATION on their section, a *TRANSFORM on their nodes, the stress error estimate in the .frd, and *CONTACT PAIR, *TIE, *COUPLING, *MPC, *RIGID BODY or DCOUP3D anywhere in the deck."
 
+[items."C3D8I"]
+note = "The linear brick with incompatible modes, in linear and NLGEOM steps. As in ccx each element gets three more nodes at its centre, numbered after all others, whose displacements are nine more unknowns of the system; they carry no load and are not written to the .dat and .frd."
+
 [items."DCOUP3D"]
 note = "The one-node element that names the reference node of a *DISTRIBUTING COUPLING: it has no stiffness, needs no *SOLID SECTION (one is accepted) and is not written to the .frd, as in ccx. A set that holds one is taken by *SOLID SECTION and *DISTRIBUTING COUPLING only."
 
