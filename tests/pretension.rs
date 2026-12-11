@@ -78,7 +78,17 @@ fn a_section_that_is_not_supported_is_an_error() {
     assert_rejected(&with(",NODE=20", ""), &["NODE"]);
     assert_rejected(&with(",NODE=20", ",NODE=99"), &["NODE=99", "not defined"]);
     assert_rejected(&with("SURFACE=S,", "SURFACE=T,"), &["surface T"]);
-    assert_rejected(&with("SURFACE=S,", "ELEMENT=1,"), &["ELEMENT"]);
+    assert_rejected(&with("SURFACE=S,", "ELEMENT=1,"), &["element 1", "B31"]);
+    assert_rejected(
+        &with("SURFACE=S,", "ELEMENT=EALL,"),
+        &["EALL", "one element"],
+    );
+    assert_rejected(&with(",NODE=20", ",NODE=NALL"), &["NALL", "one node"]);
+    assert_rejected(
+        &with("SURFACE=S,", "SURFACE=S,ELEMENT=1,"),
+        &["SURFACE", "ELEMENT"],
+    );
+    assert_rejected(&with("SURFACE=S,", ""), &["SURFACE", "ELEMENT"]);
     assert_rejected(
         &with("*STEP\n", "*STEP\n*PRE-TENSION SECTION,SURFACE=S,NODE=20\n"),
         &["*PRE-TENSION SECTION must be placed before the first *STEP"],

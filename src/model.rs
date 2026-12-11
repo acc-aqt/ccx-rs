@@ -702,6 +702,22 @@ impl Model {
         self.element_index.contains_key(&id) || self.coupling_elements.contains_key(&id)
     }
 
+    /// Takes the element `id` out of the model and its element sets; the elements after it
+    /// move up by one place. Returns its place.
+    pub fn remove_element(&mut self, id: ElementId) -> Option<usize> {
+        let index = self.element_index.remove(&id)?;
+        self.elements.remove(index);
+        for place in self.element_index.values_mut() {
+            *place -= usize::from(*place > index);
+        }
+        self.structural_elements =
+            shift_after(std::mem::take(&mut self.structural_elements), index);
+        for members in self.element_sets.values_mut() {
+            members.retain(|&member| member != id);
+        }
+        Some(index)
+    }
+
     /// Whether the deck has an axisymmetric element, which makes loads, plane sections and
     /// reaction forces those of a wedge ([`CIRCLE_TO_WEDGE`]).
     pub fn axisymmetric(&self) -> bool {
@@ -807,6 +823,17 @@ pub fn to_global(axes: &Axes, local: [f64; 3]) -> [f64; 3] {
 /// Components of the global vector `global` along the columns of `axes`.
 pub fn to_local(axes: &Axes, global: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|j| (0..3).map(|i| axes[i][j] * global[i]).sum())
+}
+
+/// A map by element place without the element at `removed`, the places after it moved up by
+/// one ([`Model::remove_element`]).
+pub fn shift_after<V, M>(map: impl IntoIterator<Item = (usize, V)>, removed: usize) -> M
+where
+    M: FromIterator<(usize, V)>,
+{
+    let kept = map.into_iter().filter(|&(index, _)| index != removed);
+    kept.map(|(index, value)| (index - usize::from(index > removed), value))
+        .collect()
 }
 
 /// A displacement DOF: 1, 2 or 3 (x, y, z).
