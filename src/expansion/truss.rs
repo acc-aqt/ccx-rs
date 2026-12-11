@@ -8,7 +8,7 @@ use crate::constraints::Equations;
 use crate::elements::{Family, StructuralSpec};
 use crate::error::{Error, Result};
 use crate::material::{cross, dot};
-use crate::model::{Model, NodeId};
+use crate::model::{ElementId, Model, NodeId};
 
 /// The expanded nodes of an original node: the corners of the cross-section, which come
 /// first, and then the middles of its edges.
@@ -36,6 +36,8 @@ const SMALLEST_TANGENT: f64 = 1e-10;
 /// The cross-section of a truss at one of its original nodes.
 pub(super) struct CrossSection {
     pub(super) place: Place,
+    /// The id of the truss.
+    pub(super) element: ElementId,
     node: NodeId,
     tangent: [f64; 3],
     /// The directions of its edges.
@@ -57,6 +59,7 @@ impl CrossSection {
         let second = direction(model, place, cross(tangent, across))?;
         Ok(Self {
             place,
+            element: model.elements[index].id,
             node: element.nodes[local],
             tangent,
             edges: [cross(second, tangent), second],

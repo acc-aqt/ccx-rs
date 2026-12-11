@@ -399,8 +399,9 @@ struct DeckReader {
     changing: Option<usize>,
     /// The last `*COUPLING` card, until the card after it is read.
     coupling: Option<couplings::CouplingCard>,
-    /// The thickness that `*NODAL THICKNESS` gives nodes.
-    nodal_thickness: HashMap<NodeId, f64>,
+    /// The thicknesses that `*NODAL THICKNESS` gives nodes: the first and the second one, for
+    /// beams.
+    nodal_thickness: HashMap<NodeId, (f64, Option<f64>)>,
     /// The elements, by index, whose section has `NODAL THICKNESS`, with the section's card.
     with_nodal_thickness: BTreeMap<usize, Rc<Card>>,
     /// The nodes of the shell and beam elements, which have the DOFs 4 to 6, each with the

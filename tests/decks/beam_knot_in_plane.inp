@@ -1,0 +1,39 @@
+** Test objective: a knot of B31 elements of different sections that stretches in a plane.
+** The joint, node 2, lies at z = 0: the plane of the sections there holds the unused nodes of
+** the B31 sections, which ccx leaves at the origin, so ccx 2.24 takes a KNOT2, which stretches
+** the sections by a factor in each of two directions.
+*NODE,NSET=N
+1,0,0,-1
+2,0,0,0
+3,0,0,1
+*ELEMENT,TYPE=B31,ELSET=E1
+1,1,2
+*ELEMENT,TYPE=B31,ELSET=E2
+2,2,3
+*ELSET,ELSET=E
+E1,E2
+*BOUNDARY
+1,1,6
+*MATERIAL,NAME=M
+*ELASTIC,TYPE=ENGINEERING CONSTANTS
+1e5,1e5,1e5,.1,.4,.1,3e4,3e4
+3e4
+*BEAM SECTION,ELSET=E1,MATERIAL=M,SECTION=RECT
+.3,.3
+1.,0.,0.
+*BEAM SECTION,ELSET=E2,MATERIAL=M,SECTION=RECT
+.2,.25
+1.,0.,0.
+*STEP
+*STATIC
+*CLOAD
+3,3,100.
+*NODE PRINT,NSET=N
+U
+*EL PRINT,ELSET=E
+S
+*NODE FILE
+U
+*EL FILE
+S
+*END STEP
