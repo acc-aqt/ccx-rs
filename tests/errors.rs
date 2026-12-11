@@ -523,15 +523,15 @@ fn a_user_material_whose_name_selects_no_built_in_law_names_the_material_and_its
 #[test]
 fn a_user_material_selecting_a_built_in_law_ccx_rs_lacks_names_the_law() {
     let mesh = mesh_with_material(
-        "COMPRESSION_ONLY_1",
+        "ELASTIC_FIBER_1",
         "*USER MATERIAL,CONSTANTS=2\n210000.,0.3\n",
     );
     let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
     assert_fails_with(
         solve_text("umat.inp", &deck),
         &[
-            "user material COMPRESSION_ONLY_1",
-            "built-in law COMPRESSION_ONLY is not supported",
+            "user material ELASTIC_FIBER_1",
+            "built-in law ELASTIC_FIBER is not supported",
             "line 13",
         ],
     );
