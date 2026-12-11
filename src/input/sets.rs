@@ -111,6 +111,7 @@ impl DeckReader {
                     spec,
                     nodes: nodes.clone(),
                     thickness: vec![thickness; node_count],
+                    second_thickness: Vec::new(),
                     offset: 0.0,
                     orientation: None,
                     beam: None,

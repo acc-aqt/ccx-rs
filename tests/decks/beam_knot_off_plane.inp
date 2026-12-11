@@ -1,0 +1,38 @@
+** Test objective: a knot of B31 elements of different sections that stretches alike in all
+** directions. The deck of beam_knot_in_plane moved by 1 along z: the unused nodes of the B31
+** sections at the origin lie off the plane of the joint, so ccx 2.24 takes a KNOT1.
+*NODE,NSET=N
+1,0,0,0
+2,0,0,1
+3,0,0,2
+*ELEMENT,TYPE=B31,ELSET=E1
+1,1,2
+*ELEMENT,TYPE=B31,ELSET=E2
+2,2,3
+*ELSET,ELSET=E
+E1,E2
+*BOUNDARY
+1,1,6
+*MATERIAL,NAME=M
+*ELASTIC,TYPE=ENGINEERING CONSTANTS
+1e5,1e5,1e5,.1,.4,.1,3e4,3e4
+3e4
+*BEAM SECTION,ELSET=E1,MATERIAL=M,SECTION=RECT
+.3,.3
+1.,0.,0.
+*BEAM SECTION,ELSET=E2,MATERIAL=M,SECTION=RECT
+.2,.25
+1.,0.,0.
+*STEP
+*STATIC
+*CLOAD
+3,3,100.
+*NODE PRINT,NSET=N
+U
+*EL PRINT,ELSET=E
+S
+*NODE FILE
+U
+*EL FILE
+S
+*END STEP

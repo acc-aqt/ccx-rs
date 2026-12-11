@@ -1,9 +1,9 @@
-//! The knots of shells that do not share expanded nodes (ccx gen3dnor.f).
+//! The knots of shells and beams that do not share expanded nodes (ccx gen3dnor.f).
 
 use std::collections::BTreeMap;
 
 use super::add_mpc;
-use crate::constraints::{Equations, KnotNodes, tie_to_knot};
+use crate::constraints::{Equations, KnotNodes, Stretch, tie_to_knot};
 use crate::error::{Error, Result};
 use crate::model::{Dof, Model, NodeId, Step};
 
@@ -19,6 +19,7 @@ pub(super) type Knots = BTreeMap<NodeId, Knot>;
 
 pub(super) struct Knot {
     nodes: KnotNodes,
+    stretch: Stretch,
     /// The expanded nodes that the knot ties, also those that no solid uses.
     tied: Vec<NodeId>,
     /// The direction of the line that all of them lie on, if they do: the knot must not turn
@@ -28,13 +29,19 @@ pub(super) struct Knot {
 
 impl Knot {
     /// Makes the nodes of a knot that ties the nodes `tied` to `original`, after which ccx
-    /// has one for each of `tied` that holds the constant of its MPCs.
+    /// has one for each of `tied` that holds the constant of its MPCs. How the knot stretches
+    /// depends on whether beams meet there and on where `tied` lie.
     pub(super) fn add_nodes(
         model: &mut Model,
         original: NodeId,
         tied: Vec<NodeId>,
         line: Option<[f64; 3]>,
+        with_beams: bool,
     ) -> Self {
+        let points: Vec<[f64; 3]> = (tied.iter())
+            .map(|&node| model.node(node).expect("an expanded node"))
+            .collect();
+        let stretch = Stretch::of(&points, with_beams);
         let rotation = model.add_node([0.0; 3]);
         let expansion = model.add_node([0.0; 3]);
         for _ in &tied {
@@ -45,7 +52,12 @@ impl Knot {
             rotation,
             expansion,
         };
-        Self { nodes, tied, line }
+        Self {
+            nodes,
+            stretch,
+            tied,
+            line,
+        }
     }
 }
 
@@ -77,7 +89,7 @@ pub(super) fn tie(
 ) -> Result<()> {
     for knot in knots.values() {
         for &node in &knot.tied {
-            tie_to_knot(model, equations, knot.nodes, node).map_err(Error::Model)?;
+            tie_to_knot(model, equations, knot.nodes, knot.stretch, node).map_err(Error::Model)?;
         }
         if let Some(line) = knot.line {
             hold_about(equations, knot.nodes.rotation, line, steps)?;
