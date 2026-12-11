@@ -257,6 +257,11 @@ impl DeckReader {
                     }
                     pressed
                 }
+                (Some(None), DloadTarget::Elements(ids))
+                    if label == "P" && ids.iter().any(|&id| self.is_shell(id)) =>
+                {
+                    self.pressed_shells(data, &ids)?
+                }
                 // On a surface the face comes from the surface; a digit after P is ignored (ccx dloads.f).
                 (Some(_), DloadTarget::Surface(faces)) => faces,
                 _ => return Err(data.error(format!("unsupported *DLOAD label {label}"))),
@@ -534,6 +539,29 @@ impl DeckReader {
             }
         }
         Ok(faces)
+    }
+
+    /// The faces of the solids that a pressure P on shells acts on: their bottoms, so that it
+    /// pushes along the normal (ccx dloads.f).
+    fn pressed_shells(
+        &self,
+        data: &DataLine,
+        ids: &[ElementId],
+    ) -> Result<Vec<(ElementId, usize)>> {
+        // ccx takes every element of a set to be of the kind of the first one.
+        if let Some(id) = ids.iter().find(|&&id| !self.is_shell(id)) {
+            return Err(data.error(format!(
+                "a pressure P on {}, which holds shell elements, is not supported on its other \
+                 element {id}",
+                data.field(0)
+            )));
+        }
+        Ok(ids.iter().map(|&id| (id, 1)).collect())
+    }
+
+    fn is_shell(&self, id: ElementId) -> bool {
+        let element = self.model.structural_element(id);
+        element.is_some_and(|element| element.spec.family == Family::Shell)
     }
 
     /// Field 1 of a CENTRIF line, which must not name structural elements other than

@@ -192,10 +192,14 @@ fn assert_rejected(deck: &str, needles: &[&str]) {
 fn options_of_the_section_that_are_not_supported_are_errors() {
     let with =
         |option: &str| square().replace("MATERIAL=M\n0.1", &format!("MATERIAL=M,{option}\n0.1"));
-    assert_rejected(&with("ORIENTATION=O"), &["*SHELLSECTION", "ORIENTATION"]);
+    assert_rejected(&with("ORIENTATION=O"), &["orientation O is not defined"]);
+    let distributed = with("ORIENTATION=O").replace(
+        "*MATERIAL,",
+        "*DISTRIBUTION,NAME=D\n,1,0,0,0,1,0\n1,0,1,0,1,0,0\n*ORIENTATION,NAME=O\nD\n*MATERIAL,",
+    );
+    assert_rejected(&distributed, &["orientation O", "*DISTRIBUTION", "line"]);
     assert_rejected(&with("COMPOSITE"), &["*SHELLSECTION", "COMPOSITE"]);
-    assert_rejected(&with("OFFSET=0.5"), &["*SHELL SECTION", "OFFSET=0.5"]);
-    assert!(solve_text("shell.inp", &with("OFFSET=0.")).is_ok());
+    assert_rejected(&with("OFFSET=X"), &["OFFSET=X is not a number"]);
     for data in ["", "0.\n", "-1.\n", "0.1,3\n", "0.1\n0.2\n"] {
         let deck = square().replace("MATERIAL=M\n0.1\n", &format!("MATERIAL=M\n{data}"));
         assert_rejected(&deck, &["line", "thickness"]);
@@ -272,16 +276,28 @@ fn rotations_and_moments_at_nodes_without_rotations_are_errors() {
 
 #[test]
 fn loads_and_surfaces_on_shells_are_errors() {
-    for card in [
-        "*DLOAD\nEALL,P,1.",
-        "*DLOAD\nEALL,P1,1.",
-        "*DLOAD\nEALL,GRAV,1.,0,0,1",
-    ] {
+    for card in ["*DLOAD\nEALL,P1,1.", "*DLOAD\nEALL,GRAV,1.,0,0,1"] {
         let deck = square().replace("*STATIC\n", &format!("*STATIC\n{card}\n"));
         assert_rejected(&deck, &["line"]);
     }
     let deck = square().replace("*MATERIAL", "*SURFACE,NAME=S\nEALL,S1\n*MATERIAL");
     assert_rejected(&deck, &["surface on the S4 element 1"]);
+}
+
+#[test]
+fn a_pressure_on_shells_and_other_elements_is_an_error() {
+    let deck = square()
+        .replace(
+            "*NSET,NSET=LOWER",
+            "*NODE\n11,5,0,0\n12,6,0,0\n13,5,1,0\n*NSET,NSET=LOWER",
+        )
+        .replace(
+            "*SHELL SECTION",
+            "*ELEMENT,TYPE=M3D3,ELSET=SKIN\n2,11,12,13\n*ELSET,ELSET=BOTH\nEALL,SKIN\n\
+             *MEMBRANE SECTION,ELSET=SKIN,MATERIAL=M\n1.\n*SHELL SECTION",
+        )
+        .replace("*STATIC\n", "*STATIC\n*DLOAD\nBOTH,P,1.\n");
+    assert_rejected(&deck, &["pressure P on BOTH", "element 2"]);
 }
 
 #[test]

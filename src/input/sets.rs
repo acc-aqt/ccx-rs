@@ -108,6 +108,8 @@ impl DeckReader {
                     spec,
                     nodes: nodes.clone(),
                     thickness: vec![thickness; node_count],
+                    offset: 0.0,
+                    orientation: None,
                     expanded: ExpandedNodes::Layers(Vec::new()),
                 };
                 let index = self.model.elements.len();

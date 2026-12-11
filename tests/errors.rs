@@ -256,7 +256,8 @@ fn solid_section_with_undefined_orientation_fails() {
     assert_fails_with(solve_text("noori.inp", &deck), &["OR9", "line 15"]);
 }
 
-/// A cylindrical orientation is for a `*COUPLING` only (tests/kinematic_coupling.rs).
+/// A cylindrical orientation is for a `*COUPLING` (tests/kinematic_coupling.rs) and a
+/// `*SHELL SECTION` only.
 #[test]
 fn cylindrical_orientation_of_a_material_is_rejected_as_unsupported() {
     let deck = MESH.replace(",MATERIAL=STEEL", ",MATERIAL=STEEL,ORIENTATION=CYL")

@@ -86,10 +86,10 @@ impl StructuralSpec {
         self.sample(coords, at).normal
     }
 
-    /// The vector normal to the element where its local coordinates are zero, of any length: at
-    /// the centre of a quadrilateral, at the first node of a triangle. `coords` are those of the original nodes.
-    pub fn normal_at_origin(&self, coords: &[[f64; 3]]) -> [f64; 3] {
-        self.sample(coords, [0.0, 0.0]).normal
+    /// The element where its local coordinates are zero: at the centre of a quadrilateral, at
+    /// the first node of a triangle. `coords` are those of the original nodes.
+    pub fn at_origin(&self, coords: &[[f64; 3]]) -> FaceSample {
+        self.sample(coords, [0.0, 0.0])
     }
 
     fn sample(&self, coords: &[[f64; 3]], at: [f64; 2]) -> FaceSample {

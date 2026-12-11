@@ -72,7 +72,7 @@ impl DeckReader {
         }
         let orientation = match card.param("ORIENTATION") {
             None => None,
-            Some(name) => Some(self.coupling_orientation(card, name)?),
+            Some(name) => Some(self.named_axes(card, name, "a *COUPLING")?),
         };
         let oriented_in_nonlinear_step = orientation.is_some().then(|| {
             card.error(format!(
@@ -90,9 +90,10 @@ impl DeckReader {
         Ok(())
     }
 
-    /// The local axes the orientation `name` gives a coupling (ccx keeps the points a and b
-    /// of the card, for a rectangular system after its extra rotation: orientations.f).
-    fn coupling_orientation(&self, card: &Card, name: &str) -> Result<Transform> {
+    /// The local axes of the orientation `name` that `user` names on its card (ccx keeps the
+    /// points a and b of the `*ORIENTATION`, for a rectangular system after its extra rotation:
+    /// orientations.f).
+    pub(super) fn named_axes(&self, card: &Card, name: &str, user: &str) -> Result<Transform> {
         let model = &self.model;
         if let Some(system) = model
             .cylindrical_orientations
@@ -111,7 +112,7 @@ impl DeckReader {
             system.ok_or_else(|| card.error(format!("orientation {name} is not defined")))?;
         if systems.next().is_some() {
             return Err(card.error(format!(
-                "orientation {name} uses a *DISTRIBUTION, which is not supported for a *COUPLING"
+                "orientation {name} uses a *DISTRIBUTION, which is not supported for {user}"
             )));
         }
         Ok(Transform {
