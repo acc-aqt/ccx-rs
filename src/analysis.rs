@@ -9,6 +9,7 @@ use crate::elements::{
     self, BodyForce, ElementState, ElementStiffness, Evaluation, Kinematics, PointState, Rotation,
 };
 use crate::error::{Error, Result};
+use crate::expansion::original_results;
 use crate::input::Deck;
 use crate::material::{self, Axes, ElasticityMatrix, LinearElastic, Response, Time};
 use crate::model::{
@@ -200,7 +201,7 @@ pub fn run_steps(
                                 number,
                                 increment: inc.number,
                                 total_time: inc.total_time,
-                                result: inc.result,
+                                result: original_results(&deck.model, inc.result),
                             };
                             StepEvent::Increment(StepOutcome { step, solved })
                         }
@@ -217,7 +218,7 @@ pub fn run_steps(
                 number,
                 increment: 1,
                 total_time: total_time + step.time_period,
-                result,
+                result: original_results(&deck.model, result),
             };
             on_event(StepEvent::Increment(StepOutcome { step, solved }))?;
             on_event(StepEvent::Attempt(Attempt {

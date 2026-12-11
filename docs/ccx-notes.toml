@@ -97,7 +97,7 @@ note = "Uniform pressure P on an element-face surface, with OP= and AMPLITUDE=; 
 
 [items."*EL FILE"]
 partial = true
-note = "Outputs S, E, ERR, NOE, PEEQ, PE, CEEQ and SDV, with GLOBAL= and FREQUENCY=. POSITION= is accepted with a warning and has no effect whatever its value, as in ccx 2.24, which does not know the parameter and writes values at the nodes in any case. PEEQ is the equivalent plastic strain, a scalar (creep strain included), as in ccx, which writes its PEEQ for PE and CEEQ; in a deck without a plastic or creep material the request is dropped with a warning, as in ccx. SDV is the state variables of the material laws in ccx's number and order, extrapolated to the nodes like the stress; as in ccx every node gets as many as the material of the deck with the most has (the largest *DEPVAR, 60 with the user material SINGLE_CRYSTAL and 24 with SINGLE_CRYSTAL_CREEP, 20 with *PLASTIC or *CREEP on orthotropic *ELASTIC, 14 with *CREEP and 13 with *PLASTIC on isotropic *ELASTIC, 7 with *MOHR COULOMB, 1 with *DEFORMATION PLASTICITY), with zeros where a law has fewer. No NSET, TIME POINTS or OUTPUT=."
+note = "Outputs S, E, ERR, NOE, PEEQ, PE, CEEQ and SDV, with GLOBAL= and FREQUENCY=. POSITION= is accepted with a warning and has no effect whatever its value, as in ccx 2.24, which does not know the parameter and writes values at the nodes in any case. PEEQ is the equivalent plastic strain, a scalar (creep strain included), as in ccx, which writes its PEEQ for PE and CEEQ; in a deck without a plastic or creep material the request is dropped with a warning, as in ccx. SDV is the state variables of the material laws in ccx's number and order, extrapolated to the nodes like the stress; as in ccx every node gets as many as the material of the deck with the most has (the largest *DEPVAR, 60 with the user material SINGLE_CRYSTAL and 24 with SINGLE_CRYSTAL_CREEP, 20 with *PLASTIC or *CREEP on orthotropic *ELASTIC, 14 with *CREEP and 13 with *PLASTIC on isotropic *ELASTIC, 7 with *MOHR COULOMB, 1 with *DEFORMATION PLASTICITY), with zeros where a law has fewer. OUTPUT=3D or 2D as on *NODE FILE. No NSET or TIME POINTS."
 
 [items."*EL PRINT"]
 partial = true
@@ -109,7 +109,7 @@ note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature;
 
 [items."*ELEMENT"]
 partial = true
-note = "TYPE= one of the supported element types, with ELSET=. No PARENT=."
+note = "TYPE= one of the supported element types, with ELSET=. No PARENT=. Plane strain elements (CPE3, CPE4, CPE4R, CPE6, CPE8, CPE8R) must lie in the plane z=0 and are expanded into solid elements and MPCs as in ccx (gen3delem.f), with ccx's numbers for the expanded nodes. So far they need OUTPUT=3D on a *NODE FILE or *EL FILE of the first step. Errors in a deck with them: *DLOAD or *SURFACE on them, different thicknesses at a node, a node shared with a solid element, an *ORIENTATION on their section, a *TRANSFORM on their nodes, the stress error estimate in the .frd, and *CONTACT PAIR, *TIE, *COUPLING, *MPC, *RIGID BODY or DCOUP3D anywhere in the deck."
 
 [items."DCOUP3D"]
 note = "The one-node element that names the reference node of a *DISTRIBUTING COUPLING: it has no stiffness, needs no *SOLID SECTION (one is accepted) and is not written to the .frd, as in ccx. A set that holds one is taken by *SOLID SECTION and *DISTRIBUTING COUPLING only."
@@ -136,7 +136,7 @@ note = "MEANROT, BEAM, STRAIGHT, PLANE and DIST before the first step. BEAM, a, 
 
 [items."*NODE FILE"]
 partial = true
-note = "Outputs U and RF, with GLOBAL= and FREQUENCY=. No NSET, TIME POINTS or OUTPUT=."
+note = "Outputs U and RF, with GLOBAL= and FREQUENCY=. OUTPUT=3D in a deck with structural elements: the .frd file holds the expanded nodes and the solid elements. As in ccx the last OUTPUT= in the first step decides for every file card of the deck. OUTPUT=2D, the default for plane elements, is not supported yet. No NSET or TIME POINTS."
 
 [items."*KINEMATIC"]
 partial = true
@@ -169,6 +169,10 @@ note = "NSET=, REF NODE= and ROT NODE=, all three required, before the first ste
 [items."*SECTION PRINT"]
 partial = true
 note = "SOF, SOM and SOAREA (all three print the same force and moment statistics) on an element-face surface. No DRAG or FLUX, FREQUENCYF or TIME POINTS."
+
+[items."*SOLID SECTION"]
+partial = true
+note = "ELSET=, MATERIAL= and ORIENTATION=. For plane strain elements one data line with the thickness, 1 if it is missing or zero, as in ccx. OFFSET= with the value zero only: ccx ignores any value with a warning. No NODAL THICKNESS."
 
 [items."*STATIC"]
 partial = true

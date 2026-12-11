@@ -472,15 +472,25 @@ impl DeckReader {
     /// Field 1 of an element-load line: an element number, or else an element set name.
     pub(super) fn target_elements(&self, data: &DataLine) -> Result<Vec<ElementId>> {
         let field = data.field(0);
-        if let Ok(id) = field.parse::<usize>() {
+        let ids = if let Ok(id) = field.parse::<usize>() {
             if !self.model.element_index.contains_key(&id) {
                 return Err(data.error(format!("element {id} is not defined")));
             }
-            return Ok(vec![id]);
+            vec![id]
+        } else {
+            self.solid_element_set(field)
+                .cloned()
+                .map_err(|message| data.error(message))?
+        };
+        for &id in &ids {
+            if let Some(element) = self.model.structural_element(id) {
+                return Err(data.error(format!(
+                    "a load or surface on the {} element {id} is not supported",
+                    element.spec.label
+                )));
+            }
         }
-        self.solid_element_set(field)
-            .cloned()
-            .map_err(|message| data.error(message))
+        Ok(ids)
     }
 }
 

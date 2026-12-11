@@ -3,7 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use super::cards::{Card, DataLine};
+use super::cards::{Card, DataLine, parse_fortran_real};
+use super::sets::DEFAULT_THICKNESS;
 use super::{DeckReader, Distribution};
 use crate::error::{Error, Result};
 use crate::material::{self, Axes};
@@ -481,8 +482,8 @@ impl DeckReader {
     }
 
     pub(super) fn read_solid_section(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["ELSET", "MATERIAL", "ORIENTATION"])?;
-        card.expect_no_data()?;
+        card.check_params(&["ELSET", "MATERIAL", "ORIENTATION", "OFFSET"])?;
+        check_zero_offset(card)?;
         let cylindrical = &self.model.cylindrical_orientations;
         if let Some(name) = card.param("ORIENTATION")
             && cylindrical.iter().any(|o| o.name == name)
@@ -515,6 +516,15 @@ impl DeckReader {
             .element_sets
             .get(set)
             .ok_or_else(|| card.error(format!("element set {set} is not defined")))?;
+        let structural = ids
+            .iter()
+            .any(|&id| self.model.structural_element(id).is_some());
+        let thickness = if structural {
+            section_thickness(card)?
+        } else {
+            card.expect_no_data()?;
+            None
+        };
         // A section on a DCOUP3D element is accepted and has no effect (ccx calinput.f: the
         // element needs no material).
         for id in ids {
@@ -532,9 +542,50 @@ impl DeckReader {
             let element = &mut self.model.elements[index];
             element.material = Some(material);
             element.orientation = own.or(orientation);
+            if let Some(thickness) = thickness
+                && let Some(element) = self.model.structural_elements.get_mut(&index)
+            {
+                element.thickness.fill(thickness);
+            }
         }
         Ok(())
     }
+}
+
+/// ccx 2.24 ignores OFFSET= on `*SOLID SECTION` with a warning, so only zero is taken.
+fn check_zero_offset(card: &Card) -> Result<()> {
+    if !card.params.iter().any(|p| p.name == "OFFSET") {
+        return Ok(());
+    }
+    let text = card.param("OFFSET").unwrap_or_default();
+    match parse_fortran_real(text).filter(|_| !text.is_empty()) {
+        Some(0.0) => Ok(()),
+        Some(_) => Err(card.error(format!("*SOLID SECTION: OFFSET={text} is not zero"))),
+        None => Err(card.error(format!("OFFSET={text} is not a number"))),
+    }
+}
+
+/// The thickness on the data line of a section of plane elements, if it has one. As in ccx a
+/// zero counts as the default.
+fn section_thickness(card: &Card) -> Result<Option<f64>> {
+    if let Some(extra) = card.data.get(1) {
+        return Err(extra.error("*SOLID SECTION takes at most one data line"));
+    }
+    let Some(line) = card.data.first() else {
+        return Ok(None);
+    };
+    if line.fields.iter().skip(1).any(|field| !field.is_empty()) {
+        return Err(line.error("the data line of *SOLID SECTION holds the thickness only"));
+    }
+    let thickness = line.real(0)?;
+    if thickness < 0.0 {
+        return Err(line.error(format!("the thickness {thickness} is negative")));
+    }
+    Ok(Some(if thickness == 0.0 {
+        DEFAULT_THICKNESS
+    } else {
+        thickness
+    }))
 }
 
 /// What the material laws in use need from the steps: a law in a step that no deck checks

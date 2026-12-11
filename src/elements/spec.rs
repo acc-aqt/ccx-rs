@@ -4,6 +4,7 @@ use super::face::{
     Face, FacePoint, FaceShape, QUAD_GAUSS_1, QUAD_GAUSS_2X2, QUAD_GAUSS_3X3, TRI_GAUSS_1,
     TRI_GAUSS_3,
 };
+use super::structural::STRUCTURAL_SPECS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementType {
@@ -25,7 +26,8 @@ pub const COUPLING_ELEMENT_LABEL: &str = "DCOUP3D";
 /// The `*ELEMENT, TYPE=` values ccx-rs reads.
 pub fn supported_element_labels() -> impl Iterator<Item = &'static str> {
     let solids = SPECS.iter().map(|spec| spec.label);
-    solids.chain([COUPLING_ELEMENT_LABEL])
+    let structural = STRUCTURAL_SPECS.iter().map(|spec| spec.label);
+    solids.chain(structural).chain([COUPLING_ELEMENT_LABEL])
 }
 
 /// What is fixed for an element type, whatever the mesh.

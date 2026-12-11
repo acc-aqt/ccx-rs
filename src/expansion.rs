@@ -1,0 +1,399 @@
+//! The expansion of structural elements (ccx gen3delem.f): each one is replaced by a solid
+//! element on expanded nodes, tied by MPCs to its original nodes, before anything is solved.
+//! The solver sees solids only; [`original_results`] brings its results back.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::analysis::StepResult;
+use crate::constraints::Equations;
+use crate::error::{Error, Result};
+use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, Step, StructuralElement};
+
+/// Expanded nodes of an original node of a 2D element, in the order ccx numbers them.
+const BOTTOM: usize = 0;
+const MIDDLE: usize = 1;
+const TOP: usize = 2;
+
+/// Thicknesses that differ by less are the same (gen3dnor.f).
+const SAME_THICKNESS: f64 = 1e-10;
+
+/// Expands the structural elements of a deck whose cards are all read. Elements keep their
+/// ids and places in the model; the MPCs come after those of the deck.
+pub fn expand(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) -> Result<()> {
+    if model.structural_elements.is_empty() {
+        return Ok(());
+    }
+    check_supported(model, equations)?;
+    check_lies_in_plane(model)?;
+    number_expanded_nodes(model)?;
+    replace_by_solids(model);
+    tie_outer_nodes(model, equations)?;
+    tie_original_nodes(model, equations, steps)?;
+    for step in steps {
+        for element in model.structural_elements.values() {
+            for nodes in &element.expanded {
+                step.prescribed_displacements
+                    .insert((nodes[MIDDLE], 3), 0.0);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Fails on what is not handled in a deck with structural elements.
+fn check_supported(model: &Model, equations: &Equations) -> Result<()> {
+    let cards = [
+        (!model.contact_pairs.is_empty(), "*CONTACT PAIR"),
+        (!model.ties.is_empty(), "*TIE"),
+        (
+            !model.kinematic_couplings.is_empty() || !model.distributing_couplings.is_empty(),
+            "*COUPLING",
+        ),
+        (
+            !model.coupling_elements.is_empty(),
+            "*ELEMENT, TYPE=DCOUP3D",
+        ),
+        (equations.has_nonlinear(), "*MPC or *RIGID BODY"),
+    ];
+    if let Some((_, card)) = cards.iter().find(|(used, _)| *used) {
+        return Err(Error::Model(format!(
+            "{card} in a deck with structural elements is not supported"
+        )));
+    }
+
+    for (&index, element) in &model.structural_elements {
+        if model.elements[index].orientation.is_some() {
+            return Err(Error::Model(format!(
+                "an *ORIENTATION on the {} element {} is not supported",
+                element.spec.label, model.elements[index].id
+            )));
+        }
+    }
+    let originals = original_nodes(model);
+    if let Some(node) = originals
+        .iter()
+        .find(|node| model.node_transforms.contains_key(node))
+    {
+        return Err(Error::Model(format!(
+            "a *TRANSFORM on node {node} of a structural element is not supported"
+        )));
+    }
+    let elements = model.elements.iter().enumerate();
+    for (_, element) in elements.filter(|(i, _)| !model.structural_elements.contains_key(i)) {
+        if let Some(node) = element.nodes.iter().find(|node| originals.contains(node)) {
+            return Err(Error::Model(format!(
+                "node {node} of the solid element {} also belongs to a structural element, which \
+                 is not supported",
+                element.id
+            )));
+        }
+    }
+    let mut terms = equations.as_slice().iter().flat_map(|e| &e.terms);
+    if let Some(term) = terms.find(|term| term.dof == 3 && originals.contains(&term.node)) {
+        return Err(Error::Model(format!(
+            "an *EQUATION with DOF 3 of node {} of a plane element is not supported",
+            term.node
+        )));
+    }
+    Ok(())
+}
+
+fn check_lies_in_plane(model: &Model) -> Result<()> {
+    for (&index, element) in &model.structural_elements {
+        for &node in &element.nodes {
+            let [_, _, z] = model.node(node).expect("validated node");
+            if z != 0.0 {
+                return Err(Error::Model(format!(
+                    "node {node} of the {} element {} has z={z}, but plane elements must lie in \
+                     the plane z=0",
+                    element.spec.label, model.elements[index].id
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn original_nodes(model: &Model) -> BTreeSet<NodeId> {
+    let elements = model.structural_elements.values();
+    elements.flat_map(|e| e.nodes.iter().copied()).collect()
+}
+
+/// Makes the expanded nodes: per original node, by ascending id, three new ids from the
+/// highest id of the deck on, also where no solid uses the middle one (gen3dnor.f).
+fn number_expanded_nodes(model: &mut Model) -> Result<()> {
+    let mut thicknesses: BTreeMap<NodeId, f64> = BTreeMap::new();
+    for element in model.structural_elements.values() {
+        for (&node, &thickness) in element.nodes.iter().zip(&element.thickness) {
+            let first = *thicknesses.entry(node).or_insert(thickness);
+            if (first - thickness).abs() >= SAME_THICKNESS {
+                return Err(Error::Model(format!(
+                    "elements of different thickness ({first} and {thickness}) share node {node}, \
+                     which is not supported"
+                )));
+            }
+        }
+    }
+    let mut expanded = BTreeMap::new();
+    for (node, thickness) in thicknesses {
+        let [x, y, _] = model.node(node).expect("validated node");
+        let first = model.nodes.len();
+        for z in [-0.5 * thickness, 0.0, 0.5 * thickness] {
+            model.nodes.push(Some([x, y, z]));
+        }
+        expanded.insert(node, [first, first + 1, first + 2]);
+    }
+    for element in model.structural_elements.values_mut() {
+        element.expanded = element.nodes.iter().map(|node| expanded[node]).collect();
+    }
+    Ok(())
+}
+
+/// Gives each structural element the nodes of its solid (gen3dfrom2d.f).
+fn replace_by_solids(model: &mut Model) {
+    for (&index, element) in &model.structural_elements {
+        let (vertices, midsides) = element.expanded.split_at(element.spec.vertices);
+        let mut layers = vec![(vertices, BOTTOM), (vertices, TOP)];
+        if element.spec.quadratic() {
+            layers.extend([(midsides, BOTTOM), (midsides, TOP), (vertices, MIDDLE)]);
+        }
+        model.elements[index].nodes = layers
+            .into_iter()
+            .flat_map(|(nodes, layer)| nodes.iter().map(move |expanded| expanded[layer]))
+            .collect();
+    }
+}
+
+/// Plane strain: the bottom and top nodes move with the middle one (gen3dfrom2d.f). An
+/// original node that elements share is tied once.
+fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
+    let mut elements: Vec<_> = model.structural_elements.iter().collect();
+    elements.sort_by_key(|(index, _)| model.elements[**index].id);
+    for nodes in elements.iter().flat_map(|(_, element)| &element.expanded) {
+        for outer in [nodes[BOTTOM], nodes[TOP]] {
+            for dof in 1..=3 {
+                tie(equations, outer, nodes[MIDDLE], dof)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The middle node moves with the original node in the in-plane DOFs that a boundary
+/// condition, a load or an `*EQUATION` uses (gen3dboun.f, gen3dmpc.f, gen3dforc.f). ccx ties
+/// them step by step, here they are tied from the first step on: until a step uses it, such
+/// a DOF of the original node follows the middle node.
+fn tie_original_nodes(model: &Model, equations: &mut Equations, steps: &[Step]) -> Result<()> {
+    let mut middle: BTreeMap<NodeId, NodeId> = BTreeMap::new();
+    for element in model.structural_elements.values() {
+        for (&node, expanded) in element.nodes.iter().zip(&element.expanded) {
+            middle.insert(node, expanded[MIDDLE]);
+        }
+    }
+    let boundaries = steps.iter().flat_map(|s| s.prescribed_displacements.keys());
+    let loads = steps.iter().flat_map(|s| s.concentrated_loads.keys());
+    let terms = equations.as_slice().iter().flat_map(|e| &e.terms);
+    let used: Vec<(NodeId, Dof)> = boundaries
+        .copied()
+        .chain(terms.map(|term| (term.node, term.dof)))
+        .chain(loads.copied())
+        .collect();
+    for (node, dof) in used {
+        if let Some(&middle) = middle.get(&node)
+            && dof <= 2
+        {
+            tie(equations, middle, node, dof)?;
+        }
+    }
+    Ok(())
+}
+
+/// Ties `dof` of `node` to that of `to` by an MPC, unless an MPC has it as dependent DOF.
+fn tie(equations: &mut Equations, node: NodeId, to: NodeId, dof: Dof) -> Result<()> {
+    if equations.is_dependent(node, dof) {
+        return Ok(());
+    }
+    let term = |node, coefficient| EquationTerm {
+        node,
+        dof,
+        coefficient,
+    };
+    let equation = Equation::homogeneous(vec![term(node, 1.0), term(to, -1.0)]);
+    equations.push(equation).map_err(Error::Model)
+}
+
+impl StructuralElement {
+    /// The expanded nodes of its original node `local` that the solid has, each with its
+    /// weight in the mean over the thickness (map3dto1d2d.f).
+    fn weighted_nodes(&self, local: usize) -> Vec<(NodeId, f64)> {
+        let [bottom, middle, top] = self.expanded[local];
+        if self.spec.quadratic() && local < self.spec.vertices {
+            let sixth = 1.0 / 6.0;
+            vec![(bottom, sixth), (middle, 4.0 * sixth), (top, sixth)]
+        } else {
+            vec![(bottom, 0.5), (top, 0.5)]
+        }
+    }
+}
+
+/// `result` with the results of the original nodes taken from their expanded nodes: the mean displacement over
+/// the thickness and the sum of the forces. For output only: the solver goes on from its own
+/// values.
+pub fn original_results(model: &Model, mut result: StepResult) -> StepResult {
+    mean_over_thickness(model, &mut result.displacements);
+    sum_over_thickness(model, &mut result.forces);
+    result
+}
+
+/// Sets the value of each original node to the mean over the elements at the node of the mean
+/// over their thickness.
+fn mean_over_thickness<const N: usize>(model: &Model, values: &mut [[f64; N]]) {
+    let mut sums: BTreeMap<NodeId, ([f64; N], f64)> = BTreeMap::new();
+    for element in model.structural_elements.values() {
+        for (local, &node) in element.nodes.iter().enumerate() {
+            let (sum, count) = sums.entry(node).or_insert(([0.0; N], 0.0));
+            for (expanded, weight) in element.weighted_nodes(local) {
+                for (sum, value) in sum.iter_mut().zip(values[expanded]) {
+                    *sum += weight * value;
+                }
+            }
+            *count += 1.0;
+        }
+    }
+    for (node, (sum, count)) in sums {
+        values[node] = sum.map(|value| value / count);
+    }
+}
+
+/// Sets the value of each original node to the sum over its expanded nodes.
+fn sum_over_thickness(model: &Model, values: &mut [[f64; 3]]) {
+    let mut expanded: BTreeMap<NodeId, BTreeSet<NodeId>> = BTreeMap::new();
+    for element in model.structural_elements.values() {
+        for (local, &node) in element.nodes.iter().enumerate() {
+            let nodes = element.weighted_nodes(local);
+            let nodes = nodes.into_iter().map(|(node, _)| node);
+            expanded.entry(node).or_default().extend(nodes);
+        }
+    }
+    for (node, nodes) in expanded {
+        values[node] = std::array::from_fn(|i| nodes.iter().map(|&n| values[n][i]).sum());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{Deck, DeckSource, read_deck};
+
+    /// The deck with `nodes`, `elements` (cards), thickness 0.5 and a step with `step` cards.
+    fn read(nodes: &str, elements: &str, step: &str) -> std::result::Result<Deck, String> {
+        let deck = format!(
+            "*NODE,NSET=NALL\n{nodes}{elements}*ELSET,ELSET=EALL,GENERATE\n1,9\n\
+             *MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n*SOLID SECTION,ELSET=EALL,MATERIAL=M\n0.5\n\
+             *STEP\n*STATIC\n{step}*NODE FILE,OUTPUT=3D\nU\n*END STEP\n"
+        );
+        let source = DeckSource::in_memory([("job.inp", deck)]);
+        read_deck(&source, "job.inp", &mut Vec::new()).map_err(|error| error.to_string())
+    }
+
+    const TRIANGLES: &str = "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n";
+    /// The elements stand in the deck in descending number.
+    const TWO_CPE3: &str = "*ELEMENT,TYPE=CPE3\n2,1,3,4\n1,1,2,3\n";
+
+    /// The MPCs as `dependent node.dof = independent node.dof`.
+    fn ties(deck: &Deck) -> Vec<String> {
+        let equations = deck.equations.as_slice().iter();
+        equations
+            .map(|equation| {
+                let [a, b] = &equation.terms[..] else {
+                    panic!("{equation:?}")
+                };
+                assert_eq!((a.coefficient, b.coefficient), (1.0, -1.0));
+                format!("{}.{} = {}.{}", a.node, a.dof, b.node, b.dof)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_original_node_gets_three_expanded_nodes_by_ascending_number() {
+        let deck = read(TRIANGLES, TWO_CPE3, "").unwrap();
+        let model = &deck.model;
+        assert_eq!(model.nodes.len(), 5 + 12);
+        assert_eq!(model.node(5), Some([0.0, 0.0, -0.25]));
+        assert_eq!(model.node(6), Some([0.0, 0.0, 0.0]));
+        assert_eq!(model.node(7), Some([0.0, 0.0, 0.25]));
+        assert_eq!(model.node(16), Some([0.0, 1.0, 0.25]));
+        let nodes = |index: usize| {
+            (
+                model.elements[index].id,
+                model.elements[index].nodes.clone(),
+            )
+        };
+        assert_eq!(nodes(0), (2, vec![5, 11, 14, 7, 13, 16]));
+        assert_eq!(nodes(1), (1, vec![5, 8, 11, 7, 10, 13]));
+    }
+
+    #[test]
+    fn a_quadratic_element_takes_the_middle_nodes_of_its_vertices() {
+        // The element of suite deck planestrain2, with the nodes ccx 2.24 writes for it.
+        let nodes = "1,1,0,0\n2,0,0,0\n3,0,1,0\n4,1,1,0\n5,1,.5,0\n6,.5,1,0\n7,0,.5,0\n8,.5,0,0\n";
+        let element = "*ELEMENT,TYPE=CPE8\n1,1,4,3,2,5,6,7,8\n";
+        let deck = read(nodes, element, "").unwrap();
+        assert_eq!(
+            deck.model.elements[0].nodes,
+            [
+                9, 18, 15, 12, 11, 20, 17, 14, 21, 24, 27, 30, 23, 26, 29, 32, 10, 19, 16, 13
+            ]
+        );
+    }
+
+    #[test]
+    fn outer_nodes_are_tied_to_the_middle_and_used_dofs_to_the_original_node() {
+        let step = "*BOUNDARY\n1,1,3\n*CLOAD\n3,2,1.\n";
+        let deck = read(TRIANGLES, TWO_CPE3, step).unwrap();
+        let mut expected = Vec::new();
+        // Element 1 first, then what element 2 adds.
+        for middle in [6, 9, 12, 15] {
+            for outer in [middle - 1, middle + 1] {
+                for dof in 1..=3 {
+                    expected.push(format!("{outer}.{dof} = {middle}.{dof}"));
+                }
+            }
+        }
+        expected.extend(["6.1 = 1.1", "6.2 = 1.2", "12.2 = 3.2"].map(str::to_string));
+        assert_eq!(ties(&deck), expected);
+        let prescribed = &deck.steps[0].prescribed_displacements;
+        let held = [6, 9, 12, 15].map(|node| prescribed.get(&(node, 3)));
+        assert_eq!(held, [Some(&0.0); 4]);
+        assert_eq!(prescribed.len(), 3 + 4);
+    }
+
+    #[test]
+    fn elements_of_different_thickness_at_a_node_are_an_error() {
+        let deck = format!(
+            "*NODE\n{TRIANGLES}{TWO_CPE3}*ELSET,ELSET=E1\n1\n*ELSET,ELSET=E2\n2\n\
+             *MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n*SOLID SECTION,ELSET=E1,MATERIAL=M\n0.5\n\
+             *SOLID SECTION,ELSET=E2,MATERIAL=M\n0.7\n\
+             *STEP\n*STATIC\n*NODE FILE,OUTPUT=3D\nU\n*END STEP\n"
+        );
+        let source = DeckSource::in_memory([("job.inp", deck)]);
+        let error = read_deck(&source, "job.inp", &mut Vec::new()).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("thickness"), "{message}");
+        assert!(message.contains("node 1"), "{message}");
+    }
+
+    #[test]
+    fn original_nodes_get_the_mean_displacement_and_the_sum_of_the_forces() {
+        let deck = read(TRIANGLES, TWO_CPE3, "").unwrap();
+        let mut displacements = vec![[0.0; 3]; deck.model.nodes.len()];
+        displacements[5] = [1.0, 2.0, 3.0];
+        displacements[6] = [100.0; 3];
+        displacements[7] = [3.0, 4.0, -3.0];
+        let mut forces = displacements.clone();
+        mean_over_thickness(&deck.model, &mut displacements);
+        sum_over_thickness(&deck.model, &mut forces);
+        assert_eq!(displacements[1], [2.0, 3.0, 0.0]);
+        assert_eq!(forces[1], [4.0, 6.0, 0.0]);
+    }
+}

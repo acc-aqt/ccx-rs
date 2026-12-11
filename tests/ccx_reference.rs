@@ -1335,6 +1335,16 @@ fn a_homogeneous_mpc_on_a_fixed_dof_prints_zero_without_a_sign_like_ccx() {
     assert!(!frd.contains("-0.00000E+00"), "{frd}");
 }
 
+#[test]
+fn cpe3() {
+    common::assert_deck_matches_ccx("cpe3");
+}
+
+#[test]
+fn cpe8r() {
+    common::assert_deck_matches_ccx("cpe8r");
+}
+
 /// Hand-written decks whose reference output is stored ahead of scope: the gate's readers
 /// must accept it, and ccx-rs must still reject the deck.
 #[test]

@@ -24,6 +24,7 @@ use std::rc::Rc;
 use crate::constraints::{Equations, cascade, tie_slave_nodes};
 use crate::elements::COUPLING_ELEMENT_LABEL;
 use crate::error::{Error, Result};
+use crate::expansion::expand;
 use crate::material::Axes;
 use crate::model::{ElementId, ElementOutput, LawDefinition, Material, Model, PrintRequest, Step};
 use cards::{Card, DataLine};
@@ -130,6 +131,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         without_contact: None,
         changing: None,
         coupling: None,
+        expanded_output: false,
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -377,6 +379,8 @@ struct DeckReader {
     changing: Option<usize>,
     /// The last `*COUPLING` card, until the card after it is read.
     coupling: Option<couplings::CouplingCard>,
+    /// `OUTPUT=3D` on the file cards of the first step.
+    expanded_output: bool,
 }
 
 /// `*DISTRIBUTION`: one set of rectangular axes per data line, the first being the default.
@@ -443,6 +447,8 @@ impl DeckReader {
         }
         let mut model = self.model;
         let mut equations = self.equations;
+        requests::check_structural_output(&model, &steps, self.expanded_output)?;
+        expand(&mut model, &mut equations, &mut steps)?;
         // ccx makes the MPCs of the ties once the cards of the first step are read
         // (CalculiX.c), so the boundary conditions of that step count as taken DOFs.
         let prescribed = steps.first().map(|step| &step.prescribed_displacements);

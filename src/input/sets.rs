@@ -2,9 +2,12 @@
 
 use super::cards::{Card, DataLine};
 use super::{DeckReader, positive_id};
-use crate::elements::COUPLING_ELEMENT_LABEL;
+use crate::elements::{COUPLING_ELEMENT_LABEL, StructuralSpec};
 use crate::error::Result;
-use crate::model::{Element, ElementType};
+use crate::model::{Element, ElementType, StructuralElement};
+
+/// The thickness of a plane element whose section gives none (gen3delem.f).
+pub(super) const DEFAULT_THICKNESS: f64 = 1.0;
 
 impl DeckReader {
     pub(super) fn read_nodes(&mut self, card: &Card) -> Result<()> {
@@ -34,19 +37,23 @@ impl DeckReader {
         if label == COUPLING_ELEMENT_LABEL {
             return self.read_coupling_elements(card);
         }
-        let kind = ElementType::from_label(label)
+        let structural = StructuralSpec::from_label(label);
+        let kind = structural
+            .map(|spec| spec.solid)
+            .or_else(|| ElementType::from_label(label))
             .ok_or_else(|| card.error(format!("unsupported element type {label}")))?;
+        let node_count = structural.map_or(kind.spec().nodes, |spec| spec.nodes);
         let set = card.param("ELSET").map(str::to_string);
         let mut lines = card.data.iter();
         while let Some(first) = lines.next() {
             let id = positive_id(first, 0)?;
-            let mut nodes = Vec::with_capacity(kind.spec().nodes);
+            let mut nodes = Vec::with_capacity(node_count);
             let mut current = first;
             let mut field = 1;
-            while nodes.len() < kind.spec().nodes {
+            while nodes.len() < node_count {
                 if field >= current.fields.len() {
                     current = lines.next().ok_or_else(|| {
-                        first.error(format!("element {id} needs {} nodes", kind.spec().nodes))
+                        first.error(format!("element {id} needs {node_count} nodes"))
                     })?;
                     field = 0;
                     continue;
@@ -64,6 +71,16 @@ impl DeckReader {
             self.model
                 .element_index
                 .insert(id, self.model.elements.len());
+            if let Some(spec) = structural {
+                let element = StructuralElement {
+                    spec,
+                    nodes: nodes.clone(),
+                    thickness: vec![DEFAULT_THICKNESS; node_count],
+                    expanded: Vec::new(),
+                };
+                let index = self.model.elements.len();
+                self.model.structural_elements.insert(index, element);
+            }
             self.model.elements.push(Element {
                 id,
                 kind,

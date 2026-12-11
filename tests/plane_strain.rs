@@ -1,0 +1,275 @@
+//! Plane strain elements through the in-process entry point: a patch test per element type,
+//! and the errors for what is not supported.
+
+mod common;
+
+use std::fmt::Write as _;
+
+use common::in_memory::{assert_fails_with, solve_text, succeeded};
+
+const YOUNG: f64 = 1000.0;
+const NU: f64 = 0.3;
+/// The strains exx, eyy and exy (tensor component) of the linear field.
+const STRAIN: [f64; 3] = [1e-3, -4e-4, 3e-4];
+/// Relative to the size of the field.
+const TOLERANCE: f64 = 1e-12;
+
+fn field([x, y]: [f64; 2]) -> [f64; 3] {
+    let [exx, eyy, exy] = STRAIN;
+    [exx * x + exy * y, exy * x + eyy * y, 0.0]
+}
+
+/// A patch of the unit square: four distorted quadrilaterals around an interior node, each
+/// cut in two for triangles, with midside nodes for a quadratic type.
+struct Patch {
+    nodes: Vec<[f64; 2]>,
+    elements: Vec<Vec<usize>>,
+}
+
+fn patch(vertices: usize, quadratic: bool) -> Patch {
+    let mut nodes = Vec::new();
+    for j in 0..3 {
+        for i in 0..3 {
+            nodes.push([0.5 * i as f64, 0.5 * j as f64]);
+        }
+    }
+    nodes[4] = [0.57, 0.44];
+    let mut elements = Vec::new();
+    for first in [1, 2, 4, 5] {
+        let quad = [first, first + 1, first + 4, first + 3];
+        if vertices == 4 {
+            elements.push(quad.to_vec());
+        } else {
+            elements.push(vec![quad[0], quad[1], quad[2]]);
+            elements.push(vec![quad[0], quad[2], quad[3]]);
+        }
+    }
+    if quadratic {
+        for element in &mut elements {
+            for k in 0..vertices {
+                let (a, b) = (
+                    nodes[element[k] - 1],
+                    nodes[element[(k + 1) % vertices] - 1],
+                );
+                let middle = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+                let known = nodes.iter().position(|&node| node == middle);
+                let index = known.unwrap_or_else(|| {
+                    nodes.push(middle);
+                    nodes.len() - 1
+                });
+                element.push(index + 1);
+            }
+        }
+    }
+    Patch { nodes, elements }
+}
+
+/// The patch with the linear field prescribed on its edges only.
+fn patch_deck(element_type: &str, patch: &Patch) -> String {
+    let mut deck = String::from("*NODE,NSET=NALL\n");
+    let mut boundary = String::from("*BOUNDARY\n");
+    for (index, &[x, y]) in patch.nodes.iter().enumerate() {
+        let id = index + 1;
+        writeln!(deck, "{id},{x},{y},0").unwrap();
+        if [x, y].iter().any(|&c| c == 0.0 || c == 1.0) {
+            let [u, v, _] = field([x, y]);
+            writeln!(boundary, "{id},1,1,{u}\n{id},2,2,{v}").unwrap();
+        }
+    }
+    writeln!(deck, "*ELEMENT,TYPE={element_type},ELSET=EALL").unwrap();
+    for (index, nodes) in patch.elements.iter().enumerate() {
+        let ids: Vec<String> = nodes.iter().map(ToString::to_string).collect();
+        writeln!(deck, "{},{}", index + 1, ids.join(",")).unwrap();
+    }
+    write!(
+        deck,
+        "*MATERIAL,NAME=M\n*ELASTIC\n{YOUNG},{NU}\n*SOLID SECTION,ELSET=EALL,MATERIAL=M\n0.2\n\
+         *STEP\n*STATIC\n{boundary}*NODE FILE,OUTPUT=3D\nU\n*END STEP\n"
+    )
+    .unwrap();
+    deck
+}
+
+fn assert_close(actual: f64, expected: f64, scale: f64, what: &str) {
+    assert!(
+        (actual - expected).abs() <= TOLERANCE * scale,
+        "{what}: {actual} instead of {expected}"
+    );
+}
+
+fn assert_patch_reproduces_the_field(element_type: &str, vertices: usize, quadratic: bool) {
+    let patch = patch(vertices, quadratic);
+    let deck = patch_deck(element_type, &patch);
+    let analysis = succeeded(solve_text("patch.inp", &deck));
+    let result = &analysis.steps[0].result;
+    for (index, &node) in patch.nodes.iter().enumerate() {
+        for (dof, expected) in field(node).into_iter().enumerate() {
+            let actual = result.displacements[index + 1][dof];
+            let what = format!("{element_type}: u{} of node {}", dof + 1, index + 1);
+            assert_close(actual, expected, 1e-3, &what);
+        }
+    }
+    let [exx, eyy, exy] = STRAIN;
+    let factor = YOUNG / ((1.0 + NU) * (1.0 - 2.0 * NU));
+    let stress = [
+        factor * ((1.0 - NU) * exx + NU * eyy),
+        factor * ((1.0 - NU) * eyy + NU * exx),
+        factor * NU * (exx + eyy),
+        YOUNG / (1.0 + NU) * exy,
+        0.0,
+        0.0,
+    ];
+    assert_eq!(result.integration_points.len(), patch.elements.len());
+    for point in result.integration_points.iter().flatten() {
+        for k in 0..6 {
+            let strain = [exx, eyy, 0.0, exy, 0.0, 0.0][k];
+            assert_close(point.strain[k], strain, 1e-3, element_type);
+            assert_close(point.stress[k], stress[k], 1.0, element_type);
+        }
+    }
+}
+
+#[test]
+fn linear_elements_reproduce_a_constant_strain() {
+    assert_patch_reproduces_the_field("CPE3", 3, false);
+    assert_patch_reproduces_the_field("CPE4", 4, false);
+    assert_patch_reproduces_the_field("CPE4R", 4, false);
+}
+
+#[test]
+fn quadratic_elements_reproduce_a_constant_strain() {
+    assert_patch_reproduces_the_field("CPE6", 3, true);
+    assert_patch_reproduces_the_field("CPE8", 4, true);
+    assert_patch_reproduces_the_field("CPE8R", 4, true);
+}
+
+/// One CPE4 element; `section` is the rest of its section card and its data line, `step` the
+/// cards of the step.
+fn square(section: &str, step: &str) -> String {
+    format!(
+        "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n\
+         *ELEMENT,TYPE=CPE4,ELSET=EALL\n1,1,2,3,4\n*MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n\
+         *SOLID SECTION,ELSET=EALL,MATERIAL=M{section}\n*BOUNDARY\n1,1,2\n2,2\n\
+         *STEP\n*STATIC\n*CLOAD\n3,2,1.\n4,2,1.\n{step}*END STEP\n"
+    )
+}
+
+const OUTPUT_3D: &str = "*NODE FILE,OUTPUT=3D\nU\n";
+
+/// The displacement of node 3 in y of the deck.
+fn stretch(deck: &str) -> f64 {
+    let analysis = succeeded(solve_text("square.inp", deck));
+    analysis.steps[0].result.displacements[3][1]
+}
+
+#[test]
+fn the_thickness_is_one_unless_the_section_gives_it() {
+    // Uniaxial tension in plane strain: u = (1 - nu^2) F / (E t) with F = 2.
+    let of_thickness = |t: f64| (1.0 - NU * NU) * 2.0 / (YOUNG * t);
+    for (section, thickness) in [
+        ("", 1.0),
+        (",OFFSET=0.\n", 1.0),
+        ("\n0.", 1.0),
+        (",OFFSET=0\n0.25", 0.25),
+    ] {
+        let actual = stretch(&square(section, OUTPUT_3D));
+        assert_close(actual, of_thickness(thickness), 1e-2, section);
+    }
+}
+
+#[test]
+fn the_reaction_of_an_original_node_is_that_of_its_expanded_nodes() {
+    let deck = square("\n0.2", OUTPUT_3D);
+    let analysis = succeeded(solve_text("square.inp", &deck));
+    let forces = &analysis.steps[0].result.forces;
+    for node in [1, 2] {
+        assert_close(forces[node][1], -1.0, 1.0, "reaction");
+    }
+}
+
+fn assert_rejected(deck: &str, needles: &[&str]) {
+    assert_fails_with(solve_text("square.inp", deck), needles);
+}
+
+#[test]
+fn a_deck_outside_the_plane_z_0_is_an_error() {
+    let deck = square("", OUTPUT_3D).replace("3,1,1,0\n", "3,1,1,0.1\n");
+    assert_rejected(&deck, &["node 3", "z=0.1", "plane z=0"]);
+}
+
+#[test]
+fn an_offset_that_is_not_zero_is_an_error() {
+    let deck = square(",OFFSET=0.5\n0.2", OUTPUT_3D);
+    assert_rejected(&deck, &["*SOLID SECTION", "OFFSET=0.5"]);
+}
+
+#[test]
+fn a_thickness_that_is_negative_or_not_alone_is_an_error() {
+    assert_rejected(&square("\n-0.2", OUTPUT_3D), &["negative"]);
+    assert_rejected(&square("\n0.2,0.3", OUTPUT_3D), &["thickness only"]);
+    assert_rejected(&square("\n0.2\n0.3", OUTPUT_3D), &["one data line"]);
+}
+
+#[test]
+fn output_on_the_original_nodes_is_an_error() {
+    for step in [
+        "*NODE FILE\nU\n",
+        "*NODE FILE,OUTPUT=2D\nU\n",
+        // The last card of the first step decides.
+        "*NODE FILE,OUTPUT=3D\nU\n*EL FILE,OUTPUT=2D\nE\n",
+        // Only the first step decides.
+        "*END STEP\n*STEP\n*STATIC\n*NODE FILE,OUTPUT=3D\nU\n",
+    ] {
+        assert_rejected(&square("", step), &["OUTPUT=3D"]);
+    }
+}
+
+#[test]
+fn output_after_the_first_step_changes_nothing_but_gives_a_warning() {
+    let step = format!("{OUTPUT_3D}*END STEP\n*STEP\n*STATIC\n*NODE FILE,OUTPUT=2D\nU\n");
+    let analysis = succeeded(solve_text("square.inp", &square("", &step)));
+    let warnings = format!("{:?}", analysis.diagnostics);
+    assert!(
+        warnings.contains("no effect in all but the first step"),
+        "{warnings}"
+    );
+}
+
+#[test]
+fn the_parameter_output_needs_structural_elements() {
+    let deck = "*NODE\n1,0,0,0\n*STEP\n*STATIC\n*NODE FILE,OUTPUT=3D\nU\n*END STEP\n";
+    assert_rejected(deck, &["OUTPUT=", "without structural elements"]);
+}
+
+#[test]
+fn the_stress_error_estimate_is_an_error() {
+    let step = format!("{OUTPUT_3D}*EL FILE\nS\n");
+    assert_rejected(&square("", &step), &["stress error estimate"]);
+}
+
+#[test]
+fn a_distributed_load_is_an_error() {
+    for load in ["1,P1,1.", "EALL,GRAV,9.81,0.,-1.,0."] {
+        let step = format!("*DLOAD\n{load}\n{OUTPUT_3D}");
+        assert_rejected(&square("", &step), &["CPE4 element 1"]);
+    }
+}
+
+#[test]
+fn a_solid_element_at_a_node_of_a_plane_element_is_an_error() {
+    let deck = square("", OUTPUT_3D).replace(
+        "*MATERIAL",
+        "*NODE\n9,0,0,1\n*ELEMENT,TYPE=C3D4,ELSET=EALL\n2,1,2,3,9\n*MATERIAL",
+    );
+    assert_rejected(&deck, &["node 1", "solid element 2"]);
+}
+
+#[test]
+fn an_orientation_or_a_transform_is_an_error() {
+    let deck = square(",ORIENTATION=O\n0.2", OUTPUT_3D)
+        .replace("*BOUNDARY", "*ORIENTATION,NAME=O\n0,1,0,1,0,0\n*BOUNDARY");
+    assert_rejected(&deck, &["*ORIENTATION", "CPE4 element 1"]);
+    let deck =
+        square("", OUTPUT_3D).replace("*MATERIAL", "*TRANSFORM,NSET=NALL\n0,1,0,1,0,0\n*MATERIAL");
+    assert_rejected(&deck, &["*TRANSFORM", "node 1"]);
+}

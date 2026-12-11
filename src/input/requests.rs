@@ -6,8 +6,8 @@ use super::cards::Card;
 use super::history::{ElementFileLabel, Request};
 use crate::error::{Error, Result};
 use crate::model::{
-    ContactOutput, ContactPrint, ElementOutput, ElementPrint, LawDefinition, NodeOutput, NodePrint,
-    PrintRequest, SectionPrint, Step, Totals,
+    ContactOutput, ContactPrint, ElementOutput, ElementPrint, LawDefinition, Model, NodeOutput,
+    NodePrint, PrintRequest, SectionPrint, Step, Totals,
 };
 
 impl DeckReader {
@@ -136,7 +136,8 @@ impl DeckReader {
 
     pub(super) fn read_node_file(&mut self, card: &Card) -> Result<()> {
         // ccx noelfiles.f defaults to global axes; the setting belongs to each label.
-        let (labels, global) = file_labels(card, &["U", "RF"], &["GLOBAL", "FREQUENCY"])?;
+        let (labels, global) = file_labels(card, &["U", "RF"], &["GLOBAL", "FREQUENCY", "OUTPUT"])?;
+        self.read_file_nodes(card)?;
         let labels = labels
             .iter()
             .map(|label| match label.as_str() {
@@ -153,7 +154,9 @@ impl DeckReader {
 
     pub(super) fn read_element_file(&mut self, card: &Card) -> Result<()> {
         let supported = [&["S", "E", "PEEQ", "SDV", "ERR", "NOE"], CONVERTED_TO_PEEQ].concat();
-        let (labels, _) = file_labels(card, &supported, &["GLOBAL", "FREQUENCY", "POSITION"])?;
+        let parameters = ["GLOBAL", "FREQUENCY", "POSITION", "OUTPUT"];
+        let (labels, _) = file_labels(card, &supported, &parameters)?;
+        self.read_file_nodes(card)?;
         // ccx noelfiles.f does not know the parameter and warns; its .frd holds values at the
         // nodes whatever the deck asks for.
         if card.params.iter().any(|p| p.name == "POSITION") {
@@ -179,6 +182,36 @@ impl DeckReader {
             })
             .collect();
         self.add_request(card, Request::ElementFile(labels))
+    }
+
+    /// `OUTPUT=` of a file card (ccx noelfiles.f): the last one in the first step holds for
+    /// every file card of the deck.
+    fn read_file_nodes(&mut self, card: &Card) -> Result<()> {
+        if !card.params.iter().any(|p| p.name == "OUTPUT") {
+            return Ok(());
+        }
+        if self.model.structural_elements.is_empty() {
+            return Err(card.error(format!(
+                "OUTPUT= on {} in a deck without structural elements is not supported",
+                card.keyword
+            )));
+        }
+        let expanded = match card.param("OUTPUT") {
+            Some("2D") => false,
+            Some("3D") => true,
+            other => {
+                let value = other.unwrap_or_default();
+                return Err(card.error(format!("unsupported OUTPUT={value}")));
+            }
+        };
+        if self.history.in_first_step() {
+            self.expanded_output = expanded;
+        } else if expanded != self.expanded_output {
+            self.diagnostics.push(card.warning(
+                "OUTPUT= on a file card has no effect in all but the first step, as in ccx",
+            ));
+        }
+        Ok(())
     }
 
     /// `*CONTACT PRINT` (ccx contactprints.f): CDIS, CSTR and CELS for every contact element,
@@ -351,6 +384,34 @@ fn global_param(card: &Card, default: bool) -> Result<bool> {
         Some("NO") => Ok(false),
         Some(other) => Err(card.error(format!("unsupported GLOBAL={other}"))),
     }
+}
+
+/// What is not handled yet of the `.frd` file of a deck with structural elements.
+/// `expanded_output`: `OUTPUT=3D` in the first step.
+pub(super) fn check_structural_output(
+    model: &Model,
+    steps: &[Step],
+    expanded_output: bool,
+) -> Result<()> {
+    if model.structural_elements.is_empty() || steps.is_empty() {
+        return Ok(());
+    }
+    if !expanded_output {
+        return Err(Error::Model(
+            "a deck with structural elements without OUTPUT=3D on a *NODE FILE or *EL FILE of \
+             its first step is not supported: the .frd file would hold the original nodes \
+             (OUTPUT=2D)"
+                .to_string(),
+        ));
+    }
+    if steps.iter().any(|step| step.files.stress_error) {
+        return Err(Error::Model(
+            "the stress error estimate (*EL FILE with ERR, or with S and no NOE after it) is \
+             not supported in a deck with structural elements"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }
 
 const ENERGY_DENSITY: &str = "*EL PRINT output ENER";

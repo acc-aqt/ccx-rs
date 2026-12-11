@@ -5,8 +5,6 @@
 dloadlinI C3D8I (#197)
 patch_c3d8i C3D8I (#197)
 oneel plane strain elements (#199)
-planestrain plane strain elements (#198)
-planestrain2 plane strain elements (#198)
 planestress plane stress elements (#200)
 planestress2 plane stress elements (#201)
 planestress3 plane stress elements (#200)

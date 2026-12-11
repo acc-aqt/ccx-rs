@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 pub use crate::elements::ElementType;
+use crate::elements::StructuralSpec;
 use crate::material::Axes;
 
 pub type NodeId = usize;
@@ -18,6 +19,20 @@ pub struct Element {
     pub material: Option<usize>,
     /// Index into `Model::orientations`, assigned by `*SOLID SECTION, ORIENTATION=`.
     pub orientation: Option<usize>,
+}
+
+/// A structural element of the deck. Its place in `Model::elements` holds the solid element
+/// that replaces it, with the id of the deck; before the expansion that has the original nodes.
+#[derive(Debug, Clone)]
+pub struct StructuralElement {
+    pub spec: &'static StructuralSpec,
+    /// Its original nodes.
+    pub nodes: Vec<NodeId>,
+    /// The thickness at each original node.
+    pub thickness: Vec<f64>,
+    /// The expanded nodes of each original node: bottom, middle and top. Empty before the
+    /// expansion.
+    pub expanded: Vec<[NodeId; 3]>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -292,6 +307,8 @@ pub struct Model {
     /// Indexed by node id; `None` for unused ids.
     pub nodes: Vec<Option<[f64; 3]>>,
     pub elements: Vec<Element>,
+    /// The deck's structural elements by their index in `elements`.
+    pub structural_elements: BTreeMap<usize, StructuralElement>,
     pub element_index: HashMap<ElementId, usize>,
     /// The `DCOUP3D` elements by their reference node, which is all they are: they have no
     /// stiffness and no output, so they are kept out of `elements`.
@@ -543,6 +560,11 @@ impl Model {
     /// Whether `id` is an element of the deck, of any type.
     pub fn has_element(&self, id: ElementId) -> bool {
         self.element_index.contains_key(&id) || self.coupling_elements.contains_key(&id)
+    }
+
+    /// The structural element with the id `id`.
+    pub fn structural_element(&self, id: ElementId) -> Option<&StructuralElement> {
+        self.structural_elements.get(self.element_index.get(&id)?)
     }
 
     pub fn node(&self, id: NodeId) -> Option<[f64; 3]> {
