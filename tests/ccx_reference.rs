@@ -336,9 +336,15 @@ fn stateless_user_materials_under_nlgeom_match_ccx_with_their_attempts_and_itera
         "user_material_ciarlet_el",
         "user_material_ciarlet_el_c3d8r",
         "user_material_undo_nlgeom",
+        "user_material_tension_only",
     ] {
         assert_deck_and_status_file_match_ccx(name);
     }
+}
+
+#[test]
+fn compression_only_without_nlgeom_matches_ccx_with_its_attempts_and_iterations() {
+    assert_deck_and_status_file_match_ccx("user_material_compression_only");
 }
 
 #[test]
@@ -1529,6 +1535,11 @@ fn composite_shells_match_ccx() {
     common::assert_deck_matches_ccx("shell_composite");
     common::assert_deck_matches_ccx("shell_composite_output_2d");
     common::assert_deck_matches_ccx("shell_composite_nlgeom");
+}
+
+#[test]
+fn gravity_on_shells_matches_ccx() {
+    common::assert_deck_matches_ccx("shell_gravity");
 }
 
 #[test]

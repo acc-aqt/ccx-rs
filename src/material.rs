@@ -12,6 +12,7 @@ mod logarithmic;
 pub mod logarithmic_total;
 mod lu;
 mod mohr_coulomb;
+mod one_sided;
 mod orthotropic_plastic;
 mod plastic;
 mod rubber;

@@ -345,7 +345,7 @@ fn rotations_and_moments_at_nodes_without_rotations_are_errors() {
 
 #[test]
 fn loads_and_surfaces_on_shells_are_errors() {
-    for card in ["*DLOAD\nEALL,P1,1.", "*DLOAD\nEALL,GRAV,1.,0,0,1"] {
+    for card in ["*DLOAD\nEALL,P1,1.", "*DLOAD\nEALL,CENTRIF,1.,0,0,0,0,0,1"] {
         let deck = square().replace("*STATIC\n", &format!("*STATIC\n{card}\n"));
         assert_rejected(&deck, &["line"]);
     }

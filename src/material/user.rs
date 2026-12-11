@@ -6,6 +6,7 @@ use super::abaqus::Abaqus;
 use super::abaqus_nl::AbaqusNl;
 use super::ciarlet_el::CiarletEl;
 use super::lin_iso_el::LinIsoEl;
+use super::one_sided::OneSided;
 use super::single_crystal::{SingleCrystal, SingleCrystalCreep};
 use super::undo_nlgeom::{UndoNlgeomLinEl, UndoNlgeomLinIsoEl};
 
@@ -26,7 +27,10 @@ const BUILT_IN_LAWS: [(&str, Option<Build>); 16] = [
         "CIARLET_EL",
         Some(|constants| boxed(CiarletEl::new(constants))),
     ),
-    ("COMPRESSION_ONLY", None),
+    (
+        "COMPRESSION_ONLY",
+        Some(|constants| boxed(OneSided::compression_only(constants))),
+    ),
     ("ELASTIC_FIBER", None),
     ("JOHNSONCOOK", None),
     ("LIN_EL_COROT", None),
@@ -43,7 +47,10 @@ const BUILT_IN_LAWS: [(&str, Option<Build>); 16] = [
         "SINGLE_CRYSTAL",
         Some(|constants| boxed(SingleCrystal::new(constants))),
     ),
-    ("TENSION_ONLY", None),
+    (
+        "TENSION_ONLY",
+        Some(|constants| boxed(OneSided::tension_only(constants))),
+    ),
     ("USER", None),
     (
         "UNDO_NLGEOM_LIN_EL",
