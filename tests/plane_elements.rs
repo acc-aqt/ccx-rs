@@ -195,6 +195,30 @@ fn the_thickness_is_one_unless_the_section_gives_it() {
     }
 }
 
+/// Two unit squares in a row along x, 0.2 and 0.5 thick and without Poisson effect, pulled by
+/// a total force of 1: every part stretches by its own uniform strain.
+#[test]
+fn elements_of_different_thickness_carry_the_same_force() {
+    for element_type in ["CPE4", "CPS4", "CPS4R"] {
+        let deck = format!(
+            "*NODE,NSET=NALL\n1,0,0,0\n2,1,0,0\n3,2,0,0\n4,0,1,0\n5,1,1,0\n6,2,1,0\n\
+             *ELEMENT,TYPE={element_type},ELSET=E1\n1,1,2,5,4\n\
+             *ELEMENT,TYPE={element_type},ELSET=E2\n2,2,3,6,5\n\
+             *MATERIAL,NAME=M\n*ELASTIC\n{YOUNG},0.\n\
+             *SOLID SECTION,ELSET=E1,MATERIAL=M\n0.2\n\
+             *SOLID SECTION,ELSET=E2,MATERIAL=M\n0.5\n\
+             *BOUNDARY\n1,1,2\n4,1\n*STEP\n*STATIC\n*CLOAD\n3,1,0.5\n6,1,0.5\n*END STEP\n"
+        );
+        let analysis = succeeded(solve_text("strip.inp", &deck));
+        let displacements = &analysis.steps[0].result.displacements;
+        let first = 1.0 / (YOUNG * 0.2);
+        let second = first + 1.0 / (YOUNG * 0.5);
+        for (node, expected) in [(2, first), (5, first), (3, second), (6, second)] {
+            assert_close(displacements[node][0], expected, 1e-2, element_type);
+        }
+    }
+}
+
 #[test]
 fn the_reaction_of_an_original_node_is_that_of_its_expanded_nodes() {
     let deck = square("\n0.2", "");

@@ -2,6 +2,7 @@
 //! element on expanded nodes, tied by MPCs to its original nodes, before anything is solved.
 //! The solver sees solids only; [`take_original_results`] brings its results back.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analysis::StepResult;
@@ -25,8 +26,9 @@ pub fn expand(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) 
     }
     check_supported(model, equations)?;
     check_lies_in_plane(model)?;
-    number_expanded_nodes(model)?;
+    let differing = number_expanded_nodes(model)?;
     replace_by_solids(model);
+    join_at_original_nodes(equations, &differing)?;
     tie_outer_nodes(model, equations)?;
     tie_original_nodes(model, equations, steps)?;
     for step in steps {
@@ -136,30 +138,81 @@ fn check_same_family(model: &Model) -> Result<()> {
     Ok(())
 }
 
+/// Expanded nodes at an original node, and the element, as its index and the local number of
+/// the node, whose thickness they have.
+struct SharedNodes {
+    first: (usize, usize),
+    expanded: [NodeId; 3],
+}
+
 /// Makes the expanded nodes: per original node, by ascending id, three new ids from the
-/// highest id of the deck on, also where no solid uses the middle one (gen3dnor.f).
-fn number_expanded_nodes(model: &mut Model) -> Result<()> {
+/// highest id of the deck on, also where no solid uses the middle one (gen3dnor.f). Elements
+/// that differ at a node get their own, the highest element first. Returns the middle and
+/// the original node of each of those.
+fn number_expanded_nodes(model: &mut Model) -> Result<Vec<(NodeId, NodeId)>> {
     check_same_family(model)?;
-    let mut thicknesses: BTreeMap<NodeId, f64> = BTreeMap::new();
-    for element in model.structural_elements.values() {
-        for (&node, &thickness) in element.nodes.iter().zip(&element.thickness) {
-            let first = *thicknesses.entry(node).or_insert(thickness);
-            if (first - thickness).abs() >= SAME_THICKNESS {
-                return Err(Error::Model(format!(
-                    "elements of different thickness ({first} and {thickness}) share node {node}, \
-                     which is not supported"
-                )));
-            }
+    let mut uses: BTreeMap<NodeId, Vec<(usize, usize)>> = BTreeMap::new();
+    for (&index, element) in &model.structural_elements {
+        for (local, &node) in element.nodes.iter().enumerate() {
+            uses.entry(node).or_default().push((index, local));
         }
     }
-    let mut expanded = BTreeMap::new();
-    for (node, thickness) in thicknesses {
-        let [x, y, _] = model.node(node).expect("validated node");
-        let layers = [-0.5 * thickness, 0.0, 0.5 * thickness];
-        expanded.insert(node, layers.map(|z| model.add_node([x, y, z])));
+    let mut differing = Vec::new();
+    for (node, mut uses) in uses {
+        uses.sort_by_key(|&(index, _)| Reverse(model.elements[index].id));
+        let mut groups: Vec<SharedNodes> = Vec::new();
+        for (index, local) in uses {
+            let element = &model.structural_elements[&index];
+            let shared = groups.iter().find(|group| {
+                let (first, first_local) = group.first;
+                let first = &model.structural_elements[&first];
+                shares_expanded_nodes((first, first_local), (element, local))
+            });
+            let expanded = match shared {
+                Some(group) => group.expanded,
+                None => {
+                    let expanded = add_expanded_nodes(model, node, element.thickness[local]);
+                    groups.push(SharedNodes {
+                        first: (index, local),
+                        expanded,
+                    });
+                    expanded
+                }
+            };
+            let element = model.structural_elements.get_mut(&index);
+            let element = element.expect("a structural element");
+            element.expanded.resize(element.nodes.len(), [0; 3]);
+            element.expanded[local] = expanded;
+        }
+        if groups.len() > 1 {
+            differing.extend(groups.iter().map(|group| (group.expanded[MIDDLE], node)));
+        }
     }
-    for element in model.structural_elements.values_mut() {
-        element.expanded = element.nodes.iter().map(|node| expanded[node]).collect();
+    Ok(differing)
+}
+
+/// Whether two elements, each with its local number of a node, share its expanded nodes.
+fn shares_expanded_nodes(
+    (a, local_a): (&StructuralElement, usize),
+    (b, local_b): (&StructuralElement, usize),
+) -> bool {
+    a.spec.family() == b.spec.family()
+        && (a.thickness[local_a] - b.thickness[local_b]).abs() < SAME_THICKNESS
+}
+
+fn add_expanded_nodes(model: &mut Model, node: NodeId, thickness: f64) -> [NodeId; 3] {
+    let [x, y, _] = model.node(node).expect("validated node");
+    let layers = [-0.5 * thickness, 0.0, 0.5 * thickness];
+    layers.map(|z| model.add_node([x, y, z]))
+}
+
+/// Where elements differ at an original node, the expanded nodes of each move with it in
+/// the plane and are free over the thickness (gen3dnor.f: a knot without rotation).
+fn join_at_original_nodes(equations: &mut Equations, differing: &[(NodeId, NodeId)]) -> Result<()> {
+    for &(middle, node) in differing {
+        for dof in 1..=2 {
+            tie(equations, middle, node, dof)?;
+        }
     }
     Ok(())
 }
@@ -460,18 +513,102 @@ mod tests {
     }
 
     #[test]
-    fn elements_of_different_thickness_at_a_node_are_an_error() {
+    fn elements_share_expanded_nodes_where_their_thickness_is_the_same() {
+        // Elements 1 and 3 are 0.5 thick, element 2 is 0.7.
         let deck = format!(
-            "*NODE\n{TRIANGLES}{TWO_CPE3}*ELSET,ELSET=E1\n1\n*ELSET,ELSET=E2\n2\n\
-             *MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n*SOLID SECTION,ELSET=E1,MATERIAL=M\n0.5\n\
-             *SOLID SECTION,ELSET=E2,MATERIAL=M\n0.7\n\
+            "*NODE\n{TRIANGLES}5,-1,1,0\n{TWO_CPE3}3,1,4,5\n\
+             *ELSET,ELSET=THIN\n1,3\n*ELSET,ELSET=THICK\n2\n\
+             *MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n*SOLID SECTION,ELSET=THIN,MATERIAL=M\n0.5\n\
+             *SOLID SECTION,ELSET=THICK,MATERIAL=M\n0.7\n\
+             *STEP\n*STATIC\n*CLOAD\n1,1,1.\n2,1,1.\n*END STEP\n"
+        );
+        let source = DeckSource::in_memory([("job.inp", deck)]);
+        let deck = read_deck(&source, "job.inp", &mut Vec::new()).unwrap();
+        let model = &deck.model;
+        let nodes = |id: usize| model.elements[model.element_index[&id]].nodes.clone();
+        // As in ccx the highest element at a node gets the first numbers: at node 1 element
+        // 3, whose nodes element 1 shares, then element 2.
+        assert_eq!(nodes(1), [6, 12, 18, 8, 14, 20]);
+        assert_eq!(nodes(2), [9, 15, 24, 11, 17, 26]);
+        assert_eq!(nodes(3), [6, 21, 27, 8, 23, 29]);
+        assert_eq!(model.node(8), Some([0.0, 0.0, 0.25]));
+        assert_eq!(model.node(11), Some([0.0, 0.0, 0.35]));
+        // Nodes 1, 3 and 4 join elements of both thicknesses, node 2 only has a load.
+        let ties = ties(&deck);
+        let to_original = ties.iter().filter(|tie| {
+            let (_, to) = tie.split_once(" = ").unwrap();
+            ["1.", "2.", "3.", "4.", "5."]
+                .iter()
+                .any(|n| to.starts_with(n))
+        });
+        let to_original: Vec<&str> = to_original.map(String::as_str).collect();
+        assert_eq!(
+            to_original,
+            [
+                "7.1 = 1.1",
+                "7.2 = 1.2",
+                "10.1 = 1.1",
+                "10.2 = 1.2", //
+                "16.1 = 3.1",
+                "16.2 = 3.2",
+                "19.1 = 3.1",
+                "19.2 = 3.2", //
+                "22.1 = 4.1",
+                "22.2 = 4.2",
+                "25.1 = 4.1",
+                "25.2 = 4.2", //
+                "13.1 = 2.1",
+            ]
+        );
+    }
+
+    /// Reads two CPE3 elements whose section has NODAL THICKNESS, and cards after it.
+    fn read_with_nodal_thickness(cards: &str) -> std::result::Result<Deck, String> {
+        let deck = format!(
+            "*NODE,NSET=NALL\n{TRIANGLES}{TWO_CPE3}*ELSET,ELSET=EALL\n1,2\n\
+             *MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n\
+             *SOLID SECTION,ELSET=EALL,MATERIAL=M,NODAL THICKNESS\n{cards}\
              *STEP\n*STATIC\n*END STEP\n"
         );
         let source = DeckSource::in_memory([("job.inp", deck)]);
-        let error = read_deck(&source, "job.inp", &mut Vec::new()).unwrap_err();
-        let message = error.to_string();
-        assert!(message.contains("thickness"), "{message}");
-        assert!(message.contains("node 1"), "{message}");
+        read_deck(&source, "job.inp", &mut Vec::new()).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn the_thickness_can_vary_from_node_to_node() {
+        let deck = read_with_nodal_thickness("*NODAL THICKNESS\nNALL,0.2\n3,0.4\n").unwrap();
+        let model = &deck.model;
+        // Both elements have the same thickness at each node, so they share all nodes.
+        assert_eq!(model.nodes.len(), 5 + 12);
+        assert_eq!(model.node(7), Some([0.0, 0.0, 0.1]));
+        assert_eq!(model.node(13), Some([1.0, 1.0, 0.2]));
+    }
+
+    #[test]
+    fn a_node_without_its_nodal_thickness_is_an_error() {
+        for cards in [
+            "*NODAL THICKNESS\n1,.2\n2,.2\n4,.2\n",
+            "*NODAL THICKNESS\nNALL,.2\n3,0.\n",
+        ] {
+            let error = read_with_nodal_thickness(cards).unwrap_err();
+            assert!(error.contains("node 3 of the CPE3 element"), "{error}");
+            assert!(error.contains("*NODAL THICKNESS"), "{error}");
+        }
+    }
+
+    #[test]
+    fn unsupported_uses_of_nodal_thickness_are_errors() {
+        let cases = [
+            ("0.5\n*NODAL THICKNESS\nNALL,.2\n", "data line"),
+            ("*NODAL THICKNESS\nNALL,.2,.2\n", "second thickness"),
+            ("*NODAL THICKNESS,DIRECTION=1\nNALL,.2\n", "DIRECTION"),
+            ("*NODAL THICKNESS\nNONE,.2\n", "node set NONE"),
+            ("*NODAL THICKNESS\n77,.2\n", "node 77"),
+        ];
+        for (cards, expected) in cases {
+            let error = read_with_nodal_thickness(cards).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
     }
 
     #[test]

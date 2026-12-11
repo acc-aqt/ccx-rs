@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use super::cards::{Card, DataLine, parse_fortran_real};
 use super::sets::DEFAULT_THICKNESS;
-use super::{DeckReader, Distribution};
+use super::{DeckReader, Distribution, positive_id};
 use crate::error::{Error, Result};
 use crate::material::{self, Axes};
 use crate::model::{
@@ -482,8 +482,15 @@ impl DeckReader {
     }
 
     pub(super) fn read_solid_section(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["ELSET", "MATERIAL", "ORIENTATION", "OFFSET"])?;
+        card.check_params(&[
+            "ELSET",
+            "MATERIAL",
+            "ORIENTATION",
+            "OFFSET",
+            "NODALTHICKNESS",
+        ])?;
         check_zero_offset(card)?;
+        let nodal_thickness = card.params.iter().any(|p| p.name == "NODALTHICKNESS");
         let cylindrical = &self.model.cylindrical_orientations;
         if let Some(name) = card.param("ORIENTATION")
             && cylindrical.iter().any(|o| o.name == name)
@@ -519,7 +526,13 @@ impl DeckReader {
         let structural = ids
             .iter()
             .any(|&id| self.model.structural_element(id).is_some());
-        let thickness = if structural {
+        if nodal_thickness && !structural {
+            return Err(card.error(format!(
+                "NODAL THICKNESS on elements other than plane elements (set {set}) is not \
+                 supported"
+            )));
+        }
+        let thickness = if structural && !nodal_thickness {
             section_thickness(card)?
         } else {
             card.expect_no_data()?;
@@ -542,10 +555,64 @@ impl DeckReader {
             let element = &mut self.model.elements[index];
             element.material = Some(material);
             element.orientation = own.or(orientation);
+            if nodal_thickness {
+                self.with_nodal_thickness.insert(index);
+            } else if thickness.is_some() {
+                self.with_nodal_thickness.remove(&index);
+            }
             if let Some(thickness) = thickness
                 && let Some(element) = self.model.structural_elements.get_mut(&index)
             {
                 element.thickness.fill(thickness);
+            }
+        }
+        Ok(())
+    }
+
+    /// `*NODAL THICKNESS`: one line `node or node set, thickness` each; a later one replaces
+    /// an earlier one.
+    pub(super) fn read_nodal_thickness(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        for data in &card.data {
+            if data.fields.iter().skip(2).any(|field| !field.is_empty()) {
+                return Err(data.error("a second thickness is not supported"));
+            }
+            let thickness = data.real(1)?;
+            let field = &data.fields[0];
+            let nodes = if field.parse::<i64>().is_ok() {
+                vec![positive_id(data, 0)?]
+            } else {
+                let set = self.model.node_sets.get(field);
+                set.ok_or_else(|| data.error(format!("node set {field} is not defined")))?
+                    .clone()
+            };
+            for node in nodes {
+                if self.model.node(node).is_none() {
+                    return Err(data.error(format!("node {node} is not defined")));
+                }
+                self.nodal_thickness.insert(node, thickness);
+            }
+        }
+        Ok(())
+    }
+
+    /// Gives the elements whose section has `NODAL THICKNESS` the thickness of their nodes.
+    /// The sections and the thicknesses may stand in any order.
+    pub(super) fn apply_nodal_thickness(&mut self) -> Result<()> {
+        for index in &self.with_nodal_thickness {
+            let Some(element) = self.model.structural_elements.get_mut(index) else {
+                continue;
+            };
+            for (node, thickness) in element.nodes.iter().zip(&mut element.thickness) {
+                let given = self.nodal_thickness.get(node).copied().unwrap_or(0.0);
+                if given <= 0.0 {
+                    return Err(Error::Model(format!(
+                        "node {node} of the {} element {} needs a positive thickness from \
+                         *NODAL THICKNESS",
+                        element.spec.label, self.model.elements[*index].id
+                    )));
+                }
+                *thickness = given;
             }
         }
         Ok(())

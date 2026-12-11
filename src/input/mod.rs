@@ -18,7 +18,7 @@ mod source;
 mod steps;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use crate::constraints::{Equations, cascade, tie_slave_nodes};
@@ -26,7 +26,9 @@ use crate::elements::COUPLING_ELEMENT_LABEL;
 use crate::error::{Error, Result};
 use crate::expansion::expand;
 use crate::material::Axes;
-use crate::model::{ElementId, ElementOutput, LawDefinition, Material, Model, PrintRequest, Step};
+use crate::model::{
+    ElementId, ElementOutput, LawDefinition, Material, Model, NodeId, PrintRequest, Step,
+};
 use cards::{Card, DataLine};
 use history::StepHistory;
 use sets::SetKind;
@@ -131,6 +133,8 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         without_contact: None,
         changing: None,
         coupling: None,
+        nodal_thickness: HashMap::new(),
+        with_nodal_thickness: BTreeSet::new(),
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -154,6 +158,7 @@ fn before_first_step(keyword: &str) -> Option<&'static str> {
         "*SURFACEBEHAVIOR" => Some("*SURFACE BEHAVIOR"),
         "*FRICTION" => Some("*FRICTION"),
         "*CONTACTPAIR" => Some("*CONTACT PAIR"),
+        "*NODALTHICKNESS" => Some("*NODAL THICKNESS"),
         "*COUPLING" => Some("*COUPLING"),
         _ => None,
     }
@@ -291,6 +296,7 @@ pub const KEYWORDS: &[Keyword] = &[
         DeckReader::read_change_surface_behavior,
     ),
     Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),
+    Keyword::ordered("*NODALTHICKNESS", 100, DeckReader::read_nodal_thickness),
     Keyword::ordered("*BOUNDARY", 100, DeckReader::read_boundary),
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
     Keyword::ordered(
@@ -378,6 +384,10 @@ struct DeckReader {
     changing: Option<usize>,
     /// The last `*COUPLING` card, until the card after it is read.
     coupling: Option<couplings::CouplingCard>,
+    /// The thickness that `*NODAL THICKNESS` gives nodes.
+    nodal_thickness: HashMap<NodeId, f64>,
+    /// The elements, by index, whose section has `NODAL THICKNESS`.
+    with_nodal_thickness: BTreeSet<usize>,
 }
 
 /// `*DISTRIBUTION`: one set of rectangular axes per data line, the first being the default.
@@ -406,7 +416,8 @@ impl DeckReader {
         }
     }
 
-    fn finish(self) -> Result<Deck> {
+    fn finish(mut self) -> Result<Deck> {
+        self.apply_nodal_thickness()?;
         let mut steps = self.history.finish().map_err(Error::Model)?;
         drop_equivalent_plastic_strain(&self.model, &mut steps, &self.diagnostics);
         requests::check_energy_requested_from_start(&steps)?;
