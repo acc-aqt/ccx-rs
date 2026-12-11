@@ -6,6 +6,7 @@
 
 use super::cards::{Card, DataLine, parse_fortran_real};
 use super::{DeckReader, Reader};
+use crate::elements::Family;
 use crate::error::{Error, Result};
 use crate::model::{
     Adjust, ContactFormulation, ContactPair, Elastic, Friction, LawDefinition, Model,
@@ -195,6 +196,16 @@ impl DeckReader {
     /// surface` per contact pair.
     pub(super) fn read_contact_pair(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["INTERACTION", "TYPE", "ADJUST", "SMALLSLIDING"])?;
+        let structural = self.model.structural_elements.values();
+        if structural
+            .into_iter()
+            .any(|e| e.spec.family != Family::Shell)
+        {
+            return Err(card.error(
+                "*CONTACT PAIR in a deck with structural elements other than shells is not \
+                 supported",
+            ));
+        }
         let formulation = match card.param("TYPE").filter(|kind| !kind.is_empty()) {
             Some("SURFACETOSURFACE") => ContactFormulation::SurfaceToSurface,
             Some("NODETOSURFACE") => ContactFormulation::NodeToSurface,
@@ -269,8 +280,8 @@ impl DeckReader {
         Ok(())
     }
 
-    /// In a deck with structural elements a contact pair is supported only with
-    /// TYPE=SURFACE TO SURFACE between a surface of shell faces and one of solid faces.
+    /// In a deck with shells a contact pair is supported only with TYPE=SURFACE TO SURFACE
+    /// between a surface of shell faces and one of solid faces.
     fn check_shell_and_solid(&self, data: &DataLine, pair: &ContactPair) -> Result<()> {
         if self.model.structural_elements.is_empty() {
             return Ok(());
@@ -279,8 +290,8 @@ impl DeckReader {
         match (self.of_shells(&pair.slave), self.of_shells(&pair.master)) {
             (Some(slave), Some(master)) if surface_to_surface && slave != master => Ok(()),
             _ => Err(data.error(
-                "*CONTACT PAIR in a deck with structural elements is supported only with \
-                 TYPE=SURFACE TO SURFACE between a surface of shell faces and one of solid faces",
+                "*CONTACT PAIR in a deck with shells is supported only with TYPE=SURFACE TO \
+                 SURFACE between a surface of shell faces and one of solid faces",
             )),
         }
     }

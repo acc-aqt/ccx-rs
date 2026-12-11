@@ -378,10 +378,7 @@ fn contact_other_than_between_shells_and_solids_is_an_error() {
     let pair = |kind: &str, line: &str| {
         format!("*CONTACT PAIR,INTERACTION=SI,TYPE={kind} TO SURFACE\n{line}\n")
     };
-    let needles = [
-        "*CONTACT PAIR in a deck with structural elements",
-        "shell faces",
-    ];
+    let needles = ["*CONTACT PAIR in a deck with shells", "shell faces"];
     let tied =
         |line: &str| shell_on_a_block("contact_shell_tied", surfaces, &pair("SURFACE", line));
     for line in [
