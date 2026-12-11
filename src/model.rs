@@ -445,6 +445,10 @@ pub struct Model {
     /// elements, not the elements on their original nodes (`OUTPUT=2D`). The default in a deck
     /// with shells or beams.
     pub expanded_output: bool,
+    /// `SECTION FORCES` on an `*EL FILE` card of any step: the stress block shows the section
+    /// forces and moments of beams and trusses on their original nodes (ccx `filab(3)(5:5)`,
+    /// which no later card resets).
+    pub section_forces: bool,
     pub element_index: HashMap<ElementId, usize>,
     /// The `DCOUP3D` elements by their reference node, which is all they are: they have no
     /// stiffness and no output, so they are kept out of `elements`.
@@ -846,6 +850,8 @@ pub enum ElementOutput {
     Centrifugal,
     /// ELSE: the element's internal energy, one row per element.
     InternalEnergy,
+    /// EVOL: the element's volume in the reference configuration, one row per element.
+    Volume,
     /// ENER: the internal energy per reference volume at the integration points.
     EnergyDensity,
 }
@@ -855,7 +861,7 @@ pub struct ElementPrint {
     pub set: String,
     pub output: ElementOutput,
     /// `TOTALS=`: the total over the set, after the rows (`Yes`) or in their place (`Only`).
-    /// Only [`ElementOutput::InternalEnergy`] has a total; ccx prints the other outputs the
+    /// Only [`ElementOutput::InternalEnergy`] and [`ElementOutput::Volume`] have a total; ccx prints the other outputs the
     /// same whatever the value (printout.f).
     pub totals: Totals,
     /// `GLOBAL=YES`; otherwise elements with an orientation print in their material axes.
