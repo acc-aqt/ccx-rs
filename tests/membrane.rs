@@ -115,11 +115,29 @@ fn a_quadratic_membrane_held_at_every_node_is_in_plane_stress() {
     }
 }
 
-/// The top of an M3D3 element turns against its bottom without any strain at its points.
+/// The top of an M3D3 element turns against its bottom without any strain at its points, so
+/// the stiffness matrix is singular but for round-off.
 #[test]
-fn m3d3_elements_in_a_step_without_nlgeom_are_singular() {
+fn a_stretched_m3d3_membrane_is_in_plane_stress() {
     let deck = rectangle("M3D3", VERTICES, "1,1,2,3\n2,1,3,4\n");
-    assert_rejected(&deck, &["singular"]);
+    let analysis = succeeded(solve_text("membrane.inp", &deck));
+    for node in [3, 4] {
+        let narrowing = analysis.steps[0].result.displacements[node][1];
+        assert_close(narrowing, -NU * STRETCH, STRETCH, "M3D3");
+    }
+    assert_uniaxial_stress(&analysis, "M3D3");
+}
+
+#[test]
+fn plane_elements_that_are_not_held_are_singular() {
+    let unheld = square().replace("LEFT,1\n", "");
+    let unheld = unheld.replace("*BOUNDARY\nRIGHT,1,1,0.002\n", "");
+    assert!(!unheld.contains("\nRIGHT"));
+    let plane = unheld
+        .replace("M3D4", "CPS4")
+        .replace("MEMBRANE", "SOLID")
+        .replace(",OFFSET=0.", "");
+    assert_rejected(&plane, &["singular"]);
 }
 
 fn square() -> String {

@@ -291,7 +291,13 @@ fn solve_static_step(
     let (dofs, matrix, rhs) = timed(&mut times.assemble, || {
         assemble(model, &deck.equations, step)
     })?;
-    let solution = solve(solver, matrix, &rhs, times)?;
+    // The expanded nodes of membranes can have motions without stiffness, where ccx solves
+    // with the round-off.
+    let solution = if model.has_membranes() {
+        solve_tangent(solver, matrix, &rhs, times)?
+    } else {
+        solve(solver, matrix, &rhs, times)?
+    };
     timed(&mut times.recovery, || recover(model, &dofs, &solution))
 }
 
@@ -304,7 +310,8 @@ pub(crate) fn solve(
     solver.solve(matrix, rhs, times).map_err(solver_error)
 }
 
-/// [`solve`] for a tangent stiffness, which may be indefinite.
+/// [`solve`] for a stiffness that may be indefinite, such as a tangent, or singular but for
+/// round-off.
 pub(crate) fn solve_tangent(
     solver: &dyn LinearSolver,
     matrix: SymmetricMatrix,
