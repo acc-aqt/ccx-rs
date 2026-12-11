@@ -54,6 +54,7 @@ impl DeckReader {
     /// `*COUPLING, REF NODE=, SURFACE=, CONSTRAINT NAME=[, ORIENTATION=]` (ccx couplings.f).
     pub(super) fn read_coupling(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["REFNODE", "SURFACE", "CONSTRAINTNAME", "ORIENTATION"])?;
+        self.check_no_structural_elements(card, "*COUPLING")?;
         card.expect_no_data()?;
         let name = card.required_param("CONSTRAINTNAME")?;
         let reference = self.coupling_reference_node(card)?;

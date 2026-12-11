@@ -111,7 +111,9 @@ fn a_section_needs_the_area_of_its_trusses() {
 #[test]
 fn a_nonlinear_step_is_an_error() {
     let deck = inclined_bar().replace("*STEP\n", "*STEP,NLGEOM\n");
-    assert_rejected(&deck, &["T3D2 element 1", "nonlinear step"]);
+    let line = deck.lines().position(|line| line == "1,1,2").unwrap() + 1;
+    let line = format!("line {line} of");
+    assert_rejected(&deck, &["T3D2 element 1", "nonlinear step", &line]);
 }
 
 #[test]

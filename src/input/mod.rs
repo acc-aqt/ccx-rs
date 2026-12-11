@@ -18,7 +18,7 @@ mod source;
 mod steps;
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use crate::constraints::{Equations, cascade, tie_slave_nodes};
@@ -134,7 +134,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         changing: None,
         coupling: None,
         nodal_thickness: HashMap::new(),
-        with_nodal_thickness: BTreeSet::new(),
+        with_nodal_thickness: BTreeMap::new(),
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -387,8 +387,8 @@ struct DeckReader {
     coupling: Option<couplings::CouplingCard>,
     /// The thickness that `*NODAL THICKNESS` gives nodes.
     nodal_thickness: HashMap<NodeId, f64>,
-    /// The elements, by index, whose section has `NODAL THICKNESS`.
-    with_nodal_thickness: BTreeSet<usize>,
+    /// The elements, by index, whose section has `NODAL THICKNESS`, with the section's card.
+    with_nodal_thickness: BTreeMap<usize, Rc<Card>>,
 }
 
 /// `*DISTRIBUTION`: one set of rectangular axes per data line, the first being the default.

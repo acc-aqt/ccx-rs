@@ -604,6 +604,12 @@ impl Model {
         self.structural_elements.get(self.element_index.get(&id)?)
     }
 
+    /// Whether `node` is an original node of a structural element.
+    pub fn is_original_node(&self, node: NodeId) -> bool {
+        let mut elements = self.structural_elements.values();
+        elements.any(|element| element.nodes.contains(&node))
+    }
+
     pub fn node(&self, id: NodeId) -> Option<[f64; 3]> {
         self.nodes.get(id).copied().flatten()
     }

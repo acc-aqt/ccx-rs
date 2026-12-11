@@ -48,6 +48,7 @@ impl DeckReader {
             .ok_or_else(|| card.error(format!("unsupported element type {label}")))?;
         let node_count = structural.map_or(kind.spec().nodes, |spec| spec.nodes);
         let set = card.param("ELSET").map(str::to_string);
+        let conflicting = structural.and_then(|spec| self.without_axisymmetric(spec));
         let mut lines = card.data.iter();
         while let Some(first) = lines.next() {
             let id = positive_id(first, 0)?;
@@ -76,6 +77,21 @@ impl DeckReader {
                 .element_index
                 .insert(id, self.model.elements.len());
             if let Some(spec) = structural {
+                if let Some(other) = conflicting {
+                    return Err(first.error(format!(
+                        "the {label} element {id} in a deck with {other} elements is not \
+                         supported: only plane elements may stand beside axisymmetric ones"
+                    )));
+                }
+                if spec.truss() {
+                    // ccx makes the mean rotation of its ends anew in every iteration.
+                    self.nonlinear_only.get_or_insert_with(|| {
+                        first.error(format!(
+                            "the {label} element {id} in a deck with a nonlinear step is not \
+                             supported"
+                        ))
+                    });
+                }
                 let thickness = if spec.axisymmetric() {
                     WEDGE_ANGLE
                 } else {
@@ -109,6 +125,17 @@ impl DeckReader {
     }
 
     /// `*ELEMENT, TYPE=DCOUP3D`: one line `element, reference node` per element.
+    /// The type of an element read so far that may not stand in one deck with those of type
+    /// `spec`: of the two, one is axisymmetric and the other a membrane or a truss.
+    fn without_axisymmetric(&self, spec: &StructuralSpec) -> Option<&'static str> {
+        let not_2d = |spec: &StructuralSpec| spec.membrane() || spec.truss();
+        let mut read = self.model.structural_elements.values();
+        let other = read.find(|read| {
+            (spec.axisymmetric() && not_2d(read.spec)) || (not_2d(spec) && read.spec.axisymmetric())
+        })?;
+        Some(other.spec.label)
+    }
+
     fn read_coupling_elements(&mut self, card: &Card) -> Result<()> {
         for data in &card.data {
             let id = positive_id(data, 0)?;

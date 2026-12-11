@@ -125,7 +125,7 @@ fn nodal_thickness_in_a_deck_with_axisymmetric_elements_is_an_error() {
         "ELSET=SQUARE,MATERIAL=M\n",
         "ELSET=SQUARE,MATERIAL=M,NODAL THICKNESS\n*NODAL THICKNESS\nNALL,0.5\n",
     );
-    assert_rejected(&deck, &["NODAL THICKNESS", "axisymmetric"]);
+    assert_rejected(&deck, &["NODAL THICKNESS", "axisymmetric", "line 18 of"]);
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn elements_of_other_families_in_a_deck_with_axisymmetric_ones_are_errors() {
             "*SOLID SECTION,ELSET=SQUARE",
             "*MEMBRANE SECTION,ELSET=SQUARE",
         );
-    assert_rejected(&membrane, &["axisymmetric", "M3D4 element 2"]);
+    assert_rejected(&membrane, &["axisymmetric", "M3D4 element 2", "line 13 of"]);
     let plane_strain = ring_and_square("", "")
         .replace("CPS4", "CPE4")
         .replace("2,11,12,13,14", "2,11,12,3,14");

@@ -3,11 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use super::{Place, by_element_id, plane_elements};
+use super::{Place, by_element_id, elements_2d};
 use crate::constraints::Equations;
 use crate::error::{Error, Result};
 use crate::material::{cross, dot};
-use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, Step, StructuralElement};
+use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, StructuralElement};
 
 /// The expanded nodes of an original node: the corners of the cross-section, which come
 /// first, and then the middles of its edges.
@@ -150,24 +150,10 @@ pub(super) fn cross_sections(model: &Model) -> Result<BTreeMap<NodeId, Vec<Cross
     Ok(sections)
 }
 
-/// Fails on a truss in a deck with a nonlinear step, where ccx makes the mean rotation anew
-/// in every iteration.
-pub(super) fn check_linear(model: &Model, steps: &[Step]) -> Result<()> {
-    let mut trusses = model.structural_elements.iter();
-    let truss = trusses.find(|(_, element)| element.spec.truss());
-    match truss {
-        Some((&index, element)) if steps.iter().any(Step::nonlinear) => Err(Error::Model(format!(
-            "the {} element {} in a deck with a nonlinear step is not supported",
-            element.spec.label, model.elements[index].id
-        ))),
-        _ => Ok(()),
-    }
-}
-
 /// The original node moves as the mean of the corners, a hinge between elements. In a deck
-/// with plane elements the corners have no mean displacement in z.
+/// with 2D elements the corners have no mean displacement in z.
 pub(super) fn tie_corners(model: &Model, equations: &mut Equations) -> Result<()> {
-    let in_plane = plane_elements(model).next().is_some();
+    let in_plane = elements_2d(model).next().is_some();
     for section in cross_sections(model)?.into_values().flatten() {
         let (index, local) = section.place;
         let corners = &model.structural_elements[&index].expanded[local][..CORNERS];

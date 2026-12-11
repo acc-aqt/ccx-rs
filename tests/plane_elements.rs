@@ -236,7 +236,7 @@ fn assert_rejected(deck: &str, needles: &[&str]) {
 #[test]
 fn a_deck_outside_the_plane_z_0_is_an_error() {
     let deck = square("", "").replace("3,1,1,0\n", "3,1,1,0.1\n");
-    assert_rejected(&deck, &["node 3", "z=0.1", "plane z=0"]);
+    assert_rejected(&deck, &["node 3", "z=0.1", "2D elements", "plane z=0"]);
 }
 
 #[test]
@@ -376,11 +376,62 @@ fn a_solid_element_at_a_node_of_a_plane_element_is_an_error() {
     assert_rejected(&deck, &["node 1", "solid element 2"]);
 }
 
+/// Where the line `text` stands in the deck, as an error names it.
+fn line_of(deck: &str, text: &str) -> String {
+    let index = deck.lines().position(|line| line.starts_with(text));
+    format!("line {} of", index.expect("line") + 1)
+}
+
 #[test]
-fn an_orientation_or_a_transform_is_an_error() {
+fn an_orientation_or_a_transform_is_an_error_at_its_card() {
     let deck = square(",ORIENTATION=O\n0.2", "")
         .replace("*BOUNDARY", "*ORIENTATION,NAME=O\n0,1,0,1,0,0\n*BOUNDARY");
-    assert_rejected(&deck, &["*ORIENTATION", "CPE4 element 1"]);
+    let line = line_of(&deck, "*SOLID SECTION");
+    assert_rejected(&deck, &["*ORIENTATION", "CPE4 element 1", &line]);
     let deck = square("", "").replace("*MATERIAL", "*TRANSFORM,NSET=NALL\n0,1,0,1,0,0\n*MATERIAL");
-    assert_rejected(&deck, &["*TRANSFORM", "node 1"]);
+    let line = line_of(&deck, "*TRANSFORM");
+    assert_rejected(&deck, &["*TRANSFORM", "node 1", &line]);
+}
+
+#[test]
+fn unsupported_constraint_cards_are_errors_at_their_line() {
+    for (card, data) in [
+        (
+            "*CONTACT PAIR,INTERACTION=I,TYPE=SURFACE TO SURFACE",
+            "SA,SB",
+        ),
+        ("*TIE,NAME=T", "SA,SB"),
+        ("*COUPLING,REF NODE=1,SURFACE=SA,CONSTRAINT NAME=C", ""),
+        ("*MPC", "BEAM,1,2"),
+        ("*RIGID BODY,NSET=NALL,REF NODE=1,ROT NODE=2", ""),
+    ] {
+        let deck = square("", "").replace("*BOUNDARY", &format!("{card}\n{data}\n*BOUNDARY"));
+        let name = card.split(',').next().unwrap();
+        let deck = if name == "*COUPLING" {
+            deck.replace("*BOUNDARY", "*KINEMATIC\n1,3\n*BOUNDARY")
+        } else {
+            deck
+        };
+        let line = line_of(&deck, name);
+        assert_rejected(&deck, &[name, "structural elements", &line]);
+    }
+}
+
+#[test]
+fn an_equation_across_the_plane_is_an_error_at_its_line() {
+    for (terms, node) in [
+        ("3,1,1.,4,3,-1.", "node 4"),
+        ("NALL,3,1.,4,1,-1.", "node 1"),
+    ] {
+        let equation = format!("*EQUATION\n 2\n{terms}\n*BOUNDARY");
+        let deck = square("", "").replace("*BOUNDARY", &equation);
+        assert_rejected(&deck, &["*EQUATION", node, &line_of(&deck, " 2")]);
+    }
+}
+
+#[test]
+fn a_node_without_a_nodal_thickness_is_an_error_at_the_section() {
+    let deck = square(",NODAL THICKNESS\n*NODAL THICKNESS\n1,0.2", "");
+    let line = line_of(&deck, "*SOLID SECTION");
+    assert_rejected(&deck, &["node 2 of the CPE4 element 1", &line]);
 }

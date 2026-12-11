@@ -2,6 +2,7 @@
 //! `*ORIENTATION` and `*SOLID SECTION`, and `*TRANSFORM`, which reads the same rectangular axes.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use super::cards::{Card, DataLine, parse_fortran_real};
 use super::sets::DEFAULT_THICKNESS;
@@ -50,6 +51,11 @@ impl DeckReader {
             .ok_or_else(|| card.error(format!("node set {set} is not defined")))?;
         let index = self.model.transforms.len();
         for &node in nodes {
+            if self.model.is_original_node(node) {
+                return Err(card.error(format!(
+                    "a *TRANSFORM on node {node} of a structural element is not supported"
+                )));
+            }
             self.model.node_transforms.insert(node, index);
         }
         self.model.transforms.push(Transform { kind, a, b });
@@ -551,6 +557,7 @@ impl DeckReader {
         if thickness.is_some() && self.model.axisymmetric() {
             self.check_one_kind_of_section(card, &ids)?;
         }
+        let nodal_thickness = nodal_thickness.then(|| Rc::new(card.clone()));
         // A section on a DCOUP3D element is accepted and has no effect (ccx calinput.f: the
         // element needs no material).
         for id in ids {
@@ -568,8 +575,16 @@ impl DeckReader {
             let element = &mut self.model.elements[index];
             element.material = Some(material);
             element.orientation = own.or(orientation);
-            if nodal_thickness {
-                self.with_nodal_thickness.insert(index);
+            if element.orientation.is_some()
+                && let Some(structural) = self.model.structural_elements.get(&index)
+            {
+                return Err(card.error(format!(
+                    "an *ORIENTATION on the {} element {id} is not supported",
+                    structural.spec.label
+                )));
+            }
+            if let Some(card) = &nodal_thickness {
+                self.with_nodal_thickness.insert(index, Rc::clone(card));
             } else if thickness.is_some() {
                 self.with_nodal_thickness.remove(&index);
             }
@@ -632,21 +647,22 @@ impl DeckReader {
     /// Gives the elements whose section has `NODAL THICKNESS` the thickness of their nodes.
     /// The sections and the thicknesses may stand in any order.
     pub(super) fn apply_nodal_thickness(&mut self) -> Result<()> {
-        if !self.with_nodal_thickness.is_empty() && self.model.axisymmetric() {
-            return Err(Error::Model(
+        if let Some(card) = self.with_nodal_thickness.values().next()
+            && self.model.axisymmetric()
+        {
+            return Err(card.error(
                 "NODAL THICKNESS on a section in a deck with axisymmetric elements is not \
-                 supported"
-                    .to_string(),
+                 supported",
             ));
         }
-        for index in &self.with_nodal_thickness {
+        for (index, card) in &self.with_nodal_thickness {
             let Some(element) = self.model.structural_elements.get_mut(index) else {
                 continue;
             };
             for (node, thickness) in element.nodes.iter().zip(&mut element.thickness) {
                 let given = self.nodal_thickness.get(node).copied().unwrap_or(0.0);
                 if given <= 0.0 {
-                    return Err(Error::Model(format!(
+                    return Err(card.error(format!(
                         "node {node} of the {} element {} needs a positive thickness from \
                          *NODAL THICKNESS",
                         element.spec.label, self.model.elements[*index].id

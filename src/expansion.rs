@@ -28,9 +28,8 @@ pub fn expand(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) 
     if model.structural_elements.is_empty() {
         return Ok(());
     }
-    check_supported(model, equations)?;
+    check_other_elements(model)?;
     check_lies_in_plane(model)?;
-    truss::check_linear(model, steps)?;
     let differing = number_expanded_nodes(model)?;
     mark_unused_original_dofs(model, equations, &differing, steps);
     replace_by_solids(model);
@@ -40,7 +39,7 @@ pub fn expand(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) 
     tie_membrane_middles(model, equations, steps)?;
     truss::tie_corners(model, equations)?;
     for step in steps {
-        for element in plane_elements(model) {
+        for element in elements_2d(model) {
             for nodes in &element.expanded {
                 step.prescribed_displacements
                     .insert((nodes[MIDDLE], 3), 0.0);
@@ -50,51 +49,14 @@ pub fn expand(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) 
     Ok(())
 }
 
-/// Fails on what is not handled in a deck with structural elements.
-fn check_supported(model: &Model, equations: &Equations) -> Result<()> {
-    let cards = [
-        (!model.contact_pairs.is_empty(), "*CONTACT PAIR"),
-        (!model.ties.is_empty(), "*TIE"),
-        (
-            !model.kinematic_couplings.is_empty() || !model.distributing_couplings.is_empty(),
-            "*COUPLING",
-        ),
-        (
-            !model.coupling_elements.is_empty(),
-            "*ELEMENT, TYPE=DCOUP3D",
-        ),
-        (equations.has_nonlinear(), "*MPC or *RIGID BODY"),
-    ];
-    if let Some((_, card)) = cards.iter().find(|(used, _)| *used) {
+/// Fails on elements that are not handled in a deck with structural elements.
+fn check_other_elements(model: &Model) -> Result<()> {
+    if let Some(id) = model.coupling_elements.keys().min() {
         return Err(Error::Model(format!(
-            "{card} in a deck with structural elements is not supported"
+            "the DCOUP3D element {id} in a deck with structural elements is not supported"
         )));
-    }
-
-    let with_axisymmetric = model.axisymmetric();
-    for (&index, element) in &model.structural_elements {
-        if with_axisymmetric && !["CAX", "CPE", "CPS"].contains(&element.spec.family()) {
-            return Err(Error::Model(format!(
-                "a deck with axisymmetric elements and the {} element {} is not supported",
-                element.spec.label, model.elements[index].id
-            )));
-        }
-        if model.elements[index].orientation.is_some() {
-            return Err(Error::Model(format!(
-                "an *ORIENTATION on the {} element {} is not supported",
-                element.spec.label, model.elements[index].id
-            )));
-        }
     }
     let originals = original_nodes(model);
-    if let Some(node) = originals
-        .iter()
-        .find(|node| model.node_transforms.contains_key(node))
-    {
-        return Err(Error::Model(format!(
-            "a *TRANSFORM on node {node} of a structural element is not supported"
-        )));
-    }
     let elements = model.elements.iter().enumerate();
     for (_, element) in elements.filter(|(i, _)| !model.structural_elements.contains_key(i)) {
         if let Some(node) = element.nodes.iter().find(|node| originals.contains(node)) {
@@ -105,33 +67,26 @@ fn check_supported(model: &Model, equations: &Equations) -> Result<()> {
             )));
         }
     }
-    let mut terms = equations.as_slice().iter().flat_map(|e| &e.terms);
-    if let Some(term) = terms.find(|term| term.dof == 3 && originals.contains(&term.node)) {
-        return Err(Error::Model(format!(
-            "an *EQUATION with DOF 3 of node {} of a structural element is not supported",
-            term.node
-        )));
-    }
     Ok(())
 }
 
-fn plane_elements(model: &Model) -> impl Iterator<Item = &StructuralElement> {
+fn elements_2d(model: &Model) -> impl Iterator<Item = &StructuralElement> {
     let elements = model.structural_elements.values();
-    elements.filter(|element| plane(element))
+    elements.filter(|element| is_2d(element))
 }
 
-fn plane(element: &StructuralElement) -> bool {
+fn is_2d(element: &StructuralElement) -> bool {
     !element.spec.membrane() && !element.spec.truss()
 }
 
 fn check_lies_in_plane(model: &Model) -> Result<()> {
     let elements = model.structural_elements.iter();
-    for (&index, element) in elements.filter(|(_, element)| plane(element)) {
+    for (&index, element) in elements.filter(|(_, element)| is_2d(element)) {
         for &node in &element.nodes {
             let [_, _, z] = model.node(node).expect("validated node");
             if z != 0.0 {
                 return Err(Error::Model(format!(
-                    "node {node} of the {} element {} has z={z}, but plane elements must lie in \
+                    "node {node} of the {} element {} has z={z}, but 2D elements must lie in \
                      the plane z=0",
                     element.spec.label, model.elements[index].id
                 )));
@@ -148,7 +103,7 @@ fn original_nodes(model: &Model) -> BTreeSet<NodeId> {
 
 /// Elements share expanded nodes only within a family (gen3dnor.f). Of elements of different
 /// families only axisymmetric and plane stress elements may meet at a node. Trusses share none,
-/// and may stand at a node of plane elements.
+/// and may stand at a node of 2D elements.
 fn check_same_family(model: &Model) -> Result<()> {
     let mut first_at: BTreeMap<NodeId, &StructuralElement> = BTreeMap::new();
     let (trusses, others): (Vec<_>, Vec<_>) =
@@ -168,7 +123,7 @@ fn check_same_family(model: &Model) -> Result<()> {
     }
     for truss in trusses {
         for node in &truss.nodes {
-            if let Some(other) = first_at.get(node).filter(|other| !plane(other)) {
+            if let Some(other) = first_at.get(node).filter(|other| !is_2d(other)) {
                 return Err(Error::Model(format!(
                     "{} and {} elements share node {node}, which is not supported",
                     other.spec.label, truss.spec.label
@@ -246,7 +201,7 @@ fn number_expanded_nodes(model: &mut Model) -> Result<Vec<(NodeId, Vec<NodeId>)>
 fn plane_places(model: &Model) -> BTreeMap<NodeId, Vec<Place>> {
     let mut places: BTreeMap<NodeId, Vec<Place>> = BTreeMap::new();
     for (index, element) in by_element_id(model).into_iter().rev() {
-        if !plane(element) {
+        if !is_2d(element) {
             continue;
         }
         for (local, &node) in element.nodes.iter().enumerate() {
@@ -376,7 +331,7 @@ fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
             }
             continue;
         }
-        if !plane(element) {
+        if !is_2d(element) {
             continue;
         }
         if element.spec.axisymmetric() {
@@ -432,7 +387,7 @@ fn tie_mean(
 /// a DOF of the original node follows the middle node.
 fn tie_original_nodes(model: &Model, equations: &mut Equations, steps: &[Step]) -> Result<()> {
     let mut middle: BTreeMap<NodeId, NodeId> = BTreeMap::new();
-    for element in plane_elements(model) {
+    for element in elements_2d(model) {
         for (&node, expanded) in element.nodes.iter().zip(&element.expanded) {
             middle.insert(node, expanded[MIDDLE]);
         }
@@ -463,7 +418,7 @@ fn mark_unused_original_dofs(
     differing: &[(NodeId, Vec<NodeId>)],
     steps: &mut [Step],
 ) {
-    let originals: BTreeSet<NodeId> = plane_elements(model)
+    let originals: BTreeSet<NodeId> = elements_2d(model)
         .flat_map(|element| element.nodes.iter().copied())
         .collect();
     let used_by = |step: &Step| -> Vec<(NodeId, Dof)> {
