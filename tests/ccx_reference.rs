@@ -885,6 +885,14 @@ fn a_c3d10_block_presses_on_a_c3d20_block_like_ccx() {
     assert_contact_deck_matches_ccx("contact_c3d20_c3d10");
 }
 
+/// A shell of ordinary thickness tied to a block as the slave surface, and pressed onto one
+/// as the master surface under NLGEOM: its face is that of the solid its expansion makes.
+#[test]
+fn a_shell_in_contact_with_a_block_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_shell_tied");
+    assert_contact_deck_matches_ccx("contact_shell_master");
+}
+
 #[test]
 fn contact_under_nlgeom_takes_the_increments_of_ccx() {
     assert_contact_deck_matches_ccx("contact_nlgeom");

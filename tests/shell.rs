@@ -349,8 +349,55 @@ fn loads_and_surfaces_on_shells_are_errors() {
         let deck = square().replace("*STATIC\n", &format!("*STATIC\n{card}\n"));
         assert_rejected(&deck, &["line"]);
     }
-    let deck = square().replace("*MATERIAL", "*SURFACE,NAME=S\nEALL,S1\n*MATERIAL");
-    assert_rejected(&deck, &["surface on the S4 element 1"]);
+    let surface = square().replace("*MATERIAL", "*SURFACE,NAME=S\nEALL,S1\n*MATERIAL");
+    let deck = surface.replace("*STATIC\n", "*STATIC\n*DLOAD\nS,P,1.\n");
+    assert_rejected(&deck, &["surface S holds a face of the S4 element 1"]);
+    let deck = square().replace("*MATERIAL", "*SURFACE,NAME=S\nEALL,S7\n*MATERIAL");
+    assert_rejected(&deck, &["element 1 has no face 7"]);
+}
+
+/// The hand-written deck `name` of a shell on a block, with more surfaces and its contact pair
+/// replaced.
+fn shell_on_a_block(name: &str, surfaces: &str, pair: &str) -> String {
+    let path = common::repo_path(&format!("tests/decks/{name}.inp"));
+    let deck = std::fs::read_to_string(path).expect("read the deck");
+    let deck = deck.replace(
+        "*SURFACE INTERACTION",
+        &format!("{surfaces}*SURFACE INTERACTION"),
+    );
+    let (head, tail) = deck.split_once("*CONTACT PAIR").expect("a contact pair");
+    let (_, rest) = tail.split_once("*STEP").expect("a step");
+    format!("{head}{pair}*STEP{rest}")
+}
+
+#[test]
+fn contact_other_than_between_shells_and_solids_is_an_error() {
+    let surfaces = "*SURFACE,NAME=OTHERSHELL\n101,S2\n*SURFACE,NAME=SBOTTOM\n1,S1\n\
+                    *SURFACE,NAME=MIXED\n101,S1\n5,S2\n*SURFACE,NAME=NODES,TYPE=NODE\n\
+                    NSHELL\n";
+    let pair = |kind: &str, line: &str| {
+        format!("*CONTACT PAIR,INTERACTION=SI,TYPE={kind} TO SURFACE\n{line}\n")
+    };
+    let needles = [
+        "*CONTACT PAIR in a deck with structural elements",
+        "shell faces",
+    ];
+    let tied =
+        |line: &str| shell_on_a_block("contact_shell_tied", surfaces, &pair("SURFACE", line));
+    for line in [
+        "SSHELL,OTHERSHELL",
+        "SBOTTOM,SSOLID",
+        "MIXED,SSOLID",
+        "SSOLID,MIXED",
+    ] {
+        assert_rejected(&tied(line), &needles);
+    }
+    for line in ["SSHELL,SSOLID", "NODES,SSOLID", "SSOLID,SSHELL"] {
+        let deck = shell_on_a_block("contact_shell_master", surfaces, &pair("NODE", line));
+        // With the tension value that node-to-surface contact needs.
+        assert_rejected(&deck.replace("1.E6,,", "1.E6,1.,"), &needles);
+    }
+    succeeded(solve_text("shell.inp", &tied("SSHELL,SSOLID")));
 }
 
 #[test]
