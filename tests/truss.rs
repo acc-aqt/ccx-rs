@@ -108,10 +108,11 @@ fn a_section_needs_the_area_of_its_trusses() {
     }
 }
 
-/// A bar from (0,0,0) to (1,0,0) whose end is moved to `STRETCH` times `TURNED_TO` under
-/// NLGEOM, in ten increments.
+/// A bar from (0,0,0) to (1,0,0) whose end is moved to `STRETCH` times `TURNED_TO`, a quarter
+/// turn, under NLGEOM in ten increments. ccx 2.24 cannot turn it that far out of the plane
+/// z=0: it gives up after a fifth of a turn towards (0, 0.6, 0.8).
 const STRETCH: f64 = 1.02;
-const TURNED_TO: [f64; 3] = [0.0, 0.6, 0.8];
+const TURNED_TO: [f64; 3] = [0.0, 1.0, 0.0];
 
 fn turned_bar(element_type: &str) -> String {
     let [x, y, z] = TURNED_TO.map(|c| STRETCH * c);
@@ -135,13 +136,16 @@ fn a_bar_turned_far_and_stretched_under_nlgeom_carries_the_force_of_its_stretch_
     let force = YOUNG * AREA * STRETCH * (STRETCH * STRETCH - 1.0) / 2.0;
     let analysis = succeeded(solve_text("truss.inp", &turned_bar("T3D2")));
     let result = &analysis.steps[0].result;
+    // The mean rotation MPC holds the corners for the displacements in the corner ties, as
+    // in ccx (resultsini.c), which leaves the ends a little apart from the original nodes:
+    // ccx 2.24 has the same force across the bar, 6e-7 of the axial one.
     for (node, sign) in [(1, -1.0), (2, 1.0)] {
         for (actual, along) in result.forces[node].iter().zip(TURNED_TO) {
-            assert_close(
-                *actual,
-                sign * force * along,
-                force,
-                &format!("node {node}"),
+            let expected = sign * force * along;
+            let what = format!("node {node}");
+            assert!(
+                (actual - expected).abs() <= 1e-6 * force,
+                "{what}: {actual} instead of {expected}"
             );
         }
     }

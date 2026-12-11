@@ -1584,6 +1584,13 @@ fn knots_of_shells_match_ccx() {
     common::assert_deck_matches_ccx("shell_knot_thickness_nlgeom");
 }
 
+#[test]
+fn knots_of_beams_match_ccx() {
+    common::assert_deck_matches_ccx("beam_normal");
+    common::assert_deck_matches_ccx("beam_knot_in_plane");
+    common::assert_deck_matches_ccx("beam_knot_off_plane");
+}
+
 /// Hand-written decks whose reference output is stored ahead of scope: the gate's readers
 /// must accept it, and ccx-rs must still reject the deck.
 #[test]
