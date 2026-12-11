@@ -1,0 +1,46 @@
+** M3D4R: a distorted membrane held at one edge, bent in its plane and pushed out of it,
+** so hourglass control carries part of the load; expanded into C3D8R; 2D output of an
+** NLGEOM step.
+*NODE,NSET=NALL
+1,0,0,0
+2,1,0,0
+3,2.1,0,0
+4,0,1,0
+5,1.1,0.9,0
+6,2,1.1,0
+7,-0.1,2,0
+8,0.9,2.1,0
+9,2,2,0
+*ELEMENT,TYPE=M3D4R,ELSET=EALL
+1,1,2,5,4
+2,2,3,6,5
+3,4,5,8,7
+4,5,6,9,8
+*BOUNDARY
+NLEFT,1,2
+NEDGE,3,3
+*MATERIAL,NAME=EL
+*ELASTIC
+210000.,0.3
+*NSET,NSET=NEDGE
+1,2,3,4,6,7,8,9
+*NSET,NSET=NLEFT
+1,4,7
+*MEMBRANE SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=0.
+0.05
+*STEP,NLGEOM
+*STATIC
+*CLOAD
+3,1,20.
+6,2,-10.
+9,1,60.
+5,3,-0.5
+*NODE PRINT,NSET=NALL
+U
+*EL PRINT,ELSET=EALL
+E,S
+*NODE FILE,OUTPUT=2D
+U,RF
+*EL FILE
+E,S,NOE
+*END STEP

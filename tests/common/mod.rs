@@ -160,6 +160,14 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+/// Hand-written decks whose ccx 2.24 reference output is stored before ccx-rs supports them:
+/// one for each structural element type of #194 no target deck uses. The ticket that brings a
+/// type into scope takes its deck off the list.
+pub const DECKS_AHEAD_OF_SCOPE: [&str; 14] = [
+    "cax3", "cax4", "cax4r", "cpe3", "cpe4r", "cpe6", "cpe8r", "cps3", "cps4r", "cps6", "m3d4r",
+    "m3d6", "m3d8r", "t3d3",
+];
+
 /// Runs `tests/decks/<name>.inp` and compares its .dat and .frd against
 /// `tests/reference/<name>.{dat,frd}` (ccx 2.24 output) with the spec's accuracy gate.
 pub fn assert_deck_matches_ccx(name: &str) {
@@ -192,6 +200,19 @@ pub fn compare_with_reference_at(
         return Err(with_iteration_table(error, run, reference_dir));
     }
     compare_outputs(run, reference_dir, relative)
+}
+
+/// Checks that the reference output of deck `name` is stored in `reference_dir` and that the
+/// gate's readers accept it, every increment included.
+pub fn assert_reference_is_readable(reference_dir: &Path, name: &str) {
+    let read = |suffix: &str| {
+        let path = reference_dir.join(format!("{name}.{suffix}"));
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{name}: no reference .{suffix}: {e}"))
+    };
+    dat::parse(&read("dat")).unwrap_or_else(|e| panic!("{name}: reference .dat: {e}"));
+    frd::parse(&read("frd")).unwrap_or_else(|e| panic!("{name}: reference .frd: {e}"));
+    sta::parse(&read("sta")).unwrap_or_else(|e| panic!("{name}: reference .sta: {e}"));
 }
 
 /// `error` followed by the attempts and iterations of both solvers, if the deck has a nonlinear

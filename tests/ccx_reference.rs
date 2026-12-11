@@ -1334,3 +1334,17 @@ fn a_homogeneous_mpc_on_a_fixed_dof_prints_zero_without_a_sign_like_ccx() {
     assert!(!dat.contains("-0.000000E+00"), "{dat}");
     assert!(!frd.contains("-0.00000E+00"), "{frd}");
 }
+
+/// Hand-written decks whose reference output is stored ahead of scope: the gate's readers
+/// must accept it, and ccx-rs must still reject the deck.
+#[test]
+fn decks_ahead_of_scope_have_a_readable_reference_and_are_rejected() {
+    let reference_dir = common::repo_path("tests/reference");
+    for name in common::DECKS_AHEAD_OF_SCOPE {
+        common::assert_reference_is_readable(&reference_dir, name);
+        assert!(
+            !common::run_stored_deck(name).succeeded(),
+            "{name} runs now: take it off the list and compare it with ccx"
+        );
+    }
+}

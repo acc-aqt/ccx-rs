@@ -226,17 +226,7 @@ fn a_no_analysis_job_writes_the_heading_of_the_status_file_only() {
 fn target_deck_references_are_stored_and_readable() {
     let reference_dir = common::repo_path("tests/suite/reference");
     for name in read_list("tests/suite/targets.txt").keys() {
-        let read = |suffix: &str| {
-            let path = reference_dir.join(format!("{name}.{suffix}"));
-            std::fs::read_to_string(&path)
-                .unwrap_or_else(|e| panic!("target deck {name}: no reference .{suffix}: {e}"))
-        };
-        common::dat::parse(&read("dat"))
-            .unwrap_or_else(|e| panic!("target deck {name}: reference .dat: {e}"));
-        common::frd::parse(&read("frd"))
-            .unwrap_or_else(|e| panic!("target deck {name}: reference .frd: {e}"));
-        common::sta::parse(&read("sta"))
-            .unwrap_or_else(|e| panic!("target deck {name}: reference .sta: {e}"));
+        common::assert_reference_is_readable(&reference_dir, name);
     }
 }
 

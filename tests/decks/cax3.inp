@@ -1,0 +1,37 @@
+** CAX3: a distorted disk with a hole under internal pressure, bent by a point load;
+** expanded into C3D6; the default 2D output, with reaction forces of the full circle.
+*NODE,NSET=NALL
+1,2,0,0
+2,4,0.1,0
+3,6.2,0,0
+4,2,1,0
+5,3.8,1.2,0
+6,6,1.1,0
+*ELEMENT,TYPE=CAX3,ELSET=EALL
+1,1,2,5
+2,1,5,4
+3,2,3,6
+4,2,6,5
+*BOUNDARY
+1,2,2
+4,2,2
+*MATERIAL,NAME=EL
+*ELASTIC
+210000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=EL
+*STEP
+*STATIC
+*DLOAD
+2,P3,50.
+*CLOAD
+6,2,-2000.
+3,1,500.
+*NODE PRINT,NSET=NALL
+U
+*EL PRINT,ELSET=EALL
+E,S
+*NODE FILE
+U,RF
+*EL FILE
+E,S,NOE
+*END STEP
