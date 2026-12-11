@@ -1025,7 +1025,10 @@ fn element_states(
     for index in by_number {
         let element = &model.elements[index];
         let previous_tangent = before
-            .filter(|&before| model.elements[before].material == element.material)
+            .filter(|&before| {
+                let last = model.materials_of(&model.elements[before]);
+                last.last() == model.materials_of(element).first()
+            })
             .and_then(|before| states[before].as_ref()?.law_tangent.as_ref());
         let points = committed.map(|points| points[index].as_slice());
         let state = analysis::element_state(

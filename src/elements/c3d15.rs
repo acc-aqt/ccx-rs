@@ -28,7 +28,7 @@ const RULE: [Point; 9] = {
     ]
 };
 
-struct Wedge15;
+pub(super) struct Wedge15;
 
 impl Shape for Wedge15 {
     fn values(&self, point: [f64; 3]) -> Vec<f64> {
@@ -159,6 +159,42 @@ const EXTRAPOLATION: [[f64; 9]; 6] = [
         0.10405, 0.10405, -0.52027, -0.11111, -0.11111, 0.55556, -0.32628, -0.32628, 1.63138,
     ],
 ];
+
+/// ccx gauss3d10 / weight3d10 literals, the rule of a layer of a composite S6: 3-point triangle
+/// rule (fastest) times 2-point Gauss in zeta.
+pub(super) const LAYER_RULE: [Point; 6] = {
+    const A: f64 = 0.166_666_666_666_667;
+    const B: f64 = 0.666_666_666_666_667;
+    const G: f64 = 0.577_350_269_189_626;
+    const W: f64 = 0.166_666_666_666_666;
+    [
+        ([A, A, -G], W),
+        ([B, A, -G], W),
+        ([A, B, -G], W),
+        ([A, A, G], W),
+        ([B, A, G], W),
+        ([A, B, G], W),
+    ]
+};
+
+/// ccx extrapolate.f `a6` (literal values, rows = corner nodes, columns = gauss3d10 points).
+#[rustfmt::skip]
+const LAYER_EXTRAPOLATION: [[f64; 6]; 6] = [
+    [2.04904, -0.34151, -0.34151, -0.54904, 0.09151, 0.09151],
+    [0.0, 1.70753, -0.34151, 0.0, -0.45753, 0.09151],
+    [0.0, -0.34151, 1.70753, 0.0, 0.09151, -0.45753],
+    [-0.54904, 0.09151, 0.09151, 2.04904, -0.34151, -0.34151],
+    [0.0, -0.45753, 0.09151, 0.0, 1.70753, -0.34151],
+    [0.0, 0.09151, -0.45753, 0.0, -0.34151, 1.70753],
+];
+
+/// As [`extrapolate`], from the points of one layer of a composite S6 to the solid the `.frd`
+/// file shows for it.
+pub(super) fn extrapolate_layer(at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
+    let mut nodes = super::extrapolate_with(&LAYER_EXTRAPOLATION, at_points);
+    super::push_midside_means(&mut nodes, ElementType::C3D15.spec().midside_edges);
+    nodes
+}
 
 /// Integration-point tensors extrapolated to the corners; midside nodes get the mean of
 /// their edge corners.

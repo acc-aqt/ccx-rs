@@ -31,7 +31,12 @@ from ccx_binary import CCX_RS, DEFAULT_CCX
 
 REPO = Path(__file__).resolve().parent.parent
 RATE_SLACK = 0.3
-ALL_TYPES = meshing.LOCKING_TYPES + meshing.PLANE_STRESS_TYPES + meshing.AXISYMMETRIC_TYPES
+ALL_TYPES = [
+    *meshing.LOCKING_TYPES,
+    *meshing.PLANE_STRESS_TYPES,
+    *meshing.AXISYMMETRIC_TYPES,
+    *meshing.SHELL_TYPES,
+]
 # Expected asymptotic rate of |error| in the element size h, by element order.
 EXPECTED_RATE = {
     ("displacement", False): 2.0,

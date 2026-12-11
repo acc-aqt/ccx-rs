@@ -6,6 +6,7 @@ mod coupling;
 mod distance;
 mod distributing;
 mod geometric;
+mod knot;
 mod mean_displacement;
 mod mean_rotation;
 mod nonlinear;
@@ -16,6 +17,7 @@ mod tie;
 pub(crate) use coupling::{KinematicCard, couple_kinematically};
 pub(crate) use distance::limit_distance;
 pub(crate) use distributing::distribute_over_surface;
+pub(crate) use knot::{KnotNodes, tie_to_knot};
 pub(crate) use mean_displacement::couple_mean_displacement;
 pub(crate) use mean_rotation::{fix_mean_rotation, fix_section_rotation};
 pub(crate) use pretension::cut_along;
@@ -444,12 +446,17 @@ impl Equations {
 
     /// An iterating step takes its nonlinear MPCs apart from every other MPC: that they
     /// depend on each other is an error naming the DOF and the cards of the nonlinear MPCs.
-    /// Only the rotations of structural elements and linear MPCs may.
+    /// Only the knots and rotations of structural elements may, with each other and with
+    /// linear MPCs.
     pub fn check_nonlinear_apart(&self) -> std::result::Result<(), String> {
-        let rotation =
-            |mpc: &NonlinearMpc| matches!(mpc, NonlinearMpc::MeanRotation(Cloud::Section));
+        let of_expansion = |mpc: &NonlinearMpc| {
+            matches!(
+                mpc,
+                NonlinearMpc::Knot(_) | NonlinearMpc::MeanRotation(Cloud::Section)
+            )
+        };
         let card_of: HashMap<usize, &str> = (self.nonlinear.iter())
-            .filter(|(_, mpc)| !rotation(mpc))
+            .filter(|(_, mpc)| !of_expansion(mpc))
             .map(|(index, mpc)| (*index, mpc.card()))
             .collect();
         for (index, term, other) in self.nonlinear_dependences() {

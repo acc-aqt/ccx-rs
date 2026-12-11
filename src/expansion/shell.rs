@@ -4,14 +4,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    Place, SAME_THICKNESS, add_layers, add_mpc, by_element_id, solid_elements, thickness_at, tie,
-    tie_mean,
+    Knots, Place, SAME_THICKNESS, add_layers, add_mpc, by_element_id, solid_elements, thickness_at,
+    tie, tie_mean,
 };
 use crate::constraints::Equations;
 use crate::elements::Family;
 use crate::error::{Error, Result};
 use crate::material::{Axes, cross, dot, normalized};
-use crate::model::{Dof, Layers, Model, NodeId, Orientation, Step, StructuralElement};
+use crate::model::{
+    Dof, Layers, Model, NodeId, Orientation, ShellOrientation, Step, StructuralElement,
+};
 
 /// A normal that is shorter is none (gen3dnor.f).
 const SMALLEST_NORMAL: f64 = 1e-10;
@@ -19,6 +21,10 @@ const SMALLEST_NORMAL: f64 = 1e-10;
 /// Shells whose normals have a smaller dot product do not share expanded nodes: 20 degrees
 /// (gen3dnor.f).
 const SHARED_NORMAL: f64 = 0.939693;
+
+/// The same where `*NORMAL` gives one of the normals, or for shells in one plane: 0.5 degrees
+/// (gen3dnor.f).
+const SAME_NORMAL: f64 = 0.999962;
 
 /// Offsets that differ by less are the same (gen3dnor.f).
 const SAME_OFFSET: f64 = 1e-10;
@@ -32,6 +38,10 @@ const GLOBAL_AXES: Axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 /// The shells at a node that share its expanded nodes.
 pub(super) struct ShellGroup {
     places: Vec<Place>,
+    normal: [f64; 3],
+    /// Whether the shells there are at an angle, but for those of the groups before this one:
+    /// the expanded nodes of all do not lie on one line.
+    at_an_angle: bool,
     /// The vector from the original node to the middle of the shells.
     to_middle: [f64; 3],
     /// The vector from the middle of the shells to their top.
@@ -39,33 +49,54 @@ pub(super) struct ShellGroup {
 }
 
 impl ShellGroup {
-    /// The group of the shells at `places` that the lowest element is in, and the places left.
+    /// The group of the shells at `places`, which are in ascending order of the elements, that
+    /// the lowest element is in, and the places left. Where `*NORMAL` gives normals, it is that
+    /// of the highest element that has one.
     fn split_off(model: &Model, node: NodeId, places: &[Place]) -> Result<(Self, Vec<Place>)> {
+        let given = |&place: &Place| given_normal(model, place);
         let normals = places
             .iter()
-            .map(|&place| unit_normal(model, node, place))
+            .map(|place| given(place).map_or_else(|| unit_normal(model, node, *place), Ok))
             .collect::<Result<Vec<_>>>()?;
+        let with_given = places.iter().rposition(|place| given(place).is_some());
+        let reference = with_given.unwrap_or(0);
+        let smallest_dot = if with_given.is_some() {
+            SAME_NORMAL
+        } else {
+            SHARED_NORMAL
+        };
         let section = |k: usize| {
             let (index, _) = places[k];
             let offset = model.structural_elements[&index].offset;
             (thickness_at(model, places[k]), offset)
         };
-        let (thickness, offset) = section(0);
+        let (thickness, offset) = section(reference);
+        let dots: Vec<f64> = normals
+            .iter()
+            .map(|&normal| dot(normal, normals[reference]))
+            .collect();
         let shares = |k: usize| {
             let (other_thickness, other_offset) = section(k);
-            k == 0
-                || dot(normals[k], normals[0]) > SHARED_NORMAL
+            k == reference
+                || dots[k] > smallest_dot
                     && (other_thickness - thickness).abs() < SAME_THICKNESS
                     && (other_offset - offset).abs() < SAME_OFFSET
         };
         let (members, others): (Vec<usize>, Vec<usize>) =
             (0..places.len()).partition(|&k| shares(k));
-        let mut sum = [0.0; 3];
-        for &k in members.iter().rev() {
-            sum = std::array::from_fn(|i| sum[i] + normals[k][i]);
-        }
-        let normal = normalized(sum).expect("the normals are less than 90 degrees apart");
+        let normal = if with_given.is_some() {
+            normals[reference]
+        } else {
+            let mut sum = [0.0; 3];
+            for &k in members.iter().rev() {
+                sum = std::array::from_fn(|i| sum[i] + normals[k][i]);
+            }
+            normalized(sum).expect("the normals are less than 90 degrees apart")
+        };
+        let parallel = |k: usize| k == reference || dots[k].abs() >= SAME_NORMAL;
         let group = Self {
+            normal,
+            at_an_angle: !(0..places.len()).all(parallel),
             places: members.into_iter().map(|k| places[k]).collect(),
             to_middle: normal.map(|x| -offset * thickness * x),
             to_top: normal.map(|x| 0.5 * thickness * x),
@@ -73,40 +104,103 @@ impl ShellGroup {
         Ok((group, others.into_iter().map(|k| places[k]).collect()))
     }
 
-    /// Makes the expanded nodes of the shells at `node`.
+    /// Makes the expanded nodes of the shells at `node` and returns those of the whole
+    /// thickness. With a composite shell there are as many for each layer, for the
+    /// `most_layers` of any shell of the deck (gen3dnor.f).
     pub(super) fn add_nodes(
         &self,
         model: &mut Model,
         node: NodeId,
+        most_layers: usize,
         expanded: &mut BTreeMap<Place, Layers>,
-    ) {
+    ) -> [NodeId; 3] {
         let at = model.node(node).expect("validated node");
         let middle = std::array::from_fn(|i| at[i] + self.to_middle[i]);
         let layers = add_layers(model, middle, self.to_top);
         expanded.extend(self.places.iter().map(|&place| (place, layers)));
+        let composite = |&(index, _): &Place| !model.structural_elements[&index].layers.is_empty();
+        if self.places.iter().any(composite) {
+            self.add_layer_nodes(model, middle, most_layers, layers);
+        }
+        [layers.bottom, layers.middle, layers.top]
+    }
+
+    /// Makes the expanded nodes of the layers, `most_layers` times three after those of the
+    /// whole thickness, at the heights of the layers of the shells there.
+    fn add_layer_nodes(
+        &self,
+        model: &mut Model,
+        middle: [f64; 3],
+        most_layers: usize,
+        layers: Layers,
+    ) {
+        for _ in 0..3 * most_layers {
+            model.add_node(middle);
+        }
+        // Where the layers of several shells differ, the highest element counts (gen3dfrom2d.f).
+        for &(index, _) in &self.places {
+            let mut below = 0.0;
+            let total: f64 = layer_thicknesses(model, index).iter().sum();
+            for (number, thickness) in layer_thicknesses(model, index).into_iter().enumerate() {
+                let nodes = layers.of_layer(number);
+                let heights = [below, below + thickness / 2.0, below + thickness];
+                for (id, height) in [nodes.bottom, nodes.middle, nodes.top]
+                    .into_iter()
+                    .zip(heights)
+                {
+                    let side = 2.0 * height / total - 1.0;
+                    model.nodes[id] =
+                        Some(std::array::from_fn(|i| middle[i] + side * self.to_top[i]));
+                }
+                below += thickness;
+            }
+        }
     }
 }
 
-/// For each node of shells the group of them there.
-pub(super) fn groups(model: &Model) -> Result<BTreeMap<NodeId, ShellGroup>> {
+fn layer_thicknesses(model: &Model, index: usize) -> Vec<f64> {
+    let layers = model.structural_elements[&index].layers.iter();
+    layers.map(|layer| layer.thickness).collect()
+}
+
+/// The largest number of layers of a composite shell in the deck; zero without any.
+pub(super) fn most_layers(model: &Model) -> usize {
+    let elements = model.structural_elements.values();
+    elements
+        .map(|element| element.layers.len())
+        .max()
+        .unwrap_or(0)
+}
+
+/// The direction of the line that the expanded nodes of all groups at a node lie on, if they
+/// do.
+pub(super) fn common_normal(groups: &[ShellGroup]) -> Option<[f64; 3]> {
+    let on_a_line = !groups.iter().any(|group| group.at_an_angle);
+    let last = groups.last().filter(|_| on_a_line);
+    last.map(|group| group.normal)
+}
+
+/// The normal that `*NORMAL` gives an element at a node.
+fn given_normal(model: &Model, (index, local): Place) -> Option<[f64; 3]> {
+    let element = &model.structural_elements[&index];
+    element.given_normals.get(&local).copied()
+}
+
+/// For each node of shells the groups of them there, in the order of their expanded nodes.
+pub(super) fn groups(model: &Model) -> Result<BTreeMap<NodeId, Vec<ShellGroup>>> {
     let mut places: BTreeMap<NodeId, Vec<Place>> = BTreeMap::new();
     for (index, element) in shells(model) {
         for (local, &node) in element.nodes.iter().enumerate() {
             places.entry(node).or_default().push((index, local));
         }
     }
-    let mut groups = BTreeMap::new();
-    for (node, places) in places {
-        let (group, others) = ShellGroup::split_off(model, node, &places)?;
-        if let Some(&(index, _)) = others.first() {
-            let [first, other] = [places[0].0, index].map(|index| model.elements[index].id);
-            return Err(Error::Model(format!(
-                "the shell elements {first} and {other} meet at node {node} at an angle of more \
-                 than 20 degrees or with different thicknesses or offsets: the knot that ccx makes there \
-                 is not supported"
-            )));
+    let mut groups: BTreeMap<NodeId, Vec<ShellGroup>> = BTreeMap::new();
+    for (node, mut left) in places {
+        while !left.is_empty() {
+            let (group, others) = ShellGroup::split_off(model, node, &left)?;
+            groups.entry(node).or_default().push(group);
+            left = others;
         }
-        groups.insert(node, group);
     }
     Ok(groups)
 }
@@ -137,25 +231,51 @@ fn unit_normal(model: &Model, node: NodeId, (index, local): Place) -> Result<[f6
     Ok(normal.map(|x| x / size))
 }
 
-/// Gives each shell the orientation ccx makes for it, in which its material and the local
-/// output are (gen3dfrom2d.f).
+/// Gives each shell and each layer of one the orientation ccx makes for it, in which its
+/// material and the local output are (gen3dfrom2d.f).
 pub fn add_shell_orientations(model: &mut Model) {
-    let orientations: Vec<(usize, Orientation)> = shells(model)
-        .filter_map(|(index, element)| {
-            let origin = element.spec.at_origin(&original_coords(model, element));
-            let (name, axes) = match &element.orientation {
-                Some(given) => (given.name.as_str(), given.axes.axes_at(origin.position)),
-                None => ("", GLOBAL_AXES),
-            };
-            let axes = axes_in_shell(normalized(origin.normal)?, &axes)?;
-            let name = format!("{name}_shell_{:010}", model.elements[index].id);
-            Some((index, Orientation { name, axes }))
-        })
-        .collect();
-    for (index, orientation) in orientations {
-        model.elements[index].orientation = Some(model.orientations.len());
-        model.orientations.push(orientation);
+    let indices: Vec<usize> = shells(model).map(|(index, _)| index).collect();
+    for index in indices {
+        let shell = &model.structural_elements[&index];
+        let own = orientation_in_shell(model, index, shell.orientation.as_ref());
+        let of_layers: Vec<Option<Orientation>> = shell
+            .layers
+            .iter()
+            .map(|layer| orientation_in_shell(model, index, layer.orientation.as_ref()))
+            .collect();
+        model.elements[index].orientation = add_orientation(model, own);
+        let of_layers: Vec<Option<usize>> = of_layers
+            .into_iter()
+            .map(|orientation| add_orientation(model, orientation))
+            .collect();
+        let shell = model.structural_elements.get_mut(&index).expect("a shell");
+        for (layer, axes) in shell.layers.iter_mut().zip(of_layers) {
+            layer.axes = axes;
+        }
     }
+}
+
+/// Adds `orientation`, if there is one, to the model; returns its index.
+fn add_orientation(model: &mut Model, orientation: Option<Orientation>) -> Option<usize> {
+    model.orientations.push(orientation?);
+    Some(model.orientations.len() - 1)
+}
+
+/// The orientation of the shell with this index for the `*ORIENTATION` `given`.
+fn orientation_in_shell(
+    model: &Model,
+    index: usize,
+    given: Option<&ShellOrientation>,
+) -> Option<Orientation> {
+    let element = &model.structural_elements[&index];
+    let origin = element.spec.at_origin(&original_coords(model, element));
+    let (name, axes) = match given {
+        Some(given) => (given.name.as_str(), given.axes.axes_at(origin.position)),
+        None => ("", GLOBAL_AXES),
+    };
+    let axes = axes_in_shell(normalized(origin.normal)?, &axes)?;
+    let name = format!("{name}_shell_{:010}", model.elements[index].id);
+    Some(Orientation { name, axes })
 }
 
 /// `axes` turned into the plane with the unit normal `normal`: the first axis is projected on
@@ -182,7 +302,8 @@ struct TiedNode {
     at_quadratic_vertex: bool,
 }
 
-fn tied_nodes(model: &Model) -> BTreeMap<NodeId, TiedNode> {
+/// Those at the nodes without a knot, which ties them.
+fn tied_nodes(model: &Model, knots: &Knots) -> BTreeMap<NodeId, TiedNode> {
     let mut tied: BTreeMap<NodeId, TiedNode> = BTreeMap::new();
     for (_, element) in shells(model) {
         for (local, (&node, &layers)) in element
@@ -201,6 +322,7 @@ fn tied_nodes(model: &Model) -> BTreeMap<NodeId, TiedNode> {
             tied.insert(node, now);
         }
     }
+    tied.retain(|node, _| !knots.contains_key(node));
     tied
 }
 
@@ -211,9 +333,10 @@ fn tied_nodes(model: &Model) -> BTreeMap<NodeId, TiedNode> {
 pub(super) fn tie_original_nodes(
     model: &Model,
     equations: &mut Equations,
+    knots: &Knots,
     steps: &[Step],
 ) -> Result<()> {
-    let tied = tied_nodes(model);
+    let tied = tied_nodes(model, knots);
     let in_solids = solid_elements(model)
         .flat_map(|element| &element.nodes)
         .flat_map(|&node| (1..=3).map(move |dof| (node, dof)));
@@ -344,16 +467,118 @@ mod tests {
         assert_eq!(model.node(8), Some([0.0, 0.0, 0.0]));
     }
 
+    /// Whether the two shells of `TWO_S4R` share their expanded nodes where they meet.
+    fn share(deck: &Deck) -> bool {
+        let first_at_node_2 = |id: usize, local: usize| {
+            let index = deck.model.element_index[&id];
+            deck.model.elements[index].nodes[local]
+        };
+        first_at_node_2(8, 0) == first_at_node_2(3, 1)
+    }
+
+    /// The deck with `card` before its step.
+    fn with_card(card: &str, rise: f64) -> Result<Deck, String> {
+        read_text(text("S4R", TWO_S4R, rise, "").replace("*STEP\n", &format!("{card}*STEP\n")))
+    }
+
     #[test]
-    fn shells_that_need_a_knot_are_an_error() {
+    fn shells_at_more_than_20_degrees_get_a_knot() {
         // 20 degrees are a rise of 0.364.
-        assert!(read("S4R", TWO_S4R, 0.363, "").is_ok());
-        let error = read("S4R", TWO_S4R, 0.365, "").unwrap_err();
-        assert!(error.contains("elements 3 and 8"), "{error}");
-        assert!(
-            error.contains("node 2") && error.contains("knot"),
-            "{error}"
+        assert!(share(&read("S4R", TWO_S4R, 0.363, "").unwrap()));
+        assert!(!share(&read("S4R", TWO_S4R, 0.365, "").unwrap()));
+    }
+
+    #[test]
+    fn where_normals_are_given_shells_at_more_than_half_a_degree_get_a_knot() {
+        // The normal (0, 0, 1) of element 3 at nodes 2 and 3 is given. 0.5 degrees are a rise
+        // of 0.00872.
+        let card = "*NORMAL\n3,2,0.,0.,2.\n3,3,0,0,1\n";
+        let near = with_card(card, 0.0086).unwrap();
+        assert!(share(&near));
+        // They take the given normal, not the mean.
+        let nodes = &near.model.elements[near.model.element_index[&3]].nodes;
+        let [bottom, top] = [nodes[1], nodes[5]].map(|node| near.model.node(node).unwrap());
+        assert_eq!((bottom, top), ([1.0, 0.0, -0.25], [1.0, 0.0, 0.25]));
+        assert!(!share(&with_card(card, 0.0088).unwrap()));
+        // Given for both, they decide alone.
+        let both = format!("{card}8,2,0.0086,0,1\n8,3,0.0086,0,1\n");
+        assert!(share(&with_card(&both, 1.0).unwrap()));
+    }
+
+    #[test]
+    fn the_normal_of_the_highest_element_that_has_one_comes_first() {
+        let card = "*NORMAL\n3,2,0,0,1\n8,2,1,0,1\n";
+        let model = with_card(card, 0.0).unwrap().model;
+        let bottom = |id: usize, local: usize| {
+            let index = model.element_index[&id];
+            model.elements[index].nodes[local]
+        };
+        assert!(bottom(8, 0) < bottom(3, 1));
+    }
+
+    #[test]
+    fn a_knot_takes_the_numbers_after_the_expanded_nodes_it_ties() {
+        // As in ccx 2.24 for a deck like it: 10 to 12 and 13 to 15 at node 2, the rotation
+        // node 16, the expansion node 17, and a node for each of the six.
+        let deck = read("S4R", TWO_S4R, 1.0, "*CLOAD\n2,1,1.\n2,5,1.\n").unwrap();
+        let model = &deck.model;
+        assert_eq!(model.elements[1].nodes, [7, 10, 24, 38, 9, 12, 26, 40]);
+        assert_eq!(model.elements[0].nodes[..2], [13, 41]);
+        let mpcs = mpcs(&deck);
+        // No tie for the loads, which act on the original node and the rotation node.
+        assert_eq!(mpcs.len(), 2 * 6 * 3);
+        // The bottom node 10 lies 0.25 below node 2.
+        assert_eq!(
+            mpcs[..3],
+            [
+                "+1*10.1 -1*2.1 +0*17.1 +0*16.1 +0.25*16.2 +0*16.3",
+                "+1*10.2 -1*2.2 +0*17.1 -0.25*16.1 +0*16.2 +0*16.3",
+                "+1*10.3 -1*2.3 +0.25*17.1 +0*16.1 +0*16.2 +0*16.3",
+            ]
         );
+        let loads: Vec<_> = deck.steps[0].concentrated_loads.keys().copied().collect();
+        assert_eq!(loads, [(2, 1), (16, 2)]);
+    }
+
+    /// The deck with the thickness 0.7 on element 3 instead of 0.5.
+    fn of_two_thicknesses(deck: String) -> Deck {
+        let section = "*SHELL SECTION,ELSET=EALL,MATERIAL=M\n0.5\n";
+        let other = "*ELSET,ELSET=ONE\n3\n*SHELL SECTION,ELSET=ONE,MATERIAL=M\n0.7\n";
+        read_text(deck.replace(section, &format!("{section}{other}"))).unwrap()
+    }
+
+    #[test]
+    fn a_knot_of_shells_in_a_plane_does_not_turn_about_their_normal() {
+        let step = "*BOUNDARY\n2,4,4,0.1\n";
+        let deck = of_two_thicknesses(text("S4R", TWO_S4R, 0.0, step));
+        assert!(!share(&deck));
+        let fixed = &deck.steps[0].prescribed_displacements;
+        // The rotation nodes of the knots at nodes 2 and 3.
+        let fixed: Vec<_> = fixed.iter().map(|(&key, &value)| (key, value)).collect();
+        assert_eq!(fixed, [((16, 1), 0.1), ((16, 3), 0.0), ((30, 3), 0.0)]);
+        let at_an_angle = read("S4R", TWO_S4R, 1.0, "").unwrap();
+        assert!(at_an_angle.steps[0].prescribed_displacements.is_empty());
+    }
+
+    #[test]
+    fn a_knot_of_shells_in_a_tilted_plane_is_held_by_an_mpc_on_a_rotation_that_is_free() {
+        // All shells in the plane whose normal is (-3, 0, 4)/5.
+        let tilted = |step: &str| {
+            let deck = text("S4R", TWO_S4R, 1.5, step);
+            let deck = deck.replace("2,1,0,0\n3,1,1,0\n", "2,1,0,0.75\n3,1,1,0.75\n");
+            of_two_thicknesses(deck)
+        };
+        let dofs = |deck: &Deck| -> Vec<Vec<(usize, usize)>> {
+            let equations = deck.equations.as_slice().iter();
+            let own = equations.filter(|e| e.terms.iter().all(|t| t.node == 16));
+            let dofs = own.map(|e| e.terms.iter().map(|t| (t.node, t.dof)).collect());
+            dofs.collect()
+        };
+        assert_eq!(dofs(&tilted("")), [[(16, 3), (16, 1), (16, 2)]]);
+        let fixed = tilted("*BOUNDARY\n2,6,6\n");
+        assert_eq!(dofs(&fixed), [[(16, 1), (16, 2), (16, 3)]]);
+        // The rotation about y, whose axis lies in the plane, cannot hold it.
+        assert!(dofs(&tilted("*BOUNDARY\n2,4,4\n2,6,6\n")).is_empty());
     }
 
     #[test]
@@ -487,14 +712,10 @@ mod tests {
     }
 
     #[test]
-    fn shells_with_different_offsets_at_a_node_need_a_knot() {
+    fn shells_with_different_offsets_at_a_node_get_a_knot() {
         let section = "*SHELL SECTION,ELSET=EALL,MATERIAL=M\n0.5\n";
         let other = "*ELSET,ELSET=ONE\n3\n*SHELL SECTION,ELSET=ONE,MATERIAL=M,OFFSET=0.1\n0.5\n";
         let deck = text("S4R", TWO_S4R, 0.0, "").replace(section, &format!("{section}{other}"));
-        let error = read_text(deck).unwrap_err();
-        assert!(
-            error.contains("node 2") && error.contains("offsets"),
-            "{error}"
-        );
+        assert!(!share(&read_text(deck).unwrap()));
     }
 }

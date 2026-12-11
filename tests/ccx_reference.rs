@@ -1525,6 +1525,13 @@ fn shells_with_an_offset_match_ccx() {
 }
 
 #[test]
+fn composite_shells_match_ccx() {
+    common::assert_deck_matches_ccx("shell_composite");
+    common::assert_deck_matches_ccx("shell_composite_output_2d");
+    common::assert_deck_matches_ccx("shell_composite_nlgeom");
+}
+
+#[test]
 fn pressure_on_shells_matches_ccx() {
     common::assert_deck_matches_ccx("shell_pressure");
     common::assert_deck_matches_ccx("shell_pressure_nlgeom");
@@ -1543,6 +1550,14 @@ fn rotations_and_moments_on_shells_match_ccx() {
     common::assert_deck_matches_ccx("shell_rotation");
     common::assert_deck_matches_ccx("shell_rotation_steps");
     common::assert_deck_matches_ccx("shell_rotation_nlgeom");
+}
+
+#[test]
+fn knots_of_shells_match_ccx() {
+    common::assert_deck_matches_ccx("shell_knot");
+    common::assert_deck_matches_ccx("shell_knot_nlgeom");
+    common::assert_deck_matches_ccx("shell_knot_thickness");
+    common::assert_deck_matches_ccx("shell_knot_thickness_nlgeom");
 }
 
 /// Hand-written decks whose reference output is stored ahead of scope: the gate's readers

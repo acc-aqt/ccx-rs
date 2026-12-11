@@ -43,7 +43,7 @@ const NATURAL: [[f64; 3]; NODES] = [
     [-1.0, 1.0, 0.0],
 ];
 
-struct Hex20;
+pub(super) struct Hex20;
 
 impl Shape for Hex20 {
     fn values(&self, point: [f64; 3]) -> Vec<f64> {
@@ -56,7 +56,7 @@ impl Shape for Hex20 {
 }
 
 /// Tensor-product Gauss rule, xi fastest, then eta, then zeta (gauss3d2 / gauss3d3).
-fn integration_points(integration: Integration) -> Vec<Point> {
+pub(super) fn integration_points(integration: Integration) -> Vec<Point> {
     let g3 = 0.6f64.sqrt();
     let g2 = 1.0 / 3f64.sqrt();
     let rule: &[(f64, f64)] = match integration {

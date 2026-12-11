@@ -1,5 +1,7 @@
 //! The mesh cards: `*NODE`, `*ELEMENT`, `*NSET`, `*ELSET` and `*SURFACE`.
 
+use std::collections::BTreeMap;
+
 use super::cards::{Card, DataLine};
 use super::{DeckReader, positive_id};
 use crate::elements::{COUPLING_ELEMENT_LABEL, Family, StructuralSpec};
@@ -112,6 +114,8 @@ impl DeckReader {
                     offset: 0.0,
                     orientation: None,
                     beam: None,
+                    layers: Vec::new(),
+                    given_normals: BTreeMap::new(),
                     expanded: ExpandedNodes::Layers(Vec::new()),
                 };
                 let index = self.model.elements.len();

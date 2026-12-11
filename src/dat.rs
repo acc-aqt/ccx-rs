@@ -4,12 +4,13 @@
 use std::fmt::Write as _;
 
 use crate::analysis::{self, ContactElementResult, IntegrationPointResult, StepResult};
+use crate::elements::{self, composite};
 use crate::material::{self, cross, dot};
 use crate::model::{
     ContactOutput, ContactPair, ContactPrint, ElementOutput, ElementPrint, Model, NodeOutput,
     NodePrint, PrintRequest, SectionPrint, Step, Totals, to_local,
 };
-use crate::{contact, elements, frd};
+use crate::{contact, frd};
 
 /// Appends the step header, which ccx writes before solving a step that has print requests
 /// (calinput.f).
@@ -406,11 +407,15 @@ fn write_point_tensors(
 ) {
     for &id in ids {
         let element_index = model.element_index[&id];
-        let orientation = model.elements[element_index]
-            .orientation
-            .filter(|_| !request.global)
-            .map(|index| &model.orientations[index]);
-        for (index, point) in result.integration_points[element_index].iter().enumerate() {
+        let layers = model.composite_layers(id);
+        let points = &result.integration_points[element_index];
+        for (index, point) in points.iter().enumerate() {
+            let axes = match layers {
+                [] => model.elements[element_index].orientation,
+                layers => layers[index * layers.len() / points.len()].axes,
+            };
+            let orientation = axes.filter(|_| !request.global);
+            let orientation = orientation.map(|index| &model.orientations[index]);
             let global = tensor(point);
             let (values, suffix) = match orientation {
                 Some(o) => (
@@ -466,7 +471,13 @@ fn write_point_coordinates(out: &mut String, model: &Model, ids: &[usize]) {
     for &id in ids {
         let element = &model.elements[model.element_index[&id]];
         let coords = analysis::element_coords(model, element);
-        let points = elements::integration_point_coordinates(element.kind, &coords);
+        let points = match model.composite_layers(id) {
+            [] => elements::integration_point_coordinates(element.kind, &coords),
+            layers => {
+                let thicknesses: Vec<f64> = layers.iter().map(|layer| layer.thickness).collect();
+                composite::integration_point_coordinates(element.kind, &coords, &thicknesses)
+            }
+        };
         for (index, point) in points.iter().enumerate() {
             writeln!(out, "{id:>10} {:>3}{}", index + 1, e13_6_columns(point)).unwrap();
         }
