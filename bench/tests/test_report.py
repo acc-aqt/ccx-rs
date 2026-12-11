@@ -658,6 +658,31 @@ def test_ratio_tables_have_one_line_per_level_of_a_series_with_several_meshes():
     ]
 
 
+def test_c3d8i_has_a_column_beside_c3d8_in_the_ratio_table_and_chart():
+    rows = ratio_rows("cooks_membrane", "C3D8", "tip_deflection", [0.478])
+    rows += ratio_rows("cooks_membrane", "C3D8I", "tip_deflection", [0.875])
+    summary = [
+        reported_summary("cooks_membrane", kind, "tip_deflection") for kind in ("C3D8", "C3D8I")
+    ]
+    text = "\n".join(report.locking_section(rows, summary))
+    assert "| solver | C3D8 | C3D8I | C3D8R |" in text
+    _, ratios = report.ratio_grid(rows)[1]
+    assert ratios[:3] == [0.478, 0.875, None]
+
+
+def test_plane_stress_elements_get_a_ratio_table_of_their_own_and_stay_out_of_the_chart():
+    rows = ratio_rows("cooks_membrane_plane_stress", "CPS4", "tip_deflection", [0.478])
+    rows += ratio_rows("cooks_membrane_plane_stress", "CPS8R", "tip_deflection", [0.967])
+    summary = [
+        reported_summary("cooks_membrane_plane_stress", kind, "tip_deflection")
+        for kind in ("CPS4", "CPS8R")
+    ]
+    text = "\n".join(report.locking_section(rows, summary))
+    assert "| case | quantity | solver | CPS4 | CPS8R |" in text
+    assert "- **cooks_membrane_plane_stress**: CPS4 (0.478 tip_deflection)" in text
+    assert report.ratio_grid(rows) == []
+
+
 def test_elements_more_than_ten_percent_off_are_listed_with_their_worst_ratio():
     rows = ratio_rows("mh_twisted_beam", "C3D8", "in_plane_shear", [0.206])
     rows += ratio_rows("mh_twisted_beam", "C3D8", "out_of_plane_shear", [0.332])

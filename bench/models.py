@@ -108,6 +108,7 @@ SKIPPED = {
     "rigid_end_moment": "same shape as cantilever, with two nodes outside the mesh",
     "rigid_end_roll": "NLGEOM: the deformation GIF scales a linear displacement field",
     "lame_axisymmetric": "the section of the wall of lame",
+    "cooks_membrane_plane_stress": "same model as cooks_membrane (with plane elements)",
     "nafems_le1_plane_stress": "same model as nafems_le1 (with plane elements)",
     "mh_cylinder_nu499": "same model as mh_cylinder_nu49 (another Poisson ratio)",
     "mh_cylinder_nu4999": "same model as mh_cylinder_nu49 (another Poisson ratio)",

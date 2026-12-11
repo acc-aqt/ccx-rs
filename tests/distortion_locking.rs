@@ -170,6 +170,25 @@ fn c3d20_on_a_four_by_four_cooks_membrane_is_within_two_percent() {
     assert_ratio("deflection at C", deflection / COOK_DEFLECTION, 1.0, 0.02);
 }
 
+/// C3D8 reaches less than a tenth of the two shear displacements on this mesh (bench/REPORT.md).
+#[test]
+fn c3d8i_on_the_rectangular_straight_beam_is_within_three_percent() {
+    let ratios = tip_ratios(
+        "mh_straight_beam_rectangular_c3d8i_n1",
+        &[STRAIGHT_EXTENSION, STRAIGHT_IN_PLANE, STRAIGHT_OUT_OF_PLANE],
+    );
+    for (what, ratio) in ["extension", "in-plane", "out-of-plane"].iter().zip(ratios) {
+        assert_ratio(what, ratio, 1.0, 0.03);
+    }
+}
+
+#[test]
+fn cps8r_on_a_four_by_four_cooks_membrane_is_within_two_percent() {
+    let dat = run("cooks_membrane_plane_stress_cps8r_n4").dat();
+    let deflection = dat.block(0, "displacements (vx,vy,vz)", "C").rows[0].values[1];
+    assert_ratio("deflection at C", deflection / COOK_DEFLECTION, 1.0, 0.02);
+}
+
 /// Tip deflection over that of the Euler-Bernoulli beam of a cantilever of length 20 and unit
 /// square section, one element thick and ten long, under the end moment `E I kappa`.
 fn bent_strip_ratio(element_type: &str) -> f64 {
@@ -217,6 +236,16 @@ fn c3d8i_bends_like_a_beam_where_c3d8_locks() {
     assert_ratio("C3D8I", bent_strip_ratio("C3D8I"), 1.0, 0.01);
     let locked = bent_strip_ratio("C3D8");
     assert!(locked > 0.0 && locked < 0.5, "C3D8: ratio {locked}");
+}
+
+#[test]
+fn benchmark_mh_straight_beam_rectangular_c3d8i_n1_matches_ccx() {
+    common::assert_deck_matches_ccx("mh_straight_beam_rectangular_c3d8i_n1");
+}
+
+#[test]
+fn benchmark_cooks_membrane_plane_stress_cps8r_n4_matches_ccx() {
+    common::assert_deck_matches_ccx("cooks_membrane_plane_stress_cps8r_n4");
 }
 
 #[test]

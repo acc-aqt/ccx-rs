@@ -1,7 +1,7 @@
 """Structured meshes for the ccx-rs element types, written as CalculiX input.
 
 `block(kind, divisions, size)` meshes the box [origin, origin + size] with nx*ny*nz cells:
-one hexahedron per cell (C3D8, C3D8R, C3D20, C3D20R), six Kuhn tetrahedra per cell (C3D4,
+one hexahedron per cell (C3D8, C3D8I, C3D8R, C3D20, C3D20R), six Kuhn tetrahedra per cell (C3D4,
 C3D10) or two wedges per cell extruded along z (C3D6, C3D15). Plane elements take nz = 1 and
 no size in z: one quadrilateral or two triangles per cell. Nodes live on a doubled
 lattice (corner (i,j,k) has key (2i,2j,2k), a midside node the mean of its edge's keys), so
@@ -71,6 +71,7 @@ FACES = {
 
 FAMILY = {
     "C3D8": "hex",
+    "C3D8I": "hex",
     "C3D8R": "hex",
     "C3D20": "hex",
     "C3D20R": "hex",
@@ -93,6 +94,8 @@ FAMILY = {
 }
 QUADRATIC = {"C3D20", "C3D20R", "C3D10", "C3D15", "CPS8", "CPS8R", "CPS6", "CAX8", "CAX8R", "CAX6"}
 ELEMENT_TYPES = ["C3D8", "C3D8R", "C3D20", "C3D20R", "C3D4", "C3D10", "C3D6", "C3D15"]
+# C3D8I differs from C3D8 in bending and on distorted cells: it runs in the locking cases.
+LOCKING_TYPES = ["C3D8", "C3D8I", *ELEMENT_TYPES[1:]]
 AXISYMMETRIC_TYPES = ["CAX4", "CAX4R", "CAX8", "CAX8R", "CAX3", "CAX6"]
 PLANE_STRESS_TYPES = ["CPS4", "CPS4R", "CPS8", "CPS8R", "CPS3", "CPS6"]
 

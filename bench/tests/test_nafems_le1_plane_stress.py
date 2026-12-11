@@ -26,9 +26,7 @@ def elements_of(deck, kind):
     return {int(e): [int(n) for n in nodes] for e, *nodes in (row.split(",") for row in rows)}
 
 
-def test_only_plane_stress_elements_run_and_no_other_benchmark_runs_them():
-    running = {name for name, b in BENCHMARKS.items() if "CPS8" in b.element_types}
-    assert running == {LE1.name}
+def test_only_plane_stress_elements_run():
     assert LE1.element_types == meshing.PLANE_STRESS_TYPES
 
 
