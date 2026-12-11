@@ -87,6 +87,28 @@ selected by the start of the material's name (LIN_ISO_EL, ABAQUS, ...); ccx-rs l
 user-written code.
 _Avoid_: umat, user subroutine
 
+## Structural elements
+
+**Structural element**:
+A shell, beam, membrane, truss or 2D (plane or axisymmetric) element of the deck. C3D8I is a
+solid element, not a structural one.
+_Avoid_: 1D/2D element
+
+**Expansion**:
+Replacing each structural element by a solid element before solving.
+_Avoid_: thermal expansion (which is the `*EXPANSION` card)
+
+**Expanded node**:
+A node the expansion creates.
+
+**Original node**:
+A node of a structural element as the deck gives it.
+
+**Knot**:
+An original node where expansions with different directions, thicknesses or types meet. Its
+expanded nodes move as one, by a translation and a rotation, and may stretch together.
+_Avoid_: rigid body (which does not stretch)
+
 ## Contact
 
 **Contact pair**:
