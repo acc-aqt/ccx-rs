@@ -291,14 +291,23 @@ fn solve_static_step(
     let (dofs, matrix, rhs) = timed(&mut times.assemble, || {
         assemble(model, &deck.equations, step)
     })?;
-    // The expanded nodes of membranes can have motions without stiffness, where ccx solves
-    // with the round-off.
-    let solution = if model.has_membranes() {
+    let solution = if tolerates_singular_stiffness(model) {
         solve_tangent(solver, matrix, &rhs, times)?
     } else {
         solve(solver, matrix, &rhs, times)?
     };
     timed(&mut times.recovery, || recover(model, &dofs, &solution))
+}
+
+/// Whether a linear step is solved although its stiffness may be singular, as ccx does for
+/// every deck. The expanded nodes of an M3D3 element always have a motion without stiffness,
+/// which the results do not show. Those of an M3D8R can have one that the results show.
+fn tolerates_singular_stiffness(model: &Model) -> bool {
+    let has = |label| {
+        let mut elements = model.structural_elements.values();
+        elements.any(|element| element.spec.label == label)
+    };
+    has("M3D3") && !has("M3D8R")
 }
 
 pub(crate) fn solve(

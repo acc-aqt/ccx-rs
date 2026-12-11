@@ -559,11 +559,6 @@ impl Model {
             .any(|pair| pair.formulation == ContactFormulation::NodeToSurface)
     }
 
-    pub fn has_membranes(&self) -> bool {
-        let mut elements = self.structural_elements.values();
-        elements.any(|element| element.spec.membrane())
-    }
-
     /// The node that holds the rotation of the kinematic coupling with the reference node
     /// `reference`.
     pub fn rotation_node(&self, reference: NodeId) -> Option<NodeId> {
