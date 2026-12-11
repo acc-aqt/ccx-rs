@@ -26,6 +26,10 @@ impl DeckReader {
                 let output = match label.as_str() {
                     "U" => NodeOutput::Displacement,
                     "RF" => NodeOutput::ReactionForce,
+                    "NT" => {
+                        self.diagnostics.push(card.warning(NO_TEMPERATURES));
+                        continue;
+                    }
                     other => {
                         return Err(data.error(format!("unsupported *NODE PRINT output {other}")));
                     }
@@ -136,13 +140,18 @@ impl DeckReader {
 
     pub(super) fn read_node_file(&mut self, card: &Card) -> Result<()> {
         // ccx noelfiles.f defaults to global axes; the setting belongs to each label.
-        let (labels, global) = file_labels(card, &["U", "RF"], &["GLOBAL", "FREQUENCY", "OUTPUT"])?;
+        let (labels, global) =
+            file_labels(card, &["U", "RF", "NT"], &["GLOBAL", "FREQUENCY", "OUTPUT"])?;
         self.read_file_nodes(card)?;
+        if labels.iter().any(|label| label == "NT") {
+            self.diagnostics.push(card.warning(NO_TEMPERATURES));
+        }
         let labels = labels
             .iter()
-            .map(|label| match label.as_str() {
-                "U" => NodeOutput::Displacement,
-                _ => NodeOutput::ReactionForce,
+            .filter_map(|label| match label.as_str() {
+                "U" => Some(NodeOutput::Displacement),
+                "RF" => Some(NodeOutput::ReactionForce),
+                _ => None,
             })
             .collect();
         let request = Request::NodeFile {
@@ -332,6 +341,10 @@ impl DeckReader {
     }
 }
 
+/// ccx calinput.f: without temperatures it drops a request for them with a warning.
+const NO_TEMPERATURES: &str =
+    "the output NT is requested, but there are no temperatures: it is not written, as in ccx";
+
 const CONTACT_FILE_LABELS: &[&str] = &["CDIS", "CDISP", "CSTR", "CSTRE", "CSTRESS"];
 
 /// The labels of `*EL PRINT` and `*EL FILE` that ccx converts into PEEQ with a warning
@@ -463,6 +476,26 @@ mod tests {
                 other => panic!("not an element print: {other:?}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_request_for_nt_is_dropped_with_a_warning() {
+        for (cards, prints, displacement) in [
+            ("*NODE PRINT,NSET=NALL\nNT,U", 1, false),
+            ("*NODE PRINT,NSET=NALL\nNT", 0, false),
+            ("*NODE FILE\nU,NT,RF", 0, true),
+            ("*NODE FILE\nNT", 0, false),
+        ] {
+            let source = DeckSource::in_memory([("job.inp", deck_with(cards))]);
+            let mut diagnostics = Vec::new();
+            let deck = read_deck(&source, "job.inp", &mut diagnostics).expect("deck reads");
+            let step = &deck.steps[0];
+            assert_eq!(step.prints.len(), prints, "{cards}");
+            assert_eq!(step.files.displacement, displacement, "{cards}");
+            assert_eq!(step.files.reaction_force, displacement, "{cards}");
+            let warnings = format!("{diagnostics:?}");
+            assert!(warnings.contains("no temperatures"), "{cards}: {warnings}");
+        }
     }
 
     fn read_error(card: &str) -> String {

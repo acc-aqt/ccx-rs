@@ -17,6 +17,9 @@ const TOP: usize = 2;
 /// Thicknesses that differ by less are the same (gen3dnor.f).
 const SAME_THICKNESS: f64 = 1e-10;
 
+/// A normal that is shorter is none (gen3dnor.f).
+const SMALLEST_NORMAL: f64 = 1e-10;
+
 /// Expands the structural elements of a deck whose cards are all read. Elements keep their
 /// ids and places in the model; the MPCs come after those of the deck.
 pub fn expand(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) -> Result<()> {
@@ -29,8 +32,9 @@ pub fn expand(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) 
     replace_by_solids(model);
     tie_outer_nodes(model, equations)?;
     tie_original_nodes(model, equations, steps)?;
+    tie_membrane_middles(model, equations, steps)?;
     for step in steps {
-        for element in model.structural_elements.values() {
+        for element in plane_elements(model) {
             for nodes in &element.expanded {
                 step.prescribed_displacements
                     .insert((nodes[MIDDLE], 3), 0.0);
@@ -88,18 +92,36 @@ fn check_supported(model: &Model, equations: &Equations) -> Result<()> {
             )));
         }
     }
+    let mut membrane_nodes = BTreeSet::new();
+    for element in model.structural_elements.values() {
+        if element.is_membrane() {
+            membrane_nodes.extend(element.nodes.iter().copied());
+        }
+    }
+    let mut plane_nodes = plane_elements(model).flat_map(|element| &element.nodes);
+    if let Some(node) = plane_nodes.find(|node| membrane_nodes.contains(node)) {
+        return Err(Error::Model(format!(
+            "node {node} belongs to a plane and to a membrane element, which is not supported"
+        )));
+    }
     let mut terms = equations.as_slice().iter().flat_map(|e| &e.terms);
     if let Some(term) = terms.find(|term| term.dof == 3 && originals.contains(&term.node)) {
         return Err(Error::Model(format!(
-            "an *EQUATION with DOF 3 of node {} of a plane element is not supported",
+            "an *EQUATION with DOF 3 of node {} of a structural element is not supported",
             term.node
         )));
     }
     Ok(())
 }
 
+fn plane_elements(model: &Model) -> impl Iterator<Item = &StructuralElement> {
+    let elements = model.structural_elements.values();
+    elements.filter(|element| !element.is_membrane())
+}
+
 fn check_lies_in_plane(model: &Model) -> Result<()> {
-    for (&index, element) in &model.structural_elements {
+    let elements = model.structural_elements.iter();
+    for (&index, element) in elements.filter(|(_, element)| !element.is_membrane()) {
         for &node in &element.nodes {
             let [_, _, z] = model.node(node).expect("validated node");
             if z != 0.0 {
@@ -120,10 +142,12 @@ fn original_nodes(model: &Model) -> BTreeSet<NodeId> {
 }
 
 /// Makes the expanded nodes: per original node, by ascending id, three new ids from the
-/// highest id of the deck on, also where no solid uses the middle one (gen3dnor.f).
+/// highest id of the deck on, also where no solid uses the middle one (gen3dnor.f). Plane
+/// elements share them, membranes do not: at a node of several membranes each one has its
+/// own, by ascending element id.
 fn number_expanded_nodes(model: &mut Model) -> Result<()> {
     let mut thicknesses: BTreeMap<NodeId, f64> = BTreeMap::new();
-    for element in model.structural_elements.values() {
+    for element in plane_elements(model) {
         for (&node, &thickness) in element.nodes.iter().zip(&element.thickness) {
             let first = *thicknesses.entry(node).or_insert(thickness);
             if (first - thickness).abs() >= SAME_THICKNESS {
@@ -134,16 +158,82 @@ fn number_expanded_nodes(model: &mut Model) -> Result<()> {
             }
         }
     }
-    let mut expanded = BTreeMap::new();
-    for (node, thickness) in thicknesses {
-        let [x, y, _] = model.node(node).expect("validated node");
-        let layers = [-0.5 * thickness, 0.0, 0.5 * thickness];
-        expanded.insert(node, layers.map(|z| model.add_node([x, y, z])));
+    let membranes = membrane_places(model)?;
+    let mut shared = BTreeMap::new();
+    let mut own = BTreeMap::new();
+    for node in original_nodes(model) {
+        let at = model.node(node).expect("validated node");
+        if let Some(thickness) = thicknesses.get(&node) {
+            let offset = [0.0, 0.0, 0.5 * thickness];
+            shared.insert(node, add_layers(model, at, offset));
+        }
+        let Some(places) = membranes.get(&node) else {
+            continue;
+        };
+        for &(place, offset) in places {
+            own.insert(place, add_layers(model, at, offset));
+        }
+        if places.len() > 1 {
+            // ccx makes the rotation and the expansion node of a knot, and ties nothing to
+            // them.
+            model.add_node(at);
+            model.add_node(at);
+        }
     }
-    for element in model.structural_elements.values_mut() {
-        element.expanded = element.nodes.iter().map(|node| expanded[node]).collect();
+    for (&index, element) in &mut model.structural_elements {
+        let nodes = element.nodes.iter().enumerate();
+        element.expanded = nodes
+            .map(|(local, node)| *own.get(&(index, local)).unwrap_or_else(|| &shared[node]))
+            .collect();
     }
     Ok(())
+}
+
+/// The bottom, middle and top node at `at`; `offset` leads from the middle to the top.
+fn add_layers(model: &mut Model, at: [f64; 3], offset: [f64; 3]) -> [NodeId; 3] {
+    [-1.0, 0.0, 1.0].map(|side| model.add_node(std::array::from_fn(|i| at[i] + side * offset[i])))
+}
+
+/// An original node of an element: the index of the element and the place of the node in it.
+type Place = (usize, usize);
+
+type MembranePlace = (Place, [f64; 3]);
+
+/// For each node of membranes its places in them, by ascending element id, each with the
+/// vector from the middle of the membrane to its top (gen3dnor.f, gen3dfrom2d.f).
+fn membrane_places(model: &Model) -> Result<BTreeMap<NodeId, Vec<MembranePlace>>> {
+    let mut places: BTreeMap<NodeId, Vec<MembranePlace>> = BTreeMap::new();
+    for (index, element) in by_element_id(model) {
+        if !element.is_membrane() {
+            continue;
+        }
+        let nodes = element.nodes.iter();
+        let coords: Vec<_> = nodes
+            .map(|&node| model.node(node).expect("validated node"))
+            .collect();
+        for (local, &node) in element.nodes.iter().enumerate() {
+            let normal = element.spec.normal(&coords, local);
+            let size = normal.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if size < SMALLEST_NORMAL {
+                return Err(Error::Model(format!(
+                    "the {} element {} has no normal at node {node}",
+                    element.spec.label, model.elements[index].id
+                )));
+            }
+            let half = 0.5 * element.thickness[local];
+            let place = ((index, local), normal.map(|x| half * (x / size)));
+            places.entry(node).or_default().push(place);
+        }
+    }
+    Ok(places)
+}
+
+/// The structural elements with their indices, by ascending element id.
+fn by_element_id(model: &Model) -> Vec<(usize, &StructuralElement)> {
+    let elements = model.structural_elements.iter();
+    let mut elements: Vec<_> = elements.map(|(&index, element)| (index, element)).collect();
+    elements.sort_by_key(|&(index, _)| model.elements[index].id);
+    elements
 }
 
 /// Gives each structural element the nodes of its solid (gen3dfrom2d.f).
@@ -162,18 +252,46 @@ fn replace_by_solids(model: &mut Model) {
 }
 
 /// Plane strain: the bottom and top nodes move with the middle one (gen3dfrom2d.f). An
-/// original node that elements share is tied once.
+/// original node that elements share is tied once. Membrane: the original node moves as the
+/// mean of the bottom and the top node (gen3dmembrane.f), a hinge between elements.
 fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
-    let mut elements: Vec<_> = model.structural_elements.iter().collect();
-    elements.sort_by_key(|(index, _)| model.elements[**index].id);
-    for nodes in elements.iter().flat_map(|(_, element)| &element.expanded) {
-        for outer in [nodes[BOTTOM], nodes[TOP]] {
-            for dof in 1..=3 {
-                tie(equations, outer, nodes[MIDDLE], dof)?;
+    for (_, element) in by_element_id(model) {
+        for (&original, nodes) in element.nodes.iter().zip(&element.expanded) {
+            if element.is_membrane() {
+                for dof in 1..=3 {
+                    tie_mean(equations, nodes, original, dof)?;
+                }
+                continue;
+            }
+            for outer in [nodes[BOTTOM], nodes[TOP]] {
+                for dof in 1..=3 {
+                    tie(equations, outer, nodes[MIDDLE], dof)?;
+                }
             }
         }
     }
     Ok(())
+}
+
+/// Ties the mean of `dof` of the bottom and the top node to that of `original` by an MPC.
+fn tie_mean(
+    equations: &mut Equations,
+    expanded: &[NodeId; 3],
+    original: NodeId,
+    dof: Dof,
+) -> Result<()> {
+    let term = |node, coefficient| EquationTerm {
+        node,
+        dof,
+        coefficient,
+    };
+    let terms = vec![
+        term(expanded[BOTTOM], 1.0),
+        term(expanded[TOP], 1.0),
+        term(original, -2.0),
+    ];
+    let equation = Equation::homogeneous(terms);
+    equations.push(equation).map_err(Error::Model)
 }
 
 /// The middle node moves with the original node in the in-plane DOFs that a boundary
@@ -182,7 +300,7 @@ fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
 /// a DOF of the original node follows the middle node.
 fn tie_original_nodes(model: &Model, equations: &mut Equations, steps: &[Step]) -> Result<()> {
     let mut middle: BTreeMap<NodeId, NodeId> = BTreeMap::new();
-    for element in model.structural_elements.values() {
+    for element in plane_elements(model) {
         for (&node, expanded) in element.nodes.iter().zip(&element.expanded) {
             middle.insert(node, expanded[MIDDLE]);
         }
@@ -201,6 +319,39 @@ fn tie_original_nodes(model: &Model, equations: &mut Equations, steps: &[Step]) 
         {
             tie(equations, middle, node, dof)?;
         }
+    }
+    Ok(())
+}
+
+/// At a node of one membrane only the middle node moves with the original node in a DOF with
+/// a boundary condition (gen3dboun.f). At a node of several membranes ccx leaves it free.
+fn tie_membrane_middles(model: &Model, equations: &mut Equations, steps: &[Step]) -> Result<()> {
+    let mut middles: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
+    for element in model.structural_elements.values() {
+        if element.is_membrane() && element.spec.quadratic() {
+            let vertices = element.nodes[..element.spec.vertices].iter();
+            for (&node, expanded) in vertices.zip(&element.expanded) {
+                middles.entry(node).or_default().push(expanded[MIDDLE]);
+            }
+        }
+    }
+    let first = steps.first().map(|step| &step.prescribed_displacements);
+    let mut held = BTreeSet::new();
+    for step in steps {
+        held.extend(step.prescribed_displacements.keys().copied());
+    }
+    for (node, dof) in held {
+        let Some([middle]) = middles.get(&node).map(Vec::as_slice) else {
+            continue;
+        };
+        if !first.is_some_and(|first| first.contains_key(&(node, dof))) {
+            // ccx adds the MPC in that step; here all MPCs hold from the first step on.
+            return Err(Error::Model(format!(
+                "a *BOUNDARY on node {node} of a quadratic membrane element after the first \
+                 step is not supported"
+            )));
+        }
+        tie(equations, *middle, node, dof)?;
     }
     Ok(())
 }
@@ -385,6 +536,70 @@ mod tests {
         let held = [6, 9, 12, 15].map(|node| prescribed.get(&(node, 3)));
         assert_eq!(held, [Some(&0.0); 4]);
         assert_eq!(prescribed.len(), 3 + 4);
+    }
+
+    /// Two M3D3 elements in the plane x=0, the elements in descending number; `step` holds the
+    /// cards of the step.
+    fn membranes(step: &str) -> Deck {
+        let deck = format!(
+            "*NODE\n1,0,0,0\n2,0,2,0\n3,0,2,2\n4,0,0,2\n\
+             *ELEMENT,TYPE=M3D3,ELSET=EALL\n7,1,3,4\n5,1,2,3\n\
+             *MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n\
+             *MEMBRANE SECTION,ELSET=EALL,MATERIAL=M\n0.5\n*STEP\n*STATIC\n{step}*END STEP\n"
+        );
+        let source = DeckSource::in_memory([("job.inp", deck)]);
+        read_deck(&source, "job.inp", &mut Vec::new()).expect("deck reads")
+    }
+
+    #[test]
+    fn each_membrane_at_a_node_gets_its_own_expanded_nodes_by_ascending_element() {
+        // As in suite deck membrane1, where the nodes 10 to 21 of ccx 2.24 are those of the
+        // four elements at node 1 and the nodes 22 and 23 those of its knot.
+        let model = membranes("").model;
+        // Node 1: element 5, element 7, the knot; node 2: element 5; and so on.
+        assert_eq!(model.elements[0].id, 7);
+        assert_eq!(model.elements[0].nodes, [8, 19, 24, 10, 21, 26]);
+        assert_eq!(model.elements[1].nodes, [5, 13, 16, 7, 15, 18]);
+        assert_eq!(model.nodes.len(), 5 + 8 + 3 + 8 + 3);
+        assert_eq!(model.node(5), Some([-0.25, 0.0, 0.0]));
+        assert_eq!(model.node(10), Some([0.25, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn an_original_node_is_the_mean_of_the_outer_nodes_of_each_membrane() {
+        let deck = membranes("*BOUNDARY\n2,1,3\n");
+        let equations = deck.equations.as_slice();
+        assert_eq!(equations.len(), 6 * 3);
+        let terms: Vec<_> = (equations[0].terms.iter())
+            .map(|t| (t.node, t.dof, t.coefficient))
+            .collect();
+        assert_eq!(terms, [(5, 1, 1.0), (7, 1, 1.0), (1, 1, -2.0)]);
+        assert_eq!(deck.steps[0].prescribed_displacements.len(), 3);
+    }
+
+    #[test]
+    fn the_middle_of_a_quadratic_membrane_follows_a_held_node_that_it_has_alone() {
+        let deck = |step: &str| {
+            let deck = format!(
+                "*NODE\n1,0,0\n2,2,0\n3,2,2\n4,0,2\n5,1,0\n6,2,1\n7,1,1\n8,1,2\n9,0,1\n\
+                 *ELEMENT,TYPE=M3D6,ELSET=EALL\n1,1,2,3,5,6,7\n2,1,3,4,7,8,9\n\
+                 *MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n\
+                 *MEMBRANE SECTION,ELSET=EALL,MATERIAL=M\n0.5\n*STEP\n*STATIC\n{step}*END STEP\n"
+            );
+            let source = DeckSource::in_memory([("job.inp", deck)]);
+            read_deck(&source, "job.inp", &mut Vec::new()).map_err(|error| error.to_string())
+        };
+        // Node 1 is in both elements, node 5 is a midside node.
+        let held = deck("*BOUNDARY\n1,1,3\n2,3,3\n5,1,3\n").unwrap();
+        let middle = held.model.structural_elements[&0].expanded[1][MIDDLE];
+        let tied: Vec<_> = held.equations.as_slice()[12 * 3..].iter().collect();
+        assert_eq!(tied.len(), 1);
+        let terms = tied[0].terms.iter().map(|t| (t.node, t.dof, t.coefficient));
+        assert_eq!(terms.collect::<Vec<_>>(), [(middle, 3, 1.0), (2, 3, -1.0)]);
+
+        let later = deck("*END STEP\n*STEP\n*STATIC\n*BOUNDARY\n2,3,3\n");
+        let error = later.map(|_| ()).unwrap_err();
+        assert!(error.contains("node 2"), "{error}");
     }
 
     #[test]

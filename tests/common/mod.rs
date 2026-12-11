@@ -162,9 +162,10 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// Hand-written decks whose ccx 2.24 reference output is stored before ccx-rs supports them:
 /// one for each structural element type of #194 no target deck uses. The ticket that brings a
-/// type into scope takes its deck off the list.
-pub const DECKS_AHEAD_OF_SCOPE: [&str; 10] = [
-    "cax3", "cax4", "cax4r", "cps3", "cps4r", "cps6", "m3d4r", "m3d6", "m3d8r", "t3d3",
+/// type into scope takes its deck off the list. m3d8r stays: its stiffness matrix is singular,
+/// which ccx does not notice and ccx-rs rejects (see the differences in docs/ccx-notes.toml).
+pub const DECKS_AHEAD_OF_SCOPE: [&str; 8] = [
+    "cax3", "cax4", "cax4r", "cps3", "cps4r", "cps6", "m3d8r", "t3d3",
 ];
 
 /// Runs `tests/decks/<name>.inp` and compares its .dat and .frd against

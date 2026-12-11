@@ -9,9 +9,10 @@ use super::{DeckReader, Distribution};
 use crate::error::{Error, Result};
 use crate::material::{self, Axes};
 use crate::model::{
-    AnisotropicConstants, Creep, CylindricalOrientation, Elastic, HardeningPoint, IsotropicElastic,
-    LawDefinition, Material, Model, Norton, Orientation, OrthotropicPlastic, Plastic, Procedure,
-    RambergOsgood, Step, Transform, TransformKind, UserMaterial,
+    AnisotropicConstants, Creep, CylindricalOrientation, Elastic, ElementId, HardeningPoint,
+    IsotropicElastic, LawDefinition, Material, Model, Norton, Orientation, OrthotropicPlastic,
+    Plastic, Procedure, RambergOsgood, Step, StructuralElement, Transform, TransformKind,
+    UserMaterial,
 };
 
 impl DeckReader {
@@ -483,7 +484,7 @@ impl DeckReader {
 
     pub(super) fn read_solid_section(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["ELSET", "MATERIAL", "ORIENTATION", "OFFSET"])?;
-        check_zero_offset(card)?;
+        check_zero_offset(card, "*SOLID SECTION")?;
         let cylindrical = &self.model.cylindrical_orientations;
         if let Some(name) = card.param("ORIENTATION")
             && cylindrical.iter().any(|o| o.name == name)
@@ -503,19 +504,17 @@ impl DeckReader {
                     .ok_or_else(|| card.error(format!("orientation {name} is not defined")))?,
             ),
         };
-        let set = card.required_param("ELSET")?;
-        let material_name = card.required_param("MATERIAL")?;
-        let material = self
-            .model
-            .materials
-            .iter()
-            .position(|m| m.name == material_name)
-            .ok_or_else(|| card.error(format!("material {material_name} is not defined")))?;
-        let ids = self
-            .model
-            .element_sets
-            .get(set)
-            .ok_or_else(|| card.error(format!("element set {set} is not defined")))?;
+        let material = self.section_material(card)?;
+        let ids = self.section_elements(card)?;
+        let membrane = |id: &&ElementId| {
+            let element = self.model.structural_element(**id);
+            element.is_some_and(StructuralElement::is_membrane)
+        };
+        if let Some(id) = ids.iter().find(membrane) {
+            return Err(card.error(format!(
+                "element {id} is a membrane element, which needs a *MEMBRANE SECTION"
+            )));
+        }
         let structural = ids
             .iter()
             .any(|&id| self.model.structural_element(id).is_some());
@@ -528,7 +527,7 @@ impl DeckReader {
         // A section on a DCOUP3D element is accepted and has no effect (ccx calinput.f: the
         // element needs no material).
         for id in ids {
-            let Some(&index) = self.model.element_index.get(id) else {
+            let Some(&index) = self.model.element_index.get(&id) else {
                 continue;
             };
             // solidsections.f: an element listed in the distribution of the section's
@@ -550,17 +549,65 @@ impl DeckReader {
         }
         Ok(())
     }
+
+    /// `*MEMBRANE SECTION` (ccx membranesections.f): one data line with the thickness.
+    pub(super) fn read_membrane_section(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&["ELSET", "MATERIAL", "OFFSET"])?;
+        check_zero_offset(card, "*MEMBRANE SECTION")?;
+        let material = self.section_material(card)?;
+        let ids = self.section_elements(card)?;
+        let [line] = card.data.as_slice() else {
+            return Err(card.error("*MEMBRANE SECTION needs one data line with the thickness"));
+        };
+        if line.fields.len() != 1 {
+            return Err(line.error("the data line of *MEMBRANE SECTION holds the thickness only"));
+        }
+        let thickness = line.real(0)?;
+        if thickness <= 0.0 {
+            return Err(line.error(format!("the thickness {thickness} is not positive")));
+        }
+        for id in ids {
+            let index = self.model.element_index.get(&id).copied();
+            let element = index.and_then(|i| self.model.structural_elements.get_mut(&i));
+            let membrane = element.filter(|element| element.is_membrane());
+            let (Some(index), Some(element)) = (index, membrane) else {
+                return Err(card.error(format!(
+                    "*MEMBRANE SECTION: element {id} is not a membrane element"
+                )));
+            };
+            element.thickness.fill(thickness);
+            self.model.elements[index].material = Some(material);
+        }
+        Ok(())
+    }
+
+    /// The index of the material that `MATERIAL=` of a section card names.
+    fn section_material(&self, card: &Card) -> Result<usize> {
+        let name = card.required_param("MATERIAL")?;
+        let mut materials = self.model.materials.iter();
+        materials
+            .position(|m| m.name == name)
+            .ok_or_else(|| card.error(format!("material {name} is not defined")))
+    }
+
+    /// The elements in the set that `ELSET=` of a section card names.
+    fn section_elements(&self, card: &Card) -> Result<Vec<ElementId>> {
+        let set = card.required_param("ELSET")?;
+        let ids = self.model.element_sets.get(set).cloned();
+        ids.ok_or_else(|| card.error(format!("element set {set} is not defined")))
+    }
 }
 
-/// ccx 2.24 ignores OFFSET= on `*SOLID SECTION` with a warning, so only zero is taken.
-fn check_zero_offset(card: &Card) -> Result<()> {
+/// Only zero is taken: ccx 2.24 ignores OFFSET= on `*SOLID SECTION` with a warning, and no
+/// deck checks another value on `*MEMBRANE SECTION`.
+fn check_zero_offset(card: &Card, name: &str) -> Result<()> {
     if !card.params.iter().any(|p| p.name == "OFFSET") {
         return Ok(());
     }
     let text = card.param("OFFSET").unwrap_or_default();
     match parse_fortran_real(text).filter(|_| !text.is_empty()) {
         Some(0.0) => Ok(()),
-        Some(_) => Err(card.error(format!("*SOLID SECTION: OFFSET={text} is not zero"))),
+        Some(_) => Err(card.error(format!("{name}: OFFSET={text} is not zero"))),
         None => Err(card.error(format!("OFFSET={text} is not a number"))),
     }
 }
