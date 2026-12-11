@@ -1386,7 +1386,7 @@ class LameAxisymmetric(Lame):
         lines += _material(self.E, self.NU)
         lines += ["*BOUNDARY", "ENDS,2,2", "*STEP", "*STATIC", "*DLOAD"]
         lines += [f"{f.element},P{f.number},{self.P:.12g}" for f in m.faces_where(on_bore)]
-        # NOE: ccx-rs does not write the stress error estimate of structural elements
+        # NOE: the stored reference has no stress error estimate
         lines += ["*NODE PRINT,NSET=BORE", "U", "*NODE FILE", "U", "*EL FILE", "S,NOE"]
         lines += ["*END STEP", ""]
         deck = "\n".join(lines)
@@ -2580,7 +2580,7 @@ class NafemsLE1PlaneStress(NafemsLE1):
         case = super().case(kind, level)
         section = "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n"
         case.deck = _replaced(case.deck, section, f"{section}{self.THICKNESS:.12g}\n")
-        # ccx-rs does not write the stress error estimate of structural elements
+        # NOE: the stored reference has no stress error estimate
         case.deck = _replaced(case.deck, "*EL FILE\nS\n", "*EL FILE\nS,NOE\n")
         return case
 

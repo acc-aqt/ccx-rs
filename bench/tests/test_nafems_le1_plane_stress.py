@@ -74,7 +74,7 @@ def test_supports_section_and_output_request():
     deck = LE1.case("CPS4", 2).deck
     assert {line.split(",")[1] for line in card(deck, "*BOUNDARY")} == {"1", "2"}
     assert card(deck, "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT") == ["0.1"]
-    # ccx-rs does not write the stress error estimate of structural elements
+    # NOE, as the stored reference has no stress error estimate
     assert card(deck, "*EL FILE") == ["S,NOE"]
 
 
