@@ -23,7 +23,11 @@ fn steel() -> ElasticityMatrix {
 /// Corner nodes of the reference element in ccx node order, and its volume.
 fn reference_corners(kind: ElementType) -> (Vec<[f64; 3]>, f64) {
     match kind {
-        ElementType::C3D8 | ElementType::C3D8R | ElementType::C3D20 | ElementType::C3D20R => (
+        ElementType::C3D8
+        | ElementType::C3D8R
+        | ElementType::C3D8I
+        | ElementType::C3D20
+        | ElementType::C3D20R => (
             vec![
                 [-1.0, -1.0, -1.0],
                 [1.0, -1.0, -1.0],
@@ -96,16 +100,35 @@ fn element(kind: ElementType, jitter: f64) -> (Vec<[f64; 3]>, f64) {
         coords.push(std::array::from_fn(|i| 0.5 * (coords[a][i] + coords[b][i])));
     }
     assert_eq!(coords.len(), kind.spec().nodes);
+    push_mode_nodes(kind, &mut coords);
     (coords, reference_volume * stretch_determinant())
+}
+
+/// Adds the mode nodes of the element, at the mean of its nodes.
+fn push_mode_nodes(kind: ElementType, coords: &mut Vec<[f64; 3]>) {
+    let nodes = coords.len() as f64;
+    let mean = std::array::from_fn(|i| coords.iter().map(|x| x[i]).sum::<f64>() / nodes);
+    coords.resize(coords.len() + kind.spec().mode_nodes, mean);
+}
+
+/// The node-major displacements `field(x)` of the element's nodes, with its modes at zero.
+fn displacements(
+    kind: ElementType,
+    coords: &[[f64; 3]],
+    field: impl Fn([f64; 3]) -> [f64; 3],
+) -> Vec<f64> {
+    let (nodes, modes) = coords.split_at(kind.spec().nodes);
+    let nodes = nodes.iter().flat_map(|&x| field(x));
+    nodes.chain(modes.iter().flat_map(|_| [0.0; 3])).collect()
 }
 
 fn unit(axis: usize) -> [f64; 3] {
     std::array::from_fn(|i| f64::from(i == axis))
 }
 
-fn rigid_body_modes(coords: &[[f64; 3]]) -> Vec<Vec<f64>> {
-    let translations = (0..3).map(|axis| coords.iter().flat_map(|_| unit(axis)).collect());
-    let rotations = (0..3).map(|axis| coords.iter().flat_map(|x| cross(unit(axis), *x)).collect());
+fn rigid_body_modes(kind: ElementType, coords: &[[f64; 3]]) -> Vec<Vec<f64>> {
+    let translations = (0..3).map(|axis| displacements(kind, coords, |_| unit(axis)));
+    let rotations = (0..3).map(|axis| displacements(kind, coords, |x| cross(unit(axis), x)));
     translations.chain(rotations).collect()
 }
 
@@ -119,7 +142,7 @@ fn rigid_body_motions_produce_no_elastic_forces() {
         let (coords, _) = element(kind, 0.15);
         let k = stiffness(kind, &coords, &steel(), YOUNGS_MODULUS).unwrap();
         let scale = k.values.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-        for (mode, u) in rigid_body_modes(&coords).iter().enumerate() {
+        for (mode, u) in rigid_body_modes(kind, &coords).iter().enumerate() {
             let forces = k.times(u);
             let relative = norm(&forces) / (scale * norm(u));
             assert!(
@@ -230,6 +253,7 @@ fn pressure_on_a_deformed_face_acts_on_the_deformed_area_along_the_deformed_norm
     for kind in [
         ElementType::C3D8,
         ElementType::C3D8R,
+        ElementType::C3D8I,
         ElementType::C3D20,
         ElementType::C3D20R,
     ] {
@@ -264,6 +288,7 @@ fn reference_element(kind: ElementType) -> Vec<[f64; 3]> {
     for &[a, b] in kind.spec().midside_edges {
         coords.push(std::array::from_fn(|i| 0.5 * (coords[a][i] + coords[b][i])));
     }
+    push_mode_nodes(kind, &mut coords);
     coords
 }
 
@@ -289,6 +314,7 @@ fn integration_point_coordinates_of_reference_elements_are_the_rule_points() {
         .collect();
     let cases = [
         (ElementType::C3D8, gauss2.clone()),
+        (ElementType::C3D8I, gauss2.clone()),
         (ElementType::C3D20R, gauss2),
         (ElementType::C3D8R, vec![[0.0; 3]]),
         (ElementType::C3D4, vec![[0.25; 3]]),
@@ -335,6 +361,22 @@ fn tangent_at_zero_displacement_is_the_linear_stiffness() {
     }
 }
 
+/// What lets C3D8I pass the patch test: however distorted the element, the displacements of
+/// its modes do no work on a constant stress.
+#[test]
+fn a_constant_stress_puts_no_force_on_the_modes_of_c3d8i() {
+    let kind = ElementType::C3D8I;
+    let (coords, _) = element(kind, 0.3);
+    let gradient = [[0.01, 0.02, 0.03], [0.0, -0.02, 0.04], [0.0, 0.0, 0.05]];
+    let u = homogeneous(kind, &coords, gradient);
+    let forces = small(kind, &coords, &u, &anisotropic_elasticity()).forces;
+    let (corners, modes) = forces.split_at(3 * kind.spec().nodes);
+    assert!(
+        max_abs(modes) < 1e-13 * max_abs(corners),
+        "{modes:?} against {corners:?}"
+    );
+}
+
 fn assert_matrices_eq(kind: ElementType, tangent: &ElementStiffness, linear: &ElementStiffness) {
     let scale = max_abs(&linear.values);
     for (index, (t, k)) in tangent.values.iter().zip(&linear.values).enumerate() {
@@ -370,14 +412,11 @@ fn large_rigid_rotation_gives_no_strain_stress_or_forces() {
     let translation = [0.3, -1.2, 2.0];
     for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.15);
-        let u: Vec<f64> = coords
-            .iter()
-            .flat_map(|x| {
-                let rotated: [f64; 3] =
-                    std::array::from_fn(|i| (0..3).map(|j| r[i][j] * x[j]).sum::<f64>());
-                [0, 1, 2].map(|i| rotated[i] - x[i] + translation[i])
-            })
-            .collect();
+        let u = displacements(kind, &coords, |x| {
+            let rotated: [f64; 3] =
+                std::array::from_fn(|i| (0..3).map(|j| r[i][j] * x[j]).sum::<f64>());
+            [0, 1, 2].map(|i| rotated[i] - x[i] + translation[i])
+        });
         let state = large(kind, &coords, &u);
         for (index, point) in state.points.iter().enumerate() {
             assert!(
@@ -449,10 +488,7 @@ fn small_kinematics_give_the_linear_strain_and_stress_of_a_homogeneous_field() {
     let stress = d.map(|row| (0..6).map(|k| row[k] * strain[k]).sum::<f64>());
     for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.15);
-        let u: Vec<f64> = coords
-            .iter()
-            .flat_map(|x| [0, 1, 2].map(|i| (0..3).map(|j| g[i][j] * x[j]).sum::<f64>()))
-            .collect();
+        let u = homogeneous(kind, &coords, g);
         let state = small(kind, &coords, &u, &d);
         for (index, point) in state.points.iter().enumerate() {
             for k in 0..6 {
@@ -486,10 +522,9 @@ fn uniaxial_stretch_gives_the_st_venant_kirchhoff_stress() {
     ];
     for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.15);
-        let u: Vec<f64> = coords
-            .iter()
-            .flat_map(|x| [0, 1, 2].map(|i| (stretch[i] - 1.0) * (x[i] - SHIFT[i])))
-            .collect();
+        let u = displacements(kind, &coords, |x| {
+            [0, 1, 2].map(|i| (stretch[i] - 1.0) * (x[i] - SHIFT[i]))
+        });
         let state = large(kind, &coords, &u);
         for (index, point) in state.points.iter().enumerate() {
             let got = [point.strain, point.stress, point.cauchy];
@@ -518,7 +553,7 @@ fn anisotropic_elasticity() -> ElasticityMatrix {
     d
 }
 
-/// A smooth, non-homogeneous deformation with strains of a few percent: an affine stretch and
+/// A smooth, non-homogeneous deformation (of the modes too) with strains of a few percent: an affine stretch and
 /// shear plus a bending-like quadratic part.
 fn deformed(coords: &[[f64; 3]]) -> Vec<f64> {
     coords
@@ -603,11 +638,10 @@ impl MaterialLaw for Echo {
 }
 
 /// The displacements of the homogeneous displacement gradient `gradient`.
-fn homogeneous(coords: &[[f64; 3]], gradient: [[f64; 3]; 3]) -> Vec<f64> {
-    coords
-        .iter()
-        .flat_map(|x| gradient.map(|row| (0..3).map(|j| row[j] * x[j]).sum::<f64>()))
-        .collect()
+fn homogeneous(kind: ElementType, coords: &[[f64; 3]], gradient: [[f64; 3]; 3]) -> Vec<f64> {
+    displacements(kind, coords, |x| {
+        gradient.map(|row| (0..3).map(|j| row[j] * x[j]).sum::<f64>())
+    })
 }
 
 #[test]
@@ -616,7 +650,7 @@ fn a_law_receives_the_deformation_gradient_the_time_and_the_committed_point_of_e
     let expected = [0.01, -0.02, 0.05, 0.02, 0.03, 0.04];
     for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.1);
-        let u = homogeneous(&coords, gradient);
+        let u = homogeneous(kind, &coords, gradient);
         let mut evaluation = Evaluation::new(&Echo, Kinematics::Small);
         evaluation.time.total = 3.5;
         let first = element_state(kind, &coords, &u, &evaluation).unwrap();
@@ -680,13 +714,13 @@ fn a_linear_first_iteration_takes_the_tangent_at_the_start_and_the_stress_of_the
     });
     for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.1);
-        let displacements_at_start = homogeneous(&coords, start);
+        let displacements_at_start = homogeneous(kind, &coords, start);
         let evaluation = Evaluation {
             response: Response::Elastic,
             linear_from: Some(&displacements_at_start),
             ..Evaluation::new(&law, Kinematics::Small)
         };
-        let u = homogeneous(&coords, change);
+        let u = homogeneous(kind, &coords, change);
         let state = element_state(kind, &coords, &u, &evaluation).unwrap();
         for point in &state.points {
             for (actual, expected) in point.stress.iter().zip(expected) {
@@ -732,7 +766,7 @@ fn an_element_reports_the_smallest_cutback_its_laws_ask_for() {
     let stretch = |strain: f64| {
         let mut gradient = [[0.0; 3]; 3];
         gradient[0][0] = strain;
-        homogeneous(&coords, gradient)
+        homogeneous(ElementType::C3D8, &coords, gradient)
     };
     let within = element_state(ElementType::C3D8, &coords, &stretch(0.005), &evaluation).unwrap();
     assert_eq!(within.cut_back, None);
@@ -804,7 +838,7 @@ fn a_first_point_whose_law_asks_for_a_cutback_takes_the_tangent_handed_to_the_el
     // Every point is beyond the limit, so each goes on with the tangent of the one before.
     let mut gradient = [[0.0; 3]; 3];
     gradient[0][0] = 0.02;
-    let u = homogeneous(&coords, gradient);
+    let u = homogeneous(ElementType::C3D8, &coords, gradient);
     let quarter = steel().map(|row| row.map(|c| 0.25 * c));
     let evaluation = Evaluation {
         previous_tangent: Some(&quarter),
@@ -825,7 +859,7 @@ fn a_law_that_stops_the_run_fails_the_element_with_its_message() {
     let (coords, _) = element(ElementType::C3D8, 0.0);
     let mut gradient = [[0.0; 3]; 3];
     gradient[0][0] = 0.02;
-    let u = homogeneous(&coords, gradient);
+    let u = homogeneous(ElementType::C3D8, &coords, gradient);
     let error = element_state(ElementType::C3D8, &coords, &u, &evaluation)
         .err()
         .expect("the element fails");
@@ -843,7 +877,7 @@ fn the_linear_first_iteration_keeps_the_stress_of_a_law_that_undoes_nlgeom() {
     let plain = crate::material::user::law("LIN_ISO_EL", &constants).unwrap();
     for kind in ElementType::all() {
         let (coords, _) = element(kind, 0.1);
-        let u = homogeneous(&coords, gradient);
+        let u = homogeneous(kind, &coords, gradient);
         let undeformed = vec![0.0; u.len()];
         let forces = |law: &dyn MaterialLaw| {
             let evaluation = Evaluation {

@@ -227,6 +227,20 @@ fn el_file_err_and_noe_control_the_error_block_like_ccx() {
     common::assert_deck_matches_ccx("el_file_error_estimator");
 }
 
+/// Displacements, reaction forces, stresses and the heuristic of C3D8I in the error estimate.
+#[test]
+fn c3d8i_in_linear_steps_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8i_error_estimator");
+}
+
+#[test]
+fn the_last_iterate_of_c3d8i_leaves_out_the_mode_nodes_like_ccx() {
+    common::assert_failing_deck_matches_ccx(
+        "c3d8i_divergence_fails",
+        &["*ERROR in step 2, increment 1: the increment diverged"],
+    );
+}
+
 #[test]
 fn rectangular_transform_with_local_spcs_loads_and_output_matches_ccx() {
     common::assert_deck_matches_ccx("transform_rectangular");

@@ -10,6 +10,8 @@ pub enum ElementType {
     C3D8,
     /// Reduced (1-point) integration with hourglass control.
     C3D8R,
+    /// Incompatible modes against locking in bending.
+    C3D8I,
     C3D4,
     C3D10,
     C3D6,
@@ -34,7 +36,12 @@ pub struct ElementSpec {
     pub kind: ElementType,
     /// The `*ELEMENT, TYPE=` value.
     pub label: &'static str,
+    /// The nodes the deck gives.
     pub nodes: usize,
+    /// The nodes ccx adds to each element for its incompatible modes (genmodes.f): they come
+    /// after the deck's nodes and their displacements are unknowns of the system, but they are
+    /// not part of the mesh.
+    pub mode_nodes: usize,
     /// Number of corner (vertex) nodes; they come first in the node list.
     pub vertices: usize,
     /// The faces addressable by `Pn` / `Sn` labels, in ccx face order.
@@ -111,7 +118,7 @@ const TET10_FACES: [[usize; 6]; 4] = [
     [0, 3, 2, 7, 9, 6],
 ];
 
-/// The pressure rules are those of ccx e_c3d.f: gauss2d2 for C3D8 and C3D20R, gauss2d1 for
+/// The pressure rules are those of ccx e_c3d.f: gauss2d2 for C3D8, C3D8I and C3D20R, gauss2d1 for
 /// C3D8R, gauss2d3 for C3D20, gauss2d4 for C3D4 and gauss2d5 for C3D10.
 const C3D8_FACES: [Face; 6] = faces(&HEX8_FACES, FaceShape::Quad4, &QUAD_GAUSS_2X2);
 const C3D8R_FACES: [Face; 6] = faces(&HEX8_FACES, FaceShape::Quad4, &QUAD_GAUSS_1);
@@ -185,11 +192,12 @@ const HEX20_MIDSIDE_EDGES: [[usize; 2]; 12] = [
 ];
 
 /// Every supported element type, by node count.
-static SPECS: [ElementSpec; 8] = [
+static SPECS: [ElementSpec; 9] = [
     ElementSpec {
         kind: ElementType::C3D4,
         label: "C3D4",
         nodes: 4,
+        mode_nodes: 0,
         vertices: 4,
         faces: &C3D4_FACES,
         frd_code: 3,
@@ -202,6 +210,7 @@ static SPECS: [ElementSpec; 8] = [
         kind: ElementType::C3D6,
         label: "C3D6",
         nodes: 6,
+        mode_nodes: 0,
         vertices: 6,
         faces: &C3D6_FACES,
         frd_code: 2,
@@ -214,6 +223,7 @@ static SPECS: [ElementSpec; 8] = [
         kind: ElementType::C3D8,
         label: "C3D8",
         nodes: 8,
+        mode_nodes: 0,
         vertices: 8,
         faces: &C3D8_FACES,
         frd_code: 1,
@@ -230,6 +240,7 @@ static SPECS: [ElementSpec; 8] = [
         kind: ElementType::C3D8R,
         label: "C3D8R",
         nodes: 8,
+        mode_nodes: 0,
         vertices: 8,
         faces: &C3D8R_FACES,
         frd_code: 1,
@@ -239,9 +250,27 @@ static SPECS: [ElementSpec; 8] = [
         error_heuristic: ErrorHeuristic::None,
     },
     ElementSpec {
+        kind: ElementType::C3D8I,
+        label: "C3D8I",
+        nodes: 8,
+        mode_nodes: 3,
+        vertices: 8,
+        faces: &C3D8_FACES,
+        frd_code: 1,
+        frd_node_order: &[0, 1, 2, 3, 4, 5, 6, 7],
+        midside_edges: &[],
+        error_heuristic: ErrorHeuristic::Bilinear {
+            knee: 0.165,
+            low_slope: 30.303,
+            high_slope: 139.535,
+            high_offset: 18.023,
+        },
+    },
+    ElementSpec {
         kind: ElementType::C3D10,
         label: "C3D10",
         nodes: 10,
+        mode_nodes: 0,
         vertices: 4,
         faces: &C3D10_FACES,
         frd_code: 6,
@@ -253,6 +282,7 @@ static SPECS: [ElementSpec; 8] = [
         kind: ElementType::C3D15,
         label: "C3D15",
         nodes: 15,
+        mode_nodes: 0,
         vertices: 6,
         faces: &C3D15_FACES,
         frd_code: 5,
@@ -265,6 +295,7 @@ static SPECS: [ElementSpec; 8] = [
         kind: ElementType::C3D20,
         label: "C3D20",
         nodes: 20,
+        mode_nodes: 0,
         vertices: 8,
         faces: &C3D20_FACES,
         frd_code: 4,
@@ -281,6 +312,7 @@ static SPECS: [ElementSpec; 8] = [
         kind: ElementType::C3D20R,
         label: "C3D20R",
         nodes: 20,
+        mode_nodes: 0,
         vertices: 8,
         faces: &C3D20R_FACES,
         frd_code: 4,
@@ -302,10 +334,11 @@ impl ElementType {
             ElementType::C3D6 => &SPECS[1],
             ElementType::C3D8 => &SPECS[2],
             ElementType::C3D8R => &SPECS[3],
-            ElementType::C3D10 => &SPECS[4],
-            ElementType::C3D15 => &SPECS[5],
-            ElementType::C3D20 => &SPECS[6],
-            ElementType::C3D20R => &SPECS[7],
+            ElementType::C3D8I => &SPECS[4],
+            ElementType::C3D10 => &SPECS[5],
+            ElementType::C3D15 => &SPECS[6],
+            ElementType::C3D20 => &SPECS[7],
+            ElementType::C3D20R => &SPECS[8],
         }
     }
 

@@ -443,6 +443,7 @@ impl DeckReader {
         }
         let mut model = self.model;
         let mut equations = self.equations;
+        model.add_mode_nodes();
         // ccx makes the MPCs of the ties once the cards of the first step are read
         // (CalculiX.c), so the boundary conditions of that step count as taken DOFs.
         let prescribed = steps.first().map(|step| &step.prescribed_displacements);

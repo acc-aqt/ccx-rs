@@ -111,6 +111,9 @@ note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature;
 partial = true
 note = "TYPE= one of the supported element types, with ELSET=. No PARENT=."
 
+[items."C3D8I"]
+note = "The linear brick with incompatible modes, in linear and NLGEOM steps. As in ccx each element gets three more nodes at its centre, numbered after all others, whose displacements are nine more unknowns of the system; they carry no load and are not written to the .dat and .frd."
+
 [items."DCOUP3D"]
 note = "The one-node element that names the reference node of a *DISTRIBUTING COUPLING: it has no stiffness, needs no *SOLID SECTION (one is accepted) and is not written to the .frd, as in ccx. A set that holds one is taken by *SOLID SECTION and *DISTRIBUTING COUPLING only."
 

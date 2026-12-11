@@ -13,11 +13,24 @@ pub type ElementId = usize;
 pub struct Element {
     pub id: ElementId,
     pub kind: ElementType,
+    /// The nodes the deck gives, then the mode nodes ([`Model::add_mode_nodes`]).
     pub nodes: Vec<NodeId>,
     /// Index into `Model::materials`, assigned by `*SOLID SECTION`.
     pub material: Option<usize>,
     /// Index into `Model::orientations`, assigned by `*SOLID SECTION, ORIENTATION=`.
     pub orientation: Option<usize>,
+}
+
+impl Element {
+    /// The nodes of the mesh: without the mode nodes.
+    pub fn mesh_nodes(&self) -> &[NodeId] {
+        &self.nodes[..self.kind.spec().nodes]
+    }
+
+    /// The nodes that hold the amplitudes of the incompatible modes.
+    pub fn mode_nodes(&self) -> &[NodeId] {
+        &self.nodes[self.kind.spec().nodes..]
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -549,6 +562,37 @@ impl Model {
         self.nodes.get(id).copied().flatten()
     }
 
+    /// Adds a node that is not in the deck, with the next free number (ccx: nk+1).
+    pub fn add_node(&mut self, at: [f64; 3]) -> NodeId {
+        self.nodes.push(Some(at));
+        self.nodes.len() - 1
+    }
+
+    /// ccx genmodes.f, at the end of gen3delem.f: gives the elements with incompatible modes
+    /// their mode nodes, at the mean of their corners, by ascending element number. Every
+    /// other node must have its number by then.
+    pub fn add_mode_nodes(&mut self) {
+        let mut order: Vec<usize> = (0..self.elements.len()).collect();
+        order.sort_by_key(|&index| self.elements[index].id);
+        for index in order {
+            let spec = self.elements[index].kind.spec();
+            if spec.mode_nodes == 0 {
+                continue;
+            }
+            let mut centre = [0.0; 3];
+            for &node in self.elements[index].mesh_nodes() {
+                let x = self.node(node).expect("validated node");
+                for (sum, x) in centre.iter_mut().zip(x) {
+                    *sum += x / spec.nodes as f64;
+                }
+            }
+            for _ in 0..spec.mode_nodes {
+                let node = self.add_node(centre);
+                self.elements[index].nodes.push(node);
+            }
+        }
+    }
+
     /// Local axes of a node with a `*TRANSFORM` (columns e1, e2, e3 in global coordinates).
     pub fn local_axes(&self, id: NodeId) -> Option<Axes> {
         let transform = &self.transforms[*self.node_transforms.get(&id)?];
@@ -988,5 +1032,32 @@ impl Step {
     /// and not by the direct linear static step.
     pub fn nonlinear(&self) -> bool {
         self.nonlinear_geometry || self.nonlinear_material || self.contact
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::input::{DeckSource, read_deck};
+
+    /// Two elements joined at four nodes, the one with the higher number first in the deck.
+    #[test]
+    fn mode_nodes_follow_the_highest_node_of_the_deck_by_ascending_element_number() {
+        let deck = "*NODE\n1,0,0,0\n2,2,0,0\n3,2,2,0\n4,0,2,0\n5,0,0,2\n6,2,0,2\n7,2,2,2\n\
+                    8,0,2,2\n9,0,0,4\n10,2,0,4\n11,2,2,4\n12,0,2,4\n40,9,9,9\n\
+                    *ELEMENT,TYPE=C3D8I,ELSET=EALL\n7,5,6,7,8,9,10,11,12\n3,1,2,3,4,5,6,7,8\n\
+                    *MATERIAL,NAME=M\n*ELASTIC\n1000.,0.3\n\
+                    *SOLID SECTION,ELSET=EALL,MATERIAL=M\n*STEP\n*STATIC\n*END STEP\n";
+        let source = DeckSource::in_memory([("bricks.inp", deck)]);
+        let model = read_deck(&source, "bricks.inp", &mut Vec::new())
+            .unwrap()
+            .model;
+        let [upper, lower] = &model.elements[..] else {
+            panic!("two elements");
+        };
+        assert_eq!((lower.id, lower.mode_nodes()), (3, &[41, 42, 43][..]));
+        assert_eq!((upper.id, upper.mode_nodes()), (7, &[44, 45, 46][..]));
+        assert_eq!(upper.mesh_nodes(), [5, 6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(model.node(42), Some([1.0, 1.0, 1.0]));
+        assert_eq!(model.node(44), Some([1.0, 1.0, 3.0]));
     }
 }

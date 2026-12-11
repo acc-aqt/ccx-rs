@@ -8,6 +8,7 @@ mod c3d15;
 mod c3d20;
 mod c3d6;
 mod c3d8;
+mod c3d8i;
 mod c3d8r;
 mod face;
 mod isoparametric;
@@ -25,7 +26,8 @@ use crate::material::{Axes, ElasticityMatrix, MaterialLaw, Response, Time, dot};
 use crate::model::RotationAxis;
 use tet::Tet;
 
-/// Dense row-major element stiffness of size `3 * nodes`.
+/// Dense row-major element stiffness of size `3 * nodes`. The nodes of a kernel are those of
+/// the deck's element and then its mode nodes (`ElementSpec::mode_nodes`).
 pub struct ElementStiffness {
     pub size: usize,
     pub values: Vec<f64>,
@@ -54,6 +56,7 @@ pub fn stiffness(
 ) -> std::result::Result<ElementStiffness, String> {
     match kind {
         ElementType::C3D8 => c3d8::stiffness(coords, d),
+        ElementType::C3D8I => c3d8i::stiffness(coords, d),
         ElementType::C3D8R => c3d8r::stiffness(coords, d, hourglass_modulus),
         ElementType::C3D4 => tet::stiffness(Tet::Linear, coords, d),
         ElementType::C3D10 => tet::stiffness(Tet::Quadratic, coords, d),
@@ -167,6 +170,7 @@ pub fn element_state(
 ) -> std::result::Result<ElementState, String> {
     match kind {
         ElementType::C3D8 => c3d8::element_state(evaluation, coords, u),
+        ElementType::C3D8I => c3d8i::element_state(evaluation, coords, u),
         ElementType::C3D8R => c3d8r::element_state(evaluation, coords, u),
         ElementType::C3D4 => tet::element_state(Tet::Linear, evaluation, coords, u),
         ElementType::C3D10 => tet::element_state(Tet::Quadratic, evaluation, coords, u),
@@ -189,7 +193,7 @@ pub fn pressure_forces(
 ) -> Vec<f64> {
     let face = &kind.spec().faces[face - 1];
     match kind {
-        ElementType::C3D8 => c3d8::pressure_forces(coords, face, pressure),
+        ElementType::C3D8 | ElementType::C3D8I => c3d8::pressure_forces(coords, face, pressure),
         ElementType::C3D8R => c3d8r::pressure_forces(coords, face, pressure),
         ElementType::C3D4 => tet::pressure_forces(Tet::Linear, coords, face, pressure),
         ElementType::C3D10 => tet::pressure_forces(Tet::Quadratic, coords, face, pressure),
@@ -261,6 +265,7 @@ pub fn body_forces(
 ) -> std::result::Result<Vec<f64>, String> {
     match kind {
         ElementType::C3D8 => c3d8::body_forces(coords, force),
+        ElementType::C3D8I => c3d8i::body_forces(coords, force),
         ElementType::C3D8R => c3d8r::body_forces(coords, force),
         ElementType::C3D4 => tet::body_forces(Tet::Linear, coords, force),
         ElementType::C3D10 => tet::body_forces(Tet::Quadratic, coords, force),
@@ -275,7 +280,7 @@ pub fn body_forces(
 /// printoutint.f COORD).
 pub fn integration_point_coordinates(kind: ElementType, coords: &[[f64; 3]]) -> Vec<[f64; 3]> {
     match kind {
-        ElementType::C3D8 => c3d8::integration_point_coordinates(coords),
+        ElementType::C3D8 | ElementType::C3D8I => c3d8::integration_point_coordinates(coords),
         ElementType::C3D8R => c3d8r::integration_point_coordinates(coords),
         ElementType::C3D4 => tet::integration_point_coordinates(Tet::Linear, coords),
         ElementType::C3D10 => tet::integration_point_coordinates(Tet::Quadratic, coords),
@@ -290,7 +295,7 @@ pub fn integration_point_coordinates(kind: ElementType, coords: &[[f64; 3]]) -> 
 /// exactly as ccx extrapolate.f does (before nodal averaging).
 pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     match kind {
-        ElementType::C3D8 => c3d8::extrapolate(at_points),
+        ElementType::C3D8 | ElementType::C3D8I => c3d8::extrapolate(at_points),
         ElementType::C3D8R => vec![at_points[0]; 8],
         ElementType::C3D4 => tet::extrapolate(Tet::Linear, at_points),
         ElementType::C3D10 => tet::extrapolate(Tet::Quadratic, at_points),

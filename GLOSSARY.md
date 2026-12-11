@@ -63,6 +63,11 @@ _Avoid_: golden file, expected output
 
 ## Materials
 
+**Mode node**:
+One of the three nodes ccx adds to each C3D8I element for its incompatible modes. Its
+displacement is an unknown of the system, but it is no part of the mesh and never in the output.
+_Avoid_: internal node, hidden node
+
 **Integration point**:
 A point inside an element where the strain is evaluated and the material law is asked for the
 stress; the element's forces and stiffness are sums over its integration points. ccx-rs numbers

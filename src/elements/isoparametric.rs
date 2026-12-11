@@ -12,6 +12,16 @@ pub type Point = ([f64; 3], f64);
 pub trait Shape {
     fn values(&self, point: [f64; 3]) -> Vec<f64>;
     fn derivatives(&self, point: [f64; 3]) -> Vec<[f64; 3]>;
+
+    /// Global derivatives dN/dx and det J at a point of the element with nodes `coords`; fails
+    /// on a non-positive Jacobian like ccx.
+    fn global_derivatives(
+        &self,
+        coords: &[[f64; 3]],
+        point: [f64; 3],
+    ) -> Result<(Vec<[f64; 3]>, f64), String> {
+        global_derivatives(coords, &self.derivatives(point))
+    }
 }
 
 pub fn stiffness(
@@ -23,7 +33,7 @@ pub fn stiffness(
     let size = 3 * coords.len();
     let mut k = vec![0.0; size * size];
     for &(point, weight) in rule {
-        let (dn, det) = global_derivatives(coords, &shape.derivatives(point))?;
+        let (dn, det) = shape.global_derivatives(coords, point)?;
         let b: Vec<NodeB> = dn.iter().map(node_b).collect();
         add_material_part(&mut k, &b, d, det, weight);
     }
@@ -42,7 +52,7 @@ pub fn element_state(
 ) -> Result<ElementState, String> {
     let mut state = empty_state(coords.len(), rule.len());
     for &(point, weight) in rule {
-        let (dn, det) = global_derivatives(coords, &shape.derivatives(point))?;
+        let (dn, det) = shape.global_derivatives(coords, point)?;
         add_point(&mut state, evaluation, &dn, det, weight, u)?;
     }
     mirror_upper_blocks(&mut state.tangent.values, 3 * coords.len());
@@ -400,7 +410,7 @@ pub fn body_forces(
 ) -> Result<Vec<f64>, String> {
     let mut forces = vec![0.0; 3 * coords.len()];
     for &(point, weight) in rule {
-        let (_, det) = global_derivatives(coords, &shape.derivatives(point))?;
+        let (_, det) = shape.global_derivatives(coords, point)?;
         let n = shape.values(point);
         let force_per_volume = force.at(interpolate(&n, coords));
         for (a, n_a) in n.into_iter().enumerate() {
@@ -424,7 +434,7 @@ pub fn point_coordinates(shape: &impl Shape, rule: &[Point], coords: &[[f64; 3]]
         .collect()
 }
 
-/// Global derivatives dN/dx and det J; fails on a non-positive Jacobian like ccx.
+/// See [`Shape::global_derivatives`], from the natural derivatives.
 fn global_derivatives(
     coords: &[[f64; 3]],
     local: &[[f64; 3]],
@@ -441,7 +451,8 @@ fn global_derivatives(
 }
 
 /// `det J · dN/dx` and det J (adjugate form, no inversion, no Jacobian check): C3D8R
-/// sums these over its points to get the volume-averaged gradient.
+/// sums these over its points to get the volume-averaged gradient. J is that of the first
+/// `coords.len()` functions of `local`.
 pub(super) fn det_scaled_derivatives(
     coords: &[[f64; 3]],
     local: &[[f64; 3]],
