@@ -209,11 +209,11 @@ reference node.
 _Avoid_: distributing coupling
 
 **Mean rotation**:
-The `*MPC` MEANROT: it ties the mean rotation of its nodes about an axis to DOF 1 of the axis
-node.
+It ties the mean rotation of nodes about an axis to DOF 1 of the axis node: by an `*MPC`
+MEANROT, or at a shell node by a rotation or moment on its DOFs 4-6.
 
 **Axis node**:
-The last node of a mean rotation: its coordinates are the direction of the axis and its DOF 1
+The last node of a mean rotation, on the card or made by the expansion: its coordinates are the direction of the axis and its DOF 1
 holds the angle.
 
 **Distance limit**:
