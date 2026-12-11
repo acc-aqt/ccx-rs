@@ -1,8 +1,9 @@
-"""Structured solid meshes for every ccx-rs element type, written as CalculiX input.
+"""Structured meshes for the ccx-rs element types, written as CalculiX input.
 
 `block(kind, divisions, size)` meshes the box [origin, origin + size] with nx*ny*nz cells:
 one hexahedron per cell (C3D8, C3D8R, C3D20, C3D20R), six Kuhn tetrahedra per cell (C3D4,
-C3D10) or two wedges per cell extruded along z (C3D6, C3D15). Nodes live on a doubled
+C3D10) or two wedges per cell extruded along z (C3D6, C3D15). Plane elements take nz = 1 and
+no size in z: one quadrilateral or two triangles per cell. Nodes live on a doubled
 lattice (corner (i,j,k) has key (2i,2j,2k), a midside node the mean of its edge's keys), so
 neighbouring cells share nodes without a lookup. An optional `mapping(xyz) -> xyz` bends the
 block into another shape (it must preserve orientation); midside nodes are mapped too, so
@@ -57,6 +58,16 @@ WEDGE_FACES = [
     [1, 2, 5, 4, 7, 14, 10, 13],
     [3, 5, 2, 0, 11, 14, 8, 12],
 ]
+# Edges of the plane elements, numbered as ccx's *DLOAD P1..Pn: corners, then the midside node.
+QUAD_EDGES = [[0, 1, 4], [1, 2, 5], [2, 3, 6], [3, 0, 7]]
+TRIANGLE_EDGES = [[0, 1, 3], [1, 2, 4], [2, 0, 5]]
+FACES = {
+    "hex": HEX_FACES,
+    "tet": TET_FACES,
+    "wedge": WEDGE_FACES,
+    "quad": QUAD_EDGES,
+    "triangle": TRIANGLE_EDGES,
+}
 
 FAMILY = {
     "C3D8": "hex",
@@ -67,9 +78,16 @@ FAMILY = {
     "C3D10": "tet",
     "C3D6": "wedge",
     "C3D15": "wedge",
+    "CPS4": "quad",
+    "CPS4R": "quad",
+    "CPS8": "quad",
+    "CPS8R": "quad",
+    "CPS3": "triangle",
+    "CPS6": "triangle",
 }
-QUADRATIC = {"C3D20", "C3D20R", "C3D10", "C3D15"}
+QUADRATIC = {"C3D20", "C3D20R", "C3D10", "C3D15", "CPS8", "CPS8R", "CPS6"}
 ELEMENT_TYPES = ["C3D8", "C3D8R", "C3D20", "C3D20R", "C3D4", "C3D10", "C3D6", "C3D15"]
+PLANE_STRESS_TYPES = ["CPS4", "CPS4R", "CPS8", "CPS8R", "CPS3", "CPS6"]
 
 
 @dataclass
@@ -87,7 +105,7 @@ class Mesh:
 
     @property
     def dof(self):
-        return 3 * len(self.nodes)
+        return (2 if FAMILY[self.kind] in ("quad", "triangle") else 3) * len(self.nodes)
 
     def nodes_where(self, predicate):
         return [n for n, xyz in self.nodes.items() if predicate(*xyz)]
@@ -103,13 +121,13 @@ class Mesh:
         return hits[0]
 
     def faces_where(self, predicate):
-        """Element faces whose nodes all satisfy predicate(x, y, z)."""
-        table = {"hex": HEX_FACES, "tet": TET_FACES, "wedge": WEDGE_FACES}[FAMILY[self.kind]]
+        """Element faces (edges of plane elements) whose nodes all satisfy predicate(x, y, z)."""
+        table = FACES[FAMILY[self.kind]]
         quadratic = self.kind in QUADRATIC
         faces = []
         for e, element in enumerate(self.elements, 1):
             for number, local in enumerate(table, 1):
-                corners = len(local) // 2
+                corners = (len(local) + 1) // 2
                 nodes = [element[i] for i in (local if quadratic else local[:corners])]
                 if all(predicate(*self.nodes[n]) for n in nodes):
                     faces.append(Face(e, number, nodes))
@@ -203,4 +221,14 @@ def _wedges():
     return out
 
 
-CELL_SPLITS = {"hex": [(HEX_CORNERS, HEX20_EDGES)], "tet": _kuhn_tets(), "wedge": _wedges()}
+def _triangles():
+    return [(corners[:3], WEDGE15_EDGES[:3]) for corners, _ in _wedges()]
+
+
+CELL_SPLITS = {
+    "hex": [(HEX_CORNERS, HEX20_EDGES)],
+    "tet": _kuhn_tets(),
+    "wedge": _wedges(),
+    "quad": [(HEX_CORNERS[:4], HEX20_EDGES[:4])],
+    "triangle": _triangles(),
+}

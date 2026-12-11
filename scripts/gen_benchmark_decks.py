@@ -63,6 +63,8 @@ DECKS = [
     ("nafems_le1", "C3D8", 4),
     ("nafems_le10", "C3D20", 2),
     ("nafems_le10", "C3D10", 1),
+    ("nafems_le1_plane_stress", "CPS4", 4),
+    ("nafems_le1_plane_stress", "CPS8", 4),
     ("nafems_r0031_1", "C3D20", 1),
     ("plastic_sphere", "C3D20R", 4),
     ("rigid_end_moment", "C3D20R", 2),

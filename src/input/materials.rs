@@ -11,8 +11,7 @@ use crate::material::{self, Axes};
 use crate::model::{
     AnisotropicConstants, Creep, CylindricalOrientation, Elastic, ElementId, HardeningPoint,
     IsotropicElastic, LawDefinition, Material, Model, Norton, Orientation, OrthotropicPlastic,
-    Plastic, Procedure, RambergOsgood, Step, StructuralElement, Transform, TransformKind,
-    UserMaterial,
+    Plastic, Procedure, RambergOsgood, Step, Transform, TransformKind, UserMaterial,
 };
 
 impl DeckReader {
@@ -508,7 +507,7 @@ impl DeckReader {
         let ids = self.section_elements(card)?;
         let membrane = |id: &&ElementId| {
             let element = self.model.structural_element(**id);
-            element.is_some_and(StructuralElement::is_membrane)
+            element.is_some_and(|element| element.spec.membrane())
         };
         if let Some(id) = ids.iter().find(membrane) {
             return Err(card.error(format!(
@@ -569,7 +568,7 @@ impl DeckReader {
         for id in ids {
             let index = self.model.element_index.get(&id).copied();
             let element = index.and_then(|i| self.model.structural_elements.get_mut(&i));
-            let membrane = element.filter(|element| element.is_membrane());
+            let membrane = element.filter(|element| element.spec.membrane());
             let (Some(index), Some(element)) = (index, membrane) else {
                 return Err(card.error(format!(
                     "*MEMBRANE SECTION: element {id} is not a membrane element"

@@ -45,6 +45,7 @@ class Benchmark:
     quantities = {}
     # max |relative error| on the finest mesh; None: the ratio to the reference is only reported
     finest_limit = 0.01
+    element_types = meshing.ELEMENT_TYPES  # the types accuracy.py runs it with
     rate_criterion = True  # accuracy.py requires the expected asymptotic rate
     # Why both solvers differ from the closed form alike on every mesh, for the report.
     note = ""
@@ -2486,11 +2487,15 @@ class NafemsLE1(_EllipticQuarter):
     def h(self, level):
         return 1.25 / level
 
-    def case(self, kind, level):
-        m = self.mesh(kind, level)
+    def supports(self, m):
         constraints = [(n, 1, 1) for n in m.nodes_where(lambda x, y, z: _close(x, 0))]
         constraints += [(n, 2, 2) for n in m.nodes_where(lambda x, y, z: _close(y, 0))]
         constraints += [(n, 3, 3) for n in m.nodes_where(lambda x, y, z: _close(z, 0))]
+        return constraints
+
+    def case(self, kind, level):
+        m = self.mesh(kind, level)
+        constraints = self.supports(m)
         dload = [
             f"{f.element},P{f.number},{-self.PRESSURE:.12g}" for f in m.faces_where(self.on_outer)
         ]
@@ -2498,6 +2503,28 @@ class NafemsLE1(_EllipticQuarter):
         return self._deck(
             kind, level, m, "NAFEMS LE1 elliptic membrane", sorted(constraints), dload, d
         )
+
+
+class NafemsLE1PlaneStress(NafemsLE1):
+    """NAFEMS LE1 as it is defined, with plane stress elements of thickness 0.1: the mesh of
+    `NafemsLE1` in the plane z = 0, the pressure on the edges P<n> of the outer ellipse. Value
+    at D = the .frd nodal value of the original node there (OUTPUT=2D, the default)."""
+
+    name = "nafems_le1_plane_stress"
+    element_types = meshing.PLANE_STRESS_TYPES
+    T = 0.0
+    THICKNESS = 0.1
+
+    def supports(self, m):
+        return [support for support in super().supports(m) if support[1] != 3]
+
+    def case(self, kind, level):
+        case = super().case(kind, level)
+        section = "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n"
+        case.deck = _replaced(case.deck, section, f"{section}{self.THICKNESS:.12g}\n")
+        # ccx-rs does not write the stress error estimate of structural elements
+        case.deck = _replaced(case.deck, "*EL FILE\nS\n", "*EL FILE\nS,NOE\n")
+        return case
 
 
 class NafemsLE10(_EllipticQuarter):
@@ -3769,6 +3796,7 @@ BENCHMARKS = {
         TwistedBeam(),
         MohrCoulombCompression(),
         NafemsLE1(),
+        NafemsLE1PlaneStress(),
         NafemsLE10(),
         NafemsR0031_1(),
         NeoHookeBlocks(),

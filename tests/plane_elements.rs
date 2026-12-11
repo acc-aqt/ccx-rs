@@ -1,5 +1,5 @@
-//! Plane strain elements through the in-process entry point: a patch test per element type,
-//! and the errors for what is not supported.
+//! Plane strain and plane stress elements through the in-process entry point: a patch test per
+//! element type, loads on the elements, and the errors for what is not supported.
 
 mod common;
 
@@ -97,6 +97,30 @@ fn assert_close(actual: f64, expected: f64, scale: f64, what: &str) {
     );
 }
 
+/// The strain and stress of the linear field, with no strain (CPE) or no stress (CPS) in z.
+fn plane_state(element_type: &str) -> ([f64; 6], [f64; 6]) {
+    let [exx, eyy, exy] = STRAIN;
+    let ezz = if element_type.starts_with("CPS") {
+        -NU / (1.0 - NU) * (exx + eyy)
+    } else {
+        0.0
+    };
+    let lambda = YOUNG * NU / ((1.0 + NU) * (1.0 - 2.0 * NU));
+    let two_mu = YOUNG / (1.0 + NU);
+    let normal = |e: f64| lambda * (exx + eyy + ezz) + two_mu * e;
+    (
+        [exx, eyy, ezz, exy, 0.0, 0.0],
+        [
+            normal(exx),
+            normal(eyy),
+            normal(ezz),
+            two_mu * exy,
+            0.0,
+            0.0,
+        ],
+    )
+}
+
 fn assert_patch_reproduces_the_field(element_type: &str, vertices: usize, quadratic: bool) {
     let patch = patch(vertices, quadratic);
     let deck = patch_deck(element_type, &patch);
@@ -109,21 +133,11 @@ fn assert_patch_reproduces_the_field(element_type: &str, vertices: usize, quadra
             assert_close(actual, expected, 1e-3, &what);
         }
     }
-    let [exx, eyy, exy] = STRAIN;
-    let factor = YOUNG / ((1.0 + NU) * (1.0 - 2.0 * NU));
-    let stress = [
-        factor * ((1.0 - NU) * exx + NU * eyy),
-        factor * ((1.0 - NU) * eyy + NU * exx),
-        factor * NU * (exx + eyy),
-        YOUNG / (1.0 + NU) * exy,
-        0.0,
-        0.0,
-    ];
+    let (strain, stress) = plane_state(element_type);
     assert_eq!(result.integration_points.len(), patch.elements.len());
     for point in result.integration_points.iter().flatten() {
         for k in 0..6 {
-            let strain = [exx, eyy, 0.0, exy, 0.0, 0.0][k];
-            assert_close(point.strain[k], strain, 1e-3, element_type);
+            assert_close(point.strain[k], strain[k], 1e-3, element_type);
             assert_close(point.stress[k], stress[k], 1.0, element_type);
         }
     }
@@ -134,6 +148,9 @@ fn linear_elements_reproduce_a_constant_strain() {
     assert_patch_reproduces_the_field("CPE3", 3, false);
     assert_patch_reproduces_the_field("CPE4", 4, false);
     assert_patch_reproduces_the_field("CPE4R", 4, false);
+    assert_patch_reproduces_the_field("CPS3", 3, false);
+    assert_patch_reproduces_the_field("CPS4", 4, false);
+    assert_patch_reproduces_the_field("CPS4R", 4, false);
 }
 
 #[test]
@@ -141,6 +158,9 @@ fn quadratic_elements_reproduce_a_constant_strain() {
     assert_patch_reproduces_the_field("CPE6", 3, true);
     assert_patch_reproduces_the_field("CPE8", 4, true);
     assert_patch_reproduces_the_field("CPE8R", 4, true);
+    assert_patch_reproduces_the_field("CPS6", 3, true);
+    assert_patch_reproduces_the_field("CPS8", 4, true);
+    assert_patch_reproduces_the_field("CPS8R", 4, true);
 }
 
 /// One CPE4 element; `section` is the rest of its section card and its data line, `step` the
@@ -281,6 +301,51 @@ fn a_distributed_load_is_an_error() {
         let step = format!("*DLOAD\n{load}\n");
         assert_rejected(&square("", &step), &["CPE4 element 1"]);
     }
+}
+
+/// Every edge of a plane stress element takes a pressure: that of one square under a unit
+/// pressure on all its edges shrinks it evenly.
+#[test]
+fn a_pressure_acts_on_each_edge_of_a_plane_stress_element() {
+    let deck = square("\n0.2", "").replace("CPE4", "CPS4").replace(
+        "*CLOAD\n3,2,1.\n4,2,1.\n",
+        "*DLOAD\nEALL,P1,1.\nEALL,P2,1.\n1,P3,1.\n1,P4,1.\n",
+    );
+    let analysis = succeeded(solve_text("square.inp", &deck));
+    let strain = -(1.0 - NU) / YOUNG;
+    let displacements = &analysis.steps[0].result.displacements;
+    assert_close(displacements[3][0], strain, 1e-3, "u1");
+    assert_close(displacements[3][1], strain, 1e-3, "u2");
+}
+
+#[test]
+fn other_distributed_loads_on_plane_stress_elements_are_errors() {
+    for (load, message) in [
+        ("1,P5,1.", "no edge 5"),
+        ("1,P1NP,3", "CPS4 element 1"),
+        ("EALL,GRAV,9.81,0.,-1.,0.", "CPS4 element 1"),
+        ("EALL,BX,1.", "CPS4 element 1"),
+    ] {
+        let deck = square("", &format!("*DLOAD\n{load}\n")).replace("CPE4", "CPS4");
+        assert_rejected(&deck, &[message]);
+    }
+}
+
+#[test]
+fn a_pressure_on_a_set_of_plane_and_solid_elements_is_an_error() {
+    let solid = "*NODE\n11,5,0,0\n12,6,0,0\n13,5,1,0\n14,5,0,1\n\
+                 *ELEMENT,TYPE=C3D4,ELSET=EALL\n2,11,12,13,14\n*MATERIAL";
+    let deck = square("", "*DLOAD\nEALL,P1,1.\n").replace("CPE4", "CPS4");
+    assert_rejected(&deck.replace("*MATERIAL", solid), &["EALL", "solid"]);
+}
+
+#[test]
+fn plane_strain_and_plane_stress_elements_at_a_node_are_an_error() {
+    let deck = square("", "").replace(
+        "*MATERIAL",
+        "*NODE\n5,2,0,0\n6,2,1,0\n*ELEMENT,TYPE=CPS4,ELSET=EALL\n2,2,5,6,3\n*MATERIAL",
+    );
+    assert_rejected(&deck, &["CPE4", "CPS4", "node 2"]);
 }
 
 #[test]

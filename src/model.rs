@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 pub use crate::elements::ElementType;
-use crate::elements::{StructuralFamily, StructuralSpec};
+use crate::elements::StructuralSpec;
 use crate::material::Axes;
 
 pub type NodeId = usize;
@@ -46,12 +46,6 @@ pub struct StructuralElement {
     /// The expanded nodes of each original node: bottom, middle and top. Empty before the
     /// expansion.
     pub expanded: Vec<[NodeId; 3]>,
-}
-
-impl StructuralElement {
-    pub fn is_membrane(&self) -> bool {
-        self.spec.family == StructuralFamily::Membrane
-    }
 }
 
 #[derive(Debug, Clone, Copy)]

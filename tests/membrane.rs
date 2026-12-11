@@ -174,5 +174,5 @@ fn a_plane_element_at_a_node_of_a_membrane_is_an_error() {
         "*BOUNDARY\nLEFT",
         "*SOLID SECTION,ELSET=EP,MATERIAL=M\n*BOUNDARY\nLEFT",
     );
-    assert_rejected(&deck, &["node 4", "plane and to a membrane element"]);
+    assert_rejected(&deck, &["share node 4"]);
 }

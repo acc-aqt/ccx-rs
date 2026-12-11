@@ -52,6 +52,12 @@ fn le1_coarse_c3d20_hoop_stress_at_d_is_within_two_percent() {
 }
 
 #[test]
+fn le1_coarse_cps8_hoop_stress_at_d_is_within_two_percent() {
+    let error = relative_error("nafems_le1_plane_stress_cps8_n4", LE1_SYY_AT_D, |_| true);
+    assert!(error.abs() < 0.02, "LE1 CPS8 n=4: error {error}");
+}
+
+#[test]
 fn le10_coarse_c3d20_stress_at_d_is_within_five_percent() {
     let error = relative_error("nafems_le10_c3d20_n2", LE10_SYY_AT_D, |z| {
         (z - 0.3).abs() < 1e-9
@@ -115,6 +121,16 @@ fn benchmark_nafems_le1_c3d20_n4_matches_ccx() {
 #[test]
 fn benchmark_nafems_le1_c3d8_n4_matches_ccx() {
     common::assert_deck_matches_ccx("nafems_le1_c3d8_n4");
+}
+
+#[test]
+fn benchmark_nafems_le1_plane_stress_cps4_n4_matches_ccx() {
+    common::assert_deck_matches_ccx("nafems_le1_plane_stress_cps4_n4");
+}
+
+#[test]
+fn benchmark_nafems_le1_plane_stress_cps8_n4_matches_ccx() {
+    common::assert_deck_matches_ccx("nafems_le1_plane_stress_cps8_n4");
 }
 
 #[test]

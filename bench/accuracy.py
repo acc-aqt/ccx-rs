@@ -31,6 +31,7 @@ from ccx_binary import CCX_RS, DEFAULT_CCX
 
 REPO = Path(__file__).resolve().parent.parent
 RATE_SLACK = 0.3
+ALL_TYPES = meshing.ELEMENT_TYPES + meshing.PLANE_STRESS_TYPES
 # Expected asymptotic rate of |error| in the element size h, by element order.
 EXPECTED_RATE = {
     ("displacement", False): 2.0,
@@ -469,7 +470,7 @@ def write_csv(path, rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--benchmarks", default=",".join(BENCHMARKS))
-    parser.add_argument("--kinds", default=",".join(meshing.ELEMENT_TYPES))
+    parser.add_argument("--kinds", default=",".join(ALL_TYPES))
     parser.add_argument(
         "--max-level", type=int, default=None, help="skip finer levels (quick runs)"
     )
@@ -484,6 +485,8 @@ def main():
     for name in args.benchmarks.split(","):
         benchmark = BENCHMARKS[name]
         for kind in args.kinds.split(","):
+            if kind not in benchmark.element_types:
+                continue
             for level in benchmark.levels(kind):
                 if args.max_level is None or level <= args.max_level:
                     tasks.append((benchmark, kind, level))
@@ -506,7 +509,7 @@ def main():
     rows.sort(
         key=lambda r: (
             r["benchmark"],
-            meshing.ELEMENT_TYPES.index(r["element"]),
+            ALL_TYPES.index(r["element"]),
             r["quantity"],
             r["level"],
         )
