@@ -2824,6 +2824,7 @@ class _TipLoadedBeam(Benchmark):
     an element that locks on a mesh is a finding.
     """
 
+    element_types = meshing.LOCKING_TYPES
     finest_limit = None
     rate_criterion = False
     E, NU = 1.0e7, 0.3
@@ -3051,6 +3052,7 @@ class NearlyIncompressibleCylinder(Lame):
     """
 
     quantities = {"bore_radial_displacement": "displacement"}
+    element_types = meshing.LOCKING_TYPES
     A_IN, B_OUT = 3.0, 9.0
     E, P = 1000.0, 1.0
     RADII = (3.0, 3.5, 4.2, 5.2, 6.75, 9.0)
@@ -3114,6 +3116,7 @@ class CooksMembrane(Benchmark):
 
     name = "cooks_membrane"
     quantities = {"tip_deflection": "displacement"}
+    element_types = meshing.LOCKING_TYPES
     finest_limit = None
     rate_criterion = False
     WIDTH, ROOT_HEIGHT, TIP_RISE, TIP_HEIGHT = 48.0, 44.0, 44.0, 16.0
@@ -3165,6 +3168,39 @@ class CooksMembrane(Benchmark):
     def extract(self, case, dat, frd):
         rows = outputs.dat_block(dat, "displacements (vx,vy,vz) for set C").rows
         return {"tip_deflection": sum(row[1] for row in rows) / len(rows)}
+
+
+class CooksMembranePlaneStress(CooksMembrane):
+    """Cook's membrane as it is defined, with plane stress elements of thickness 1: the panel
+    of `CooksMembrane` in the plane z = 0, the whole shear on the edge x = 48."""
+
+    name = "cooks_membrane_plane_stress"
+    element_types = meshing.PLANE_STRESS_TYPES
+    HALF_THICKNESS = 0.0
+    THICKNESS = 1.0
+
+    def case(self, kind, level):
+        m = self.mesh(kind, level)
+        middle = self.TIP_RISE + self.TIP_HEIGHT / 2
+        edge = sorted(
+            m.nodes_where(lambda x, y, z: _close(x, self.WIDTH)), key=lambda n: m.nodes[n][1]
+        )
+        weights = line_weights([m.nodes[n][1] for n in edge], kind in meshing.QUADRATIC)
+        lines = [
+            f"** Cook's membrane (plane stress), {kind}, level {level}: clamped on x = 0, "
+            f"shear of resultant {self.FORCE:g} on x = {self.WIDTH:g}"
+        ]
+        lines += m.inp_lines()
+        lines += _nset("CLAMP", m.nodes_where(lambda x, y, z: _close(x, 0)))
+        lines += _nset("C", [n for n in edge if _close(m.nodes[n][1], middle)])
+        lines += [*_material(self.E, self.NU), f"{self.THICKNESS:.12g}"]
+        lines += ["*BOUNDARY", "CLAMP,1,2", "*STEP", "*STATIC", "*CLOAD"]
+        lines += [
+            f"{n},2,{self.FORCE * weight / self.TIP_HEIGHT:.12g}"
+            for n, weight in zip(edge, weights, strict=True)
+        ]
+        lines += ["*NODE PRINT,NSET=C", "U", "*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+        return Case(self.name, kind, level, self.WIDTH / level, m.dof, "\n".join(lines), {})
 
 
 # Output of the last increment of a step only (ccx writes the end of a step at any FREQUENCY),
@@ -3832,6 +3868,7 @@ BENCHMARKS = {
         CouplingEndMoment(),
         DistributingEndMoment(),
         CooksMembrane(),
+        CooksMembranePlaneStress(),
         CreepCylinder(),
         CreepRelaxation(),
         CyclicBar(),

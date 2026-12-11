@@ -270,7 +270,8 @@ def test_roll_up_script_shows_every_step_at_true_scale_on_one_colour_range():
 def test_reported_series_get_a_model_picture_only():
     # no criteria: a deformation scaled to the model size would hide how stiff the mesh is
     reported = {name for name, b in BENCHMARKS.items() if b.finest_limit is None}
-    same_model = {"mh_cylinder_nu499", "mh_cylinder_nu4999"}  # as mh_cylinder_nu49
+    # as mh_cylinder_nu49 and cooks_membrane
+    same_model = {"mh_cylinder_nu499", "mh_cylinder_nu4999", "cooks_membrane_plane_stress"}
     assert set(models.PICTURES) == reported - same_model
     assert same_model <= set(models.SKIPPED)
     for name, picture in models.PICTURES.items():

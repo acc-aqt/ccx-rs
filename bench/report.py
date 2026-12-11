@@ -76,8 +76,11 @@ ELEMENT_STYLE = {
     "C3D10": (SLOTS[6], "^"),
     "C3D15": (SLOTS[7], "D"),
 }
+# C3D8I runs in the locking cases only, where it is a fifth linear type: the violet of C3D10
+# (a quadratic type) with a marker of its own.
+LOCKING_STYLE = {"C3D8": ELEMENT_STYLE["C3D8"], "C3D8I": (SLOTS[6], "v")} | ELEMENT_STYLE
 # Plane elements run in benchmarks of their own and take the style of a solid of their order.
-ALL_STYLES = ELEMENT_STYLE | {
+ALL_STYLES = LOCKING_STYLE | {
     "CPS4": ELEMENT_STYLE["C3D8"],
     "CPS4R": ELEMENT_STYLE["C3D8R"],
     "CPS3": ELEMENT_STYLE["C3D4"],
@@ -91,7 +94,19 @@ ALL_STYLES = ELEMENT_STYLE | {
     "CAX8R": ELEMENT_STYLE["C3D20R"],
     "CAX6": ELEMENT_STYLE["C3D10"],
 }
-LINEAR = ["C3D8", "C3D8R", "C3D4", "C3D6", "CPS4", "CPS4R", "CPS3", "CAX4", "CAX4R", "CAX3"]
+LINEAR = [
+    "C3D8",
+    "C3D8R",
+    "C3D4",
+    "C3D6",
+    "C3D8I",
+    "CPS4",
+    "CPS4R",
+    "CPS3",
+    "CAX4",
+    "CAX4R",
+    "CAX3",
+]
 QUADRATIC = ["C3D20", "C3D20R", "C3D10", "C3D15", "CPS8", "CPS8R", "CPS6", "CAX8", "CAX8R", "CAX6"]
 SOLVER_STYLE = {"ccx": (SLOTS[0], "o", "ccx 2.24"), "ccx-rs": (SLOTS[1], "s", "ccx-rs")}
 
@@ -759,6 +774,10 @@ RATIO_TABLES = [
         {f"mh_cylinder_nu{d}": f"nu = 0.{d}" for d in ("49", "499", "4999")},
     ),
     ("Cook's membrane (n x n cells)", {"cooks_membrane": ""}),
+    (
+        "Cook's membrane with plane stress elements (n x n cells)",
+        {"cooks_membrane_plane_stress": ""},
+    ),
 ]
 OFF_REFERENCE = 0.1  # an element further than this from the reference is listed as a finding
 # Why the elements behave as the tables show. The numbers are those of the tables at the time
@@ -769,8 +788,12 @@ LOCKING_NOTES = [
     "the rectangular mesh as on the distorted ones, and 7 to 47% on the twisted beam: "
     "constant or fully integrated linear strain cannot bend without shear (shear locking). "
     "ccx's C3D8 is the plain isoparametric brick; the HEXA(8) of the paper (0.981 on the "
-    "rectangular beam, 0.069 on the trapezoidal one) is another formulation. ccx offers "
-    "C3D8I (incompatible modes) for bending, which ccx-rs does not have.",
+    "rectangular beam, 0.069 on the trapezoidal one) is another formulation.",
+    "**C3D8I** adds incompatible modes to C3D8 for bending. On the rectangular beam it reaches "
+    "0.97 to 0.98 where C3D8 has 0.025 and 0.093, and 0.99 on the twisted beam. The modes need "
+    "cells close to rectangular: 0.53 to 0.62 on the parallelogram mesh, 0.03 to 0.05 on the "
+    "trapezoidal one. They also cure the locking in volume (0.986 on the cylinder at every "
+    "Poisson ratio), and on Cook's membrane it starts at 0.875 against 0.478 for C3D8.",
     "**C3D8R in bending.** One integration point at the centre sees no bending strain when "
     "the section is one element deep, so the stiffness is that of ccx's hourglass control: "
     "2 to 7% of the tip displacement on the straight and curved beam, 60 to 65% on the "
@@ -805,13 +828,19 @@ LOCKING_NOTES = [
     "C3D20R gives 23.9560, 23.9629 and 23.9656 at n = 32, 64 and 128 (the last two outside "
     "this series). That is 0.03% above the reference, so a ratio within that of 1 is as close "
     "as the model gets.",
+    "**Cook's membrane: plane stress elements.** ccx expands them into one layer of solid "
+    "elements, which is the slab above: CPS4, CPS8, CPS8R, CPS3 and CPS6 give the ratios of "
+    "C3D8, C3D20, C3D20R, C3D6 and C3D15 to 0.001. CPS4R is the exception: it is softer than "
+    "C3D8R on every mesh (0.448 against 0.288 at n = 4).",
 ]
 
 
 def ratio_table(names, rows):
     """Ratio to the reference per element, one line per case, quantity, level and solver."""
     rows = [r for r in rows if r["benchmark"] in names]
-    elements = list(ELEMENT_STYLE)
+    run = {r["element"] for r in rows}
+    solids = run <= LOCKING_STYLE.keys()
+    elements = [e for e in ALL_STYLES if (e in LOCKING_STYLE if solids else e in run)]
     levels = sorted({int(r["level"]) for r in rows})
     cases = {}
     for r in rows:
@@ -847,20 +876,20 @@ def off_reference(benchmark, rows):
                 worst[r["element"]] = (error, r["quantity"])
     return ", ".join(
         f"{element} ({1 + worst[element][0]:.3f} {worst[element][1]})"
-        for element in ELEMENT_STYLE
+        for element in ALL_STYLES
         if element in worst and abs(worst[element][0]) > OFF_REFERENCE
     )
 
 
 def ratio_grid(rows):
-    """(line labels, ratios per line) of the ratio chart: one line per case, quantity and level
-    in the order of the tables, the ccx-rs ratio per element (None: not run), and a line
+    """(line labels, ratios per line) of the ratio chart of the solid elements: one line per
+    case, quantity and level in the order of the tables, the ccx-rs ratio per element (None: not run), and a line
     (heading, None) before each table's lines."""
     lines = []
     for heading, names in RATIO_TABLES:
         cases = {}
         for r in rows:
-            if r["benchmark"] in names:
+            if r["benchmark"] in names and r["element"] in LOCKING_STYLE:
                 key = (list(names).index(r["benchmark"]), r["quantity"], int(r["level"]))
                 cases.setdefault(key, {})[r["element"]] = float(r["ccx_rs"]) / float(r["exact"])
         if not cases:
@@ -873,14 +902,14 @@ def ratio_grid(rows):
             if several_levels:
                 label += f", n = {level}"
             ratios = cases[(position, quantity, level)]
-            lines.append((label, [ratios.get(e) for e in ELEMENT_STYLE]))
+            lines.append((label, [ratios.get(e) for e in LOCKING_STYLE]))
     return lines
 
 
 def plot_ratio_grid(rows, path):
     """Heat map of the ccx-rs ratio to the reference: one hue, darker = closer to 1."""
     lines = ratio_grid(rows)
-    elements = list(ELEMENT_STYLE)
+    elements = list(LOCKING_STYLE)
     height = 0.27 * len(lines) + 1.3
     fig, axes = new_figure(
         1,

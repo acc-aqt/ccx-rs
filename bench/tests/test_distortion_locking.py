@@ -22,7 +22,9 @@ CYLINDERS = {
     0.4999: BENCHMARKS["mh_cylinder_nu4999"],
 }
 COOK = BENCHMARKS["cooks_membrane"]
-REPORTED_ONLY = [*STRAIGHT.values(), CURVED, TWISTED, *CYLINDERS.values(), COOK]
+COOK_PLANE_STRESS = BENCHMARKS["cooks_membrane_plane_stress"]
+MACNEAL_HARDER = [*STRAIGHT.values(), CURVED, TWISTED, *CYLINDERS.values()]
+REPORTED_ONLY = [*MACNEAL_HARDER, COOK, COOK_PLANE_STRESS]
 
 
 def card(deck, header):
@@ -60,8 +62,8 @@ def test_the_ratio_to_the_reference_is_reported_without_a_criterion(benchmark):
     assert benchmark.rate_criterion is False
 
 
-@pytest.mark.parametrize("benchmark", REPORTED_ONLY[:-1], ids=lambda b: b.name)
-@pytest.mark.parametrize("kind", meshing.ELEMENT_TYPES)
+@pytest.mark.parametrize("benchmark", MACNEAL_HARDER, ids=lambda b: b.name)
+@pytest.mark.parametrize("kind", meshing.LOCKING_TYPES)
 def test_macneal_harder_cases_run_on_the_one_mesh_of_the_paper(benchmark, kind):
     singular = kind == "C3D20R" and benchmark in STRAIGHT.values()
     assert benchmark.levels(kind) == ([] if singular else [1])
@@ -123,7 +125,7 @@ def test_straight_beam_has_six_cells_of_equal_volume_with_straight_edges(shape):
 
 
 @pytest.mark.parametrize("shape", STRAIGHT)
-@pytest.mark.parametrize("kind", meshing.ELEMENT_TYPES)
+@pytest.mark.parametrize("kind", meshing.LOCKING_TYPES)
 def test_straight_beam_has_one_step_per_unit_tip_load(shape, kind):
     case = STRAIGHT[shape].case(kind, 1)
     assert step_loads(case.deck) == [
@@ -165,7 +167,7 @@ def test_curved_beam_in_plane_reference_is_close_to_the_thin_ring_formula():
     assert CURVED.exact()["in_plane_shear"] == pytest.approx(thin, rel=0.02)
 
 
-@pytest.mark.parametrize("kind", meshing.ELEMENT_TYPES)
+@pytest.mark.parametrize("kind", meshing.LOCKING_TYPES)
 def test_curved_beam_is_a_quarter_ring_of_six_cells(kind):
     m = CURVED.mesh(kind)
     for x, y, z in m.nodes.values():
@@ -176,7 +178,7 @@ def test_curved_beam_is_a_quarter_ring_of_six_cells(kind):
     assert len(m.elements) == cells
 
 
-@pytest.mark.parametrize("kind", meshing.ELEMENT_TYPES)
+@pytest.mark.parametrize("kind", meshing.LOCKING_TYPES)
 def test_curved_beam_is_fixed_at_one_end_and_loaded_radially_and_across_at_the_other(kind):
     case = CURVED.case(kind, 1)
     m = CURVED.mesh(kind)
@@ -224,7 +226,7 @@ def test_twisted_beam_section_turns_by_90_degrees_from_root_to_tip():
     assert (extent(12.0, 1), extent(12.0, 2)) == pytest.approx((0.32, 1.1))
 
 
-@pytest.mark.parametrize("kind", meshing.ELEMENT_TYPES)
+@pytest.mark.parametrize("kind", meshing.LOCKING_TYPES)
 def test_twisted_beam_in_plane_load_is_along_the_width_of_the_tip_section(kind):
     case = TWISTED.case(kind, 1)
     assert step_loads(case.deck) == [
@@ -274,7 +276,7 @@ def test_cook_reference_is_the_converged_plane_stress_deflection():
     assert COOK.exact() == {"tip_deflection": 23.96}
 
 
-@pytest.mark.parametrize("kind", meshing.ELEMENT_TYPES)
+@pytest.mark.parametrize("kind", meshing.LOCKING_TYPES)
 def test_cook_runs_the_meshes_of_the_literature(kind):
     assert COOK.levels(kind) == [2, 4, 8, 16, 32]
 
@@ -288,7 +290,7 @@ def test_cook_mesh_is_the_tapered_panel_with_n_by_n_cells_in_half_the_thickness(
     assert {z for _, _, z in m.nodes.values()} == {0.0, 0.5}
 
 
-@pytest.mark.parametrize("kind", meshing.ELEMENT_TYPES)
+@pytest.mark.parametrize("kind", meshing.LOCKING_TYPES)
 def test_cook_is_clamped_in_plane_on_x_0_and_sheared_by_half_the_unit_load(kind):
     # half the thickness of 1 above the mid-plane z = 0, which is held along z
     case = COOK.case(kind, 2)
@@ -314,6 +316,38 @@ def test_cook_deflection_is_the_mean_over_the_nodes_at_the_middle_of_the_loaded_
         )
     ]
     assert COOK.extract(case, dat, None) == {"tip_deflection": 22.0}
+
+
+def test_the_locking_cases_alone_run_c3d8i():
+    running = {name for name, b in BENCHMARKS.items() if "C3D8I" in b.element_types}
+    assert running == {b.name for b in [*MACNEAL_HARDER, COOK]}
+
+
+@pytest.mark.parametrize("kind", meshing.PLANE_STRESS_TYPES)
+def test_plane_stress_cook_is_the_panel_at_z_0_under_the_whole_unit_load(kind):
+    m = COOK_PLANE_STRESS.mesh(kind, 2)
+    solid = COOK.mesh("C3D20", 2)
+    mid_plane = {xyz for xyz in solid.nodes.values() if xyz[2] == 0.0}
+    deck = COOK_PLANE_STRESS.case(kind, 2).deck
+    assert all(z == 0.0 for _, _, z in m.nodes.values())
+    if kind in ("CPS8", "CPS8R"):
+        assert set(m.nodes.values()) == mid_plane
+    assert card(deck, "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT") == ["1"]
+    assert card(deck, "*BOUNDARY") == ["CLAMP,1,2"]
+    assert all(m.nodes[n][0] == 0.0 for n in nset(deck, "CLAMP"))
+    assert [m.nodes[n] for n in nset(deck, "C")] == [(48.0, 52.0, 0.0)]
+
+
+@pytest.mark.parametrize("kind", meshing.PLANE_STRESS_TYPES)
+def test_plane_stress_cook_has_the_nodal_loads_of_a_uniform_shear(kind):
+    m = COOK_PLANE_STRESS.mesh(kind, 2)
+    loads = [line.split(",") for line in card(COOK_PLANE_STRESS.case(kind, 2).deck, "*CLOAD")]
+    by_height = {m.nodes[int(n)][1]: float(value) for n, _, value in loads}
+    assert all(m.nodes[int(n)][0] == 48.0 and dof == "2" for n, dof, _ in loads)
+    # two edges of length 8 on x = 48, 44 <= y <= 60
+    shares = (1 / 6, 4 / 6, 2 / 6, 4 / 6, 1 / 6) if kind in meshing.QUADRATIC else (1 / 2, 1, 1 / 2)
+    expected = {44 + 16 * i / (len(shares) - 1): s / 2 for i, s in enumerate(shares)}
+    assert by_height == pytest.approx(expected)
 
 
 def summary_row(benchmark, errors):
