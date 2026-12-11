@@ -134,7 +134,7 @@ pub enum Output {
 /// Solves a nonlinear step, handing every attempt and the converged increments its output
 /// frequency selects to `on_output`, and when the step cannot converge, the best solution
 /// before the error.
-/// Returns the displacements at the end of the step.
+/// Returns the displacements at the end of the step, as the next one starts from them.
 pub fn solve_step(
     deck: &Deck,
     step: &Step,
@@ -359,6 +359,9 @@ pub fn solve_step(
                     &contact_elements,
                 ),
             }))?;
+        }
+        if sizes.finished() {
+            take_mean_displacements(model, renewed.as_ref().unwrap_or(&dofs), &mut u);
         }
         // The converged points are what the laws start the next increment from.
         committed = Some(states.into_iter().map(|state| state.points).collect());

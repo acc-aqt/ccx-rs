@@ -565,7 +565,8 @@ impl StructuralElement {
 
 /// Gives the original nodes of `result` the results of their expanded nodes: the mean
 /// displacement over the thickness ([`take_mean_displacements`]) and the sum of the forces.
-/// For output only: the solver goes on from its own values.
+/// As in ccx the next step starts from these, so a displacement that it holds with
+/// `*BOUNDARY,FIXED` or ramps is the mean.
 pub fn take_original_results(model: &Model, dofs: &DofMap, result: &mut StepResult) {
     take_mean_displacements(model, dofs, &mut result.displacements);
     take_sum_over_thickness(model, &mut result.forces);

@@ -1478,6 +1478,17 @@ fn a_truss_weighs_four_times_at_a_node_it_shares_with_plane_elements_like_ccx() 
     common::assert_deck_matches_ccx("plane_truss_shared_node");
 }
 
+#[test]
+fn boundary_fixed_holds_original_nodes_at_their_mean_displacement_like_ccx() {
+    common::assert_deck_matches_ccx("cax_boundary_fixed");
+    common::assert_deck_matches_ccx("m3d8_boundary_fixed");
+}
+
+#[test]
+fn an_nlgeom_step_goes_on_from_the_mean_displacement_of_original_nodes_like_ccx() {
+    common::assert_deck_matches_ccx("cax_carry_over_nlgeom");
+}
+
 /// Hand-written decks whose reference output is stored ahead of scope: the gate's readers
 /// must accept it, and ccx-rs must still reject the deck.
 #[test]

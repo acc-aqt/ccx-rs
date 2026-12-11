@@ -212,7 +212,8 @@ pub fn run_steps(
                 },
             )?
         } else {
-            let (displacements, result) = solve_static_step(deck, step, solver, times)?;
+            let result = solve_static_step(deck, step, solver, times)?;
+            let displacements = result.displacements.clone();
             let solved = SolvedStep {
                 number,
                 increment: 1,
@@ -280,13 +281,12 @@ impl FixedDisplacements {
     }
 }
 
-/// The displacements a later step starts from, and the results for output.
 fn solve_static_step(
     deck: &Deck,
     step: &Step,
     solver: &dyn LinearSolver,
     times: &mut PhaseTimes,
-) -> Result<(Vec<[f64; 3]>, StepResult)> {
+) -> Result<StepResult> {
     let model = &deck.model;
     let (dofs, matrix, rhs) = timed(&mut times.assemble, || {
         assemble(model, &deck.equations, step)
@@ -507,15 +507,14 @@ fn node_expansions<'a>(dofs: &'a DofMap, nodes: &[NodeId]) -> Vec<&'a Affine> {
         .collect()
 }
 
-fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<(Vec<[f64; 3]>, StepResult)> {
+fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<StepResult> {
     let displacements = dofs.displacements(solution, model.nodes.len());
     let states = model
         .elements
         .iter()
         .map(|element| element_state(model, element, &displacements, &Iterate::LINEAR, None, None))
         .collect::<Result<Vec<_>>>()?;
-    let result = result_from_states(model, dofs, displacements.clone(), &states, &[]);
-    Ok((displacements, result))
+    Ok(result_from_states(model, dofs, displacements, &states, &[]))
 }
 
 /// The internal forces of the element states and the contact elements, by node id.
@@ -924,12 +923,12 @@ mod tests {
             assemble::<SymmetricMatrix>(model, &deck.equations, step).unwrap();
         assert!(dofs.count > 1000, "{} unknowns", dofs.count);
         let solution = solver.solve(matrix, &rhs, &mut times).unwrap();
-        let symmetric = recover(model, &dofs, &solution).unwrap().0;
+        let symmetric = recover(model, &dofs, &solution).unwrap().displacements;
 
         let (dofs, matrix, rhs) =
             assemble::<UnsymmetricMatrix>(model, &deck.equations, step).unwrap();
         let solution = solver.solve_unsymmetric(matrix, &rhs, &mut times).unwrap();
-        let unsymmetric = recover(model, &dofs, &solution).unwrap().0;
+        let unsymmetric = recover(model, &dofs, &solution).unwrap().displacements;
 
         let largest = symmetric
             .iter()
