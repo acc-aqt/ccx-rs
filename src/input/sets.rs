@@ -4,7 +4,9 @@ use super::cards::{Card, DataLine};
 use super::{DeckReader, positive_id};
 use crate::elements::{COUPLING_ELEMENT_LABEL, Family, StructuralSpec};
 use crate::error::Result;
-use crate::model::{CIRCLE_TO_WEDGE, Element, ElementType, ExpandedNodes, StructuralElement};
+use crate::model::{
+    CIRCLE_TO_WEDGE, Element, ElementId, ElementType, ExpandedNodes, StructuralElement,
+};
 
 /// The thickness of a plane element whose section gives none (gen3delem.f).
 pub(super) const DEFAULT_THICKNESS: f64 = 1.0;
@@ -288,14 +290,33 @@ impl DeckReader {
                 .strip_prefix('S')
                 .and_then(|digit| digit.parse::<usize>().ok())
                 .ok_or_else(|| data.error(format!("unsupported surface face label {label}")))?;
-            for id in self.target_elements(data)? {
-                self.check_face(data, id, face)?;
+            for id in self.any_target_elements(data)? {
+                self.check_surface_face(data, id, face)?;
                 faces.push((id, face));
             }
         }
         // A repeated *SURFACE with the same name extends it (ccx surfaces.f).
         self.model.surfaces.entry(name).or_default().extend(faces);
         Ok(())
+    }
+
+    /// Face n of a plane strain or axisymmetric element is its edge n (ccx surfaces.f); the
+    /// other structural elements have no faces for a surface.
+    fn check_surface_face(&self, data: &DataLine, id: ElementId, face: usize) -> Result<()> {
+        let element = self.model.structural_element(id);
+        let takes_faces = |e: &&StructuralElement| {
+            matches!(e.spec.family, Family::PlaneStrain | Family::Axisymmetric)
+        };
+        match element.filter(takes_faces) {
+            Some(element) if !(1..=element.spec.vertices).contains(&face) => Err(data.error(
+                format!("the {} element {id} has no edge {face}", element.spec.label),
+            )),
+            Some(_) => Ok(()),
+            None => {
+                self.check_all_solid(data, &[id])?;
+                self.check_face(data, id, face)
+            }
+        }
     }
 
     /// `*SURFACE, TYPE=NODE`: one node or node set per line (ccx surfaces.f).

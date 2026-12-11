@@ -1390,6 +1390,11 @@ fn cax4r() {
 }
 
 #[test]
+fn a_preload_that_is_a_force_and_then_held_matches_ccx() {
+    common::assert_deck_matches_ccx("pretension_axisymmetric");
+}
+
+#[test]
 fn cpe6() {
     common::assert_deck_matches_ccx("cpe6");
 }

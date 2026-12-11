@@ -9,6 +9,7 @@ mod geometric;
 mod mean_displacement;
 mod mean_rotation;
 mod nonlinear;
+mod pretension;
 mod rigid;
 mod tie;
 
@@ -17,6 +18,7 @@ pub(crate) use distance::limit_distance;
 pub(crate) use distributing::distribute_over_surface;
 pub(crate) use mean_displacement::couple_mean_displacement;
 pub(crate) use mean_rotation::fix_mean_rotation;
+pub(crate) use pretension::cut_along;
 pub(crate) use rigid::fix_to_rigid_body;
 pub(crate) use tie::tie_slave_nodes;
 

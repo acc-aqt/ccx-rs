@@ -121,9 +121,8 @@ impl DeckReader {
         card.check_params(&["SURFACE", "NAME"])?;
         let surface = card.required_param("SURFACE")?.to_string();
         card.required_param("NAME")?;
-        if !self.model.surfaces.contains_key(&surface) {
-            return Err(card.error(format!("surface {surface} is not defined")));
-        }
+        self.solid_surface(&surface)
+            .map_err(|message| card.error(message))?;
         let mut prints = Vec::new();
         for data in &card.data {
             for label in data.fields.iter().filter(|f| !f.is_empty()) {

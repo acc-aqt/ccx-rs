@@ -302,10 +302,8 @@ impl DeckReader {
             let magnitude = data.real(2)?;
             let surface = data.field(0);
             let faces = self
-                .model
-                .surfaces
-                .get(surface)
-                .ok_or_else(|| data.error(format!("surface {surface} is not defined")))?;
+                .solid_surface(surface)
+                .map_err(|message| data.error(message))?;
             pressures.extend(faces.iter().map(|&key| (key, magnitude)));
         }
         let definitions = Definitions::DistributedLoads(DistributedLoads {
@@ -465,11 +463,32 @@ impl DeckReader {
         if field.parse::<usize>().is_ok() || self.model.element_sets.contains_key(field) {
             return self.any_target_elements(data).map(DloadTarget::Elements);
         }
-        self.model
-            .surfaces
-            .get(field)
-            .map(|faces| DloadTarget::Surface(faces.clone()))
-            .ok_or_else(|| data.error(format!("element set or surface {field} is not defined")))
+        if !self.model.surfaces.contains_key(field) {
+            return Err(data.error(format!("element set or surface {field} is not defined")));
+        }
+        self.solid_surface(field)
+            .map(|faces| DloadTarget::Surface(faces.to_vec()))
+            .map_err(|message| data.error(message))
+    }
+
+    /// The faces of a surface for a card that takes none of structural elements; the error
+    /// is the message for the card.
+    pub(super) fn solid_surface(
+        &self,
+        name: &str,
+    ) -> std::result::Result<&[(ElementId, usize)], String> {
+        let faces = self.model.surfaces.get(name);
+        let faces = faces.ok_or_else(|| format!("surface {name} is not defined"))?;
+        let mut elements = faces
+            .iter()
+            .filter_map(|&(id, _)| Some((id, self.model.structural_element(id)?)));
+        match elements.next() {
+            Some((id, element)) => Err(format!(
+                "surface {name} holds a face of the {} element {id}, which is not supported here",
+                element.spec.label
+            )),
+            None => Ok(faces),
+        }
     }
 
     /// The faces of the solids that a pressure on face `face` of the elements acts on. Face n
@@ -531,14 +550,14 @@ impl DeckReader {
     }
 
     /// Field 1 of an element-load line, which must not name structural elements.
-    pub(super) fn target_elements(&self, data: &DataLine) -> Result<Vec<ElementId>> {
+    fn target_elements(&self, data: &DataLine) -> Result<Vec<ElementId>> {
         let ids = self.any_target_elements(data)?;
         self.check_all_solid(data, &ids)?;
         Ok(ids)
     }
 
     /// Field 1 of an element-load line: an element number, or else an element set name.
-    fn any_target_elements(&self, data: &DataLine) -> Result<Vec<ElementId>> {
+    pub(super) fn any_target_elements(&self, data: &DataLine) -> Result<Vec<ElementId>> {
         let field = data.field(0);
         let ids = if let Ok(id) = field.parse::<usize>() {
             if !self.model.element_index.contains_key(&id) {
@@ -553,7 +572,7 @@ impl DeckReader {
         Ok(ids)
     }
 
-    fn check_all_solid(&self, data: &DataLine, ids: &[ElementId]) -> Result<()> {
+    pub(super) fn check_all_solid(&self, data: &DataLine, ids: &[ElementId]) -> Result<()> {
         for &id in ids {
             if let Some(element) = self.model.structural_element(id) {
                 return Err(data.error(format!(
@@ -594,7 +613,7 @@ fn gravity_direction(data: &DataLine) -> Result<[f64; 3]> {
 
 /// The vector in the three fields from 0-based `first` on, normalised (ccx dloads.f,
 /// bodyadd.f); fails with `message` if it is zero.
-fn unit_vector(data: &DataLine, first: usize, message: &str) -> Result<[f64; 3]> {
+pub(super) fn unit_vector(data: &DataLine, first: usize, message: &str) -> Result<[f64; 3]> {
     let vector = [
         data.real(first)?,
         data.real(first + 1)?,

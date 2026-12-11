@@ -40,9 +40,9 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**147 of 643 CalculiX test decks** (22.9%) pass the gate against ccx 2.24 (148 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
+**150 of 643 CalculiX test decks** (23.3%) pass the gate against ccx 2.24 (151 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
 
-Supported: 3 of 20 analysis procedures, 43 of 68 element types and 60 of 155 keywords (53 of these items partially; 17 more keywords are accepted but have no effect).
+Supported: 3 of 20 analysis procedures, 43 of 68 element types and 61 of 155 keywords (54 of these items partially; 17 more keywords are accepted but have no effect).
 
 ### Analysis procedures
 
@@ -146,7 +146,7 @@ Supported: 3 of 20 analysis procedures, 43 of 68 element types and 60 of 155 key
 </details>
 
 <details>
-<summary>Keywords: 60 of 155 supported</summary>
+<summary>Keywords: 61 of 155 supported</summary>
 
 | Name | Status | Note | Decks using | Blocked only by this |
 | --- | --- | --- | --- | --- |
@@ -266,7 +266,7 @@ Supported: 3 of 20 analysis procedures, 43 of 68 element types and 60 of 155 key
 | `*PART` † | Accepted (no effect) | Abaqus assembly card that ccx skips as unknown; ccx-rs skips it too. | 1 | — |
 | `*PHYSICAL CONSTANTS` | Accepted (no effect) | Absolute zero, Stefan-Boltzmann and gravitational constants: only used by thermal, radiation and NEWTON loads, which ccx-rs does not support. | 34 | — |
 | `*PLASTIC` | Partial | On isotropic or orthotropic \*ELASTIC: the stress against the equivalent plastic strain at one temperature, at most 200 points by increasing plastic strain (ccx does not check the order). Isotropic hardening (the default, or HARDENING=ISOTROPIC), kinematic hardening (HARDENING=KINEMATIC or COMBINED, which ccx does not tell apart) and combined hardening (either of the two followed by \*CYCLIC HARDENING). On isotropic \*ELASTIC small-strain without NLGEOM and finite-strain under NLGEOM, as in ccx; as in ccx the card makes every step nonlinear, and without NLGEOM the back stress of kinematic and combined hardening moves against the plastic flow (incplas_lin.f), so that a reversed load does not yield early and the result depends on the increments. On orthotropic \*ELASTIC (TYPE=ORTHO or ENGINEERING CONSTANTS) ccx integrates with another routine (ortho_plas.f, 20 state variables): it takes the logarithmic strain under NLGEOM, its yield surface moves with the plastic flow under kinematic and combined hardening, it never asks for a smaller increment, and its tangent is the one of the pass of its local iteration before the last, so the iterations of an increment are ccx's rather than those of a consistent tangent. Under NLGEOM the routine for isotropic \*ELASTIC (incplas.f) falls back to a bracketing search when its Newton iteration fails; no deck reaches that search, so it is not compared with ccx. In a \*VISCO step a \*PLASTIC without \*CREEP is accepted on isotropic \*ELASTIC under NLGEOM only (a hand-written deck compares it). HARDENING=USER and JOHNSON COOK, \*PLASTIC on anisotropic \*ELASTIC (as in ccx) and temperature tables are errors; orthotropic plasticity on a section with an \*ORIENTATION is an error in a step under NLGEOM, where ccx applies the orientation twice, and so is a \*PLASTIC without \*CREEP on isotropic \*ELASTIC in a \*VISCO step without NLGEOM, where ccx sizes the increments by a creep strain it never set. | 23 | — |
-| `*PRE-TENSION SECTION` | Not supported |  | 9 | 5 |
+| `*PRE-TENSION SECTION` | Partial | SURFACE= with edges of plane strain or axisymmetric elements and NODE= with a node number, before the first step, and optionally a line with the normal; without it that is the mean normal of the surface. As in ccx (pretensionsections.f) the elements of the surface get new nodes there, numbered before the expanded nodes, and MPCs tie them to the old ones: they do not slide, and they overlap along the normal by DOF 1 of the node. A force on that DOF (positive for tension) is the resultant across the section, in a deck with axisymmetric elements over the full circle. No ELEMENT=, no node set for NODE=, no surface of other elements, and no element with two edges that share a node in the surface. | 9 | — |
 | `*RADIATE` | Not supported |  | 10 | 0 |
 | `*RANDOMFIELD` † | Not supported |  | 0 | 0 |
 | `*RATE DEPENDENT` | Not supported |  | 2 | 0 |
@@ -289,7 +289,7 @@ Supported: 3 of 20 analysis procedures, 43 of 68 element types and 60 of 155 key
 | `*SUBMODEL` | Not supported |  | 9 | 4 |
 | `*SUBSTRUCTURE GENERATE` | Not supported |  | 4 | 0 |
 | `*SUBSTRUCTURE MATRIX OUTPUT` | Not supported |  | 4 | 0 |
-| `*SURFACE` | Partial | Element-face surfaces (TYPE=ELEMENT, faces S1-Sn), and surfaces of nodes (TYPE=NODE, one node or node set per line) as the slave surface of a node-to-surface contact pair or of a \*TIE. A surface of nodes has no other use: it is no master surface, no slave surface of a surface-to-surface pair and carries no load. | 142 | — |
+| `*SURFACE` | Partial | Element-face surfaces (TYPE=ELEMENT, faces S1-Sn; Sn of a plane strain or axisymmetric element is its edge n, and only a \*PRE-TENSION SECTION takes such a surface), and surfaces of nodes (TYPE=NODE, one node or node set per line) as the slave surface of a node-to-surface contact pair or of a \*TIE. A surface of nodes has no other use: it is no master surface, no slave surface of a surface-to-surface pair and carries no load. | 142 | — |
 | `*SURFACE BEHAVIOR` | Partial | PRESSURE-OVERCLOSURE=LINEAR or TIED with its slope, and EXPONENTIAL (c0, p0) with node-to-surface contact. As in ccx the tension value and the clearance constant of LINEAR act in node-to-surface contact only. HARD is reduced to LINEAR with a warning, as in ccx 2.24, and a slope that is missing or not positive is ccx's default with a warning: 50 times the first elastic constant of the first material. In a step only after a \*CHANGE SURFACE BEHAVIOR card, which it then belongs to. No TABULAR, no EXPONENTIAL with surface-to-surface contact, no TIED with node-to-surface contact or without the stick slope of a \*FRICTION card, no LINEAR without a positive tension value in node-to-surface contact, and no default slope when the first material has another law than \*ELASTIC alone. | 76 | — |
 | `*SURFACE INTERACTION` | Partial | NAME= with a \*SURFACE BEHAVIOR and, optionally (for a tied behaviour always), a \*FRICTION card; it is listed after the materials in the .frd header, as in ccx. No \*CONTACT DAMPING or \*GAP CONDUCTANCE under it. | 77 | — |
 | `*TEMPERATURE` | Not supported |  | 53 | 0 |
