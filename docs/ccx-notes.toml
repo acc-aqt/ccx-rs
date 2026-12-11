@@ -592,6 +592,11 @@ text = "A *NODE PRINT TOTALS=YES row sums the reaction forces of a set. Over a s
 
 [[tolerance_decisions]]
 render = ["report"]
+title = "load1: an ill-conditioned contact with a shell"
+text = "load1 ties a 1e-10 thick shell to a solid by contact with a stiffness of 1e10, so its system is ill-conditioned. ccx-rs takes ccx 2.24's iterations and matches its reaction forces to 1e-5 of 25 and its strains to 3e-14, but its shell stresses of about 100 differ by up to 1.48e-3, 14.8 times the plain gate. ccx is no steadier there: its own szz values over the shell scatter from -100.0011 to -99.99925, and with OMP_NUM_THREADS=4 it ends elsewhere (34 iterations, a reaction force of 21.9 instead of 25). The maintainer decided on 2026-12-11 to gate the deck with 2e-5 instead of 1e-6 relative (tests/suite/tolerances.txt, read by tests/ccx_test_suite.rs and bench/report.py)."
+
+[[tolerance_decisions]]
+render = ["report"]
 title = "beampis: iterative solver"
 text = "beampis solves with SOLVER=ITERATIVE SCALING, which ccx 2.24 runs iteratively and ccx-rs directly. ccx stops within 2.3e-7 (displacements) and 1.3e-6 (stresses) relative of the direct solution, so the deck is gated with 1e-5 instead of 1e-6 relative (tests/suite/tolerances.txt, read by tests/ccx_test_suite.rs and bench/report.py)."
 
