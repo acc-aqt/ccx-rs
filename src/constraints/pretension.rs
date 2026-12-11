@@ -36,14 +36,17 @@ pub(crate) fn cut_along(
     normal: Option<[f64; 3]>,
     reference: NodeId,
 ) -> Result<(), String> {
-    for &(id, _) in faces {
-        element_of(model, id)?;
+    let mut in_plane = false;
+    for &(id, face) in faces {
+        let element = element_of(model, id)?;
+        edge_of(element, id, face)?;
+        in_plane |= element.spec.family.is_2d();
     }
     let normal = match normal {
         Some(normal) => normal,
         None => mean_normal(model, faces)?,
     };
-    if normal[2].abs() > NO_COMPONENT {
+    if in_plane && normal[2].abs() > NO_COMPONENT {
         return Err(format!(
             "the normal of a section of 2D elements must lie in their plane, but its third \
              component is {}",
@@ -51,21 +54,40 @@ pub(crate) fn cut_along(
         ));
     }
     let splits = split_nodes(model, faces)?;
-    tie_sides(equations, &splits, normal, reference)
+    tie_sides(equations, &splits, normal, reference, !in_plane)
 }
 
-/// The 2D element of a face of a pre-tension section.
+/// The plane strain, axisymmetric or shell element of a face of a pre-tension section.
 fn element_of(model: &Model, id: ElementId) -> Result<&StructuralElement, String> {
     let element = model.structural_element(id);
     let taken = |e: &&StructuralElement| {
-        matches!(e.spec.family, Family::PlaneStrain | Family::Axisymmetric)
+        matches!(
+            e.spec.family,
+            Family::PlaneStrain | Family::Axisymmetric | Family::Shell
+        )
     };
     element.filter(taken).ok_or_else(|| {
         format!(
-            "element {id} of the surface is not a plane strain or axisymmetric element, which \
-             is not supported"
+            "element {id} of the surface is not a plane strain, axisymmetric or shell element, \
+             which is not supported"
         )
     })
+}
+
+/// The edge of the element that face `face` of a surface is. That of a plane element is its
+/// edge; those of a shell are the faces of its expanded solid, 3 and on along its edges.
+fn edge_of(element: &StructuralElement, id: ElementId, face: usize) -> Result<usize, String> {
+    if element.spec.family != Family::Shell {
+        return Ok(face);
+    }
+    face.checked_sub(2)
+        .filter(|&edge| edge >= 1)
+        .ok_or_else(|| {
+            format!(
+                "face S{face} of the shell element {id} is not on an edge, which a pre-tension \
+             section must be"
+            )
+        })
 }
 
 /// The places of the nodes of edge `edge` in the element: its ends, then its midside node.
@@ -78,8 +100,10 @@ fn edge_places(element: &StructuralElement, edge: usize) -> impl Iterator<Item =
 /// The mean of the normals at the middles of the faces (calcnormal.f).
 fn mean_normal(model: &Model, faces: &[(ElementId, usize)]) -> Result<[f64; 3], String> {
     let mut sum = [0.0; 3];
-    for &(id, edge) in faces {
-        let normal = edge_normal(model, element_of(model, id)?, edge)
+    for &(id, face) in faces {
+        let element = element_of(model, id)?;
+        let edge = edge_of(element, id, face)?;
+        let normal = edge_normal(model, element, edge)
             .ok_or_else(|| format!("edge {edge} of element {id} has no normal"))?;
         for (sum, component) in sum.iter_mut().zip(normal) {
             *sum += component;
@@ -88,8 +112,9 @@ fn mean_normal(model: &Model, faces: &[(ElementId, usize)]) -> Result<[f64; 3], 
     unit(sum).ok_or_else(|| "the normals of the surface cancel out: give the normal".to_string())
 }
 
-/// The unit normal of an edge, out of its element. As in ccx that of a quadratic element is
-/// normal to the line from its first end to its midside node, which matters where it is curved.
+/// The unit normal of an edge, out of its element and across the element's normal at the
+/// middle of the edge. As in ccx that of a quadratic element is normal to the line from its
+/// first end to its midside node, which matters where it is curved.
 fn edge_normal(model: &Model, element: &StructuralElement, edge: usize) -> Option<[f64; 3]> {
     let nodes = element.nodes.iter();
     let coords: Vec<[f64; 3]> = nodes
@@ -98,7 +123,8 @@ fn edge_normal(model: &Model, element: &StructuralElement, edge: usize) -> Optio
     let places: Vec<usize> = edge_places(element, edge).collect();
     let (start, end) = (coords[places[0]], coords[*places.last()?]);
     let along = std::array::from_fn(|i| end[i] - start[i]);
-    unit(cross(along, element.spec.normal(&coords, places[0])))
+    let middle = element.spec.vertices + edge - 1;
+    unit(cross(along, element.spec.normal(&coords, middle)))
 }
 
 /// Gives the elements of the faces new nodes there, in the order of the faces.
@@ -106,8 +132,9 @@ fn split_nodes(model: &mut Model, faces: &[(ElementId, usize)]) -> Result<Vec<Sp
     let mut splits: Vec<Split> = Vec::new();
     let mut split_at: BTreeMap<NodeId, usize> = BTreeMap::new();
     let mut made = Vec::new();
-    for &(id, edge) in faces {
+    for &(id, face) in faces {
         let element = element_of(model, id)?;
+        let edge = edge_of(element, id, face)?;
         let on_edge: Vec<(usize, NodeId)> = edge_places(element, edge)
             .map(|local| (local, element.nodes[local]))
             .collect();
@@ -137,18 +164,20 @@ fn split_nodes(model: &mut Model, faces: &[(ElementId, usize)]) -> Result<Vec<Sp
     Ok(splits)
 }
 
-/// Per node of the section an MPC against sliding and one along the normal. Along it the
-/// first node gets the offset of the reference node and the others that of the first. ccx
-/// multiplies the terms of the first one by the area of the section, which changes nothing.
+/// Per node of the section MPCs against sliding, along the tangent and, if `across` (shells),
+/// along the binormal too, and one along the normal. Along it the first node gets the offset
+/// of the reference node and the others that of the first. ccx multiplies the terms of the
+/// first one by the area of the section, which changes nothing.
 fn tie_sides(
     equations: &mut Equations,
     splits: &[Split],
     normal: [f64; 3],
     reference: NodeId,
+    across: bool,
 ) -> Result<(), String> {
     let tangent = tangent_of(normal);
     let binormal = cross(normal, tangent);
-    let [along_normal, along_tangent] = dependent_dofs(normal, tangent, binormal);
+    let [along_normal, along_tangent, along_binormal] = dependent_dofs(normal, tangent, binormal);
     // The displacement along `direction` on the one side less that on the other.
     let overlap = |split: Split, direction: [f64; 3], first: usize, sign: f64| {
         [(split.partner, -sign), (split.node, sign)]
@@ -163,6 +192,10 @@ fn tie_sides(
     for &split in splits {
         let sliding = overlap(split, tangent, along_tangent, 1.0);
         equations.push(Equation::homogeneous(sliding.collect()))?;
+        if across {
+            let sliding = overlap(split, binormal, along_binormal, 1.0);
+            equations.push(Equation::homogeneous(sliding.collect()))?;
+        }
         let mut terms: Vec<_> = overlap(split, normal, along_normal, 1.0).collect();
         if split.node == splits[0].node {
             terms.push(term(reference, 1, 1.0));
@@ -181,9 +214,9 @@ fn tangent_of(normal: [f64; 3]) -> [f64; 3] {
     unit(across).expect("the axis is not along the normal")
 }
 
-/// The components of the normal and the tangent that the MPCs take as dependent: different
-/// ones, so that the binormal could take the third.
-fn dependent_dofs(normal: [f64; 3], tangent: [f64; 3], binormal: [f64; 3]) -> [usize; 2] {
+/// The components of the normal, the tangent and the binormal that the MPCs take as
+/// dependent: each a different one.
+fn dependent_dofs(normal: [f64; 3], tangent: [f64; 3], binormal: [f64; 3]) -> [usize; 3] {
     const ORDERS: [[usize; 3]; 6] = [
         [0, 1, 2],
         [0, 2, 1],
@@ -196,11 +229,10 @@ fn dependent_dofs(normal: [f64; 3], tangent: [f64; 3], binormal: [f64; 3]) -> [u
         let components = [normal[n], tangent[t], binormal[b]];
         components.iter().all(|c| c.abs() > SMALL_COMPONENT)
     };
-    let [n, t, _] = ORDERS
+    *ORDERS
         .iter()
         .find(usable)
-        .expect("three vectors at right angles");
-    [*n, *t]
+        .expect("three vectors at right angles")
 }
 
 fn unit(vector: [f64; 3]) -> Option<[f64; 3]> {
@@ -216,9 +248,21 @@ mod tests {
     /// The mesh cut by `surface` with `normal`, a data line or nothing. Node 20 is the
     /// reference node.
     fn read(nodes: &str, elements: &str, surface: &str, normal: &str) -> Result<Deck, String> {
+        let section = "*SOLID SECTION,ELSET=EALL,MATERIAL=M\n";
+        read_with(section, nodes, elements, surface, normal)
+    }
+
+    /// As [`read`], with the section card `section` of the elements.
+    fn read_with(
+        section: &str,
+        nodes: &str,
+        elements: &str,
+        surface: &str,
+        normal: &str,
+    ) -> Result<Deck, String> {
         let deck = format!(
             "*NODE\n{nodes}20,9,9,0\n*ELEMENT,{elements}*ELSET,ELSET=EALL,GENERATE\n1,9\n\
-             *MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n*SOLID SECTION,ELSET=EALL,MATERIAL=M\n\
+             *MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n{section}\
              *SURFACE,NAME=S\n{surface}\n*PRE-TENSION SECTION,SURFACE=S,NODE=20\n{normal}\
              *STEP\n*STATIC\n*END STEP\n"
         );
@@ -285,6 +329,54 @@ mod tests {
         // The normal is (0, -1, 0), out of the elements.
         let offset = vec![(21, 2, 1.0), (5, 2, -1.0), (20, 1, 1.0)];
         assert_eq!(mpcs(&deck, 2)[1], offset);
+    }
+
+    /// Two S8 shells in a row along y, as in suite deck pret7.
+    fn shells(surface: &str, normal: &str) -> Result<Deck, String> {
+        let nodes = "1,0,2,0\n2,0,1,0\n3,1,1,0\n4,1,2,0\n5,0,1.5,0\n6,.5,1,0\n7,1,1.5,0\n\
+                     8,.5,2,0\n9,0,0,0\n10,1,0,0\n11,0,.5,0\n12,.5,0,0\n13,1,.5,0\n";
+        let elements = "TYPE=S8\n1,1,2,3,4,5,6,7,8\n2,2,9,10,3,11,12,13,6\n";
+        let section = "*SHELL SECTION,ELSET=EALL,MATERIAL=M\n.1\n";
+        read_with(section, nodes, elements, surface, normal)
+    }
+
+    #[test]
+    fn a_section_of_shells_ties_its_sides_in_both_directions_along_it() {
+        // S4 is edge 2 of the shell, nodes 2, 3 and 6; the normal is (0, -1, 0), out of it.
+        let deck = shells("1,S4", "").unwrap();
+        assert_eq!(
+            deck.model.structural_elements[&0].nodes[..4],
+            [1, 21, 22, 4]
+        );
+        assert_eq!(deck.model.structural_elements[&0].nodes[5], 23);
+        let expected = vec![
+            vec![(21, 1, -1.0), (2, 1, 1.0)],
+            vec![(21, 3, -1.0), (2, 3, 1.0)],
+            vec![(21, 2, 1.0), (2, 2, -1.0), (20, 1, 1.0)],
+            vec![(22, 1, -1.0), (3, 1, 1.0)],
+            vec![(22, 3, -1.0), (3, 3, 1.0)],
+            vec![(22, 2, 1.0), (3, 2, -1.0), (21, 2, -1.0), (2, 2, 1.0)],
+        ];
+        assert_eq!(mpcs(&deck, 6), expected);
+    }
+
+    #[test]
+    fn a_section_of_shells_may_lean_out_of_their_plane() {
+        let deck = shells("1,S4", "0.,-3.,4.\n").unwrap();
+        let normal = &mpcs(&deck, 3)[2];
+        let expected = [(21, 2, 0.6), (21, 3, -0.8), (2, 2, -0.6), (2, 3, 0.8)];
+        for (term, expected) in normal.iter().zip(expected) {
+            assert_eq!((term.0, term.1), (expected.0, expected.1));
+            assert!((term.2 - expected.2).abs() < 1e-15, "{term:?}");
+        }
+    }
+
+    #[test]
+    fn the_top_and_bottom_of_a_shell_are_no_section() {
+        for face in ["S1", "S2"] {
+            let error = shells(&format!("1,{face}"), "").map(|_| ()).unwrap_err();
+            assert!(error.contains("edge"), "{error}");
+        }
     }
 
     /// The MPCs of a section across `normal`.
