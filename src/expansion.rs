@@ -2,6 +2,7 @@
 //! element on expanded nodes, tied by MPCs to its original nodes, before anything is solved.
 //! The solver sees solids only; [`take_original_results`] brings its results back.
 
+mod knot;
 mod membrane;
 mod results;
 mod rotations;
@@ -20,6 +21,7 @@ use crate::model::{
     Dof, Element, Equation, EquationTerm, ExpandedNodes, Layers, Model, NodeId, Step,
     StructuralElement,
 };
+use knot::{Knot, Knots};
 use membrane::MembranePlace;
 use shell::ShellGroup;
 use truss::CrossSection;
@@ -43,15 +45,17 @@ pub fn expand(
     let membranes = membrane::places(model)?;
     let shells = shell::groups(model)?;
     let sections = truss::cross_sections(model)?;
-    let joints = number_expanded_nodes(model, &membranes, &shells, &sections);
+    let (joints, knots) = number_expanded_nodes(model, &membranes, &shells, &sections);
+    knot::move_rotations(&knots, steps);
+    knot::tie(model, equations, &knots, steps)?;
     let warnings = rotations::turn_expanded_nodes(model, equations, steps)?;
-    mark_unused_original_dofs(model, equations, &joints, steps);
+    mark_unused_original_dofs(model, equations, &joints, &knots, steps);
     replace_by_solids(model);
     tie_joints(equations, &joints)?;
     tie_outer_nodes(model, equations)?;
     tie_original_nodes(model, equations, steps)?;
     membrane::tie_middles(model, equations, steps)?;
-    shell::tie_original_nodes(model, equations, steps)?;
+    shell::tie_original_nodes(model, equations, &knots, steps)?;
     truss::tie_corners(model, equations, &sections)?;
     hold_middles_in_plane(model, steps);
     Ok(warnings)
@@ -164,17 +168,19 @@ struct Joint {
 /// highest id of the deck on, also where no solid uses the middle one (gen3dnor.f). 2D
 /// elements that differ at a node get their own, the highest element first; the others share
 /// them. Membranes do not: at a node of several membranes each one has its own, by ascending
-/// element id. So does each truss, after the 2D elements. Shells share them.
+/// element id. So does each truss, after the 2D elements. Shells share them, or each group of
+/// them has its own and a knot follows. Returns the joints and the knots.
 fn number_expanded_nodes(
     model: &mut Model,
     membranes: &BTreeMap<NodeId, Vec<MembranePlace>>,
-    shells: &BTreeMap<NodeId, ShellGroup>,
+    shells: &BTreeMap<NodeId, Vec<ShellGroup>>,
     sections: &BTreeMap<NodeId, Vec<CrossSection>>,
-) -> Vec<Joint> {
+) -> (Vec<Joint>, Knots) {
     let places = places_2d(model);
     let mut layers: BTreeMap<Place, Layers> = BTreeMap::new();
     let mut section_nodes: BTreeMap<Place, [NodeId; 8]> = BTreeMap::new();
     let mut joints = Vec::new();
+    let mut knots = Knots::new();
     for node in original_nodes(model) {
         let mut middles = Vec::new();
         if let Some(places) = places.get(&node) {
@@ -193,8 +199,15 @@ fn number_expanded_nodes(
         if let Some(places) = membranes.get(&node) {
             membrane::add_nodes(model, node, places, &mut layers);
         }
-        if let Some(group) = shells.get(&node) {
-            group.add_nodes(model, node, &mut layers);
+        if let Some(groups) = shells.get(&node) {
+            let made = groups
+                .iter()
+                .flat_map(|group| group.add_nodes(model, node, &mut layers))
+                .collect();
+            if groups.len() > 1 {
+                let line = shell::common_normal(groups);
+                knots.insert(node, Knot::add_nodes(model, node, made, line));
+            }
         }
     }
     for (&index, element) in &mut model.structural_elements {
@@ -210,7 +223,7 @@ fn number_expanded_nodes(
             | Family::Shell => ExpandedNodes::Layers(places.map(|place| layers[&place]).collect()),
         };
     }
-    joints
+    (joints, knots)
 }
 
 /// Makes the expanded nodes of the 2D elements at `node`, whose places there are `places`.
@@ -443,12 +456,13 @@ fn tie_original_nodes(model: &Model, equations: &mut Equations, steps: &[Step]) 
 }
 
 /// Notes in each step the DOFs of original nodes of 2D elements and shells that only a later
-/// step uses. Those in an `*EQUATION`, of the joints and of solid elements are used from the
-/// start.
+/// step uses. Those in an `*EQUATION`, of the joints, knots and solid elements are used from
+/// the start.
 fn mark_unused_original_dofs(
     model: &Model,
     equations: &Equations,
     joints: &[Joint],
+    knots: &Knots,
     steps: &mut [Step],
 ) {
     let mut tied_dofs: BTreeMap<NodeId, Dof> = BTreeMap::new();
@@ -470,11 +484,12 @@ fn mark_unused_original_dofs(
     let joined = joints
         .iter()
         .flat_map(|joint| [(joint.original, 1), (joint.original, 2)]);
-    let in_solids = solid_elements(model)
-        .flat_map(|element| &element.nodes)
+    let in_solids = solid_elements(model).flat_map(|element| &element.nodes);
+    let in_all_directions = in_solids
+        .chain(knots.keys())
         .flat_map(|&node| (1..=3).map(move |dof| (node, dof)));
     let terms = terms.map(|term| (term.node, term.dof));
-    let mut used: BTreeSet<_> = terms.chain(joined).chain(in_solids).collect();
+    let mut used: BTreeSet<_> = terms.chain(joined).chain(in_all_directions).collect();
     let mut unused: BTreeSet<_> = steps.iter().flat_map(used_by).collect();
     for step in steps {
         used.extend(used_by(step));

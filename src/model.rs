@@ -48,6 +48,8 @@ pub struct StructuralElement {
     pub offset: f64,
     /// `ORIENTATION=` of a shell, from which the orientation of the element is made.
     pub orientation: Option<ShellOrientation>,
+    /// The unit normals that `*NORMAL` gives a shell, by the place of the node in `nodes`.
+    pub given_normals: BTreeMap<usize, [f64; 3]>,
     pub expanded: ExpandedNodes,
 }
 

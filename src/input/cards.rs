@@ -279,7 +279,7 @@ impl DataLine {
         Error::input(&self.file, self.line, &self.fields.join(","), message)
     }
 
-    fn warning(&self, message: impl std::fmt::Display) -> Diagnostic {
+    pub fn warning(&self, message: impl std::fmt::Display) -> Diagnostic {
         input_warning(&self.file, self.line, message)
     }
 

@@ -163,6 +163,7 @@ fn before_first_step(keyword: &str) -> Option<&'static str> {
         "*CONTACTPAIR" => Some("*CONTACT PAIR"),
         "*NODALTHICKNESS" => Some("*NODAL THICKNESS"),
         "*SHELLSECTION" => Some("*SHELL SECTION"),
+        "*NORMAL" => Some("*NORMAL"),
         "*COUPLING" => Some("*COUPLING"),
         _ => None,
     }
@@ -303,6 +304,7 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*NODALTHICKNESS", 100, DeckReader::read_nodal_thickness),
     Keyword::ordered("*MEMBRANESECTION", 100, DeckReader::read_membrane_section),
     Keyword::ordered("*SHELLSECTION", 100, DeckReader::read_shell_section),
+    Keyword::ordered("*NORMAL", 100, DeckReader::read_normal),
     Keyword::ordered("*BOUNDARY", 100, DeckReader::read_boundary),
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
     Keyword::ordered(
