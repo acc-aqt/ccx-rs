@@ -712,6 +712,25 @@ def test_every_shell_type_has_a_place_in_the_convergence_plots():
         assert len(styles) == len(set(styles)) == 3
 
 
+def test_the_beam_cantilever_gets_a_ratio_table_of_its_own_and_stays_out_of_the_chart():
+    rows = ratio_rows("cantilever_beam", "B32R", "tip_deflection", [0.998, 1.0])
+    rows += ratio_rows("cantilever_beam", "B31R", "tip_deflection", [5.43])
+    summary = [
+        reported_summary("cantilever_beam", "B32R", "tip_deflection"),
+        reported_summary("cantilever_beam", "B31R", "tip_deflection"),
+    ]
+    text = "\n".join(report.locking_section(rows, summary))
+    assert "### Cantilever with beam elements" in text
+    assert "- **cantilever_beam**: B31R (5.430 tip_deflection)" in text
+    assert report.ratio_grid(rows) == []
+
+
+def test_every_beam_type_has_a_place_in_the_convergence_plots():
+    for kinds in (report.LINEAR, report.QUADRATIC):
+        styles = [report.ALL_STYLES[k] for k in kinds if k in meshing.BEAM_TYPES]
+        assert len(styles) == len(set(styles)) == 2
+
+
 def test_elements_more_than_ten_percent_off_are_listed_with_their_worst_ratio():
     rows = ratio_rows("mh_twisted_beam", "C3D8", "in_plane_shear", [0.206])
     rows += ratio_rows("mh_twisted_beam", "C3D8", "out_of_plane_shear", [0.332])

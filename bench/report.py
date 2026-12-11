@@ -79,7 +79,8 @@ ELEMENT_STYLE = {
 # C3D8I runs in the locking cases only, where it is a fifth linear type: the violet of C3D10
 # (a quadratic type) with a marker of its own.
 LOCKING_STYLE = {"C3D8": ELEMENT_STYLE["C3D8"], "C3D8I": (SLOTS[6], "v")} | ELEMENT_STYLE
-# Plane and shell elements run in benchmarks of their own and take the style of a solid of their order.
+# Plane, shell and beam elements run in benchmarks of their own and take the style of a solid of
+# their order; a beam that of the solid ccx makes of it.
 ALL_STYLES = LOCKING_STYLE | {
     "CPS4": ELEMENT_STYLE["C3D8"],
     "CPS4R": ELEMENT_STYLE["C3D8R"],
@@ -99,6 +100,10 @@ ALL_STYLES = LOCKING_STYLE | {
     "S8": ELEMENT_STYLE["C3D20"],
     "S8R": ELEMENT_STYLE["C3D20R"],
     "S6": ELEMENT_STYLE["C3D10"],
+    "B31": LOCKING_STYLE["C3D8I"],
+    "B31R": ELEMENT_STYLE["C3D8R"],
+    "B32": ELEMENT_STYLE["C3D20"],
+    "B32R": ELEMENT_STYLE["C3D20R"],
 }
 LINEAR = [
     "C3D8",
@@ -115,6 +120,8 @@ LINEAR = [
     "S4",
     "S4R",
     "S3",
+    "B31",
+    "B31R",
 ]
 QUADRATIC = [
     "C3D20",
@@ -130,6 +137,8 @@ QUADRATIC = [
     "S8",
     "S8R",
     "S6",
+    "B32",
+    "B32R",
 ]
 SOLVER_STYLE = {"ccx": (SLOTS[0], "o", "ccx 2.24"), "ccx-rs": (SLOTS[1], "s", "ccx-rs")}
 
@@ -809,6 +818,10 @@ RATIO_TABLES = [
         "Pinched cylinder with shell elements (n x n cells on an octant)",
         {"pinched_cylinder": ""},
     ),
+    (
+        "Cantilever with beam elements (5n elements along the length)",
+        {"cantilever_beam": ""},
+    ),
 ]
 OFF_REFERENCE = 0.1  # an element further than this from the reference is listed as a finding
 # Why the elements behave as the tables show. The numbers are those of the tables at the time
@@ -883,6 +896,12 @@ LOCKING_NOTES = [
     "and falls with the mesh size. From far too stiff (0.02 on the coarsest meshes) the "
     "deflection of the roof passes the reference and reaches 1.38 at n = 64; at n = 128, "
     "outside this series, ccx-rs has 2.04 and, on the cylinder, 1.55.",
+    "**Beams.** The Timoshenko cantilever of the convergence section with beam elements, held "
+    "at the root node and loaded at the tip node: ccx makes one solid element across the "
+    "section of each beam. B32 and B32R (C3D20 and C3D20R) are within 0.3% from n = 1, and "
+    "B31 (C3D8I) within 0.7%: its incompatible modes bend. B31R becomes C3D8R, whose one "
+    "integration point sees no bending: the beam is 5.4 times too soft at n = 2 and 8.1 times "
+    "at n = 16, held only by ccx's hourglass control.",
 ]
 
 
@@ -1049,7 +1068,8 @@ def locking_section(rows, summary, plots=None):
         "on that mesh, shared by ccx 2.24 (its line is under each ccx-rs line), and not a "
         "failure: these series have no criterion and the verdict `reported`. `-` = the element "
         "does not run on the case. The Scordelis-Lo roof and the pinched cylinder do the same for "
-        "the shell elements, on successively finer meshes.",
+        "the shell elements, and the cantilever for the beam elements, on successively finer "
+        "meshes.",
         "",
     ]
     if plots:

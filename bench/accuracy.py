@@ -36,6 +36,7 @@ ALL_TYPES = [
     *meshing.PLANE_STRESS_TYPES,
     *meshing.AXISYMMETRIC_TYPES,
     *meshing.SHELL_TYPES,
+    *meshing.BEAM_TYPES,
 ]
 # Expected asymptotic rate of |error| in the element size h, by element order.
 EXPECTED_RATE = {

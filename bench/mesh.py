@@ -99,8 +99,9 @@ FAMILY = {
     "S6": "triangle",
 }
 SHELL_TYPES = ["S4", "S4R", "S8", "S8R", "S3", "S6"]
+BEAM_TYPES = ["B31", "B31R", "B32", "B32R"]
 QUADRATIC = {"C3D20", "C3D20R", "C3D10", "C3D15", "CPS8", "CPS8R", "CPS6", "CAX8", "CAX8R", "CAX6"}
-QUADRATIC |= {"S8", "S8R", "S6"}
+QUADRATIC |= {"S8", "S8R", "S6", "B32", "B32R"}
 ELEMENT_TYPES = ["C3D8", "C3D8R", "C3D20", "C3D20R", "C3D4", "C3D10", "C3D6", "C3D15"]
 # C3D8I differs from C3D8 in bending and on distorted cells: it runs in the locking cases.
 LOCKING_TYPES = ["C3D8", "C3D8I", *ELEMENT_TYPES[1:]]

@@ -204,6 +204,67 @@ class Cantilever(Benchmark):
         return sum(stress[n][0] for n in top) / len(top)
 
 
+class CantileverBeam(Cantilever):
+    """The Timoshenko cantilever of `Cantilever` with beam elements: 5n elements along x with
+    a rectangular section H x B (*BEAM SECTION), the root node held in all six DOFs and the
+    end shear P as a force at the tip node. ccx expands each beam into one solid element
+    across the section (B31 into C3D8I, B31R into C3D8R, B32 into C3D20, B32R into C3D20R with
+    50 integration points), so the expansion decides the accuracy: the ratio of the tip
+    deflection to the Timoshenko value is the result, without a criterion (docs/adr/0004).
+    """
+
+    name = "cantilever_beam"
+    quantities = {"tip_deflection": "displacement"}
+    element_types = meshing.BEAM_TYPES
+    finest_limit = None
+    rate_criterion = False
+
+    def exact(self):
+        return {"tip_deflection": super().exact()["tip_deflection"]}
+
+    def case(self, kind, level):
+        quadratic = kind in meshing.QUADRATIC
+        elements = 5 * level
+        points = 2 * elements + 1 if quadratic else elements + 1
+        lines = [
+            f"** Timoshenko cantilever with beams, {kind}, level {level}: root held, "
+            f"end shear P={self.P:g} at the tip node",
+            "*NODE,NSET=NALL",
+        ]
+        lines += [f"{i + 1},{self.L * i / (points - 1):.12g},0,0" for i in range(points)]
+        lines.append(f"*ELEMENT,TYPE={kind},ELSET=EALL")
+        step = 2 if quadratic else 1
+        for e in range(elements):
+            first = step * e + 1
+            lines.append(",".join(str(n) for n in [e + 1, *range(first, first + step + 1)]))
+        material = _material(self.E, 0.0)[:-1]
+        lines += [
+            *material,
+            "*BEAM SECTION,ELSET=EALL,MATERIAL=MAT,SECTION=RECT",
+            f"{self.B:.12g},{self.H:.12g}",
+            "0.,0.,1.",
+            "*NSET,NSET=TIP",
+            str(points),
+            "*BOUNDARY",
+            "1,1,6",
+            "*STEP",
+            "*STATIC",
+            "*CLOAD",
+            f"{points},2,{self.P:.12g}",
+            "*NODE PRINT,NSET=TIP",
+            "U",
+            "*NODE FILE",
+            "U",
+            "*END STEP",
+            "",
+        ]
+        return Case(self.name, kind, level, self.L / elements, 6 * points, "\n".join(lines), {})
+
+    def extract(self, case, dat, frd):
+        (row,) = outputs.dat_block(dat, "displacements (vx,vy,vz) for set TIP").rows
+        return {"tip_deflection": row[1]}
+
+
 class CantileverSections(Cantilever):
     """The Timoshenko cantilever with a *SECTION PRINT on the cross section x = X_CUT (the
     faces of the elements on the root side, outward normal +x). Beam theory: the part beyond
@@ -4007,6 +4068,7 @@ BENCHMARKS = {
     b.name: b
     for b in (
         Cantilever(),
+        CantileverBeam(),
         CantileverSections(),
         ConcentricCylinders(),
         ConcentricCylindersOuterSlave(),

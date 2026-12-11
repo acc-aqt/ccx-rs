@@ -84,6 +84,7 @@ PICTURES = {
 }
 
 SKIPPED = {
+    "cantilever_beam": "beam elements: the media show solid ones",
     "cantilever_circle": "NLGEOM on quadratic elements: render_roll_up_gif shows its steps instead",
     "cantilever_sections": "same model as cantilever (one extra print request)",
     "coupled_cantilever": "same model as cantilever (loaded through a reference node)",

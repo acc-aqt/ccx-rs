@@ -15,6 +15,10 @@ cantilever,C3D6,root_stress,2 4 8 16,70227,1.0,1.68,True,0.020476666666666612,0.
 cantilever,C3D6,tip_deflection,2 4 8 16,70227,2.0,1.94,True,-0.013253066406250133,0.01,False,0.0,0.00034,True,"linear wedges: constant strain in the bending plane locks in bending (shear locking); converges at the expected rate but reaches 1% only beyond n=16 (70k DOF, the finest linear level)"
 cantilever,C3D15,root_stress,1 2 4 8,46035,2.0,2.04,True,0.0004966666666665939,0.01,True,0.0,3.33e-05,True,
 cantilever,C3D15,tip_deflection,1 2 4 8,46035,3.0,3.92,True,-1.7382812499957753e-06,0.01,True,0.0,3.33e-05,True,
+cantilever_beam,B31,tip_deflection,2 4 8 16,486,,0.04,True,-0.003944570312499989,,True,0.0,2.04e-07,True,
+cantilever_beam,B31R,tip_deflection,2 4 8 16,486,,-0.04,True,7.0941505859375,,True,0.0,0.0536,True,
+cantilever_beam,B32,tip_deflection,1 2 4 8,486,,-2.28,True,0.0006393359374999965,,True,0.0,4.1e-05,True,
+cantilever_beam,B32R,tip_deflection,1 2 4 8,486,,-2.23,True,0.0006397460937500083,,True,0.0,4.1e-06,True,
 cantilever_circle,C3D20,mid_deflection_full,1 2 4,7263,,0.00,True,-0.0004969565528962977,0.01,True,0.0,0.197,True,
 cantilever_circle,C3D20,mid_deflection_half,1 2 4,7263,,exact,True,4.340490173838059e-08,0.01,True,0.0,0.197,True,
 cantilever_circle,C3D20,mid_deflection_quarter,1 2 4,7263,,0.01,True,0.000139898558055376,0.01,True,0.0,0.197,True,
