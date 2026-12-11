@@ -460,7 +460,7 @@ fn dofs_4_to_6_on_a_node_that_is_no_reference_node_of_a_kinematic_coupling_are_a
 }
 
 #[test]
-fn a_cylindrical_orientation_is_for_a_coupling_only() {
+fn a_cylindrical_orientation_is_not_for_a_solid_section() {
     let system = "*ORIENTATION,NAME=CYL,SYSTEM=CYLINDRICAL\n.5,.5,0,.5,.5,1\n";
     assert_check_passes("cylindrical_unused", &cube(system, ""));
     let section = "*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL,ORIENTATION=CYL\n";
@@ -468,7 +468,7 @@ fn a_cylindrical_orientation_is_for_a_coupling_only() {
         solve_text("material.inp", &cube(&format!("{system}{section}"), "")),
         &[
             "orientation CYL is cylindrical",
-            "supported for a *COUPLING only",
+            "supported for a *COUPLING and a *SHELL SECTION only",
             &format!("line {}", BEFORE_LINE + 2),
         ],
     );

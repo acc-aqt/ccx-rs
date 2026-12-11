@@ -20,6 +20,9 @@ const SMALLEST_NORMAL: f64 = 1e-10;
 /// (gen3dnor.f).
 const SHARED_NORMAL: f64 = 0.939693;
 
+/// Offsets that differ by less are the same (gen3dnor.f).
+const SAME_OFFSET: f64 = 1e-10;
+
 /// The axis whose projection would be the first one of a shell is normal to it if their dot
 /// product is larger: 0.1 degrees by the comment in ccx (gen3dfrom2d.f).
 const ALONG_NORMAL: f64 = 0.999_999_999_536;
@@ -29,6 +32,8 @@ const GLOBAL_AXES: Axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 /// The shells at a node that share its expanded nodes.
 pub(super) struct ShellGroup {
     places: Vec<Place>,
+    /// The vector from the original node to the middle of the shells.
+    to_middle: [f64; 3],
     /// The vector from the middle of the shells to their top.
     to_top: [f64; 3],
 }
@@ -40,11 +45,18 @@ impl ShellGroup {
             .iter()
             .map(|&place| unit_normal(model, node, place))
             .collect::<Result<Vec<_>>>()?;
-        let thickness = thickness_at(model, places[0]);
+        let section = |k: usize| {
+            let (index, _) = places[k];
+            let offset = model.structural_elements[&index].offset;
+            (thickness_at(model, places[k]), offset)
+        };
+        let (thickness, offset) = section(0);
         let shares = |k: usize| {
-            let difference = thickness_at(model, places[k]) - thickness;
+            let (other_thickness, other_offset) = section(k);
             k == 0
-                || dot(normals[k], normals[0]) > SHARED_NORMAL && difference.abs() < SAME_THICKNESS
+                || dot(normals[k], normals[0]) > SHARED_NORMAL
+                    && (other_thickness - thickness).abs() < SAME_THICKNESS
+                    && (other_offset - offset).abs() < SAME_OFFSET
         };
         let (members, others): (Vec<usize>, Vec<usize>) =
             (0..places.len()).partition(|&k| shares(k));
@@ -55,6 +67,7 @@ impl ShellGroup {
         let normal = normalized(sum).expect("the normals are less than 90 degrees apart");
         let group = Self {
             places: members.into_iter().map(|k| places[k]).collect(),
+            to_middle: normal.map(|x| -offset * thickness * x),
             to_top: normal.map(|x| 0.5 * thickness * x),
         };
         Ok((group, others.into_iter().map(|k| places[k]).collect()))
@@ -68,7 +81,8 @@ impl ShellGroup {
         expanded: &mut BTreeMap<Place, Layers>,
     ) {
         let at = model.node(node).expect("validated node");
-        let layers = add_layers(model, at, self.to_top);
+        let middle = std::array::from_fn(|i| at[i] + self.to_middle[i]);
+        let layers = add_layers(model, middle, self.to_top);
         expanded.extend(self.places.iter().map(|&place| (place, layers)));
     }
 }
@@ -88,7 +102,7 @@ pub(super) fn groups(model: &Model) -> Result<BTreeMap<NodeId, ShellGroup>> {
             let [first, other] = [places[0].0, index].map(|index| model.elements[index].id);
             return Err(Error::Model(format!(
                 "the shell elements {first} and {other} meet at node {node} at an angle of more \
-                 than 20 degrees or with different thicknesses: the knot that ccx makes there \
+                 than 20 degrees or with different thicknesses or offsets: the knot that ccx makes there \
                  is not supported"
             )));
         }
@@ -128,11 +142,13 @@ fn unit_normal(model: &Model, node: NodeId, (index, local): Place) -> Result<[f6
 pub fn add_shell_orientations(model: &mut Model) {
     let orientations: Vec<(usize, Orientation)> = shells(model)
         .filter_map(|(index, element)| {
-            let normal = element
-                .spec
-                .normal_at_origin(&original_coords(model, element));
-            let axes = axes_in_shell(normalized(normal)?, &GLOBAL_AXES)?;
-            let name = format!("_shell_{:010}", model.elements[index].id);
+            let origin = element.spec.at_origin(&original_coords(model, element));
+            let (name, axes) = match &element.orientation {
+                Some(given) => (given.name.as_str(), given.axes.axes_at(origin.position)),
+                None => ("", GLOBAL_AXES),
+            };
+            let axes = axes_in_shell(normalized(origin.normal)?, &axes)?;
+            let name = format!("{name}_shell_{:010}", model.elements[index].id);
             Some((index, Orientation { name, axes }))
         })
         .collect();
@@ -280,12 +296,19 @@ mod tests {
 
     /// Four nodes in the plane z=0, two more that the second element folds up by `rise`.
     fn read(element_type: &str, elements: &str, rise: f64, step: &str) -> Result<Deck, String> {
-        let deck = format!(
+        read_text(text(element_type, elements, rise, step))
+    }
+
+    fn text(element_type: &str, elements: &str, rise: f64, step: &str) -> String {
+        format!(
             "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n5,2,0,{rise}\n6,2,1,{rise}\n\
              *ELEMENT,TYPE={element_type},ELSET=EALL\n{elements}\
              *MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n\
              *SHELL SECTION,ELSET=EALL,MATERIAL=M\n0.5\n*STEP\n*STATIC\n{step}*END STEP\n"
-        );
+        )
+    }
+
+    fn read_text(deck: String) -> Result<Deck, String> {
         let source = DeckSource::in_memory([("job.inp", deck)]);
         read_deck(&source, "job.inp", &mut Vec::new()).map_err(|error| error.to_string())
     }
@@ -402,5 +425,76 @@ mod tests {
             assert!((row[0] - expected).abs() < 1e-15, "{:?}", orientation.axes);
         }
         assert_eq!(orientation.axes.map(|row| row[1]), [0.0, 1.0, 0.0]);
+    }
+
+    /// The axes, by columns, that the triangle 1-5-4 has with the orientation O of `card` on
+    /// its section. Its plane rises along x by one in two, its normal is (-1,0,2).
+    fn axes_with(card: &str) -> [[f64; 3]; 3] {
+        let deck = text("S3", "1,1,5,4\n", 1.0, "")
+            .replace("*SHELL SECTION", &format!("{card}*SHELL SECTION"))
+            .replace("MATERIAL=M\n0.5", "MATERIAL=M,ORIENTATION=O\n0.5");
+        let model = read_text(deck).unwrap().model;
+        let orientation = &model.orientations[model.elements[0].orientation.unwrap()];
+        assert_eq!(orientation.name, "O_shell_0000000001");
+        [0, 1, 2].map(|column| orientation.axes.map(|row| row[column]))
+    }
+
+    /// Checks the first axis against the direction `first`, the third one against the normal.
+    fn assert_axes(card: &str, first: [f64; 3]) {
+        let [x, y, z] = axes_with(card);
+        let unit = |v: [f64; 3]| {
+            let length = v.iter().map(|c| c * c).sum::<f64>().sqrt();
+            v.map(|c| c / length)
+        };
+        let normal = [-1.0, 0.0, 2.0];
+        let second = [-2.0 * first[1], 2.0 * first[0] + first[2], -first[1]];
+        for (actual, expected) in [(x, first), (y, second), (z, normal)] {
+            for (actual, expected) in actual.iter().zip(unit(expected)) {
+                assert!(
+                    (actual - expected).abs() < 1e-15,
+                    "{card}: {x:?} {y:?} {z:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_axis_of_an_orientation_is_projected_on_the_shell() {
+        // (0,1,1) less its part 2/5 (-1,0,2) along the normal.
+        assert_axes("*ORIENTATION,NAME=O\n0,1,1,1,0,0\n", [0.4, 1.0, 0.2]);
+    }
+
+    #[test]
+    fn the_third_axis_of_an_orientation_is_projected_if_the_first_is_along_the_normal() {
+        // (-1,0,2) x (0,1,0).
+        assert_axes("*ORIENTATION,NAME=O\n-1,0,2,0,1,0\n", [-2.0, 0.0, -1.0]);
+    }
+
+    #[test]
+    fn a_cylindrical_orientation_is_taken_at_the_origin_of_the_shell() {
+        // Radial at node 1 from an axis along z through (0,-3,0).
+        let card = "*ORIENTATION,NAME=O,SYSTEM=C\n0,-3,0,0,-3,1\n";
+        assert_axes(card, [0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn an_offset_moves_the_expanded_nodes_against_the_normal_by_parts_of_the_thickness() {
+        let with = |offset| format!("MATERIAL=M,OFFSET={offset}\n0.5");
+        let deck = text("S4R", TWO_S4R, 0.0, "").replace("MATERIAL=M\n0.5", &with(0.5));
+        let model = read_text(deck).unwrap().model;
+        let z = [7, 8, 9].map(|node| model.node(node).unwrap()[2]);
+        assert_eq!(z, [-0.5, -0.25, 0.0]);
+    }
+
+    #[test]
+    fn shells_with_different_offsets_at_a_node_need_a_knot() {
+        let section = "*SHELL SECTION,ELSET=EALL,MATERIAL=M\n0.5\n";
+        let other = "*ELSET,ELSET=ONE\n3\n*SHELL SECTION,ELSET=ONE,MATERIAL=M,OFFSET=0.1\n0.5\n";
+        let deck = text("S4R", TWO_S4R, 0.0, "").replace(section, &format!("{section}{other}"));
+        let error = read_text(deck).unwrap_err();
+        assert!(
+            error.contains("node 2") && error.contains("offsets"),
+            "{error}"
+        );
     }
 }

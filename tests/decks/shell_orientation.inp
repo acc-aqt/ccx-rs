@@ -1,0 +1,122 @@
+** Flat plates of an orthotropic material with an orientation that is turned into the shell:
+** one out of the plane of the plate, one turned about the normal, one with the first axis
+** along the normal of the plate, whose third axis is projected then, and none.
+*NODE, NSET=NALL
+1, 0, 0, 0
+2, 0.5, 0, 0
+3, 1, 0, 0
+4, 1.5, 0, 0
+5, 2, 0, 0
+6, 0, 0.25, 0
+8, 1, 0.25, 0
+10, 2, 0.25, 0
+11, 0, 0.5, 0
+12, 0.5, 0.5, 0
+13, 1, 0.5, 0
+14, 1.5, 0.5, 0
+15, 2, 0.5, 0
+16, 0, 0.75, 0
+18, 1, 0.75, 0
+20, 2, 0.75, 0
+21, 0, 1, 0
+22, 0.5, 1, 0
+23, 1, 1, 0
+24, 1.5, 1, 0
+25, 2, 1, 0
+101, 0, 0, 2
+102, 0.6666666667, 0, 2
+103, 1.333333333, 0, 2
+104, 2, 0, 2
+105, 0, 0.5, 2
+106, 0.6666666667, 0.5, 2
+107, 1.333333333, 0.5, 2
+108, 2, 0.5, 2
+109, 0, 1, 2
+110, 0.6666666667, 1, 2
+111, 1.333333333, 1, 2
+112, 2, 1, 2
+201, 0, 0, 4
+202, 0, 1, 4
+203, 0, 2, 4
+204, 0, 0, 4.5
+205, 0, 1, 4.5
+206, 0, 2, 4.5
+207, 0, 0, 5
+208, 0, 1, 5
+209, 0, 2, 5
+301, 0, 0, 6
+302, 1, 0, 6
+303, 2, 0, 6
+304, 0, 0.5, 6
+306, 2, 0.5, 6
+307, 0, 1, 6
+308, 1, 1, 6
+309, 2, 1, 6
+*ELEMENT, TYPE=S8R, ELSET=E1
+1, 1, 3, 13, 11, 2, 8, 12, 6
+2, 3, 5, 15, 13, 4, 10, 14, 8
+3, 11, 13, 23, 21, 12, 18, 22, 16
+4, 13, 15, 25, 23, 14, 20, 24, 18
+*ELEMENT, TYPE=S4, ELSET=E2
+5, 101, 102, 106, 105
+6, 102, 103, 107, 106
+7, 103, 104, 108, 107
+8, 105, 106, 110, 109
+9, 106, 107, 111, 110
+10, 107, 108, 112, 111
+*ELEMENT, TYPE=S6, ELSET=E3
+11, 201, 203, 209, 202, 206, 205
+12, 201, 209, 207, 205, 208, 204
+*ELEMENT, TYPE=S8, ELSET=E4
+13, 301, 303, 309, 307, 302, 306, 308, 304
+*ELSET, ELSET=EALL
+E1, E2, E3, E4
+*NSET, NSET=HELD
+1, 6, 11, 16, 21, 2, 12, 22, 101, 105,
+109, 102, 106, 110, 201, 204, 207, 202, 205, 208,
+301, 304, 307, 302, 308,
+*MATERIAL, NAME=PLY
+*ELASTIC, TYPE=ENGINEERING CONSTANTS
+130000., 9000., 8000., 0.3, 0.28, 0.4, 5000., 4500.,
+3500.
+*ORIENTATION, NAME=SKEW
+1., 0.5, 0.3, -0.5, 1., 0.2
+*ORIENTATION, NAME=TURNED
+1., 0., 0., 0., 1., 0.
+3, 30.
+*ORIENTATION, NAME=WALL
+1., 0., 0., 0., 1., 1.
+*SHELL SECTION, ELSET=E1, MATERIAL=PLY, ORIENTATION=SKEW
+0.1
+*SHELL SECTION, ELSET=E2, MATERIAL=PLY, ORIENTATION=TURNED
+0.1
+*SHELL SECTION, ELSET=E3, MATERIAL=PLY, ORIENTATION=WALL
+0.2
+*SHELL SECTION, ELSET=E4, MATERIAL=PLY
+0.2
+*BOUNDARY
+HELD, 1, 3
+*STEP
+*STATIC
+*CLOAD
+25, 1, 1.
+25, 2, 2.
+25, 3, 0.5
+112, 1, 1.
+112, 2, 2.
+112, 3, 0.5
+209, 1, 1.
+209, 2, 2.
+209, 3, 0.5
+309, 1, 1.
+309, 2, 2.
+309, 3, 0.5
+*NODE FILE
+U, RF
+*EL FILE
+S, E
+*NODE PRINT, NSET=NALL
+U, RF
+*EL PRINT, ELSET=EALL
+S, E
+*END STEP

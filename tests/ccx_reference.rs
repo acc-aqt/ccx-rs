@@ -1513,6 +1513,24 @@ fn shells_with_nodal_thickness_match_ccx() {
 }
 
 #[test]
+fn shells_with_an_orientation_match_ccx() {
+    common::assert_deck_matches_ccx("shell_orientation");
+    common::assert_deck_matches_ccx("shell_orientation_curved");
+}
+
+#[test]
+fn shells_with_an_offset_match_ccx() {
+    common::assert_deck_matches_ccx("shell_offset");
+    common::assert_deck_matches_ccx("shell_offset_output_2d");
+}
+
+#[test]
+fn pressure_on_shells_matches_ccx() {
+    common::assert_deck_matches_ccx("shell_pressure");
+    common::assert_deck_matches_ccx("shell_pressure_nlgeom");
+}
+
+#[test]
 fn shells_that_share_nodes_with_a_solid_match_ccx() {
     common::assert_deck_matches_ccx("shell_solid_output_2d");
     common::assert_deck_matches_ccx("shell_solid_output_3d");

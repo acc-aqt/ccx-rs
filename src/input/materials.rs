@@ -13,7 +13,8 @@ use crate::material::{self, Axes};
 use crate::model::{
     AnisotropicConstants, Creep, CylindricalOrientation, Elastic, ElementId, HardeningPoint,
     IsotropicElastic, LawDefinition, Material, Model, Norton, Orientation, OrthotropicPlastic,
-    Plastic, Procedure, RambergOsgood, Step, Transform, TransformKind, UserMaterial,
+    Plastic, Procedure, RambergOsgood, ShellOrientation, Step, Transform, TransformKind,
+    UserMaterial,
 };
 
 impl DeckReader {
@@ -405,7 +406,8 @@ impl DeckReader {
     /// `*ORIENTATION, NAME=, SYSTEM=R`: points a and b on local axes 1 and 2, or the name of a
     /// `*DISTRIBUTION` whose entries become orientations of this name; then an optional line
     /// `axis, angle` for an extra rotation about that local axis. With `SYSTEM=C`: the points
-    /// a and b on the axis of a cylindrical system, which only a `*COUPLING` may use.
+    /// a and b on the axis of a cylindrical system, which only a `*COUPLING` and a
+    /// `*SHELL SECTION` may use.
     pub(super) fn read_orientation(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["NAME", "SYSTEM", "DEFINITION"])?;
         let name = card.required_param("NAME")?.to_string();
@@ -504,7 +506,7 @@ impl DeckReader {
         {
             return Err(card.error(format!(
                 "orientation {name} is cylindrical (*ORIENTATION, SYSTEM=CYLINDRICAL), which \
-                 is supported for a *COUPLING only"
+                 is supported for a *COUPLING and a *SHELL SECTION only"
             )));
         }
         let orientation = match card.param("ORIENTATION") {
@@ -719,8 +721,21 @@ impl DeckReader {
     /// thickness. With `NODAL THICKNESS` ccx takes the next line as that data line whatever it
     /// is, and ignores it.
     pub(super) fn read_shell_section(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["ELSET", "MATERIAL", "OFFSET", "NODALTHICKNESS"])?;
-        check_zero_offset(card, "*SHELL SECTION")?;
+        card.check_params(&[
+            "ELSET",
+            "MATERIAL",
+            "ORIENTATION",
+            "OFFSET",
+            "NODALTHICKNESS",
+        ])?;
+        let offset = offset_param(card)?.unwrap_or(0.0);
+        let orientation = match card.param("ORIENTATION") {
+            None => None,
+            Some(name) => Some(ShellOrientation {
+                name: name.to_string(),
+                axes: self.named_axes(card, name, "a *SHELL SECTION")?,
+            }),
+        };
         let nodal_thickness = card.params.iter().any(|p| p.name == "NODALTHICKNESS");
         let material = self.section_material(card)?;
         let ids = self.section_elements(card)?;
@@ -748,6 +763,8 @@ impl DeckReader {
                 )));
             };
             element.thickness.fill(thickness);
+            element.offset = offset;
+            element.orientation = orientation.clone();
             match &nodal_thickness {
                 Some(card) => self.with_nodal_thickness.insert(index, Rc::clone(card)),
                 None => self.with_nodal_thickness.remove(&index),
@@ -777,13 +794,21 @@ impl DeckReader {
 /// Only zero is taken: ccx 2.24 ignores OFFSET= on `*SOLID SECTION` with a warning, and no
 /// deck checks another value on `*MEMBRANE SECTION`.
 fn check_zero_offset(card: &Card, name: &str) -> Result<()> {
+    match offset_param(card)? {
+        None | Some(0.0) => Ok(()),
+        Some(offset) => Err(card.error(format!("{name}: OFFSET={offset} is not zero"))),
+    }
+}
+
+/// `OFFSET=` of a section card.
+fn offset_param(card: &Card) -> Result<Option<f64>> {
     if !card.params.iter().any(|p| p.name == "OFFSET") {
-        return Ok(());
+        return Ok(None);
     }
     let text = card.param("OFFSET").unwrap_or_default();
-    match parse_fortran_real(text).filter(|_| !text.is_empty()) {
-        Some(0.0) => Ok(()),
-        Some(_) => Err(card.error(format!("{name}: OFFSET={text} is not zero"))),
+    let offset = parse_fortran_real(text).filter(|_| !text.is_empty());
+    match offset {
+        Some(_) => Ok(offset),
         None => Err(card.error(format!("OFFSET={text} is not a number"))),
     }
 }

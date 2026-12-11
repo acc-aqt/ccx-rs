@@ -616,7 +616,7 @@ simplebeampipe5	unsupported	unsupported keyword *BEAMSECTION
 slant	unsupported	unsupported keyword *INITIALCONDITIONS
 small_pressure_gradient	unsupported	unsupported keyword *FLUIDSECTION
 solidshell1	in-scope
-solidshell2	unsupported	*ERROR in model: the shell elements 1 and 5 meet at node 1 at an angle of more than 20 degrees or with different thicknesses: the knot that ccx makes there is not supported
+solidshell2	unsupported	*ERROR in model: the shell elements 1 and 5 meet at node 1 at an angle of more than 20 degrees or with different thicknesses or offsets: the knot that ccx makes there is not supported
 spring1	unsupported	unsupported keyword *SPRING
 spring2	unsupported	unsupported keyword *SPRING
 spring3	unsupported	unsupported keyword *SPRING

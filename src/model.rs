@@ -43,7 +43,19 @@ pub struct StructuralElement {
     pub nodes: Vec<NodeId>,
     /// The thickness at each original node; of a truss the side of its square cross-section.
     pub thickness: Vec<f64>,
+    /// `OFFSET=` of a shell: how far its middle lies from its original nodes against its normal,
+    /// in thicknesses.
+    pub offset: f64,
+    /// `ORIENTATION=` of a shell, from which the orientation of the element is made.
+    pub orientation: Option<ShellOrientation>,
     pub expanded: ExpandedNodes,
+}
+
+/// The `*ORIENTATION` that a `*SHELL SECTION` names.
+#[derive(Debug, Clone)]
+pub struct ShellOrientation {
+    pub name: String,
+    pub axes: Transform,
 }
 
 /// The expanded nodes of each original node of a structural element.
@@ -309,7 +321,7 @@ pub struct Orientation {
 }
 
 /// `*ORIENTATION, SYSTEM=CYLINDRICAL`: local 1 is radial, 2 tangential and 3 axial about the
-/// axis through the points a and b. Only a `*COUPLING` may use it.
+/// axis through the points a and b. Only a `*COUPLING` and a `*SHELL SECTION` may use it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CylindricalOrientation {
     pub name: String,
@@ -326,7 +338,7 @@ pub enum TransformKind {
 }
 
 /// `*TRANSFORM`: local nodal axes for SPCs, concentrated loads and nodal output. Also the
-/// local axes of a `*COUPLING` with an orientation.
+/// local axes of a `*COUPLING` or a `*SHELL SECTION` with an orientation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transform {
     pub kind: TransformKind,
