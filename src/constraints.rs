@@ -334,7 +334,9 @@ pub struct Equations {
     /// What each nonlinear MPC was violated by when it was linearised last (ccx `xbounact`
     /// of its extra node); zero before the first time.
     residuals: Vec<f64>,
-    /// Σ c·u of each MPC at the displacements u it was linearised at last; none before.
+    /// Σ c·u of each MPC at the displacements u it holds the changes from: those it was
+    /// linearised at last, or put on the constraints since ([`Equations::held_from`]); none
+    /// before.
     linearised_from: Vec<f64>,
 }
 
@@ -410,7 +412,8 @@ impl Equations {
     /// The MPCs cascaded ([`cascade`]), without those whose dependent DOF is `left_out`.
     ///
     /// ccx evaluates a linear MPC for the displacements and a nonlinear one for their
-    /// changes since its linearisation (resultsini.c). It carries what a nonlinear MPC was
+    /// changes since its linearisation, or since the displacements were last put on the
+    /// constraints (resultsini.c). It carries what a nonlinear MPC was
     /// violated by as a term on an extra node, which cascading puts into the linear MPCs
     /// that depend on it: those hold for the displacements with that constant, not with the
     /// one the nonlinear MPC has for the changes.
@@ -580,18 +583,30 @@ impl Equations {
             }
             equations.list[index] = equation;
         }
-        let at = |equation: &Equation| -> f64 {
-            let terms = equation.terms.iter();
-            terms
-                .map(|t| t.coefficient * displacements[t.node][t.dof - 1])
-                .sum()
-        };
-        equations.linearised_from = equations.list.iter().map(at).collect();
+        equations.linearised_from = (equations.list.iter())
+            .map(|equation| value_at(equation, displacements))
+            .collect();
         Ok(LinearisedMpcs {
             equations,
             discontinuous,
             restructured,
         })
+    }
+
+    /// The MPCs from `displacements` (by node id) on, where an iteration has put the
+    /// displacements on the constraints: every MPC holds the changes from there, each
+    /// nonlinear one with its residual taken up. ccx resultsini.c evaluates a nonlinear MPC
+    /// for the changes since the last displacements (`vold`), and not since it was
+    /// linearised. The two differ where linear and nonlinear MPCs depend on each other: a
+    /// linear MPC holds the displacements, so putting them on the constraints leaves the
+    /// nonlinear MPC violated as the cascaded constraints see it.
+    pub fn held_from(&mut self, displacements: &[[f64; 3]]) {
+        self.linearised_from = (self.list.iter())
+            .map(|equation| value_at(equation, displacements))
+            .collect();
+        for &(index, _) in &self.nonlinear {
+            self.list[index].constant = -self.linearised_from[index];
+        }
     }
 
     /// Gives every nonlinear MPC the internal force at its dependent DOF (`internal`, by
@@ -789,6 +804,14 @@ pub fn cascade(equations: &[Equation]) -> Result<Vec<Equation>> {
         }
     }
     Ok(equations)
+}
+
+/// Σ c·u of the terms of `equation` at `displacements` (by node id).
+fn value_at(equation: &Equation, displacements: &[[f64; 3]]) -> f64 {
+    let terms = equation.terms.iter();
+    terms
+        .map(|t| t.coefficient * displacements[t.node][t.dof - 1])
+        .sum()
 }
 
 /// `equation` with its term at `position` replaced by that DOF's expression from `source`
@@ -1155,6 +1178,52 @@ mod tests {
         let u1 = map.displacement(1, 0, &s);
         assert_close(map.displacement(2, 0, &s), u1 + 0.15);
         assert_close(map.displacement(3, 0, &s), u1 + 0.25);
+    }
+
+    #[test]
+    fn a_nonlinear_mpc_cascaded_with_a_linear_one_holds_the_changes_from_the_displacements_kept() {
+        let model = tetrahedron();
+        // The linear u3 = u4 − u2 with u4 held at 0, and a nonlinear MPC on u2 with a term
+        // on u3: each has the dependent DOF of the other.
+        let mut equations = equations(
+            &model,
+            &[&[term(3, 1, 1.0), term(2, 1, 1.0), term(4, 1, -1.0)]],
+        );
+        let at_input = Equation::homogeneous(vec![term(2, 1, 1.0), term(1, 1, -1.0)]);
+        let linearised = |_: &[[f64; 3]]| nonlinear::Linearisation {
+            terms: vec![term(2, 1, -2.0), term(1, 1, 2.0), term(3, 1, 1.0)],
+            residual: 0.5,
+        };
+        let pushed = equations.push_nonlinear(at_input, NonlinearMpc::Given(linearised));
+        pushed.unwrap();
+        let mut step = Step::default();
+        step.prescribed_displacements.insert((4, 1), 0.0);
+        let mut reached = vec![[0.0; 3]; model.nodes.len()];
+        (reached[1][0], reached[2][0]) = (0.2, 0.1);
+        let mut equations = equations
+            .linearised_at(&model, &reached, &step, StepPoint::END)
+            .unwrap()
+            .equations;
+        let map = DofMap::new(&model, &equations, &step).unwrap();
+        let mut kept = map.displacements(&map.free_values(&reached), model.nodes.len());
+        // ccx keeps another value on a DOF that is not an unknown, as the mean over the
+        // thickness on an original node (map3dto1d2d_v.f).
+        let held = 0.03;
+        kept[4][0] = held;
+
+        equations.held_from(&kept);
+
+        // ccx resultsini.c takes the changes since the displacements it keeps for the
+        // nonlinear MPC, the linear one substituted for the changes too:
+        // −2·Δu2 + 2·Δu1 + Δu3 = 0 with Δu3 = Δu4 − Δu2, where Δu4 = −0.03.
+        let map = DofMap::new(&model, &equations, &step).unwrap();
+        let s = solution(&map);
+        let u1 = map.displacement(1, 0, &s);
+        let changes = 2.0 * (u1 - kept[1][0]) - held;
+        assert_close(map.displacement(2, 0, &s), kept[2][0] + changes / 3.0);
+        // The linear MPC holds the displacements, with the nonlinear one there and its
+        // residual: −2·u2 + 2·u1 + u3 + 0.5 = 0 with u3 = −u2.
+        assert_close(map.displacement(3, 0, &s), -(2.0 * u1 + 0.5) / 3.0);
     }
 
     #[test]
