@@ -21,7 +21,7 @@ use crate::constraints::Equations;
 use crate::elements::{Family, StructuralSpec};
 use crate::error::{Error, Result};
 use crate::model::{
-    Dof, Element, Equation, EquationTerm, ExpandedNodes, Layers, Model, NodeId, Step,
+    Dof, Element, ElementId, Equation, EquationTerm, ExpandedNodes, Layers, Model, NodeId, Step,
     StructuralElement,
 };
 use beam::BeamGroup;
@@ -61,7 +61,7 @@ pub fn expand(
     tie_original_nodes(model, equations, steps)?;
     membrane::tie_middles(model, equations, steps)?;
     shell::tie_original_nodes(model, equations, &knots, steps)?;
-    beam::tie_original_nodes(model, equations, steps)?;
+    beam::tie_original_nodes(model, equations, &knots, steps)?;
     truss::tie_corners(model, equations, &sections)?;
     hold_middles_in_plane(model, steps);
     Ok(warnings)
@@ -151,12 +151,14 @@ fn check_families(model: &Model) -> Result<()> {
 }
 
 /// Whether elements of the two families may share an original node. Of different families
-/// they have expanded nodes of their own there (gen3dnor.f).
+/// they have expanded nodes of their own there (gen3dnor.f), tied by a knot where a shell or
+/// beam is one of them.
 fn may_meet(a: Family, b: Family) -> bool {
     use Family::*;
     match (a, b) {
         (PlaneStrain, PlaneStrain) | (Membrane, Membrane) => true,
         (Shell, Shell) | (Beam, Beam) | (Truss, Truss) => true,
+        (Shell | Truss, Beam) | (Beam, Shell | Truss) => true,
         (PlaneStress | Axisymmetric, PlaneStress | Axisymmetric) => true,
         (PlaneStrain, PlaneStress | Axisymmetric) => false,
         (PlaneStress | Axisymmetric, PlaneStrain) => false,
@@ -176,14 +178,16 @@ struct Joint {
 /// highest id of the deck on, also where no solid uses the middle one (gen3dnor.f). 2D
 /// elements that differ at a node get their own, the highest element first; the others share
 /// them. Membranes do not: at a node of several membranes each one has its own, by ascending
-/// element id. So does each truss, after the 2D elements. Shells share them, or each group of
-/// them has its own and a knot follows. Beams share them. Returns the joints and the knots.
+/// element id. Shells share them, or each group of them has its own. Beams share eight, or
+/// each group of them has its own; each truss has its own, in one order with the beams. Where
+/// shells or beams have more than one group, or meet a truss, a knot follows. Returns the
+/// joints and the knots.
 fn number_expanded_nodes(
     model: &mut Model,
     membranes: &BTreeMap<NodeId, Vec<MembranePlace>>,
     shells: &BTreeMap<NodeId, Vec<ShellGroup>>,
     sections: &BTreeMap<NodeId, Vec<CrossSection>>,
-    beams: &BTreeMap<NodeId, BeamGroup>,
+    beams: &BTreeMap<NodeId, Vec<BeamGroup>>,
 ) -> (Vec<Joint>, Knots) {
     let places = places_2d(model);
     let mut layers: BTreeMap<Place, Layers> = BTreeMap::new();
@@ -197,10 +201,8 @@ fn number_expanded_nodes(
             middles = add_2d_nodes(model, node, places, &mut layers);
         }
         let sections = sections.get(&node).map_or(&[][..], Vec::as_slice);
-        for section in sections {
-            section_nodes.insert(section.place, section.add_nodes(model));
-        }
-        if middles.len() + sections.len() > 1 {
+        let beams = beams.get(&node).map_or(&[][..], Vec::as_slice);
+        if beams.is_empty() && middles.len() + sections.len() > 1 {
             joints.push(Joint {
                 original: node,
                 middles,
@@ -209,18 +211,30 @@ fn number_expanded_nodes(
         if let Some(places) = membranes.get(&node) {
             membrane::add_nodes(model, node, places, &mut layers);
         }
-        if let Some(groups) = shells.get(&node) {
-            let made = groups
-                .iter()
-                .flat_map(|group| group.add_nodes(model, node, most_layers, &mut layers))
-                .collect();
-            if groups.len() > 1 {
-                let line = shell::common_normal(groups);
-                knots.insert(node, Knot::add_nodes(model, node, made, line));
+        let shells = shells.get(&node).map_or(&[][..], Vec::as_slice);
+        let mut tied: Vec<NodeId> = shells
+            .iter()
+            .flat_map(|group| group.add_nodes(model, node, most_layers, &mut layers))
+            .collect();
+        for piece in in_beam_order(beams, sections) {
+            match piece {
+                BeamPiece::Beams(group) => {
+                    tied.extend(group.add_nodes(model, node, &mut section_nodes));
+                }
+                BeamPiece::Truss(section) => {
+                    section_nodes.insert(section.place, section.add_nodes(model));
+                }
             }
         }
-        if let Some(group) = beams.get(&node) {
-            group.add_nodes(model, node, &mut section_nodes);
+        let groups = shells.len() + beams.len() + sections.len();
+        if !(shells.is_empty() && beams.is_empty()) && groups > 1 {
+            let line = if beams.is_empty() {
+                shell::common_normal(shells)
+            } else {
+                None
+            };
+            let with_beams = !beams.is_empty();
+            knots.insert(node, Knot::add_nodes(model, node, tied, line, with_beams));
         }
     }
     for (&index, element) in &mut model.structural_elements {
@@ -237,6 +251,30 @@ fn number_expanded_nodes(
         };
     }
     (joints, knots)
+}
+
+/// A group of beams or a truss at a node.
+enum BeamPiece<'a> {
+    Beams(&'a BeamGroup),
+    Truss(&'a CrossSection),
+}
+
+/// The groups of beams and the trusses at a node in the order of their expanded nodes: the
+/// groups whose second direction `*NORMAL` gives first, then by ascending element id of the
+/// truss or the reference of the group (gen3dnor.f).
+fn in_beam_order<'a>(beams: &'a [BeamGroup], sections: &'a [CrossSection]) -> Vec<BeamPiece<'a>> {
+    let (given, others): (Vec<&BeamGroup>, Vec<&BeamGroup>) =
+        beams.iter().partition(|group| group.given);
+    let mut by_id: Vec<(ElementId, BeamPiece)> = others
+        .into_iter()
+        .map(|group| (group.reference, BeamPiece::Beams(group)))
+        .chain(sections.iter().map(|s| (s.element, BeamPiece::Truss(s))))
+        .collect();
+    by_id.sort_by_key(|&(id, _)| id);
+    let given = given.into_iter().map(BeamPiece::Beams);
+    given
+        .chain(by_id.into_iter().map(|(_, piece)| piece))
+        .collect()
 }
 
 /// Makes the expanded nodes of the 2D elements at `node`, whose places there are `places`.
@@ -759,6 +797,69 @@ mod tests {
                 4, 20, 21, 5, 7, 23, 22, 6, 12, 24, 13, 8, 15, 26, 14, 10, 11, 27, 25, 9
             ]
         );
+    }
+
+    /// The number of terms of each MPC of a deck that stands alone, as read: a knot of
+    /// beams has six where it stretches alike in all directions (ccx KNOT1), seven where it
+    /// stretches in a plane (KNOT2).
+    fn term_counts(deck: String) -> Vec<usize> {
+        let source = DeckSource::in_memory([("job.inp", deck)]);
+        let deck = read_deck(&source, "job.inp", &mut Vec::new()).unwrap();
+        let equations = deck.equations.as_slice().iter();
+        equations.map(|equation| equation.terms.len()).collect()
+    }
+
+    /// Two B31 elements along z of different sections, which meet at z = `joint`.
+    fn joined_beams(joint: f64) -> String {
+        let [a, b, c] = [joint - 5.0, joint, joint + 5.0];
+        format!(
+            "*NODE\n1,0,0,{a}\n2,0,0,{b}\n3,0,0,{c}\n*ELEMENT,TYPE=B31,ELSET=E1\n1,1,2\n\
+             *ELEMENT,TYPE=B31,ELSET=E2\n2,2,3\n*MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n\
+             *BEAM SECTION,ELSET=E1,MATERIAL=M,SECTION=RECT\n0.5,0.25\n1.,0.,0.\n\
+             *BEAM SECTION,ELSET=E2,MATERIAL=M,SECTION=RECT\n0.4,0.2\n1.,0.,0.\n\
+             *STEP\n*STATIC\n*END STEP\n"
+        )
+    }
+
+    #[test]
+    fn a_knot_of_beams_stretches_in_a_plane_where_all_its_nodes_lie_in_one() {
+        // Two groups of eight expanded nodes, each tied in three directions. As in ccx 2.24
+        // the four unused nodes of each B31 section lie at the origin and count: with the
+        // joint at z = 0 all lie in its plane, at z = 5 they do not.
+        assert_eq!(term_counts(joined_beams(0.0)), [7; 2 * 8 * 3]);
+        assert_eq!(term_counts(joined_beams(5.0)), [6; 2 * 8 * 3]);
+        // Quadratic beams have no nodes at the origin.
+        let quadratic = joined_beams(5.0)
+            .replace(
+                "1,0,0,0\n2,0,0,5\n3,0,0,10\n",
+                "1,0,0,0\n2,0,0,5\n3,0,0,10\n4,0,0,2.5\n5,0,0,7.5\n",
+            )
+            .replace("1,1,2\n", "1,1,4,2\n")
+            .replace("2,2,3\n", "2,2,5,3\n")
+            .replace("B31", "B32");
+        assert_eq!(term_counts(quadratic), [7; 2 * 8 * 3]);
+    }
+
+    #[test]
+    fn the_knots_of_suite_decks_b31nodthi_and_disconnect_stretch_alike_in_all_directions() {
+        // In b31nodthi B31 elements of different thickness meet at node 10 at z = 9, in
+        // disconnect B31 elements and a truss at node 4, all in the plane z = 0, which holds
+        // the origin but not the unused nodes of the sections: both are KNOT1 in ccx 2.24.
+        let read = |name: &str| {
+            let path = format!(
+                "{}/tests/suite/decks/{name}/{name}.inp",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            std::fs::read_to_string(path).unwrap()
+        };
+        let knots = |counts: Vec<usize>| -> Vec<usize> {
+            counts
+                .into_iter()
+                .filter(|count| (6..=7).contains(count))
+                .collect()
+        };
+        assert_eq!(knots(term_counts(read("b31nodthi"))), [6; 2 * 8 * 3]);
+        assert_eq!(knots(term_counts(read("disconnect"))), [6; 8 * 3]);
     }
 
     #[test]

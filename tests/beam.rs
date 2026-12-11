@@ -236,24 +236,10 @@ fn pipes_and_boxes_on_other_beams_than_b32r_are_an_error() {
 }
 
 #[test]
-fn what_beam_sections_do_not_support_is_an_error() {
-    for (from, to, needle) in [
-        ("SECTION=RECT", "SECTION=RECT,OFFSET1=0.5", "OFFSET1"),
-        (
-            "SECTION=RECT",
-            "SECTION=RECT,NODAL THICKNESS",
-            "NODALTHICKNESS",
-        ),
-    ] {
-        let deck = cantilever("B32", &rectangle().replace(from, to), "");
-        assert_rejected(&deck, &["line", needle]);
-    }
-}
-
-#[test]
-fn beams_that_meet_at_an_angle_are_an_error() {
-    let deck = cantilever("B31", &rectangle(), "").replace("9,4,0,0", "9,3.5,1,0");
-    assert_rejected(&deck, &["beam elements", "node 8", "knot"]);
+fn nodal_thickness_on_a_pipe_or_box_is_an_error() {
+    let section = rectangle().replace("SECTION=RECT", "SECTION=PIPE,NODAL THICKNESS");
+    let deck = cantilever("B32R", &section, "");
+    assert_rejected(&deck, &["line", "NODAL THICKNESS", "PIPE"]);
 }
 
 #[test]

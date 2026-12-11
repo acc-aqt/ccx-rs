@@ -17,7 +17,7 @@ mod tie;
 pub(crate) use coupling::{KinematicCard, couple_kinematically};
 pub(crate) use distance::limit_distance;
 pub(crate) use distributing::distribute_over_surface;
-pub(crate) use knot::{KnotNodes, tie_to_knot};
+pub(crate) use knot::{KnotNodes, Stretch, tie_to_knot};
 pub(crate) use mean_displacement::couple_mean_displacement;
 pub(crate) use mean_rotation::{fix_mean_rotation, fix_section_rotation};
 pub(crate) use pretension::cut_along;
@@ -91,12 +91,9 @@ impl DofMap {
     pub fn new(model: &Model, equations: &Equations, step: &Step) -> Result<Self> {
         let spcs = SpcSet::new(model, equations, step)?;
         let node_count = model.nodes.len() + spcs.hidden_nodes;
-        let mut equations = spcs.equations.list;
-        equations.retain(|equation| {
-            let EquationTerm { node, dof, .. } = *equation.dependent();
-            !step.later_mpcs.contains(&(node, dof))
-        });
-        let equations = cascade(&equations)?;
+        let equations = spcs
+            .equations
+            .cascaded(|&(node, dof)| step.later_mpcs.contains(&(node, dof)))?;
         let mut in_element = vec![false; node_count];
         for element in &model.elements {
             for &node in &element.nodes {
@@ -337,6 +334,8 @@ pub struct Equations {
     /// What each nonlinear MPC was violated by when it was linearised last (ccx `xbounact`
     /// of its extra node); zero before the first time.
     residuals: Vec<f64>,
+    /// Σ c·u of each MPC at the displacements u it was linearised at last; none before.
+    linearised_from: Vec<f64>,
 }
 
 impl Equations {
@@ -406,6 +405,47 @@ impl Equations {
         };
         let linearisation = mpc.linearised(model, &at_rest, before)?;
         self.push_nonlinear(linearisation.equation(&at_rest), mpc)
+    }
+
+    /// The MPCs cascaded ([`cascade`]), without those whose dependent DOF is `left_out`.
+    ///
+    /// ccx evaluates a linear MPC for the displacements and a nonlinear one for their
+    /// changes since its linearisation (resultsini.c). It carries what a nonlinear MPC was
+    /// violated by as a term on an extra node, which cascading puts into the linear MPCs
+    /// that depend on it: those hold for the displacements with that constant, not with the
+    /// one the nonlinear MPC has for the changes.
+    fn cascaded(&self, left_out: impl Fn(&(NodeId, Dof)) -> bool) -> Result<Vec<Equation>> {
+        let kept = |equation: &&Equation| {
+            let dependent = equation.dependent();
+            !left_out(&(dependent.node, dependent.dof))
+        };
+        if !self.nonlinear_depend() {
+            let list: Vec<Equation> = self.list.iter().filter(kept).cloned().collect();
+            return cascade(&list);
+        }
+        let mut for_displacements = self.list.clone();
+        let mut for_changes = self.list.clone();
+        let mut linear = vec![true; self.list.len()];
+        for (index, at) in self.linearised_from.iter().enumerate() {
+            for_changes[index].constant = -at;
+        }
+        for (&(index, _), &residual) in self.nonlinear.iter().zip(&self.residuals) {
+            for_displacements[index].constant = residual;
+            for_changes[index].constant = self.list[index].constant;
+            linear[index] = false;
+        }
+        let kept_only = |list: Vec<Equation>| -> Vec<Equation> {
+            list.into_iter().filter(|e| kept(&e)).collect()
+        };
+        let mut cascaded = cascade(&kept_only(for_displacements))?;
+        let for_changes = cascade(&kept_only(for_changes))?;
+        let linear = (self.list.iter().zip(linear)).filter(|(e, _)| kept(e));
+        for ((equation, changes), (_, linear)) in cascaded.iter_mut().zip(for_changes).zip(linear) {
+            if !linear {
+                equation.constant = changes.constant;
+            }
+        }
+        Ok(cascaded)
     }
 
     /// What each nonlinear MPC was violated by when it was linearised last, in their order.
@@ -505,6 +545,7 @@ impl Equations {
     ) -> Result<LinearisedMpcs> {
         let mut equations = self.clone();
         let mut discontinuous = false;
+        let mut restructured = false;
         let dof_of = |equation: &Equation| (equation.dependent().node, equation.dependent().dof);
         for (slot, (index, mpc)) in self.nonlinear.iter().enumerate() {
             let index = *index;
@@ -521,6 +562,7 @@ impl Equations {
             let linearisation =
                 (mpc.linearised(model, displacements, before)).map_err(Error::Model)?;
             discontinuous |= mpc.switched();
+            restructured |= mpc.restructures();
             equations.nonlinear[slot].1 = mpc;
             equations.residuals[slot] = linearisation.residual;
             let equation = linearisation.equation(displacements);
@@ -538,9 +580,17 @@ impl Equations {
             }
             equations.list[index] = equation;
         }
+        let at = |equation: &Equation| -> f64 {
+            let terms = equation.terms.iter();
+            terms
+                .map(|t| t.coefficient * displacements[t.node][t.dof - 1])
+                .sum()
+        };
+        equations.linearised_from = equations.list.iter().map(at).collect();
         Ok(LinearisedMpcs {
             equations,
             discontinuous,
+            restructured,
         })
     }
 
@@ -609,6 +659,9 @@ pub struct LinearisedMpcs {
     /// Whether an MPC changed what it constrains (ccx `idiscon`): the increment that starts
     /// here does not continue the one before.
     pub discontinuous: bool,
+    /// Whether an MPC has ccx make the system anew (`icascade` 1), which puts the
+    /// displacements on the constraints as they are linearised now.
+    pub restructured: bool,
 }
 
 /// The step's SPCs with those on transformed nodes rewritten as in ccx bounadd.f: an SPC
@@ -1079,6 +1132,29 @@ mod tests {
             map.displacement(2, 0, &s),
             map.displacement(1, 0, &s) + 0.15,
         );
+    }
+
+    #[test]
+    fn a_linear_mpc_on_the_dependent_dof_of_a_linearised_one_holds_for_the_displacements() {
+        let model = tetrahedron();
+        let mut equations = with_a_nonlinear_mpc(&model);
+        equations
+            .add(&model, &[term(3, 1, 1.0), term(2, 1, -1.0)])
+            .unwrap();
+        let mut reached = vec![[0.0; 3]; model.nodes.len()];
+        (reached[1][0], reached[2][0]) = (0.2, 0.1);
+
+        let linearised = equations
+            .linearised_at(&model, &reached, &Step::default(), StepPoint::END)
+            .unwrap();
+
+        // The nonlinear MPC holds for the changes: u2 = u1 + 0.15. ccx (resultsini.c) takes
+        // the linear u3 = u2, with it substituted, for the displacements: 0.5 + 2·u1 − 2·u3 = 0.
+        let map = DofMap::new(&model, &linearised.equations, &Step::default()).unwrap();
+        let s = solution(&map);
+        let u1 = map.displacement(1, 0, &s);
+        assert_close(map.displacement(2, 0, &s), u1 + 0.15);
+        assert_close(map.displacement(3, 0, &s), u1 + 0.25);
     }
 
     #[test]
