@@ -1538,6 +1538,11 @@ fn composite_shells_match_ccx() {
 }
 
 #[test]
+fn gravity_on_shells_matches_ccx() {
+    common::assert_deck_matches_ccx("shell_gravity");
+}
+
+#[test]
 fn pressure_on_shells_matches_ccx() {
     common::assert_deck_matches_ccx("shell_pressure");
     common::assert_deck_matches_ccx("shell_pressure_nlgeom");

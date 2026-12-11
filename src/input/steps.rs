@@ -215,7 +215,7 @@ impl DeckReader {
                 gravity.push(Gravity {
                     target: data.field(0).to_string(),
                     direction,
-                    elements: self.target_elements(data)?,
+                    elements: self.gravity_elements(data)?,
                     magnitude: data.real(2)?,
                 });
                 continue;
@@ -562,6 +562,18 @@ impl DeckReader {
     fn is_shell(&self, id: ElementId) -> bool {
         let element = self.model.structural_element(id);
         element.is_some_and(|element| element.spec.family == Family::Shell)
+    }
+
+    /// Field 1 of a GRAV line, which must not name structural elements other than shells.
+    fn gravity_elements(&self, data: &DataLine) -> Result<Vec<ElementId>> {
+        let ids = self.any_target_elements(data)?;
+        let others: Vec<ElementId> = ids
+            .iter()
+            .copied()
+            .filter(|&id| !self.is_shell(id))
+            .collect();
+        self.check_all_solid(data, &others)?;
+        Ok(ids)
     }
 
     /// Field 1 of a CENTRIF line, which must not name structural elements other than
