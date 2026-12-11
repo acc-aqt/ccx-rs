@@ -84,9 +84,15 @@ ALL_STYLES = ELEMENT_STYLE | {
     "CPS8": ELEMENT_STYLE["C3D20"],
     "CPS8R": ELEMENT_STYLE["C3D20R"],
     "CPS6": ELEMENT_STYLE["C3D10"],
+    "CAX4": ELEMENT_STYLE["C3D8"],
+    "CAX4R": ELEMENT_STYLE["C3D8R"],
+    "CAX3": ELEMENT_STYLE["C3D4"],
+    "CAX8": ELEMENT_STYLE["C3D20"],
+    "CAX8R": ELEMENT_STYLE["C3D20R"],
+    "CAX6": ELEMENT_STYLE["C3D10"],
 }
-LINEAR = ["C3D8", "C3D8R", "C3D4", "C3D6", "CPS4", "CPS4R", "CPS3"]
-QUADRATIC = ["C3D20", "C3D20R", "C3D10", "C3D15", "CPS8", "CPS8R", "CPS6"]
+LINEAR = ["C3D8", "C3D8R", "C3D4", "C3D6", "CPS4", "CPS4R", "CPS3", "CAX4", "CAX4R", "CAX3"]
+QUADRATIC = ["C3D20", "C3D20R", "C3D10", "C3D15", "CPS8", "CPS8R", "CPS6", "CAX8", "CAX8R", "CAX6"]
 SOLVER_STYLE = {"ccx": (SLOTS[0], "o", "ccx 2.24"), "ccx-rs": (SLOTS[1], "s", "ccx-rs")}
 
 # ---------------------------------------------------------------- inputs
