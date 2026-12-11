@@ -418,7 +418,14 @@ impl FrdWriter {
 /// with `OUTPUT=3D` those of its solid.
 fn file_element(model: &Model, index: usize) -> (u8, Vec<NodeId>) {
     match model.structural_elements.get(&index) {
-        Some(element) if !model.expanded_output => (element.spec.frd_code, element.nodes.clone()),
+        Some(element) if !model.expanded_output => {
+            let mut nodes = element.nodes.clone();
+            if element.spec.truss() {
+                // The middle node of a T3D3 element comes last (frd.c).
+                nodes[1..].reverse();
+            }
+            (element.spec.frd_code, nodes)
+        }
         _ => {
             let element = &model.elements[index];
             let spec = element.kind.spec();

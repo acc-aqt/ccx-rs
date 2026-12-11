@@ -24,7 +24,7 @@ impl StructuralSpec {
     }
 
     /// The first three letters of the label (ccx's lakon(1:3)): CPE for plane strain, CPS for
-    /// plane stress, M3D for a membrane.
+    /// plane stress, M3D for a membrane, T2D or T3D for a truss.
     pub fn family(&self) -> &'static str {
         &self.label[..3]
     }
@@ -35,6 +35,10 @@ impl StructuralSpec {
 
     pub fn membrane(&self) -> bool {
         self.family() == "M3D"
+    }
+
+    pub fn truss(&self) -> bool {
+        self.label.starts_with('T')
     }
 
     pub fn quadratic(&self) -> bool {
@@ -84,8 +88,8 @@ const fn spec(
     }
 }
 
-/// Every supported structural element type (ccx gen3dfrom2d.f).
-pub static STRUCTURAL_SPECS: [StructuralSpec; 18] = [
+/// Every supported structural element type (ccx gen3dfrom2d.f, gen3dfrom1d.f).
+pub static STRUCTURAL_SPECS: [StructuralSpec; 21] = [
     spec("CPE3", 3, 3, ElementType::C3D6, 7),
     spec("CPE4", 4, 4, ElementType::C3D8, 9),
     spec("CPE4R", 4, 4, ElementType::C3D8R, 9),
@@ -104,4 +108,7 @@ pub static STRUCTURAL_SPECS: [StructuralSpec; 18] = [
     spec("M3D6", 6, 3, ElementType::C3D15, 8),
     spec("M3D8", 8, 4, ElementType::C3D20, 10),
     spec("M3D8R", 8, 4, ElementType::C3D20R, 10),
+    spec("T2D2", 2, 2, ElementType::C3D8I, 11),
+    spec("T3D2", 2, 2, ElementType::C3D8I, 11),
+    spec("T3D3", 3, 2, ElementType::C3D20, 12),
 ];

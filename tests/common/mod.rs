@@ -163,7 +163,7 @@ fn copy_dir(from: &Path, to: &Path) {
 /// Hand-written decks whose ccx 2.24 reference output is stored before ccx-rs supports them:
 /// one for each structural element type of #194 no target deck uses. The ticket that brings a
 /// type into scope takes its deck off the list.
-pub const DECKS_AHEAD_OF_SCOPE: [&str; 4] = ["cax3", "cax4", "cax4r", "t3d3"];
+pub const DECKS_AHEAD_OF_SCOPE: [&str; 3] = ["cax3", "cax4", "cax4r"];
 
 /// Runs `tests/decks/<name>.inp` and compares its .dat and .frd against
 /// `tests/reference/<name>.{dat,frd}` (ccx 2.24 output) with the spec's accuracy gate.
