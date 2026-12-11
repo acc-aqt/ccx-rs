@@ -1355,8 +1355,31 @@ fn cpe3() {
 }
 
 #[test]
+fn cpe4r() {
+    common::assert_deck_matches_ccx("cpe4r");
+}
+
+#[test]
+fn cpe6() {
+    common::assert_deck_matches_ccx("cpe6");
+}
+
+#[test]
 fn cpe8r() {
     common::assert_deck_matches_ccx("cpe8r");
+}
+
+#[test]
+fn plane_elements_and_a_solid_are_written_with_their_original_nodes_like_ccx() {
+    common::assert_deck_matches_ccx("output_2d");
+}
+
+#[test]
+fn an_unconverged_step_is_written_on_the_original_nodes_like_ccx() {
+    common::assert_failing_deck_matches_ccx(
+        "output_2d_fails",
+        &["*ERROR in step 1, increment 1: the increment diverged"],
+    );
 }
 
 /// Hand-written decks whose reference output is stored ahead of scope: the gate's readers

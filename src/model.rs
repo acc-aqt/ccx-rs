@@ -322,6 +322,9 @@ pub struct Model {
     pub elements: Vec<Element>,
     /// The deck's structural elements by their index in `elements`.
     pub structural_elements: BTreeMap<usize, StructuralElement>,
+    /// `OUTPUT=3D`: the `.frd` file shows the solids and expanded nodes of the structural
+    /// elements, not the elements on their original nodes (`OUTPUT=2D`).
+    pub expanded_output: bool,
     pub element_index: HashMap<ElementId, usize>,
     /// The `DCOUP3D` elements by their reference node, which is all they are: they have no
     /// stiffness and no output, so they are kept out of `elements`.

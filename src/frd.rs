@@ -7,8 +7,9 @@ use crate::analysis::{ContactElementResult, IntegrationPointResult, StepResult};
 use crate::contact;
 use crate::elements;
 use crate::error_estimator;
+use crate::expansion::take_mean_over_thickness;
 use crate::material;
-use crate::model::{Element, Model, Step, to_local};
+use crate::model::{Element, Model, NodeId, Step, to_local};
 
 /// The `.frd` file being built: header and mesh first, then per-step result blocks.
 pub struct FrdWriter {
@@ -28,8 +29,9 @@ pub struct FrdWriter {
 impl FrdWriter {
     pub fn new(model: &Model, heading: &[String]) -> Self {
         let mut used = vec![false; model.nodes.len()];
-        for element in &model.elements {
-            for &node in element.mesh_nodes() {
+        for index in 0..model.elements.len() {
+            let (_, nodes) = file_element(model, index);
+            for node in nodes {
                 used[node] = true;
             }
         }
@@ -199,23 +201,19 @@ impl FrdWriter {
 
     /// Elements in ascending number, as ccx stores them by number.
     fn write_elements(&mut self, model: &Model) {
-        let mut elements: Vec<_> = model.elements.iter().collect();
-        elements.sort_by_key(|e| e.id);
+        let mut order: Vec<usize> = (0..model.elements.len()).collect();
+        order.sort_by_key(|&index| model.elements[index].id);
         let out = &mut self.out;
-        writeln!(out, "    3C{:>30}{:>38}", elements.len(), 1).unwrap();
-        for element in elements {
-            let spec = element.kind.spec();
+        writeln!(out, "    3C{:>30}{:>38}", order.len(), 1).unwrap();
+        for index in order {
+            let element = &model.elements[index];
+            let (code, nodes) = file_element(model, index);
             let material = element.material.expect("validated section") + 1;
-            writeln!(
-                out,
-                " -1{:>10}{:>5}{:>5}{material:>5}",
-                element.id, spec.frd_code, 0
-            )
-            .unwrap();
-            for line in spec.frd_node_order.chunks(10) {
+            writeln!(out, " -1{:>10}{:>5}{:>5}{material:>5}", element.id, code, 0).unwrap();
+            for line in nodes.chunks(10) {
                 write!(out, " -2").unwrap();
-                for &local in line {
-                    write!(out, "{:>10}", element.nodes[local]).unwrap();
+                for node in line {
+                    write!(out, "{node:>10}").unwrap();
                 }
                 writeln!(out).unwrap();
             }
@@ -415,6 +413,21 @@ impl FrdWriter {
     }
 }
 
+/// The element with this index in the model as the file holds it: its `.frd` element type and
+/// its nodes in the order of the `-2` lines. A structural element has its original nodes, or
+/// with `OUTPUT=3D` those of its solid.
+fn file_element(model: &Model, index: usize) -> (u8, Vec<NodeId>) {
+    match model.structural_elements.get(&index) {
+        Some(element) if !model.expanded_output => (element.spec.frd_code, element.nodes.clone()),
+        _ => {
+            let element = &model.elements[index];
+            let spec = element.kind.spec();
+            let nodes = spec.frd_node_order.iter().map(|&i| element.nodes[i]);
+            (spec.frd_code, nodes.collect())
+        }
+    }
+}
+
 /// Nodal vectors as written: global, or with `local` (`GLOBAL=NO`) transformed nodes in their
 /// local axes (frdvector.c).
 fn output_axes(model: &Model, values: &[[f64; 3]], local: bool) -> Vec<[f64; 3]> {
@@ -431,7 +444,8 @@ fn output_axes(model: &Model, values: &[[f64; 3]], local: bool) -> Vec<[f64; 3]>
 }
 
 /// ccx extrapolate.f: each element extrapolates its integration-point values to its nodes;
-/// a node gets the plain mean over the elements containing it. Indexed by node id.
+/// a node gets the plain mean over the elements containing it, and an original node of
+/// structural elements the mean of its expanded nodes over the thickness. Indexed by node id.
 pub(crate) fn nodal_average(
     model: &Model,
     result: &StepResult,
@@ -456,6 +470,7 @@ pub(crate) fn nodal_average(
             }
         }
     }
+    take_mean_over_thickness(model, &mut sums);
     sums
 }
 

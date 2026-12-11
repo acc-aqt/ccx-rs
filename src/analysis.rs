@@ -9,7 +9,7 @@ use crate::elements::{
     self, BodyForce, ElementState, ElementStiffness, Evaluation, Kinematics, PointState, Rotation,
 };
 use crate::error::{Error, Result};
-use crate::expansion::original_results;
+use crate::expansion::take_original_results;
 use crate::input::Deck;
 use crate::material::{self, Axes, ElasticityMatrix, LinearElastic, Response, Time};
 use crate::model::{
@@ -201,7 +201,7 @@ pub fn run_steps(
                                 number,
                                 increment: inc.number,
                                 total_time: inc.total_time,
-                                result: original_results(&deck.model, inc.result),
+                                result: inc.result,
                             };
                             StepEvent::Increment(StepOutcome { step, solved })
                         }
@@ -212,13 +212,12 @@ pub fn run_steps(
                 },
             )?
         } else {
-            let result = solve_static_step(deck, step, solver, times)?;
-            let displacements = result.displacements.clone();
+            let (displacements, result) = solve_static_step(deck, step, solver, times)?;
             let solved = SolvedStep {
                 number,
                 increment: 1,
                 total_time: total_time + step.time_period,
-                result: original_results(&deck.model, result),
+                result,
             };
             on_event(StepEvent::Increment(StepOutcome { step, solved }))?;
             on_event(StepEvent::Attempt(Attempt {
@@ -281,12 +280,13 @@ impl FixedDisplacements {
     }
 }
 
+/// The displacements a later step starts from, and the results for output.
 fn solve_static_step(
     deck: &Deck,
     step: &Step,
     solver: &dyn LinearSolver,
     times: &mut PhaseTimes,
-) -> Result<StepResult> {
+) -> Result<(Vec<[f64; 3]>, StepResult)> {
     let model = &deck.model;
     let (dofs, matrix, rhs) = timed(&mut times.assemble, || {
         assemble(model, &deck.equations, step)
@@ -491,14 +491,15 @@ fn node_expansions<'a>(dofs: &'a DofMap, nodes: &[NodeId]) -> Vec<&'a Affine> {
         .collect()
 }
 
-fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<StepResult> {
+fn recover(model: &Model, dofs: &DofMap, solution: &[f64]) -> Result<(Vec<[f64; 3]>, StepResult)> {
     let displacements = dofs.displacements(solution, model.nodes.len());
     let states = model
         .elements
         .iter()
         .map(|element| element_state(model, element, &displacements, &Iterate::LINEAR, None, None))
         .collect::<Result<Vec<_>>>()?;
-    Ok(result_from_states(model, dofs, displacements, &states, &[]))
+    let result = result_from_states(model, dofs, displacements.clone(), &states, &[]);
+    Ok((displacements, result))
 }
 
 /// The internal forces of the element states and the contact elements, by node id.
@@ -519,7 +520,7 @@ pub(crate) fn internal_forces(
 
 /// The results at `displacements` from the element states and the contact elements there:
 /// internal forces as reaction forces (with the equation reactions), Cauchy stress and strain
-/// per point.
+/// per point, and the original nodes of structural elements with their output values.
 pub(crate) fn result_from_states(
     model: &Model,
     dofs: &DofMap,
@@ -535,13 +536,15 @@ pub(crate) fn result_from_states(
         element_energies.push(state.points.iter().map(|p| p.energy * p.volume).sum());
     }
     dofs.add_equation_reactions(&mut forces);
-    StepResult {
+    let mut result = StepResult {
         displacements,
         forces,
         integration_points,
         element_energies,
         contact: contact.iter().map(|element| element.result).collect(),
-    }
+    };
+    take_original_results(model, dofs, &mut result);
+    result
 }
 
 /// Nodal external forces (concentrated loads plus element face and body loads), by node id.
@@ -905,12 +908,12 @@ mod tests {
             assemble::<SymmetricMatrix>(model, &deck.equations, step).unwrap();
         assert!(dofs.count > 1000, "{} unknowns", dofs.count);
         let solution = solver.solve(matrix, &rhs, &mut times).unwrap();
-        let symmetric = recover(model, &dofs, &solution).unwrap().displacements;
+        let symmetric = recover(model, &dofs, &solution).unwrap().0;
 
         let (dofs, matrix, rhs) =
             assemble::<UnsymmetricMatrix>(model, &deck.equations, step).unwrap();
         let solution = solver.solve_unsymmetric(matrix, &rhs, &mut times).unwrap();
-        let unsymmetric = recover(model, &dofs, &solution).unwrap().displacements;
+        let unsymmetric = recover(model, &dofs, &solution).unwrap().0;
 
         let largest = symmetric
             .iter()

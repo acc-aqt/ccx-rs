@@ -1,11 +1,11 @@
 //! The expansion of structural elements (ccx gen3delem.f): each one is replaced by a solid
 //! element on expanded nodes, tied by MPCs to its original nodes, before anything is solved.
-//! The solver sees solids only; [`original_results`] brings its results back.
+//! The solver sees solids only; [`take_original_results`] brings its results back.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analysis::StepResult;
-use crate::constraints::Equations;
+use crate::constraints::{DofMap, Equations};
 use crate::error::{Error, Result};
 use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, Step, StructuralElement};
 
@@ -233,18 +233,40 @@ impl StructuralElement {
     }
 }
 
-/// `result` with the results of the original nodes taken from their expanded nodes: the mean displacement over
-/// the thickness and the sum of the forces. For output only: the solver goes on from its own
-/// values.
-pub fn original_results(model: &Model, mut result: StepResult) -> StepResult {
-    mean_over_thickness(model, &mut result.displacements);
-    sum_over_thickness(model, &mut result.forces);
-    result
+/// Gives the original nodes of `result` the results of their expanded nodes: the mean
+/// displacement over the thickness ([`take_mean_displacements`]) and the sum of the forces.
+/// For output only: the solver goes on from its own values.
+pub fn take_original_results(model: &Model, dofs: &DofMap, result: &mut StepResult) {
+    take_mean_displacements(model, dofs, &mut result.displacements);
+    take_sum_over_thickness(model, &mut result.forces);
 }
 
-/// Sets the value of each original node to the mean over the elements at the node of the mean
-/// over their thickness.
-fn mean_over_thickness<const N: usize>(model: &Model, values: &mut [[f64; N]]) {
+/// Sets the displacement of each original node to the mean over the thickness, but where it
+/// is an unknown of the system, because a load or an MPC uses it: there the node keeps its
+/// own (map3dto1d2d_v.f).
+pub fn take_mean_displacements(model: &Model, dofs: &DofMap, displacements: &mut [[f64; 3]]) {
+    for (node, mean) in means_over_thickness(model, displacements) {
+        for (direction, value) in mean.into_iter().enumerate() {
+            if !dofs.is_free(node, direction) {
+                displacements[node][direction] = value;
+            }
+        }
+    }
+}
+
+/// Sets the value of each original node to the mean over the thickness (map3dto1d2d.f).
+pub fn take_mean_over_thickness<const N: usize>(model: &Model, values: &mut [[f64; N]]) {
+    for (node, mean) in means_over_thickness(model, values) {
+        values[node] = mean;
+    }
+}
+
+/// For each original node the mean over the elements at the node of the mean over their
+/// thickness.
+fn means_over_thickness<const N: usize>(
+    model: &Model,
+    values: &[[f64; N]],
+) -> BTreeMap<NodeId, [f64; N]> {
     let mut sums: BTreeMap<NodeId, ([f64; N], f64)> = BTreeMap::new();
     for element in model.structural_elements.values() {
         for (local, &node) in element.nodes.iter().enumerate() {
@@ -257,13 +279,13 @@ fn mean_over_thickness<const N: usize>(model: &Model, values: &mut [[f64; N]]) {
             *count += 1.0;
         }
     }
-    for (node, (sum, count)) in sums {
-        values[node] = sum.map(|value| value / count);
-    }
+    sums.into_iter()
+        .map(|(node, (sum, count))| (node, sum.map(|value| value / count)))
+        .collect()
 }
 
 /// Sets the value of each original node to the sum over its expanded nodes.
-fn sum_over_thickness(model: &Model, values: &mut [[f64; 3]]) {
+fn take_sum_over_thickness(model: &Model, values: &mut [[f64; 3]]) {
     let mut expanded: BTreeMap<NodeId, BTreeSet<NodeId>> = BTreeMap::new();
     for element in model.structural_elements.values() {
         for (local, &node) in element.nodes.iter().enumerate() {
@@ -287,7 +309,7 @@ mod tests {
         let deck = format!(
             "*NODE,NSET=NALL\n{nodes}{elements}*ELSET,ELSET=EALL,GENERATE\n1,9\n\
              *MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n*SOLID SECTION,ELSET=EALL,MATERIAL=M\n0.5\n\
-             *STEP\n*STATIC\n{step}*NODE FILE,OUTPUT=3D\nU\n*END STEP\n"
+             *STEP\n*STATIC\n{step}*END STEP\n"
         );
         let source = DeckSource::in_memory([("job.inp", deck)]);
         read_deck(&source, "job.inp", &mut Vec::new()).map_err(|error| error.to_string())
@@ -371,7 +393,7 @@ mod tests {
             "*NODE\n{TRIANGLES}{TWO_CPE3}*ELSET,ELSET=E1\n1\n*ELSET,ELSET=E2\n2\n\
              *MATERIAL,NAME=M\n*ELASTIC\n1.,0.3\n*SOLID SECTION,ELSET=E1,MATERIAL=M\n0.5\n\
              *SOLID SECTION,ELSET=E2,MATERIAL=M\n0.7\n\
-             *STEP\n*STATIC\n*NODE FILE,OUTPUT=3D\nU\n*END STEP\n"
+             *STEP\n*STATIC\n*END STEP\n"
         );
         let source = DeckSource::in_memory([("job.inp", deck)]);
         let error = read_deck(&source, "job.inp", &mut Vec::new()).unwrap_err();
@@ -388,9 +410,47 @@ mod tests {
         displacements[6] = [100.0; 3];
         displacements[7] = [3.0, 4.0, -3.0];
         let mut forces = displacements.clone();
-        mean_over_thickness(&deck.model, &mut displacements);
-        sum_over_thickness(&deck.model, &mut forces);
+        take_mean_over_thickness(&deck.model, &mut displacements);
+        take_sum_over_thickness(&deck.model, &mut forces);
         assert_eq!(displacements[1], [2.0, 3.0, 0.0]);
         assert_eq!(forces[1], [4.0, 6.0, 0.0]);
+    }
+
+    #[test]
+    fn quadratic_elements_weigh_the_thickness_by_simpson_at_their_vertices() {
+        let nodes = "1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n5,.5,0,0\n6,1,.5,0\n7,.5,1,0\n8,0,.5,0\n";
+        let deck = read(nodes, "*ELEMENT,TYPE=CPE8\n1,1,2,3,4,5,6,7,8\n", "").unwrap();
+        // Vertex 1 has the expanded nodes 9 to 11, midside node 5 the nodes 21 to 23.
+        let mut values = vec![[0.0; 1]; deck.model.nodes.len()];
+        for first in [9, 21] {
+            values[first] = [6.0];
+            values[first + 1] = [12.0];
+            values[first + 2] = [30.0];
+        }
+        take_mean_over_thickness(&deck.model, &mut values);
+        assert!((values[1][0] - 14.0).abs() < 1e-12, "{values:?}");
+        assert_eq!(values[5], [18.0]);
+    }
+
+    #[test]
+    fn elements_that_share_expanded_nodes_count_their_forces_once() {
+        let deck = read(TRIANGLES, TWO_CPE3, "").unwrap();
+        // Both elements have the original nodes 1 and 3, with the same expanded nodes.
+        let mut forces = vec![[1.0; 3]; deck.model.nodes.len()];
+        take_sum_over_thickness(&deck.model, &mut forces);
+        assert_eq!(forces[1..=4], [[2.0; 3]; 4]);
+    }
+
+    #[test]
+    fn an_original_node_keeps_its_displacement_where_it_is_an_unknown() {
+        let step = "*BOUNDARY\n1,1,2\n*CLOAD\n3,2,0.\n";
+        let deck = read(TRIANGLES, TWO_CPE3, step).unwrap();
+        let dofs = DofMap::new(&deck.model, &deck.equations, &deck.steps[0]).unwrap();
+        let mut displacements = vec![[5.0; 3]; deck.model.nodes.len()];
+        displacements[1..=4].fill([7.0; 3]);
+        take_mean_displacements(&deck.model, &dofs, &mut displacements);
+        assert_eq!(displacements[1], [5.0; 3], "prescribed");
+        assert_eq!(displacements[2], [5.0; 3], "not in the system");
+        assert_eq!(displacements[3], [5.0, 7.0, 5.0], "loaded in y");
     }
 }

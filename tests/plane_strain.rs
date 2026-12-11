@@ -84,7 +84,7 @@ fn patch_deck(element_type: &str, patch: &Patch) -> String {
     write!(
         deck,
         "*MATERIAL,NAME=M\n*ELASTIC\n{YOUNG},{NU}\n*SOLID SECTION,ELSET=EALL,MATERIAL=M\n0.2\n\
-         *STEP\n*STATIC\n{boundary}*NODE FILE,OUTPUT=3D\nU\n*END STEP\n"
+         *STEP\n*STATIC\n{boundary}*END STEP\n"
     )
     .unwrap();
     deck
@@ -154,8 +154,6 @@ fn square(section: &str, step: &str) -> String {
     )
 }
 
-const OUTPUT_3D: &str = "*NODE FILE,OUTPUT=3D\nU\n";
-
 /// The displacement of node 3 in y of the deck.
 fn stretch(deck: &str) -> f64 {
     let analysis = succeeded(solve_text("square.inp", deck));
@@ -172,14 +170,14 @@ fn the_thickness_is_one_unless_the_section_gives_it() {
         ("\n0.", 1.0),
         (",OFFSET=0\n0.25", 0.25),
     ] {
-        let actual = stretch(&square(section, OUTPUT_3D));
+        let actual = stretch(&square(section, ""));
         assert_close(actual, of_thickness(thickness), 1e-2, section);
     }
 }
 
 #[test]
 fn the_reaction_of_an_original_node_is_that_of_its_expanded_nodes() {
-    let deck = square("\n0.2", OUTPUT_3D);
+    let deck = square("\n0.2", "");
     let analysis = succeeded(solve_text("square.inp", &deck));
     let forces = &analysis.steps[0].result.forces;
     for node in [1, 2] {
@@ -193,46 +191,77 @@ fn assert_rejected(deck: &str, needles: &[&str]) {
 
 #[test]
 fn a_deck_outside_the_plane_z_0_is_an_error() {
-    let deck = square("", OUTPUT_3D).replace("3,1,1,0\n", "3,1,1,0.1\n");
+    let deck = square("", "").replace("3,1,1,0\n", "3,1,1,0.1\n");
     assert_rejected(&deck, &["node 3", "z=0.1", "plane z=0"]);
 }
 
 #[test]
 fn an_offset_that_is_not_zero_is_an_error() {
-    let deck = square(",OFFSET=0.5\n0.2", OUTPUT_3D);
+    let deck = square(",OFFSET=0.5\n0.2", "");
     assert_rejected(&deck, &["*SOLID SECTION", "OFFSET=0.5"]);
 }
 
 #[test]
 fn a_thickness_that_is_negative_or_not_alone_is_an_error() {
-    assert_rejected(&square("\n-0.2", OUTPUT_3D), &["negative"]);
-    assert_rejected(&square("\n0.2,0.3", OUTPUT_3D), &["thickness only"]);
-    assert_rejected(&square("\n0.2\n0.3", OUTPUT_3D), &["one data line"]);
+    assert_rejected(&square("\n-0.2", ""), &["negative"]);
+    assert_rejected(&square("\n0.2,0.3", ""), &["thickness only"]);
+    assert_rejected(&square("\n0.2\n0.3", ""), &["one data line"]);
+}
+
+/// The `.frd` file of the deck without its header, which holds the time of the run.
+fn frd_of(deck: &str) -> String {
+    let run = common::run_deck("square", deck);
+    assert!(run.succeeded(), "{}", run.stderr);
+    let frd = run.frd_text();
+    frd[frd.find("    2C").expect("node block")..].to_string()
 }
 
 #[test]
-fn output_on_the_original_nodes_is_an_error() {
-    for step in [
-        "*NODE FILE\nU\n",
-        "*NODE FILE,OUTPUT=2D\nU\n",
-        // The last card of the first step decides.
-        "*NODE FILE,OUTPUT=3D\nU\n*EL FILE,OUTPUT=2D\nE\n",
-        // Only the first step decides.
-        "*END STEP\n*STEP\n*STATIC\n*NODE FILE,OUTPUT=3D\nU\n",
+fn the_last_output_parameter_of_the_first_step_decides_for_every_file_card() {
+    let original = " -1         1    9    0    1\n -2         1         2         3         4\n";
+    let solid = " -1         1    1    0    1\n \
+                 -2         5         8        11        14         7        10        13        16\n";
+    for (step, element) in [
+        ("*NODE FILE\nU\n", original),
+        ("*NODE FILE,OUTPUT=2D\nU\n", original),
+        ("*NODE FILE,OUTPUT=3D\nU\n*EL FILE,OUTPUT=2D\nE\n", original),
+        ("*NODE FILE,OUTPUT=3D\nU\n", solid),
+        ("*NODE FILE,OUTPUT=2D\nU\n*EL FILE,OUTPUT=3D\nE\n", solid),
+        ("*NODE FILE,OUTPUT=3D\nU\n*EL FILE\nE\n", solid),
     ] {
-        assert_rejected(&square("", step), &["OUTPUT=3D"]);
+        let frd = frd_of(&square("", step));
+        assert!(frd.contains(element), "{step}{frd}");
     }
 }
 
 #[test]
 fn output_after_the_first_step_changes_nothing_but_gives_a_warning() {
-    let step = format!("{OUTPUT_3D}*END STEP\n*STEP\n*STATIC\n*NODE FILE,OUTPUT=2D\nU\n");
-    let analysis = succeeded(solve_text("square.inp", &square("", &step)));
-    let warnings = format!("{:?}", analysis.diagnostics);
-    assert!(
-        warnings.contains("no effect in all but the first step"),
-        "{warnings}"
-    );
+    for (first, later) in [
+        ("", ",OUTPUT=3D"),
+        (",OUTPUT=2D", ",OUTPUT=3D"),
+        (",OUTPUT=3D", ",OUTPUT=2D"),
+    ] {
+        let deck = |later: &str| {
+            let step = format!(
+                "*NODE FILE{first}\nU,RF\n*END STEP\n\
+                 *STEP\n*STATIC\n*NODE FILE{later}\nU,RF\n*EL FILE\nE\n"
+            );
+            square("", &step)
+        };
+        assert_eq!(frd_of(&deck(later)), frd_of(&deck("")), "{first} {later}");
+        let analysis = succeeded(solve_text("square.inp", &deck(later)));
+        let warnings = format!("{:?}", analysis.diagnostics);
+        assert!(
+            warnings.contains("no effect in all but the first step"),
+            "{warnings}"
+        );
+    }
+}
+
+#[test]
+fn a_deck_without_file_requests_runs() {
+    let analysis = succeeded(solve_text("square.inp", &square("", "")));
+    assert_eq!(analysis.steps.len(), 1);
 }
 
 #[test]
@@ -243,21 +272,20 @@ fn the_parameter_output_needs_structural_elements() {
 
 #[test]
 fn the_stress_error_estimate_is_an_error() {
-    let step = format!("{OUTPUT_3D}*EL FILE\nS\n");
-    assert_rejected(&square("", &step), &["stress error estimate"]);
+    assert_rejected(&square("", "*EL FILE\nS\n"), &["stress error estimate"]);
 }
 
 #[test]
 fn a_distributed_load_is_an_error() {
     for load in ["1,P1,1.", "EALL,GRAV,9.81,0.,-1.,0."] {
-        let step = format!("*DLOAD\n{load}\n{OUTPUT_3D}");
+        let step = format!("*DLOAD\n{load}\n");
         assert_rejected(&square("", &step), &["CPE4 element 1"]);
     }
 }
 
 #[test]
 fn a_solid_element_at_a_node_of_a_plane_element_is_an_error() {
-    let deck = square("", OUTPUT_3D).replace(
+    let deck = square("", "").replace(
         "*MATERIAL",
         "*NODE\n9,0,0,1\n*ELEMENT,TYPE=C3D4,ELSET=EALL\n2,1,2,3,9\n*MATERIAL",
     );
@@ -266,10 +294,9 @@ fn a_solid_element_at_a_node_of_a_plane_element_is_an_error() {
 
 #[test]
 fn an_orientation_or_a_transform_is_an_error() {
-    let deck = square(",ORIENTATION=O\n0.2", OUTPUT_3D)
+    let deck = square(",ORIENTATION=O\n0.2", "")
         .replace("*BOUNDARY", "*ORIENTATION,NAME=O\n0,1,0,1,0,0\n*BOUNDARY");
     assert_rejected(&deck, &["*ORIENTATION", "CPE4 element 1"]);
-    let deck =
-        square("", OUTPUT_3D).replace("*MATERIAL", "*TRANSFORM,NSET=NALL\n0,1,0,1,0,0\n*MATERIAL");
+    let deck = square("", "").replace("*MATERIAL", "*TRANSFORM,NSET=NALL\n0,1,0,1,0,0\n*MATERIAL");
     assert_rejected(&deck, &["*TRANSFORM", "node 1"]);
 }

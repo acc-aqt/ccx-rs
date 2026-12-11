@@ -205,8 +205,8 @@ impl DeckReader {
             }
         };
         if self.history.in_first_step() {
-            self.expanded_output = expanded;
-        } else if expanded != self.expanded_output {
+            self.model.expanded_output = expanded;
+        } else if expanded != self.model.expanded_output {
             self.diagnostics.push(card.warning(
                 "OUTPUT= on a file card has no effect in all but the first step, as in ccx",
             ));
@@ -387,22 +387,9 @@ fn global_param(card: &Card, default: bool) -> Result<bool> {
 }
 
 /// What is not handled yet of the `.frd` file of a deck with structural elements.
-/// `expanded_output`: `OUTPUT=3D` in the first step.
-pub(super) fn check_structural_output(
-    model: &Model,
-    steps: &[Step],
-    expanded_output: bool,
-) -> Result<()> {
-    if model.structural_elements.is_empty() || steps.is_empty() {
+pub(super) fn check_structural_output(model: &Model, steps: &[Step]) -> Result<()> {
+    if model.structural_elements.is_empty() {
         return Ok(());
-    }
-    if !expanded_output {
-        return Err(Error::Model(
-            "a deck with structural elements without OUTPUT=3D on a *NODE FILE or *EL FILE of \
-             its first step is not supported: the .frd file would hold the original nodes \
-             (OUTPUT=2D)"
-                .to_string(),
-        ));
     }
     if steps.iter().any(|step| step.files.stress_error) {
         return Err(Error::Model(

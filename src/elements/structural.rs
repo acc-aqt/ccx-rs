@@ -13,6 +13,8 @@ pub struct StructuralSpec {
     pub vertices: usize,
     /// The solid element it expands into.
     pub solid: ElementType,
+    /// The ccx `.frd` element type of the element on its original nodes (`OUTPUT=2D`).
+    pub frd_code: u8,
 }
 
 impl StructuralSpec {
@@ -30,21 +32,23 @@ const fn spec(
     nodes: usize,
     vertices: usize,
     solid: ElementType,
+    frd_code: u8,
 ) -> StructuralSpec {
     StructuralSpec {
         label,
         nodes,
         vertices,
         solid,
+        frd_code,
     }
 }
 
 /// Every supported structural element type (ccx gen3dfrom2d.f).
 pub static STRUCTURAL_SPECS: [StructuralSpec; 6] = [
-    spec("CPE3", 3, 3, ElementType::C3D6),
-    spec("CPE4", 4, 4, ElementType::C3D8),
-    spec("CPE4R", 4, 4, ElementType::C3D8R),
-    spec("CPE6", 6, 3, ElementType::C3D15),
-    spec("CPE8", 8, 4, ElementType::C3D20),
-    spec("CPE8R", 8, 4, ElementType::C3D20R),
+    spec("CPE3", 3, 3, ElementType::C3D6, 7),
+    spec("CPE4", 4, 4, ElementType::C3D8, 9),
+    spec("CPE4R", 4, 4, ElementType::C3D8R, 9),
+    spec("CPE6", 6, 3, ElementType::C3D15, 8),
+    spec("CPE8", 8, 4, ElementType::C3D20, 10),
+    spec("CPE8R", 8, 4, ElementType::C3D20R, 10),
 ];

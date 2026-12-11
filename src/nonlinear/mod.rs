@@ -45,6 +45,7 @@ use crate::constraints::{DofMap, Equations, StepPoint};
 use crate::contact::{self, Contact, ContactElement, IncrementTime};
 use crate::elements::{ElementState, Kinematics, PointState};
 use crate::error::{Error, Result};
+use crate::expansion::take_mean_displacements;
 use crate::input::Deck;
 use crate::material::{Response, Time};
 use crate::model::{
@@ -322,6 +323,7 @@ pub fn solve_step(
             Outcome::CutBack => continue,
             Outcome::Failed(message, residual) => {
                 let dofs = renewed.as_ref().unwrap_or(&dofs);
+                take_mean_displacements(model, dofs, &mut trial);
                 on_output(Output::Unconverged(Unconverged {
                     number: increment,
                     total_time,

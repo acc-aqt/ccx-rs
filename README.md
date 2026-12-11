@@ -40,7 +40,7 @@ parameter or element type is a hard error that names the card and its line.
 <!-- BEGIN GENERATED: migration status (tests/readme) -->
 ## Migration status
 
-**133 of 643 CalculiX test decks** (20.7%) pass the gate against ccx 2.24 (134 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
+**134 of 643 CalculiX test decks** (20.8%) pass the gate against ccx 2.24 (135 in scope, 1 excluded, 0 expected failures; 2 more supported but not stored).
 
 Supported: 3 of 20 analysis procedures, 16 of 68 element types and 57 of 155 keywords (50 of these items partially; 17 more keywords are accepted but have no effect).
 
@@ -205,7 +205,7 @@ Supported: 3 of 20 analysis procedures, 16 of 68 element types and 57 of 155 key
 | `*ELASTIC` | Partial | All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature; as in ccx, constants 11-16 missing from the second ANISO line read as 0. As in ccx an \*ELASTIC after another card that gave the material a law (\*PLASTIC, \*USER MATERIAL, ...) replaces that law by linear elasticity, while the output keeps what the replaced card added: PEEQ and its number of state variables in SDV are still written, as zeros. No temperature tables. | 476 | — |
 | `*ELECTRICAL CONDUCTIVITY` | Accepted (no effect) | Only used by electromagnetic analyses, which ccx-rs does not support. | 3 | — |
 | `*ELECTROMAGNETICS` | Not supported |  | 3 | 0 |
-| `*ELEMENT` | Partial | TYPE= one of the supported element types, with ELSET=. No PARENT=. Plane strain elements (CPE3, CPE4, CPE4R, CPE6, CPE8, CPE8R) must lie in the plane z=0 and are expanded into solid elements and MPCs as in ccx (gen3delem.f), with ccx's numbers for the expanded nodes. So far they need OUTPUT=3D on a \*NODE FILE or \*EL FILE of the first step. Errors in a deck with them: \*DLOAD or \*SURFACE on them, different thicknesses at a node, a node shared with a solid element, an \*ORIENTATION on their section, a \*TRANSFORM on their nodes, the stress error estimate in the .frd, and \*CONTACT PAIR, \*TIE, \*COUPLING, \*MPC, \*RIGID BODY or DCOUP3D anywhere in the deck. | 637 | — |
+| `*ELEMENT` | Partial | TYPE= one of the supported element types, with ELSET=. No PARENT=. Plane strain elements (CPE3, CPE4, CPE4R, CPE6, CPE8, CPE8R) must lie in the plane z=0 and are expanded into solid elements and MPCs as in ccx (gen3delem.f), with ccx's numbers for the expanded nodes. Errors in a deck with them: \*DLOAD or \*SURFACE on them, different thicknesses at a node, a node shared with a solid element, an \*ORIENTATION on their section, a \*TRANSFORM on their nodes, the stress error estimate in the .frd, and \*CONTACT PAIR, \*TIE, \*COUPLING, \*MPC, \*RIGID BODY or DCOUP3D anywhere in the deck. | 637 | — |
 | `*ELEMENT OUTPUT` | Not supported |  | 0 | 0 |
 | `*ELSET` | Supported |  | 233 | — |
 | `*END STEP` | Supported |  | 642 | — |
@@ -255,7 +255,7 @@ Supported: 3 of 20 analysis procedures, 16 of 68 element types and 57 of 155 key
 | `*NO ANALYSIS` | Supported |  | 1 | — |
 | `*NODAL THICKNESS` | Not supported |  | 12 | 0 |
 | `*NODE` | Supported |  | 638 | — |
-| `*NODE FILE` | Partial | Outputs U and RF, with GLOBAL= and FREQUENCY=. OUTPUT=3D in a deck with structural elements: the .frd file holds the expanded nodes and the solid elements. As in ccx the last OUTPUT= in the first step decides for every file card of the deck. OUTPUT=2D, the default for plane elements, is not supported yet. No NSET or TIME POINTS. | 174 | — |
+| `*NODE FILE` | Partial | Outputs U and RF, with GLOBAL= and FREQUENCY=. OUTPUT= in a deck with structural elements: with 2D, the default for plane elements, the .frd file holds them on their original nodes, with values averaged over the thickness and summed forces; with 3D it holds the expanded nodes and the solid elements. As in ccx the last OUTPUT= in the first step decides for every file card of the deck. Without structural elements OUTPUT= is an error. No NSET or TIME POINTS. | 174 | — |
 | `*NODE OUTPUT` | Not supported |  | 0 | 0 |
 | `*NODE PRINT` | Partial | Outputs U and RF, with NSET=, TOTALS=, GLOBAL= and FREQUENCY=. No TIME POINTS. | 401 | — |
 | `*NORMAL` | Not supported |  | 1 | 0 |

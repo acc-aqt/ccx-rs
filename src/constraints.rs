@@ -223,6 +223,11 @@ impl DofMap {
         nodes
     }
 
+    /// Whether the displacement of (node, direction 0..3) is a free unknown.
+    pub fn is_free(&self, node: NodeId, direction: usize) -> bool {
+        matches!(self.kinds[node][direction], DofKind::Free(_))
+    }
+
     /// The displacement of (node, direction 0..3) in terms of the free unknowns.
     pub fn expansion(&self, node: NodeId, direction: usize) -> &Affine {
         &self.expansions[node][direction]
