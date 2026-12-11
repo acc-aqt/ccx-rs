@@ -568,14 +568,15 @@ impl DeckReader {
         element.is_some_and(|element| element.spec.family == Family::Shell)
     }
 
-    /// Field 1 of a GRAV line, which must not name structural elements other than shells.
+    /// Field 1 of a GRAV line, which must not name structural elements other than shells and
+    /// trusses.
     fn gravity_elements(&self, data: &DataLine) -> Result<Vec<ElementId>> {
         let ids = self.any_target_elements(data)?;
-        let others: Vec<ElementId> = ids
-            .iter()
-            .copied()
-            .filter(|&id| !self.is_shell(id))
-            .collect();
+        let weighed = |id: ElementId| {
+            let element = self.model.structural_element(id);
+            element.is_some_and(|e| matches!(e.spec.family, Family::Shell | Family::Truss))
+        };
+        let others: Vec<ElementId> = ids.iter().copied().filter(|&id| !weighed(id)).collect();
         self.check_all_solid(data, &others)?;
         Ok(ids)
     }

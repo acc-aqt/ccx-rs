@@ -93,15 +93,6 @@ impl DeckReader {
                     let families = &mut self.rotating_nodes;
                     families.extend(nodes.iter().map(|&node| (node, spec.family)));
                 }
-                if spec.family == Family::Truss {
-                    // ccx makes the mean rotation of its ends anew in every iteration.
-                    self.nonlinear_only.get_or_insert_with(|| {
-                        first.error(format!(
-                            "the {label} element {id} in a deck with a nonlinear step is not \
-                             supported"
-                        ))
-                    });
-                }
                 let thickness = if spec.family == Family::Axisymmetric {
                     WEDGE_ANGLE
                 } else {

@@ -14,8 +14,8 @@
 #      7  unsupported *CONTACT PAIR TYPE=MORTAR
 #      6  unsupported keyword *MODELCHANGE
 #      5  unsupported keyword *RESTART
+#      5  unsupported parameter SECTIONFORCES on *ELFILE
 #      5  unsupported keyword *CRACKPROPAGATION
-#      4  unsupported keyword *HEATTRANSFER
 achtel2	in-scope
 achtel29	in-scope
 achtel9	in-scope
@@ -646,7 +646,7 @@ thermomech2	unsupported	unsupported keyword *INITIALCONDITIONS
 thread	unsupported	*TIE in a deck with structural elements is not supported
 transition	unsupported	unsupported keyword *DESIGNVARIABLES
 truss	in-scope
-truss2	unsupported	a load or surface on the T3D3 element 1 is not supported
+truss2	unsupported	unsupported parameter SECTIONFORCES on *ELFILE
 unet1	unsupported	unsupported keyword *FLUIDSECTION
 unetp1	unsupported	unsupported keyword *FLUIDSECTION
 uprofile	unsupported	unsupported keyword *FREQUENCY

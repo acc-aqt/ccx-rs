@@ -3,12 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use super::{Place, Term, add_mpc, by_element_id, elements_2d, tie_mean};
-use crate::constraints::Equations;
+use super::{Place, by_element_id, elements_2d, tie_mean};
+use crate::constraints::{Equations, fix_section_rotation};
 use crate::elements::{Family, StructuralSpec};
 use crate::error::{Error, Result};
 use crate::material::{cross, dot};
-use crate::model::{ElementId, Model, NodeId};
+use crate::model::{ElementId, MeanRotation, Model, NodeId, Step};
 
 /// The expanded nodes of an original node: the corners of the cross-section, which come
 /// first, and then the middles of its edges.
@@ -67,8 +67,8 @@ impl CrossSection {
         })
     }
 
-    /// Makes the expanded nodes, and the rotation node of the cross-section, which nothing
-    /// is tied to.
+    /// Makes the expanded nodes, and then the axis node of the cross-section (see
+    /// [`axis_node`]).
     pub(super) fn add_nodes(&self, model: &mut Model) -> [NodeId; 8] {
         let at = model.node(self.node).expect("validated node");
         let half = 0.5 * self.side;
@@ -84,29 +84,12 @@ impl CrossSection {
         let [first, second] = self.edges;
         std::array::from_fn(|i| a * first[i] + b * second[i])
     }
+}
 
-    /// The terms of the MPC that the corners do not turn about the axis of the truss in the
-    /// mean. They are those of ccx's mean rotation but for a factor. The first corner is the
-    /// dependent node of the MPCs of [`tie_corners`], so the dependent DOF is one that keeps
-    /// a coefficient when those are put in.
-    fn no_mean_rotation(&self, corners: &[NodeId]) -> Vec<Term> {
-        let turns: Vec<[f64; 3]> = POSITIONS[..CORNERS]
-            .iter()
-            .map(|&position| cross(self.tangent, self.combine(position)))
-            .collect();
-        let kept = |i: usize| (turns[CORNERS - 1][i] - turns[0][i]).abs();
-        let largest = (0..3).max_by(|&a, &b| kept(a).total_cmp(&kept(b)));
-        let dependent = (CORNERS - 1, largest.expect("three directions"));
-        let mut places: Vec<(usize, usize)> = (0..CORNERS)
-            .flat_map(|corner| (0..3).map(move |direction| (corner, direction)))
-            .filter(|&place| place != dependent)
-            .collect();
-        places.insert(0, dependent);
-        let term = |(corner, direction): (usize, usize)| {
-            (corners[corner], direction + 1, turns[corner][direction])
-        };
-        places.into_iter().map(term).collect()
-    }
+/// The node whose coordinates are the axis of the mean rotation of a cross-section, made
+/// right after its `expanded` nodes.
+fn axis_node(expanded: &[NodeId; 8]) -> NodeId {
+    expanded[7] + 1
 }
 
 /// The unit vector along `v`, a direction of the element at `place`.
@@ -167,22 +150,42 @@ pub(super) fn cross_sections(model: &Model) -> Result<BTreeMap<NodeId, Vec<Cross
 }
 
 /// The original node moves as the mean of the corners, a hinge between elements. In a deck
-/// with 2D elements the corners have no mean displacement in z.
+/// with 2D elements the corners have no mean displacement in z. The corners do not turn about
+/// the axis of the truss on average: a mean rotation MPC (ccx MEANROTBS, nonlinear under
+/// NLGEOM) whose angle is held at zero in every step.
 pub(super) fn tie_corners(
     model: &Model,
     equations: &mut Equations,
     sections: &BTreeMap<NodeId, Vec<CrossSection>>,
+    steps: &mut [Step],
 ) -> Result<()> {
     let in_plane = elements_2d(model).next().is_some();
     for section in sections.values().flatten() {
         let (index, local) = section.place;
         let element = &model.structural_elements[&index];
-        let corners = &element.expanded.cross_sections()[local][..CORNERS];
+        let expanded = &element.expanded.cross_sections()[local];
+        let corners = &expanded[..CORNERS];
         for dof in 1..=3 {
             let hinged = dof < 3 || !in_plane;
             tie_mean(equations, corners, hinged.then_some(section.node), dof)?;
         }
-        add_mpc(equations, section.no_mean_rotation(corners))?;
+        let rotation = MeanRotation {
+            nodes: corners.iter().rev().copied().collect(),
+            axis_node: axis_node(expanded),
+        };
+        let made = fix_section_rotation(model, equations, &rotation).map_err(|reason| {
+            Error::Model(format!(
+                "the {} element {} cannot be held against turning about its axis at node {}: \
+                 {reason}",
+                element.spec.label, model.elements[index].id, section.node
+            ))
+        })?;
+        if made {
+            for step in steps.iter_mut() {
+                step.prescribed_displacements
+                    .insert((rotation.axis_node, 1), 0.0);
+            }
+        }
     }
     Ok(())
 }
