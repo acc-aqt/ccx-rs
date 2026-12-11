@@ -529,6 +529,19 @@ impl DeckReader {
                 card.error("NODAL THICKNESS on a section without plane elements is not supported")
             );
         }
+        let truss = |id: &&ElementId| {
+            let element = self.model.structural_element(**id);
+            element.is_some_and(|element| element.spec.truss())
+        };
+        if let Some(id) = ids.iter().find(truss) {
+            let area = card.data.first().map(|line| line.real(0)).transpose()?;
+            if nodal_thickness || area.is_none_or(|area| area <= 0.0) {
+                return Err(card.error(format!(
+                    "element {id} is a truss, whose section needs a data line with a positive \
+                     cross-section area"
+                )));
+            }
+        }
         let thickness = if structural && !nodal_thickness {
             section_thickness(card, self.model.circle_divisor())?
         } else {
@@ -564,7 +577,10 @@ impl DeckReader {
                 && let Some(element) = self.model.structural_elements.get_mut(&index)
                 && !element.spec.axisymmetric()
             {
-                element.thickness.fill(thickness);
+                let truss = element.spec.truss();
+                element
+                    .thickness
+                    .fill(if truss { thickness.sqrt() } else { thickness });
             }
         }
         Ok(())

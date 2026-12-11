@@ -2,6 +2,8 @@
 //! element on expanded nodes, tied by MPCs to its original nodes, before anything is solved.
 //! The solver sees solids only; [`take_original_results`] brings its results back.
 
+mod truss;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analysis::StepResult;
@@ -28,6 +30,7 @@ pub fn expand(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) 
     }
     check_supported(model, equations)?;
     check_lies_in_plane(model)?;
+    truss::check_linear(model, steps)?;
     let differing = number_expanded_nodes(model)?;
     mark_unused_original_dofs(model, equations, &differing, steps);
     replace_by_solids(model);
@@ -35,6 +38,7 @@ pub fn expand(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) 
     tie_outer_nodes(model, equations)?;
     tie_original_nodes(model, equations, steps)?;
     tie_membrane_middles(model, equations, steps)?;
+    truss::tie_corners(model, equations)?;
     for step in steps {
         for element in plane_elements(model) {
             for nodes in &element.expanded {
@@ -113,12 +117,16 @@ fn check_supported(model: &Model, equations: &Equations) -> Result<()> {
 
 fn plane_elements(model: &Model) -> impl Iterator<Item = &StructuralElement> {
     let elements = model.structural_elements.values();
-    elements.filter(|element| !element.spec.membrane())
+    elements.filter(|element| plane(element))
+}
+
+fn plane(element: &StructuralElement) -> bool {
+    !element.spec.membrane() && !element.spec.truss()
 }
 
 fn check_lies_in_plane(model: &Model) -> Result<()> {
     let elements = model.structural_elements.iter();
-    for (&index, element) in elements.filter(|(_, element)| !element.spec.membrane()) {
+    for (&index, element) in elements.filter(|(_, element)| plane(element)) {
         for &node in &element.nodes {
             let [_, _, z] = model.node(node).expect("validated node");
             if z != 0.0 {
@@ -139,10 +147,13 @@ fn original_nodes(model: &Model) -> BTreeSet<NodeId> {
 }
 
 /// Elements share expanded nodes only within a family (gen3dnor.f). Of elements of different
-/// families only axisymmetric and plane stress elements may meet at a node.
+/// families only axisymmetric and plane stress elements may meet at a node. Trusses share none,
+/// and may stand at a node of plane elements.
 fn check_same_family(model: &Model) -> Result<()> {
     let mut first_at: BTreeMap<NodeId, &StructuralElement> = BTreeMap::new();
-    for element in model.structural_elements.values() {
+    let (trusses, others): (Vec<_>, Vec<_>) =
+        (model.structural_elements.values()).partition(|element| element.spec.truss());
+    for element in others {
         for &node in &element.nodes {
             let first = first_at.entry(node).or_insert(element).spec;
             let mut families = [first.family(), element.spec.family()];
@@ -155,6 +166,16 @@ fn check_same_family(model: &Model) -> Result<()> {
             }
         }
     }
+    for truss in trusses {
+        for node in &truss.nodes {
+            if let Some(other) = first_at.get(node).filter(|other| !plane(other)) {
+                return Err(Error::Model(format!(
+                    "{} and {} elements share node {node}, which is not supported",
+                    other.spec.label, truss.spec.label
+                )));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -162,13 +183,14 @@ fn check_same_family(model: &Model) -> Result<()> {
 /// highest id of the deck on, also where no solid uses the middle one (gen3dnor.f). Plane
 /// elements that differ at a node get their own, the highest element first; the others share
 /// them. Membranes do not: at a node of several membranes each one has its own, by ascending
-/// element id. Returns the nodes where plane elements differ, each with the middle nodes
-/// there.
+/// element id. So does each truss, after the plane elements. Returns the nodes where plane
+/// elements differ or meet a truss, each with the middle nodes there.
 fn number_expanded_nodes(model: &mut Model) -> Result<Vec<(NodeId, Vec<NodeId>)>> {
     check_same_family(model)?;
     let planes = plane_places(model);
     let membranes = membrane_places(model)?;
-    let mut expanded: BTreeMap<Place, [NodeId; 3]> = BTreeMap::new();
+    let trusses = truss::cross_sections(model)?;
+    let mut expanded: BTreeMap<Place, Vec<NodeId>> = BTreeMap::new();
     let mut differing = Vec::new();
     for node in original_nodes(model) {
         let at = model.node(node).expect("validated node");
@@ -177,7 +199,7 @@ fn number_expanded_nodes(model: &mut Model) -> Result<Vec<(NodeId, Vec<NodeId>)>
             let mut firsts = groups.iter();
             let first = firsts.find(|&&first| shares_expanded_nodes(model, first, place));
             let nodes = match first {
-                Some(first) => expanded[first],
+                Some(first) => expanded[first].clone(),
                 None => {
                     groups.push(place);
                     let half = 0.5 * thickness_at(model, place);
@@ -190,7 +212,11 @@ fn number_expanded_nodes(model: &mut Model) -> Result<Vec<(NodeId, Vec<NodeId>)>
             };
             expanded.insert(place, nodes);
         }
-        if groups.len() > 1 {
+        let sections = trusses.get(&node).map_or(&[][..], Vec::as_slice);
+        for section in sections {
+            expanded.insert(section.place, section.add_nodes(model));
+        }
+        if groups.len() + sections.len() > 1 {
             let middles = groups.iter().map(|place| expanded[place][MIDDLE]);
             differing.push((node, middles.collect()));
         }
@@ -209,7 +235,9 @@ fn number_expanded_nodes(model: &mut Model) -> Result<Vec<(NodeId, Vec<NodeId>)>
     }
     for (&index, element) in &mut model.structural_elements {
         let locals = 0..element.nodes.len();
-        element.expanded = locals.map(|local| expanded[&(index, local)]).collect();
+        element.expanded = locals
+            .map(|local| expanded[&(index, local)].clone())
+            .collect();
     }
     Ok(differing)
 }
@@ -218,7 +246,7 @@ fn number_expanded_nodes(model: &mut Model) -> Result<Vec<(NodeId, Vec<NodeId>)>
 fn plane_places(model: &Model) -> BTreeMap<NodeId, Vec<Place>> {
     let mut places: BTreeMap<NodeId, Vec<Place>> = BTreeMap::new();
     for (index, element) in by_element_id(model).into_iter().rev() {
-        if element.spec.membrane() {
+        if !plane(element) {
             continue;
         }
         for (local, &node) in element.nodes.iter().enumerate() {
@@ -256,15 +284,19 @@ fn join_at_original_nodes(
 }
 
 /// The bottom, middle and top node at `at`; `offset` leads from the middle to the top.
-fn add_layers(model: &mut Model, at: [f64; 3], offset: [f64; 3]) -> [NodeId; 3] {
-    [-1.0, 0.0, 1.0].map(|side| model.add_node(std::array::from_fn(|i| at[i] + side * offset[i])))
+fn add_layers(model: &mut Model, at: [f64; 3], offset: [f64; 3]) -> Vec<NodeId> {
+    [-1.0, 0.0, 1.0]
+        .map(|side| model.add_node(std::array::from_fn(|i| at[i] + side * offset[i])))
+        .to_vec()
 }
 
 /// The bottom, middle and top node at `at` of a wedge about the y axis, its sides at the angle
 /// `half` from the middle (gen3dfrom2d.f).
-fn add_wedge_layers(model: &mut Model, [x, y, _]: [f64; 3], half: f64) -> [NodeId; 3] {
+fn add_wedge_layers(model: &mut Model, [x, y, _]: [f64; 3], half: f64) -> Vec<NodeId> {
     let (sin, cos) = half.sin_cos();
-    [[x * cos, y, -x * sin], [x, y, 0.0], [x * cos, y, x * sin]].map(|at| model.add_node(at))
+    [[x * cos, y, -x * sin], [x, y, 0.0], [x * cos, y, x * sin]]
+        .map(|at| model.add_node(at))
+        .to_vec()
 }
 
 /// An original node of an element: the index of the element and the place of the node in it.
@@ -309,9 +341,13 @@ fn by_element_id(model: &Model) -> Vec<(usize, &StructuralElement)> {
     elements
 }
 
-/// Gives each structural element the nodes of its solid (gen3dfrom2d.f).
+/// Gives each structural element the nodes of its solid (gen3dfrom2d.f, gen3dfrom1d.f).
 fn replace_by_solids(model: &mut Model) {
     for (&index, element) in &model.structural_elements {
+        if element.spec.truss() {
+            model.elements[index].nodes = truss::solid_nodes(element);
+            continue;
+        }
         let (vertices, midsides) = element.expanded.split_at(element.spec.vertices);
         let mut layers = vec![(vertices, BOTTOM), (vertices, TOP)];
         if element.spec.quadratic() {
@@ -340,13 +376,16 @@ fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
             }
             continue;
         }
+        if !plane(element) {
+            continue;
+        }
         if element.spec.axisymmetric() {
             let (sin, cos) = (0.5 * element.thickness[0]).sin_cos();
-            for &[bottom, middle, top] in &element.expanded {
-                for (side, sin) in [(bottom, -sin), (top, sin)] {
-                    add_tie(equations, (side, 1, 1.0), (middle, 1, -cos))?;
-                    add_tie(equations, (side, 2, 1.0), (middle, 2, -1.0))?;
-                    add_tie(equations, (side, 3, 1.0), (middle, 1, -sin))?;
+            for nodes in &element.expanded {
+                for (side, sin) in [(nodes[BOTTOM], -sin), (nodes[TOP], sin)] {
+                    add_tie(equations, (side, 1, 1.0), (nodes[MIDDLE], 1, -cos))?;
+                    add_tie(equations, (side, 2, 1.0), (nodes[MIDDLE], 2, -1.0))?;
+                    add_tie(equations, (side, 3, 1.0), (nodes[MIDDLE], 1, -sin))?;
                 }
             }
             continue;
@@ -369,7 +408,7 @@ fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
 /// Ties the mean of `dof` of the bottom and the top node to that of `original` by an MPC.
 fn tie_mean(
     equations: &mut Equations,
-    expanded: &[NodeId; 3],
+    expanded: &[NodeId],
     original: NodeId,
     dof: Dof,
 ) -> Result<()> {
@@ -505,9 +544,16 @@ fn add_tie(
 
 impl StructuralElement {
     /// The expanded nodes of its original node `local` that the solid has, each with its
-    /// weight in the mean over the thickness (map3dto1d2d.f).
+    /// weight in the mean over the thickness, or over the corners of a truss (map3dto1d2d.f).
     fn weighted_nodes(&self, local: usize) -> Vec<(NodeId, f64)> {
-        let [bottom, middle, top] = self.expanded[local];
+        if self.spec.truss() {
+            let corners = &self.expanded[local][..truss::CORNERS];
+            let weight = 1.0 / truss::CORNERS as f64;
+            return corners.iter().map(|&node| (node, weight)).collect();
+        }
+        let &[bottom, middle, top] = self.expanded[local].as_slice() else {
+            unreachable!("three layers")
+        };
         if self.spec.quadratic() && local < self.spec.vertices {
             let sixth = 1.0 / 6.0;
             vec![(bottom, sixth), (middle, 4.0 * sixth), (top, sixth)]
@@ -733,6 +779,58 @@ mod tests {
         let later = deck("*END STEP\n*STEP\n*STATIC\n*BOUNDARY\n2,3,3\n");
         let error = later.map(|_| ()).unwrap_err();
         assert!(error.contains("node 2"), "{error}");
+    }
+
+    /// Two T3D2 elements like those of suite deck truss, in descending number.
+    fn trusses() -> Deck {
+        let nodes = "1,0,0,0\n2,5,0,5\n3,0,0,10\n";
+        read(nodes, "*ELEMENT,TYPE=T3D2\n2,2,3\n1,1,2\n", "").unwrap()
+    }
+
+    #[test]
+    fn each_truss_at_a_node_gets_its_own_corners_by_ascending_element() {
+        // The nodes of the solids are those ccx 2.24 writes for suite deck truss. The area
+        // of 0.5 here is not that of the deck.
+        let model = trusses().model;
+        let corners = |id: usize| model.elements[model.element_index[&id]].mesh_nodes();
+        assert_eq!(corners(1), [4, 13, 14, 5, 7, 16, 15, 6]);
+        assert_eq!(corners(2), [22, 31, 32, 23, 25, 34, 33, 24]);
+        // Four cross-sections of eight nodes and a rotation node, then the mode nodes.
+        assert_eq!(model.nodes.len(), 4 + 4 * 9 + 6);
+        assert_eq!(model.node(4), Some([0.25, -0.5 * 0.5_f64.sqrt(), -0.25]));
+    }
+
+    #[test]
+    fn the_corners_of_a_truss_have_the_original_node_as_their_mean_and_do_not_turn() {
+        let deck = trusses();
+        let equations = deck.equations.as_slice();
+        assert_eq!(equations.len(), 4 * 4);
+        let mean = &equations[1];
+        let terms = mean.terms.iter().map(|t| (t.node, t.dof, t.coefficient));
+        assert_eq!(
+            terms.collect::<Vec<_>>(),
+            [
+                (4, 2, 1.0),
+                (5, 2, 1.0),
+                (6, 2, 1.0),
+                (7, 2, 1.0),
+                (1, 2, -4.0)
+            ]
+        );
+        // A rotation about the axis breaks the MPC, one about another does not.
+        let rotation = &equations[3];
+        let violation = |axis: [f64; 3]| -> f64 {
+            let terms = rotation.terms.iter();
+            let values = terms.map(|t| {
+                let x = deck.model.node(t.node).unwrap();
+                let turned = crate::material::cross(axis, x);
+                t.coefficient * turned[t.dof - 1]
+            });
+            values.sum()
+        };
+        assert!(violation([1.0, 0.0, 1.0]).abs() > 1.0);
+        assert!(violation([1.0, 0.0, -1.0]).abs() < 1e-12);
+        assert!(violation([0.0, 1.0, 0.0]).abs() < 1e-12);
     }
 
     /// The MPCs that the expansion gives one element, as `node.dof` with their signs.

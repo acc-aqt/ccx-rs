@@ -164,7 +164,7 @@ fn copy_dir(from: &Path, to: &Path) {
 /// one for each structural element type of #194 no target deck uses. The ticket that brings a
 /// type into scope takes its deck off the list. m3d8r stays: its stiffness matrix is singular,
 /// which ccx does not notice and ccx-rs rejects (see the differences in docs/ccx-notes.toml).
-pub const DECKS_AHEAD_OF_SCOPE: [&str; 2] = ["m3d8r", "t3d3"];
+pub const DECKS_AHEAD_OF_SCOPE: [&str; 1] = ["m3d8r"];
 
 /// Runs `tests/decks/<name>.inp` and compares its .dat and .frd against
 /// `tests/reference/<name>.{dat,frd}` (ccx 2.24 output) with the spec's accuracy gate.
