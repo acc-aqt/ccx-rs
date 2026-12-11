@@ -1,0 +1,28 @@
+
+                        S T E P       1
+
+
+                                INCREMENT     1
+
+
+ displacements (vx,vy,vz) for set REF and time  0.1000000E+01
+
+        30  2.333597E-02  0.000000E+00  0.000000E+00
+
+ forces (fx,fy,fz) for set REF and time  0.1000000E+01
+
+        30  5.000000E+02  0.000000E+00  0.000000E+00
+
+                        S T E P       2
+
+
+                                INCREMENT     1
+
+
+ displacements (vx,vy,vz) for set REF and time  0.2000000E+01
+
+        30  2.333597E-02  0.000000E+00  0.000000E+00
+
+ forces (fx,fy,fz) for set REF and time  0.2000000E+01
+
+        30  6.198786E+02  0.000000E+00  0.000000E+00

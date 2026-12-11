@@ -151,8 +151,8 @@ impl DeckReader {
         let nodes = nodes.ok_or_else(|| card.error(format!("node set {set} is not defined")))?;
         let body = RigidBody {
             nodes: nodes.clone(),
-            reference: self.rigid_body_node(card, "REFNODE", "REF NODE")?,
-            rotation: self.rigid_body_node(card, "ROTNODE", "ROT NODE")?,
+            reference: self.reference_node(card, "REFNODE", "REF NODE")?,
+            rotation: self.reference_node(card, "ROTNODE", "ROT NODE")?,
         };
         if body.reference == body.rotation {
             let node = body.reference;
@@ -170,9 +170,9 @@ impl DeckReader {
         Ok(())
     }
 
-    /// The node the parameter `name` of a `*RIGID BODY` card gives (`label` is its name
-    /// with the blank).
-    fn rigid_body_node(&self, card: &Card, name: &str, label: &str) -> Result<NodeId> {
+    /// The node the parameter `name` of the card gives (`label` is its name with the
+    /// blank).
+    pub(super) fn reference_node(&self, card: &Card, name: &str, label: &str) -> Result<NodeId> {
         let value = card.required_param(name)?;
         let node = value.parse::<NodeId>().ok().filter(|&node| node > 0);
         let node = node

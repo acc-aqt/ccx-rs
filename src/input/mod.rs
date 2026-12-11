@@ -12,6 +12,7 @@ mod hyperelastic;
 mod loads;
 mod materials;
 mod mohr_coulomb;
+mod pretension;
 mod requests;
 mod sets;
 mod source;
@@ -153,6 +154,7 @@ fn before_first_step(keyword: &str) -> Option<&'static str> {
         "*MPC" => Some("*MPC"),
         "*RIGIDBODY" => Some("*RIGID BODY"),
         "*DISTRIBUTINGCOUPLING" => Some("*DISTRIBUTING COUPLING"),
+        "*PRE-TENSIONSECTION" => Some("*PRE-TENSION SECTION"),
         "*TIE" => Some("*TIE"),
         "*SURFACEINTERACTION" => Some("*SURFACE INTERACTION"),
         "*SURFACEBEHAVIOR" => Some("*SURFACE BEHAVIOR"),
@@ -307,6 +309,11 @@ pub const KEYWORDS: &[Keyword] = &[
     ),
     Keyword::ordered("*RIGIDBODY", 100, DeckReader::read_rigid_body),
     Keyword::ordered("*MPC", 100, DeckReader::read_mpc),
+    Keyword::ordered(
+        "*PRE-TENSIONSECTION",
+        100,
+        DeckReader::read_pretension_section,
+    ),
     Keyword::ordered("*STEP", 100, DeckReader::read_step),
     Keyword::ordered("*STATIC", 100, DeckReader::read_static),
     Keyword::ordered("*VISCO", 100, DeckReader::read_visco),
