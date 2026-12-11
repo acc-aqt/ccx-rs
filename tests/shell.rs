@@ -342,7 +342,10 @@ fn a_knot_turned_by_a_large_rotation_keeps_its_shape() {
     for (node, expected) in [(5, [sin, 0.0, cos - 1.0]), (1, [1.0 - cos, 0.0, sin])] {
         let actual = result.displacements[node];
         for (actual, expected) in actual.iter().zip(expected) {
-            assert!((actual - expected).abs() < 1e-7, "node {node}: {actual} {expected}");
+            assert!(
+                (actual - expected).abs() < 1e-7,
+                "node {node}: {actual} {expected}"
+            );
         }
     }
     for point in result.integration_points.iter().flatten() {
@@ -377,7 +380,9 @@ fn a_normal_at_a_node_that_is_not_the_elements_is_dropped_with_a_warning() {
         })
         .collect();
     assert!(
-        warnings.iter().any(|w| w.contains("node 9 does not belong to element 1")),
+        warnings
+            .iter()
+            .any(|w| w.contains("node 9 does not belong to element 1")),
         "{warnings:?}"
     );
 }
