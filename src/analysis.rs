@@ -6,7 +6,8 @@ use std::collections::{BTreeSet, HashMap};
 use crate::constraints::{Affine, DofMap, Equations};
 use crate::contact::ContactElement;
 use crate::elements::{
-    self, BodyForce, ElementState, ElementStiffness, Evaluation, Kinematics, PointState, Rotation,
+    self, BodyForce, ElementState, ElementStiffness, ElementType, Evaluation, Family, Kinematics,
+    PointState, Rotation,
 };
 use crate::error::{Error, Result};
 use crate::expansion::take_original_results;
@@ -303,11 +304,11 @@ fn solve_static_step(
 /// every deck. The expanded nodes of an M3D3 element always have a motion without stiffness,
 /// which the results do not show. Those of an M3D8R can have one that the results show.
 fn tolerates_singular_stiffness(model: &Model) -> bool {
-    let has = |label| {
+    let has_membrane = |solid| {
         let mut elements = model.structural_elements.values();
-        elements.any(|element| element.spec.label == label)
+        elements.any(|e| e.spec.family == Family::Membrane && e.spec.solid == solid)
     };
-    has("M3D3") && !has("M3D8R")
+    has_membrane(ElementType::C3D6) && !has_membrane(ElementType::C3D20R)
 }
 
 pub(crate) fn solve(

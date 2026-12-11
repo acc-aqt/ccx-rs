@@ -2,7 +2,7 @@
 
 use super::cards::{Card, DataLine};
 use super::{DeckReader, positive_id};
-use crate::elements::{COUPLING_ELEMENT_LABEL, StructuralSpec};
+use crate::elements::{COUPLING_ELEMENT_LABEL, Family, StructuralSpec};
 use crate::error::Result;
 use crate::model::{CIRCLE_TO_WEDGE, Element, ElementType, StructuralElement};
 
@@ -83,7 +83,7 @@ impl DeckReader {
                          supported: only plane elements may stand beside axisymmetric ones"
                     )));
                 }
-                if spec.truss() {
+                if spec.family == Family::Truss {
                     // ccx makes the mean rotation of its ends anew in every iteration.
                     self.nonlinear_only.get_or_insert_with(|| {
                         first.error(format!(
@@ -92,7 +92,7 @@ impl DeckReader {
                         ))
                     });
                 }
-                let thickness = if spec.axisymmetric() {
+                let thickness = if spec.family == Family::Axisymmetric {
                     WEDGE_ANGLE
                 } else {
                     DEFAULT_THICKNESS
@@ -128,10 +128,10 @@ impl DeckReader {
     /// The type of an element read so far that may not stand in one deck with those of type
     /// `spec`: of the two, one is axisymmetric and the other a membrane or a truss.
     fn without_axisymmetric(&self, spec: &StructuralSpec) -> Option<&'static str> {
-        let not_2d = |spec: &StructuralSpec| spec.membrane() || spec.truss();
         let mut read = self.model.structural_elements.values();
         let other = read.find(|read| {
-            (spec.axisymmetric() && not_2d(read.spec)) || (not_2d(spec) && read.spec.axisymmetric())
+            let (a, b) = (spec.family, read.spec.family);
+            (a == Family::Axisymmetric && !b.is_2d()) || (b == Family::Axisymmetric && !a.is_2d())
         })?;
         Some(other.spec.label)
     }

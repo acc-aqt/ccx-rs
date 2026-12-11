@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use crate::analysis::{ContactElementResult, IntegrationPointResult, StepResult};
 use crate::contact;
-use crate::elements;
+use crate::elements::{self, Family};
 use crate::error_estimator;
 use crate::expansion::take_mean_over_thickness;
 use crate::material;
@@ -428,7 +428,7 @@ fn file_element(model: &Model, index: usize) -> (u8, Vec<NodeId>) {
     match model.structural_elements.get(&index) {
         Some(element) if !model.expanded_output => {
             let mut nodes = element.nodes.clone();
-            if element.spec.truss() {
+            if element.spec.family == Family::Truss {
                 // The middle node of a T3D3 element comes last (frd.c).
                 nodes[1..].reverse();
             }

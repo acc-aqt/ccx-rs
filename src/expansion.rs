@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analysis::StepResult;
 use crate::constraints::{DofMap, Equations};
+use crate::elements::Family;
 use crate::error::{Error, Result};
 use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, Step, StructuralElement};
 
@@ -76,7 +77,7 @@ fn elements_2d(model: &Model) -> impl Iterator<Item = &StructuralElement> {
 }
 
 fn is_2d(element: &StructuralElement) -> bool {
-    !element.spec.membrane() && !element.spec.truss()
+    element.spec.family.is_2d()
 }
 
 fn check_lies_in_plane(model: &Model) -> Result<()> {
@@ -101,19 +102,15 @@ fn original_nodes(model: &Model) -> BTreeSet<NodeId> {
     elements.flat_map(|e| e.nodes.iter().copied()).collect()
 }
 
-/// Elements share expanded nodes only within a family (gen3dnor.f). Of elements of different
-/// families only axisymmetric and plane stress elements may meet at a node. Trusses share none,
-/// and may stand at a node of 2D elements.
-fn check_same_family(model: &Model) -> Result<()> {
+/// Fails on elements of different families at a node that ccx does not join there.
+fn check_families(model: &Model) -> Result<()> {
     let mut first_at: BTreeMap<NodeId, &StructuralElement> = BTreeMap::new();
-    let (trusses, others): (Vec<_>, Vec<_>) =
-        (model.structural_elements.values()).partition(|element| element.spec.truss());
-    for element in others {
+    let (trusses, others): (Vec<_>, Vec<_>) = (model.structural_elements.values())
+        .partition(|element| element.spec.family == Family::Truss);
+    for element in others.into_iter().chain(trusses) {
         for &node in &element.nodes {
             let first = first_at.entry(node).or_insert(element).spec;
-            let mut families = [first.family(), element.spec.family()];
-            families.sort_unstable();
-            if families[0] != families[1] && families != ["CAX", "CPS"] {
+            if !may_meet(first.family, element.spec.family) {
                 return Err(Error::Model(format!(
                     "{} and {} elements share node {node}, which is not supported",
                     first.label, element.spec.label
@@ -121,17 +118,21 @@ fn check_same_family(model: &Model) -> Result<()> {
             }
         }
     }
-    for truss in trusses {
-        for node in &truss.nodes {
-            if let Some(other) = first_at.get(node).filter(|other| !is_2d(other)) {
-                return Err(Error::Model(format!(
-                    "{} and {} elements share node {node}, which is not supported",
-                    other.spec.label, truss.spec.label
-                )));
-            }
-        }
-    }
     Ok(())
+}
+
+/// Whether elements of the two families may share an original node. Of different families
+/// they have expanded nodes of their own there (gen3dnor.f).
+fn may_meet(a: Family, b: Family) -> bool {
+    use Family::*;
+    match (a, b) {
+        (PlaneStrain, PlaneStrain) | (Membrane, Membrane) | (Truss, Truss) => true,
+        (PlaneStress | Axisymmetric, PlaneStress | Axisymmetric) => true,
+        (PlaneStrain, PlaneStress | Axisymmetric) => false,
+        (PlaneStress | Axisymmetric, PlaneStrain) => false,
+        (Truss, other) | (other, Truss) => other.is_2d(),
+        (Membrane, _) | (_, Membrane) => false,
+    }
 }
 
 /// Makes the expanded nodes: per original node, by ascending id, three new ids from the
@@ -141,7 +142,7 @@ fn check_same_family(model: &Model) -> Result<()> {
 /// element id. So does each truss, after the 2D elements. Returns the nodes where 2D
 /// elements differ or meet a truss, each with the middle nodes there.
 fn number_expanded_nodes(model: &mut Model) -> Result<Vec<(NodeId, Vec<NodeId>)>> {
-    check_same_family(model)?;
+    check_families(model)?;
     let planes = plane_places(model);
     let membranes = membrane_places(model)?;
     let trusses = truss::cross_sections(model)?;
@@ -158,7 +159,7 @@ fn number_expanded_nodes(model: &mut Model) -> Result<Vec<(NodeId, Vec<NodeId>)>
                 None => {
                     groups.push(place);
                     let half = 0.5 * thickness_at(model, place);
-                    if model.structural_elements[&place.0].spec.axisymmetric() {
+                    if model.structural_elements[&place.0].spec.family == Family::Axisymmetric {
                         add_wedge_layers(model, at, half)
                     } else {
                         add_layers(model, at, [0.0, 0.0, half])
@@ -216,7 +217,7 @@ fn thickness_at(model: &Model, (index, local): Place) -> f64 {
 
 /// Whether two 2D elements share their expanded nodes at a node.
 fn shares_expanded_nodes(model: &Model, a: Place, b: Place) -> bool {
-    let family = |(index, _): Place| model.structural_elements[&index].spec.family();
+    let family = |(index, _): Place| model.structural_elements[&index].spec.family;
     let difference = thickness_at(model, a) - thickness_at(model, b);
     family(a) == family(b) && difference.abs() < SAME_THICKNESS
 }
@@ -263,7 +264,7 @@ type MembranePlace = (Place, [f64; 3]);
 fn membrane_places(model: &Model) -> Result<BTreeMap<NodeId, Vec<MembranePlace>>> {
     let mut places: BTreeMap<NodeId, Vec<MembranePlace>> = BTreeMap::new();
     for (index, element) in by_element_id(model) {
-        if !element.spec.membrane() {
+        if element.spec.family != Family::Membrane {
             continue;
         }
         let nodes = element.nodes.iter();
@@ -298,7 +299,7 @@ fn by_element_id(model: &Model) -> Vec<(usize, &StructuralElement)> {
 /// Gives each structural element the nodes of its solid (gen3dfrom2d.f, gen3dfrom1d.f).
 fn replace_by_solids(model: &mut Model) {
     for (&index, element) in &model.structural_elements {
-        if element.spec.truss() {
+        if element.spec.family == Family::Truss {
             model.elements[index].nodes = truss::solid_nodes(element);
             continue;
         }
@@ -323,7 +324,7 @@ fn replace_by_solids(model: &mut Model) {
 /// (gen3dmembrane.f), a hinge between elements.
 fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
     for (_, element) in by_element_id(model) {
-        if element.spec.membrane() {
+        if element.spec.family == Family::Membrane {
             for (&original, nodes) in element.nodes.iter().zip(&element.expanded) {
                 for dof in 1..=3 {
                     tie_mean(equations, nodes, original, dof)?;
@@ -334,7 +335,7 @@ fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
         if !is_2d(element) {
             continue;
         }
-        if element.spec.axisymmetric() {
+        if element.spec.family == Family::Axisymmetric {
             let (sin, cos) = (0.5 * element.thickness[0]).sin_cos();
             for nodes in &element.expanded {
                 for (side, sin) in [(nodes[BOTTOM], -sin), (nodes[TOP], sin)] {
@@ -345,7 +346,7 @@ fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
             }
             continue;
         }
-        let plane_stress = element.spec.plane_stress();
+        let plane_stress = element.spec.family == Family::PlaneStress;
         for nodes in &element.expanded {
             for outer in [nodes[BOTTOM], nodes[TOP]] {
                 for dof in 1..=if plane_stress { 2 } else { 3 } {
@@ -445,7 +446,7 @@ fn mark_unused_original_dofs(
 fn tie_membrane_middles(model: &Model, equations: &mut Equations, steps: &[Step]) -> Result<()> {
     let mut middles: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
     for element in model.structural_elements.values() {
-        if element.spec.membrane() && element.spec.quadratic() {
+        if element.spec.family == Family::Membrane && element.spec.quadratic() {
             let vertices = element.nodes[..element.spec.vertices].iter();
             for (&node, expanded) in vertices.zip(&element.expanded) {
                 middles.entry(node).or_default().push(expanded[MIDDLE]);
@@ -501,7 +502,7 @@ impl StructuralElement {
     /// The expanded nodes of its original node `local` that the solid has, each with its
     /// weight in the mean over the thickness, or over the corners of a truss (map3dto1d2d.f).
     fn weighted_nodes(&self, local: usize) -> Vec<(NodeId, f64)> {
-        if self.spec.truss() {
+        if self.spec.family == Family::Truss {
             let corners = &self.expanded[local][..truss::CORNERS];
             let weight = 1.0 / truss::CORNERS as f64;
             return corners.iter().map(|&node| (node, weight)).collect();
@@ -557,7 +558,7 @@ fn means_over_thickness<const N: usize>(
     for element in model.structural_elements.values() {
         for (local, &node) in element.nodes.iter().enumerate() {
             let (sum, count) = sums.entry(node).or_insert(([0.0; N], 0.0));
-            let counted = if element.spec.truss() {
+            let counted = if element.spec.family == Family::Truss {
                 truss::CORNERS as f64
             } else {
                 1.0

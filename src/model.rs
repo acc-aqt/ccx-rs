@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 pub use crate::elements::ElementType;
-use crate::elements::StructuralSpec;
+use crate::elements::{Family, StructuralSpec};
 use crate::material::Axes;
 
 pub type NodeId = usize;
@@ -586,7 +586,7 @@ impl Model {
     /// reaction forces those of a wedge ([`CIRCLE_TO_WEDGE`]).
     pub fn axisymmetric(&self) -> bool {
         let mut elements = self.structural_elements.values();
-        elements.any(|element| element.spec.axisymmetric())
+        elements.any(|element| element.spec.family == Family::Axisymmetric)
     }
 
     /// What ccx divides the concentrated loads and the thicknesses of plane sections of the

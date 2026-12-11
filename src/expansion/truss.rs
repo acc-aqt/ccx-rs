@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use super::{Place, by_element_id, elements_2d};
 use crate::constraints::Equations;
+use crate::elements::Family;
 use crate::error::{Error, Result};
 use crate::material::{cross, dot};
 use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, StructuralElement};
@@ -139,7 +140,7 @@ fn across([x, y, z]: [f64; 3]) -> [f64; 3] {
 pub(super) fn cross_sections(model: &Model) -> Result<BTreeMap<NodeId, Vec<CrossSection>>> {
     let mut sections: BTreeMap<NodeId, Vec<CrossSection>> = BTreeMap::new();
     for (index, element) in by_element_id(model) {
-        if !element.spec.truss() {
+        if element.spec.family != Family::Truss {
             continue;
         }
         for (local, &node) in element.nodes.iter().enumerate() {

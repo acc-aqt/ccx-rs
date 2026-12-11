@@ -7,6 +7,7 @@ use std::rc::Rc;
 use super::cards::{Card, DataLine, parse_fortran_real};
 use super::sets::DEFAULT_THICKNESS;
 use super::{DeckReader, Distribution, positive_id};
+use crate::elements::Family;
 use crate::error::{Error, Result};
 use crate::material::{self, Axes};
 use crate::model::{
@@ -520,7 +521,7 @@ impl DeckReader {
         let ids = self.section_elements(card)?;
         let membrane = |id: &&ElementId| {
             let element = self.model.structural_element(**id);
-            element.is_some_and(|element| element.spec.membrane())
+            element.is_some_and(|element| element.spec.family == Family::Membrane)
         };
         if let Some(id) = ids.iter().find(membrane) {
             return Err(card.error(format!(
@@ -537,7 +538,7 @@ impl DeckReader {
         }
         let truss = |id: &&ElementId| {
             let element = self.model.structural_element(**id);
-            element.is_some_and(|element| element.spec.truss())
+            element.is_some_and(|element| element.spec.family == Family::Truss)
         };
         if let Some(id) = ids.iter().find(truss) {
             let area = card.data.first().map(|line| line.real(0)).transpose()?;
@@ -590,9 +591,9 @@ impl DeckReader {
             }
             if let Some(thickness) = thickness
                 && let Some(element) = self.model.structural_elements.get_mut(&index)
-                && !element.spec.axisymmetric()
+                && element.spec.family != Family::Axisymmetric
             {
-                let truss = element.spec.truss();
+                let truss = element.spec.family == Family::Truss;
                 element
                     .thickness
                     .fill(if truss { thickness.sqrt() } else { thickness });
@@ -606,7 +607,7 @@ impl DeckReader {
     fn check_one_kind_of_section(&self, card: &Card, ids: &[ElementId]) -> Result<()> {
         let kinds: BTreeSet<Option<bool>> = ids
             .iter()
-            .map(|&id| Some(self.model.structural_element(id)?.spec.axisymmetric()))
+            .map(|&id| Some(self.model.structural_element(id)?.spec.family == Family::Axisymmetric))
             .collect();
         if kinds.len() > 1 {
             return Err(card.error(
@@ -693,7 +694,7 @@ impl DeckReader {
         for id in ids {
             let index = self.model.element_index.get(&id).copied();
             let element = index.and_then(|i| self.model.structural_elements.get_mut(&i));
-            let membrane = element.filter(|element| element.spec.membrane());
+            let membrane = element.filter(|element| element.spec.family == Family::Membrane);
             let (Some(index), Some(element)) = (index, membrane) else {
                 return Err(card.error(format!(
                     "*MEMBRANE SECTION: element {id} is not a membrane element"

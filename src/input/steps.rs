@@ -7,6 +7,7 @@ use super::history::{
     CentrifugalLoad, Definitions, DistributedLoads, Gravity, NetworkPressure, Op, StaticFields,
     StepAmplitude,
 };
+use crate::elements::Family;
 use crate::error::Result;
 use crate::model::{Amplitude, ElementId, LoadAmplitude, NodeId, RotationAxis};
 
@@ -482,7 +483,10 @@ impl DeckReader {
     ) -> Result<Vec<(ElementId, usize)>> {
         let plane = |id: &ElementId| {
             let element = self.model.structural_element(*id)?;
-            let pressed = element.spec.plane_stress() || element.spec.axisymmetric();
+            let pressed = match element.spec.family {
+                Family::PlaneStress | Family::Axisymmetric => true,
+                Family::PlaneStrain | Family::Membrane | Family::Truss => false,
+            };
             pressed.then_some(element.spec)
         };
         // ccx takes the faces of every element of a set to be those of the first one.
@@ -519,7 +523,7 @@ impl DeckReader {
         let ids = self.any_target_elements(data)?;
         for &id in &ids {
             let element = self.model.structural_element(id);
-            if !element.is_some_and(|element| element.spec.axisymmetric()) {
+            if !element.is_some_and(|element| element.spec.family == Family::Axisymmetric) {
                 self.check_all_solid(data, &[id])?;
             }
         }
