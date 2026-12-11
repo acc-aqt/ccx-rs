@@ -111,7 +111,8 @@ A node of a structural element as the deck gives it.
 
 **Knot**:
 An original node where expansions with different directions, thicknesses or types meet. Its
-expanded nodes move as one, by a translation and a rotation, and may stretch together.
+expanded nodes move as one, by a translation and, where a shell or beam is involved, a rotation
+and a stretch. The stretch is the same in all directions or, at some beams, differs in two.
 _Avoid_: rigid body (which does not stretch)
 
 ## Contact
