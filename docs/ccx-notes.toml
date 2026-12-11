@@ -45,7 +45,7 @@ note = "CDIS and CSTR (also written CDISP, CSTRE, CSTRESS), with FREQUENCY=. Eit
 
 [items."*CONTACT PAIR"]
 partial = true
-note = "TYPE=SURFACE TO SURFACE or TYPE=NODE TO SURFACE (ccx's penalty contact), INTERACTION= and one data line per pair with the slave and the master surface; several pairs may share a surface interaction, and the slave surface of a node-to-surface pair may be a surface of nodes. With surface to surface also ADJUST= with a distance or with the name of a node set; SMALL SLIDING is accepted with a warning and has no effect, as in ccx 2.24. As in ccx the card makes every step nonlinear. No MORTAR, LINMORTAR, PGLINMORTAR or MASSLESS, no card without TYPE= (an error in ccx 2.24 too), no deck with pairs of both types, no LINEAR, no negative ADJUST=, no ADJUST= or SMALL SLIDING with node to surface, and no pair in a deck with a *VISCO step. Not ported (see the behaviour differences): the removal of contact elements at random from iterations that do not settle (the increment is reattempted instead), and iterations without a limit in a DIRECT step (the run stops at 60)."
+note = "TYPE=SURFACE TO SURFACE or TYPE=NODE TO SURFACE (ccx's penalty contact), INTERACTION= and one data line per pair with the slave and the master surface; several pairs may share a surface interaction, and the slave surface of a node-to-surface pair may be a surface of nodes. With surface to surface also ADJUST= with a distance or with the name of a node set; SMALL SLIDING is accepted with a warning and has no effect, as in ccx 2.24. As in ccx the card makes every step nonlinear. No MORTAR, LINMORTAR, PGLINMORTAR or MASSLESS, no card without TYPE= (an error in ccx 2.24 too), no deck with pairs of both types, no LINEAR, no negative ADJUST=, no ADJUST= or SMALL SLIDING with node to surface, and no pair in a deck with a *VISCO step. In a deck with shells a pair is surface to surface between a surface of shell faces and one of solid faces, either of them the slave surface (compared with ccx 2.24 in hand-written decks, a tied one and one with NLGEOM); any other pair there is an error, and so is any pair in a deck with other structural elements. Not ported (see the behaviour differences): the removal of contact elements at random from iterations that do not settle (the increment is reattempted instead), and iterations without a limit in a DIRECT step (the run stops at 60)."
 
 [items."*CONTACT PRINT"]
 partial = true
@@ -225,7 +225,7 @@ note = "A quasi-static step in which *CREEP materials creep: the data line, DIRE
 
 [items."*SURFACE"]
 partial = true
-note = "Element-face surfaces (TYPE=ELEMENT, faces S1-Sn; Sn of a plane strain or axisymmetric element is its edge n, and only a *PRE-TENSION SECTION takes such a surface), and surfaces of nodes (TYPE=NODE, one node or node set per line) as the slave surface of a node-to-surface contact pair or of a *TIE. A surface of nodes has no other use: it is no master surface, no slave surface of a surface-to-surface pair and carries no load."
+note = "Element-face surfaces (TYPE=ELEMENT, faces S1-Sn; Sn of a plane strain or axisymmetric element is its edge n, and only a *PRE-TENSION SECTION takes such a surface; Sn of a shell is face n of the solid its expansion makes, S1 its bottom and S2 its top as in ccx, and only a *CONTACT PAIR takes such a surface), and surfaces of nodes (TYPE=NODE, one node or node set per line) as the slave surface of a node-to-surface contact pair or of a *TIE. A surface of nodes has no other use: it is no master surface, no slave surface of a surface-to-surface pair and carries no load."
 
 [items."*SURFACE BEHAVIOR"]
 partial = true
@@ -596,6 +596,11 @@ text = "The .frd prints values as %12.5E, i.e. 6 significant digits, so two resu
 render = ["report"]
 title = "TOTALS against the set's RF scale"
 text = "A *NODE PRINT TOTALS=YES row sums the reaction forces of a set. Over a set that mixes free and supported nodes the total cancels to round-off, and 1e-6 of a round-off-sized reference is unattainable. The total-force block is gated with 1e-6 max(max|total_ref|, max|RF_ref| of the same set's forces block in the step) + 1e-12. TOTALS=ONLY has no forces block and keeps the plain gate."
+
+[[tolerance_decisions]]
+render = ["report"]
+title = "load1: an ill-conditioned contact with a shell"
+text = "load1 ties a 1e-10 thick shell to a solid by contact with a stiffness of 1e10, so its system is ill-conditioned. ccx-rs takes ccx 2.24's iterations and matches its reaction forces to 1e-5 of 25 and its strains to 3e-14, but its shell stresses of about 100 differ by up to 1.48e-3, 14.8 times the plain gate. ccx is no steadier there: its own szz values over the shell scatter from -100.0011 to -99.99925, and with OMP_NUM_THREADS=4 it ends elsewhere (34 iterations, a reaction force of 21.9 instead of 25). The maintainer decided on 2026-12-11 to gate the deck with 2e-5 instead of 1e-6 relative (tests/suite/tolerances.txt, read by tests/ccx_test_suite.rs and bench/report.py)."
 
 [[tolerance_decisions]]
 render = ["report"]

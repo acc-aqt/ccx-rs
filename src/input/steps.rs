@@ -563,7 +563,7 @@ impl DeckReader {
         Ok(ids.iter().map(|&id| (id, 1)).collect())
     }
 
-    fn is_shell(&self, id: ElementId) -> bool {
+    pub(super) fn is_shell(&self, id: ElementId) -> bool {
         let element = self.model.structural_element(id);
         element.is_some_and(|element| element.spec.family == Family::Shell)
     }

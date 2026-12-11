@@ -309,9 +309,13 @@ impl DeckReader {
         Ok(())
     }
 
-    /// Face n of a plane strain or axisymmetric element is its edge n (ccx surfaces.f); the
-    /// other structural elements have no faces for a surface.
+    /// Face n of a plane strain or axisymmetric element is its edge n (ccx surfaces.f). Face n
+    /// of a shell is face n of the solid that its expansion makes: 1 the bottom, 2 the top
+    /// and 3 on its edges. The other structural elements have no faces for a surface.
     fn check_surface_face(&self, data: &DataLine, id: ElementId, face: usize) -> Result<()> {
+        if self.is_shell(id) {
+            return self.check_face(data, id, face);
+        }
         let element = self.model.structural_element(id);
         let takes_faces = |e: &&StructuralElement| {
             matches!(e.spec.family, Family::PlaneStrain | Family::Axisymmetric)
