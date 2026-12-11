@@ -113,6 +113,8 @@ SKIPPED = {
     "mh_cylinder_nu499": "same model as mh_cylinder_nu49 (another Poisson ratio)",
     "mh_cylinder_nu4999": "same model as mh_cylinder_nu49 (another Poisson ratio)",
     "mohr_coulomb_compression": "one cube in a homogeneous state",
+    "pinched_cylinder": "shell elements: the media show solid ones",
+    "scordelis_lo_roof": "shell elements: the media show solid ones",
 }
 
 

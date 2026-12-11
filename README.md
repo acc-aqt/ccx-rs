@@ -130,7 +130,7 @@ Supported: 3 of 20 analysis procedures, 43 of 68 element types and 62 of 155 key
 | `MASS` | Not supported |  | 4 | 0 |
 | `S3` | Supported |  | 5 | — |
 | `S4` | Supported |  | 0 | — |
-| `S4R` | Supported |  | 0 | — |
+| `S4R` | Supported | Does not converge in bending: ccx expands it into one layer of C3D8R, whose bending stiffness is that of the hourglass control alone and falls with the size of the elements. On the Scordelis-Lo roof it has 2% of the reference deflection on 4 x 4 elements and 138% on 64 x 64, in ccx-rs as in ccx 2.24 (bench/REPORT.md). | 0 | — |
 | `S6` | Supported |  | 2 | — |
 | `S8` | Supported |  | 20 | — |
 | `S8R` | Supported |  | 20 | — |

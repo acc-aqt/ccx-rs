@@ -2,8 +2,8 @@
 
 `block(kind, divisions, size)` meshes the box [origin, origin + size] with nx*ny*nz cells:
 one hexahedron per cell (C3D8, C3D8I, C3D8R, C3D20, C3D20R), six Kuhn tetrahedra per cell (C3D4,
-C3D10) or two wedges per cell extruded along z (C3D6, C3D15). Plane elements take nz = 1 and
-no size in z: one quadrilateral or two triangles per cell. Nodes live on a doubled
+C3D10) or two wedges per cell extruded along z (C3D6, C3D15). Plane and shell elements take
+nz = 1 and no size in z: one quadrilateral or two triangles per cell. Nodes live on a doubled
 lattice (corner (i,j,k) has key (2i,2j,2k), a midside node the mean of its edge's keys), so
 neighbouring cells share nodes without a lookup. An optional `mapping(xyz) -> xyz` bends the
 block into another shape (it must preserve orientation); midside nodes are mapped too, so
@@ -91,8 +91,16 @@ FAMILY = {
     "CPS8R": "quad",
     "CPS3": "triangle",
     "CPS6": "triangle",
+    "S4": "quad",
+    "S4R": "quad",
+    "S8": "quad",
+    "S8R": "quad",
+    "S3": "triangle",
+    "S6": "triangle",
 }
+SHELL_TYPES = ["S4", "S4R", "S8", "S8R", "S3", "S6"]
 QUADRATIC = {"C3D20", "C3D20R", "C3D10", "C3D15", "CPS8", "CPS8R", "CPS6", "CAX8", "CAX8R", "CAX6"}
+QUADRATIC |= {"S8", "S8R", "S6"}
 ELEMENT_TYPES = ["C3D8", "C3D8R", "C3D20", "C3D20R", "C3D4", "C3D10", "C3D6", "C3D15"]
 # C3D8I differs from C3D8 in bending and on distorted cells: it runs in the locking cases.
 LOCKING_TYPES = ["C3D8", "C3D8I", *ELEMENT_TYPES[1:]]
@@ -115,6 +123,8 @@ class Mesh:
 
     @property
     def dof(self):
+        if self.kind in SHELL_TYPES:
+            return 6 * len(self.nodes)
         return (2 if FAMILY[self.kind] in ("quad", "triangle") else 3) * len(self.nodes)
 
     def nodes_where(self, predicate):
@@ -142,6 +152,10 @@ class Mesh:
                 if all(predicate(*self.nodes[n]) for n in nodes):
                     faces.append(Face(e, number, nodes))
         return faces
+
+    def shell_faces(self):
+        """The middle surface of each shell element as a face, for loads over its area."""
+        return [Face(e, 1, nodes) for e, nodes in enumerate(self.elements, 1)]
 
     def inp_lines(self, elset="EALL", nset="NALL"):
         lines = [f"*NODE,NSET={nset}"]

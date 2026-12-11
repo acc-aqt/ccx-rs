@@ -3203,6 +3203,153 @@ class CooksMembranePlaneStress(CooksMembrane):
         return Case(self.name, kind, level, self.WIDTH / level, m.dof, "\n".join(lines), {})
 
 
+class _CylindricalShell(Benchmark):
+    """A cylindrical shell under a vertical load, of which symmetry leaves a quarter or an
+    octant: the axis along y, the crown at x = 0, z = RADIUS, the angle from the crown to
+    ANGLE. Both end sections are held by rigid diaphragms (u_x = u_z = 0, free along the axis).
+    The mesh of level n has n x n cells on the half 0 <= y <= LENGTH / 2, with the diaphragm
+    on y = LENGTH / 2.
+
+    On a symmetry plane the displacement along its normal and the rotation in the shell about
+    the line of nodes are zero. On y = 0 that rotation is about the tangent of the arc, which
+    ccx makes of a rotation about x or z by projecting it on the shell; the axis closer to
+    the tangent is fixed, since ccx leaves out a rotation about the normal and turns a second
+    one on the same tangent into a rotation about y.
+
+    Quantity: the deflection at one node. References: the values of MacNeal and Harder ("A
+    proposed standard set of problems to test finite element accuracy", Finite Elements in
+    Analysis and Design 1, 1985). The ratio to them is the result; there is no criterion, as
+    the expansion of the shells into solids decides the accuracy (docs/adr/0004).
+    """
+
+    element_types = meshing.SHELL_TYPES
+    finest_limit = None
+    rate_criterion = False
+    RADIUS = LENGTH = THICKNESS = ANGLE = 0.0
+    E = NU = REFERENCE = 0.0
+    TITLE = ""
+    QUANTITY = ""
+
+    @property
+    def quantities(self):
+        return {self.QUANTITY: "displacement"}
+
+    def exact(self):
+        return {self.QUANTITY: self.REFERENCE}
+
+    def mesh(self, kind, level):
+        def cylinder(tyz):
+            t, y, z = tyz
+            return (self.RADIUS * math.sin(t), y, z + self.RADIUS * math.cos(t))
+
+        return meshing.block(
+            kind, (level, level, 1), (self.ANGLE, self.LENGTH / 2, 0.0), mapping=cylinder
+        )
+
+    def at_angle(self, m, angle):
+        """The nodes of the straight line along the axis at `angle` from the crown."""
+        x, z = self.RADIUS * math.sin(angle), self.RADIUS * math.cos(angle)
+        return m.nodes_where(lambda a, _, c: _close(a, x) and _close(c, z))
+
+    def supports(self, m):
+        """The *BOUNDARY lines: (node, DOF)."""
+        fixed = [(n, dof) for n in self.at_angle(m, 0.0) for dof in (1, 5)]
+        for n in m.nodes_where(lambda x, y, z: _close(y, 0)):
+            x, _, z = m.nodes[n]
+            fixed += [(n, 2), (n, 4 if x <= z else 6)]
+        for n in m.nodes_where(lambda x, y, z: _close(y, self.LENGTH / 2)):
+            fixed += [(n, 1), (n, 3)]
+        return sorted(set(fixed))
+
+    def probe_angle(self):
+        raise NotImplementedError
+
+    def probe(self, m):
+        hits = set(self.at_angle(m, self.probe_angle()))
+        (node,) = hits & set(m.nodes_where(lambda x, y, z: _close(y, 0)))
+        return node
+
+    def load_lines(self, m):
+        raise NotImplementedError
+
+    def case(self, kind, level):
+        m = self.mesh(kind, level)
+        lines = [f"** {self.TITLE}, {kind}, level {level}"]
+        lines += m.inp_lines()
+        lines += _nset("PROBE", [self.probe(m)])
+        solid = "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT"
+        shell = "*SHELL SECTION,ELSET=EALL,MATERIAL=MAT"
+        material = _material(self.E, self.NU)
+        lines += [shell if line == solid else line for line in material]
+        lines += [f"{self.THICKNESS:.12g}", "*BOUNDARY"]
+        lines += [f"{n},{dof}" for n, dof in self.supports(m)]
+        lines += ["*STEP", "*STATIC", *self.load_lines(m)]
+        lines += ["*NODE PRINT,NSET=PROBE", "U", "*NODE FILE", "U", "*EL FILE", "S"]
+        lines += ["*END STEP", ""]
+        h = self.RADIUS * self.ANGLE / level
+        return Case(self.name, kind, level, h, m.dof, "\n".join(lines), {})
+
+    def extract(self, case, dat, frd):
+        (row,) = outputs.dat_block(dat, "displacements (vx,vy,vz) for set PROBE").rows
+        return {self.QUANTITY: -row[2]}
+
+
+class ScordelisLoRoof(_CylindricalShell):
+    """Scordelis-Lo roof: radius 25, length 50, thickness 0.25, 40 degrees to each side of the
+    crown, E = 4.32e8, nu = 0, a weight of 90 per unit of area, the straight edges free; a
+    quarter is modelled. Quantity: the deflection of the free edge at the middle of the
+    length, 0.3024 in MacNeal and Harder (0.3086 is the older value of shallow-shell theory). The weight
+    is applied as its consistent nodal forces: ccx-rs takes no GRAV on shells."""
+
+    name = "scordelis_lo_roof"
+    QUANTITY = "edge_deflection"
+    TITLE = "Scordelis-Lo roof (a quarter): end diaphragm, own weight"
+    RADIUS, LENGTH, THICKNESS, ANGLE = 25.0, 50.0, 0.25, math.radians(40)
+    E, NU, REFERENCE = 4.32e8, 0.0, 0.3024
+    WEIGHT = 90.0
+
+    def levels(self, kind):
+        return [2, 4, 8, 16, 32] if kind in meshing.QUADRATIC else [4, 8, 16, 32, 64]
+
+    def probe_angle(self):
+        return self.ANGLE
+
+    def load_lines(self, m):
+        forces = traction_forces(m, m.shell_faces(), lambda x, y, z: (0.0, 0.0, -self.WEIGHT))
+        return ["*CLOAD", *(f"{n},3,{f[2]:.12g}" for n, f in sorted(forces.items()))]
+
+
+class PinchedCylinder(_CylindricalShell):
+    """Pinched cylinder: radius 300, length 600, thickness 3, E = 3e6, nu = 0.3, two opposite
+    unit forces pressing the crown and the bottom together at the middle of the length; an
+    octant with a quarter of the force is modelled. Quantity: the deflection under the force,
+    1.8248e-5 in MacNeal and Harder.
+
+    ccx makes a knot where the normals of neighbouring elements differ by more than 20 degrees;
+    flat linear elements need more than four along the 90 degrees of the arc to avoid that, so
+    their series start at n = 8."""
+
+    name = "pinched_cylinder"
+    QUANTITY = "load_deflection"
+    TITLE = "Pinched cylinder (an octant): end diaphragm, force at the crown"
+    RADIUS, LENGTH, THICKNESS, ANGLE = 300.0, 600.0, 3.0, math.pi / 2
+    E, NU, REFERENCE = 3.0e6, 0.3, 1.8248e-5
+    FORCE = 1.0
+
+    def levels(self, kind):
+        return [4, 8, 16, 32] if kind in meshing.QUADRATIC else [8, 16, 32, 64]
+
+    def supports(self, m):
+        side = [(n, dof) for n in self.at_angle(m, self.ANGLE) for dof in (3, 5)]
+        return sorted({*super().supports(m), *side})
+
+    def probe_angle(self):
+        return 0.0
+
+    def load_lines(self, m):
+        return ["*CLOAD", f"{self.probe(m)},3,{-self.FORCE / 4:.12g}"]
+
+
 # Output of the last increment of a step only (ccx writes the end of a step at any FREQUENCY),
 # so that a step of several increments has one result block.
 LAST_INCREMENT = "FREQUENCY=100000"
@@ -3897,11 +4044,13 @@ BENCHMARKS = {
         NafemsR0031_1(),
         NeoHookeBlocks(),
         OgdenBlocks(),
+        PinchedCylinder(),
         PlasticSphere(),
         RigidEndMoment(),
         RigidEndRoll(),
         RotatingBar(),
         RotatingDisk(),
+        ScordelisLoRoof(),
         TiedCylinders(),
         Torsion(),
     )
