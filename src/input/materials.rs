@@ -7,14 +7,14 @@ use std::rc::Rc;
 use super::cards::{Card, DataLine, parse_fortran_real};
 use super::sets::DEFAULT_THICKNESS;
 use super::{DeckReader, Distribution, positive_id};
-use crate::elements::Family;
+use crate::elements::{Family, SectionPoints};
 use crate::error::{Error, Result};
 use crate::material::{self, Axes, normalized};
 use crate::model::{
     AnisotropicConstants, BeamSection, BeamShape, CompositeLayer, Creep, CylindricalOrientation,
-    Elastic, ElementId, HardeningPoint, IsotropicElastic, LawDefinition, Material, Model, Norton,
-    Orientation, OrthotropicPlastic, Plastic, Procedure, RambergOsgood, ShellOrientation, Step,
-    Transform, TransformKind, UserMaterial,
+    Elastic, ElementId, ElementType, HardeningPoint, IsotropicElastic, LawDefinition, Material,
+    Model, Norton, Orientation, OrthotropicPlastic, Plastic, Procedure, RambergOsgood,
+    ShellOrientation, Step, Transform, TransformKind, UserMaterial,
 };
 
 /// A direction that is shorter is none (beamsections.f).
@@ -943,10 +943,10 @@ impl DeckReader {
         Ok(())
     }
 
-    /// `*BEAM SECTION` (ccx beamsections.f): one data line with the thickness in the first
-    /// direction of the section and, if it differs, the one in the second direction; then the
-    /// first direction, if it is not -z. With `NODAL THICKNESS` ccx takes the first data line
-    /// whatever it is, and ignores it. A first direction replaces the `*NORMAL` before it.
+    /// `*BEAM SECTION` (ccx beamsections.f, beamgeneralsections.f): one data line with the
+    /// sizes of the section (see [`section_sizes`]); then the first direction, if it is not -z.
+    /// With `NODAL THICKNESS` ccx takes the first data line whatever it is, and ignores it. A
+    /// first direction replaces the `*NORMAL` before it.
     pub(super) fn read_beam_section(&mut self, card: &Card) -> Result<()> {
         card.check_params(&[
             "ELSET",
@@ -960,6 +960,8 @@ impl DeckReader {
         let shape = match card.required_param("SECTION")? {
             section if section.starts_with("RECT") => BeamShape::Rectangle,
             section if section.starts_with("CIRC") => BeamShape::Circle,
+            section if section.starts_with("PIPE") => BeamShape::Pipe,
+            section if section.starts_with("BOX") => BeamShape::Box,
             other => return Err(card.error(format!("unsupported SECTION={other}"))),
         };
         let offsets = [
@@ -979,10 +981,17 @@ impl DeckReader {
                 ));
             }
         };
-        let thicknesses = if nodal_thickness {
-            [0.0; 2]
+        let solid = matches!(shape, BeamShape::Rectangle | BeamShape::Circle);
+        if nodal_thickness && !solid {
+            return Err(card.error(format!(
+                "NODAL THICKNESS on a *BEAM SECTION of SECTION={} is not supported",
+                card.required_param("SECTION")?
+            )));
+        }
+        let ([thickness, second_thickness], points) = if nodal_thickness {
+            ([0.0; 2], SectionPoints::Solid)
         } else {
-            beam_thicknesses(line)?
+            section_sizes(shape, line)?
         };
         for id in ids {
             let index = self.model.element_index.get(&id).copied();
@@ -1000,8 +1009,19 @@ impl DeckReader {
                     element.spec.label
                 )));
             }
-            element.thickness.fill(thicknesses[0]);
-            element.second_thickness = vec![thicknesses[1]; element.nodes.len()];
+            if points != SectionPoints::Solid {
+                if element.spec.label != "B32R" {
+                    return Err(card.error(format!(
+                        "the {} element {id} cannot have a *BEAM SECTION of SECTION={}: only \
+                         B32R can",
+                        element.spec.label,
+                        card.required_param("SECTION")?
+                    )));
+                }
+                self.model.elements[index].kind = ElementType::C3D20RBeam(points);
+            }
+            element.thickness.fill(thickness);
+            element.second_thickness = vec![second_thickness; element.nodes.len()];
             if direction.is_some() {
                 element.given_normals.clear();
             }
@@ -1056,26 +1076,54 @@ impl DeckReader {
     }
 }
 
-/// The unit vector on the second data line of a `*BEAM SECTION`.
-/// The two thicknesses on the first data line of a `*BEAM SECTION`; the second one is the
-/// first if the line lacks it.
-fn beam_thicknesses(line: &DataLine) -> Result<[f64; 2]> {
-    if line.fields.iter().skip(2).any(|field| !field.is_empty()) {
-        return Err(line.error("a *BEAM SECTION has two thicknesses at most"));
-    }
-    let thickness = line.real(0)?;
-    let second_thickness = match line.fields.len() {
-        1 => thickness,
-        _ => line.real(1)?,
+/// The thicknesses of the solid of a beam section, in its first and second direction, and the
+/// points over it, from its data line: of RECT and CIRC the thickness in the first direction
+/// and, if it differs, the one in the second; of PIPE the outer radius and the wall thickness;
+/// of BOX the sizes a and b in the two directions and the walls t1 to t4
+/// (beamgeneralsections.f, beamintscheme.f).
+fn section_sizes(shape: BeamShape, line: &DataLine) -> Result<([f64; 2], SectionPoints)> {
+    let count = match shape {
+        BeamShape::Rectangle | BeamShape::Circle | BeamShape::Pipe => 2,
+        BeamShape::Box => 6,
     };
-    for thickness in [thickness, second_thickness] {
-        if thickness <= 0.0 {
-            return Err(line.error(format!("the thickness {thickness} is not positive")));
-        }
+    let mut beyond = line.fields.iter().skip(count);
+    if beyond.any(|field| !field.is_empty()) {
+        return Err(line.error(format!("this *BEAM SECTION has {count} sizes at most")));
     }
-    Ok([thickness, second_thickness])
+    let given = match shape {
+        BeamShape::Rectangle | BeamShape::Circle if line.fields.len() == 1 => 1,
+        _ => count,
+    };
+    let sizes = (0..given)
+        .map(|i| line.real(i))
+        .collect::<Result<Vec<f64>>>()?;
+    if let Some(size) = sizes.iter().find(|&&size| size <= 0.0) {
+        return Err(line.error(format!("the size {size} of the section is not positive")));
+    }
+    Ok(match (shape, sizes.as_slice()) {
+        (BeamShape::Pipe, &[radius, wall]) => {
+            if wall > radius {
+                return Err(line.error(format!(
+                    "the wall {wall} of the pipe is thicker than its radius {radius}"
+                )));
+            }
+            let inner_ratio = (radius - wall) / radius;
+            ([2.0 * radius; 2], SectionPoints::Pipe { inner_ratio })
+        }
+        (BeamShape::Box, &[a, b, t1, t2, t3, t4]) => {
+            if t1 + t3 >= a || t2 + t4 >= b {
+                return Err(line.error("the walls of the box fill it"));
+            }
+            let walls = [t1, t2, t3, t4];
+            ([a, b], SectionPoints::Box { a, b, walls })
+        }
+        (_, &[thickness]) => ([thickness; 2], SectionPoints::Solid),
+        (_, &[thickness, second]) => ([thickness, second], SectionPoints::Solid),
+        _ => unreachable!("the sizes are counted"),
+    })
 }
 
+/// The unit vector on the second data line of a `*BEAM SECTION`.
 fn beam_direction(line: &DataLine) -> Result<[f64; 3]> {
     if line.fields.iter().skip(3).any(|field| !field.is_empty()) {
         return Err(line.error("the first direction of a *BEAM SECTION has three components"));

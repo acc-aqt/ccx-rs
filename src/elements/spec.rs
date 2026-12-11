@@ -1,12 +1,13 @@
 //! The fixed facts of each element type, one descriptor per type.
 
+use super::beam::SectionPoints;
 use super::face::{
     Face, FacePoint, FaceShape, QUAD_GAUSS_1, QUAD_GAUSS_2X2, QUAD_GAUSS_3X3, TRI_GAUSS_1,
     TRI_GAUSS_3,
 };
 use super::structural::STRUCTURAL_SPECS;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ElementType {
     C3D8,
     /// Reduced (1-point) integration with hourglass control.
@@ -19,8 +20,9 @@ pub enum ElementType {
     C3D15,
     C3D20,
     C3D20R,
-    /// The C3D20R a B32R beam expands into, with more integration points over the cross-section.
-    C3D20RBeam,
+    /// The C3D20R a B32R beam expands into, with other integration points over the
+    /// cross-section.
+    C3D20RBeam(SectionPoints),
 }
 
 /// The `*ELEMENT, TYPE=` value of the element that names the reference node of a
@@ -342,13 +344,13 @@ impl ElementType {
             ElementType::C3D10 => &SPECS[5],
             ElementType::C3D15 => &SPECS[6],
             ElementType::C3D20 => &SPECS[7],
-            ElementType::C3D20R | ElementType::C3D20RBeam => &SPECS[8],
+            ElementType::C3D20R | ElementType::C3D20RBeam(_) => &SPECS[8],
         }
     }
 
     pub fn all() -> impl Iterator<Item = ElementType> {
         let kinds = SPECS.iter().map(|spec| spec.kind);
-        kinds.chain([ElementType::C3D20RBeam])
+        kinds.chain([ElementType::C3D20RBeam(SectionPoints::Solid)])
     }
 
     pub fn from_label(label: &str) -> Option<Self> {
