@@ -297,6 +297,7 @@ pub const KEYWORDS: &[Keyword] = &[
     ),
     Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),
     Keyword::ordered("*NODALTHICKNESS", 100, DeckReader::read_nodal_thickness),
+    Keyword::ordered("*MEMBRANESECTION", 100, DeckReader::read_membrane_section),
     Keyword::ordered("*BOUNDARY", 100, DeckReader::read_boundary),
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
     Keyword::ordered(

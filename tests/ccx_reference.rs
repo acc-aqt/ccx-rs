@@ -1397,6 +1397,21 @@ fn an_unconverged_step_is_written_on_the_original_nodes_like_ccx() {
     );
 }
 
+#[test]
+fn m3d4r() {
+    common::assert_deck_matches_ccx("m3d4r");
+}
+
+#[test]
+fn m3d6() {
+    common::assert_deck_matches_ccx("m3d6");
+}
+
+#[test]
+fn m3d8r_one_element() {
+    common::assert_deck_matches_ccx("m3d8r_one_element");
+}
+
 /// Hand-written decks whose reference output is stored ahead of scope: the gate's readers
 /// must accept it, and ccx-rs must still reject the deck.
 #[test]

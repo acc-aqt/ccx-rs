@@ -1,6 +1,7 @@
 //! The fixed facts of each structural element type, one descriptor per type.
 
-use super::ElementType;
+use super::face::{FaceShape, QUAD4_CORNERS};
+use super::{ElementType, face_sample};
 
 /// What is fixed for a type of structural element, whatever the mesh.
 #[derive(Debug)]
@@ -23,7 +24,7 @@ impl StructuralSpec {
     }
 
     /// The first three letters of the label (ccx's lakon(1:3)): CPE for plane strain, CPS for
-    /// plane stress.
+    /// plane stress, M3D for a membrane.
     pub fn family(&self) -> &'static str {
         &self.label[..3]
     }
@@ -32,8 +33,38 @@ impl StructuralSpec {
         self.family() == "CPS"
     }
 
+    pub fn membrane(&self) -> bool {
+        self.family() == "M3D"
+    }
+
     pub fn quadratic(&self) -> bool {
         self.nodes > self.vertices
+    }
+
+    /// The vector normal to the element at its original node `local`, of any length
+    /// (norshell3.f to norshell8.f). `coords` are those of the original nodes.
+    pub fn normal(&self, coords: &[[f64; 3]], local: usize) -> [f64; 3] {
+        const TRIANGLE: [[f64; 2]; 6] = [
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [0.0, 1.0],
+            [0.5, 0.0],
+            [0.5, 0.5],
+            [0.0, 0.5],
+        ];
+        const QUAD_MIDSIDES: [[f64; 2]; 4] = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]];
+        let shape = match (self.vertices, self.quadratic()) {
+            (3, false) => FaceShape::Tri3,
+            (3, true) => FaceShape::Tri6,
+            (_, false) => FaceShape::Quad4,
+            (_, true) => FaceShape::Quad8,
+        };
+        let at = match self.vertices {
+            3 => TRIANGLE[local],
+            _ if local < 4 => QUAD4_CORNERS[local],
+            _ => QUAD_MIDSIDES[local - 4],
+        };
+        face_sample(shape, coords, at, 1.0).normal
     }
 }
 
@@ -54,7 +85,7 @@ const fn spec(
 }
 
 /// Every supported structural element type (ccx gen3dfrom2d.f).
-pub static STRUCTURAL_SPECS: [StructuralSpec; 12] = [
+pub static STRUCTURAL_SPECS: [StructuralSpec; 18] = [
     spec("CPE3", 3, 3, ElementType::C3D6, 7),
     spec("CPE4", 4, 4, ElementType::C3D8, 9),
     spec("CPE4R", 4, 4, ElementType::C3D8R, 9),
@@ -67,4 +98,10 @@ pub static STRUCTURAL_SPECS: [StructuralSpec; 12] = [
     spec("CPS6", 6, 3, ElementType::C3D15, 8),
     spec("CPS8", 8, 4, ElementType::C3D20, 10),
     spec("CPS8R", 8, 4, ElementType::C3D20R, 10),
+    spec("M3D3", 3, 3, ElementType::C3D6, 7),
+    spec("M3D4", 4, 4, ElementType::C3D8, 9),
+    spec("M3D4R", 4, 4, ElementType::C3D8R, 9),
+    spec("M3D6", 6, 3, ElementType::C3D15, 8),
+    spec("M3D8", 8, 4, ElementType::C3D20, 10),
+    spec("M3D8R", 8, 4, ElementType::C3D20R, 10),
 ];

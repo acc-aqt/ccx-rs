@@ -109,7 +109,7 @@ note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature;
 
 [items."*ELEMENT"]
 partial = true
-note = "TYPE= one of the supported element types, with ELSET=. No PARENT=. Plane strain (CPE3, CPE4, CPE4R, CPE6, CPE8, CPE8R) and plane stress elements (CPS3, CPS4, CPS4R, CPS6, CPS8, CPS8R) must lie in the plane z=0 and are expanded into solid elements and MPCs as in ccx (gen3delem.f), with ccx's numbers for the expanded nodes. Elements of different thickness at a node get their own expanded nodes there, which move together in the plane. Errors in a deck with them: *SURFACE or *DLOAD on them (but a pressure Pn on plane stress elements), plane strain and plane stress elements at a node, a node shared with a solid element, an *ORIENTATION on their section, a *TRANSFORM on their nodes, the stress error estimate in the .frd, and *CONTACT PAIR, *TIE, *COUPLING, *MPC, *RIGID BODY or DCOUP3D anywhere in the deck."
+note = "TYPE= one of the supported element types, with ELSET=. No PARENT=. Plane strain (CPE3, CPE4, CPE4R, CPE6, CPE8, CPE8R) and plane stress elements (CPS3, CPS4, CPS4R, CPS6, CPS8, CPS8R) must lie in the plane z=0 and are expanded into solid elements and MPCs as in ccx (gen3delem.f), with ccx's numbers for the expanded nodes. Elements of different thickness at a node get their own expanded nodes there, which move together in the plane. Membrane elements (M3D3, M3D4, M3D4R, M3D6, M3D8, M3D8R) are expanded into solid elements hinged at the original nodes (gen3dmembrane.f). Errors in a deck with any of these elements: *SURFACE or *DLOAD on them (but a pressure Pn on plane stress elements), elements of two of these three families at a node, a node shared with a solid element, a *BOUNDARY on a node of a quadratic membrane after the first step, an *ORIENTATION on their section, a *TRANSFORM on their nodes, the stress error estimate in the .frd, and *CONTACT PAIR, *TIE, *COUPLING, *MPC, *RIGID BODY or DCOUP3D anywhere in the deck."
 
 [items."C3D8I"]
 note = "The linear brick with incompatible modes, in linear and NLGEOM steps. As in ccx each element gets three more nodes at its centre, numbered after all others, whose displacements are nine more unknowns of the system; they carry no load and are not written to the .dat and .frd."
@@ -143,11 +143,15 @@ note = "The thickness at a node or at the nodes of a set, for the plane elements
 
 [items."*NODE FILE"]
 partial = true
-note = "Outputs U and RF, with GLOBAL= and FREQUENCY=. OUTPUT= in a deck with structural elements: with 2D, the default for plane elements, the .frd file holds them on their original nodes, with values averaged over the thickness and summed forces; with 3D it holds the expanded nodes and the solid elements. As in ccx the last OUTPUT= in the first step decides for every file card of the deck. Without structural elements OUTPUT= is an error. No NSET or TIME POINTS."
+note = "Outputs U and RF (NT gives a warning and no output, as in ccx without temperatures), with GLOBAL= and FREQUENCY=. OUTPUT= in a deck with structural elements: with 2D, the default for plane and membrane elements, the .frd file holds them on their original nodes, with values averaged over the thickness and summed forces; with 3D it holds the expanded nodes and the solid elements. As in ccx the last OUTPUT= in the first step decides for every file card of the deck. Without structural elements OUTPUT= is an error. No NSET or TIME POINTS."
 
 [items."*KINEMATIC"]
 partial = true
 note = "After *COUPLING: each line first DOF[, last DOF] of DOFs 1-3. Without ORIENTATION= each node of the surface follows the reference node in these global directions by the MPC of a rigid body: in a step that does not iterate u = u_ref + w x (x - x_ref) with the coordinates of the input (ccx rigidmpc.f), in a nonlinear step the finite rotation by the rotation vector w, linearised anew in every iteration (see *RIGID BODY). With ORIENTATION=, rectangular or cylindrical, ccx's scheme (couplings.f, mpcadd.f): every node of the surface gets a duplicate that follows the reference node in all directions, and the node is tied to its duplicate in the listed local directions at its position; the dependent DOF of such an MPC is the global DOF with the largest component of the local direction that is not a dependent DOF yet (among equal components ccx's sort may pick another one, which changes the result by round-off only). The duplicates and the rotation node are not printed and, as in ccx, not in the .frd. A rotation or translation of the reference node that moves no node of the surface is left out of the system, where ccx 2.24 keeps an unknown without stiffness: such a DOF needs a *BOUNDARY in ccx. A node of the surface whose DOF is already the dependent DOF of an MPC is an error (ccx leaves the constraint out without a warning), as is a line with a DOF above 3 (as in ccx) or with a last DOF below the first, and a card without a data line. With ORIENTATION= no deck with a nonlinear step: the MPCs along the local directions depend on the nonlinear MPCs of the duplicates, for which ccx makes all MPCs anew in every iteration, which is not ported; the error is that of the *COUPLING card and names ORIENTATION=. Without ORIENTATION=, as for *RIGID BODY, in a deck with a nonlinear step no other MPC (*EQUATION, *TIE, ...) may have a node of the surface as a term, nor govern the reference node."
+
+[items."*MEMBRANE SECTION"]
+partial = true
+note = "ELSET=, MATERIAL= and OFFSET= with the value zero, for a set of membrane elements, with one data line that holds the thickness. No ORIENTATION, NODAL THICKNESS or COMPOSITE."
 
 [items."*MOHR COULOMB"]
 partial = true
@@ -159,7 +163,7 @@ note = "The cohesion against the equivalent plastic strain at one temperature, a
 
 [items."*NODE PRINT"]
 partial = true
-note = "Outputs U and RF, with NSET=, TOTALS=, GLOBAL= and FREQUENCY=. No TIME POINTS."
+note = "Outputs U and RF (NT gives a warning and no output, as in ccx without temperatures), with NSET=, TOTALS=, GLOBAL= and FREQUENCY=. No TIME POINTS."
 
 [items."*ORIENTATION"]
 partial = true
@@ -530,6 +534,13 @@ what = "CF on *CONTACT PRINT with node-to-surface contact"
 ccx = "Skips the label with a warning: the statistics of the contact force exist for surface-to-surface contact only."
 ccx_rs = "Stops with an error."
 why = "A skipped label is output the deck asked for and does not get."
+
+[[differences]]
+render = ["readme", "report"]
+what = "Membranes whose expansion has a mechanism"
+ccx = "Solves them: the expanded nodes of a membrane element can have a motion without stiffness, the top against the bottom, that only round-off in the matrix holds. In a step without NLGEOM every M3D3 has one, and so do an M3D8R with straight edges and the mesh of tests/decks/m3d8r. With the coordinates moved by 1e-12 the expanded nodes of m3d8r move by several times the largest displacement; the results on the original nodes do not show it."
+ccx_rs = "Stops with the error that the stiffness matrix is singular."
+why = "A singular matrix is the only sign of a model that is not held, and ccx-rs does not tell the two apart. In a step with NLGEOM both programs solve with the round-off, so the iterations can differ: membrane2, flat and not stretched at the start, takes 25 iterations in ccx, and from 21 to 33 with its coordinates moved by 1e-12."
 
 [[differences]]
 render = ["readme", "report"]
