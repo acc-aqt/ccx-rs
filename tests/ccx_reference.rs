@@ -1581,3 +1581,8 @@ fn beams_of_every_type_match_ccx() {
     common::assert_deck_matches_ccx("beam_b32_output_2d");
     common::assert_deck_matches_ccx("beam_b32r_output_3d");
 }
+
+#[test]
+fn beams_that_share_nodes_with_a_solid_match_ccx() {
+    common::assert_deck_matches_ccx("beam_solid_output_2d");
+}
