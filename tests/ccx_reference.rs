@@ -1437,6 +1437,12 @@ fn m3d6() {
     common::assert_deck_matches_ccx("m3d6");
 }
 
+/// The expanded nodes have motions without stiffness.
+#[test]
+fn m3d3() {
+    common::assert_deck_matches_ccx("m3d3");
+}
+
 #[test]
 fn m3d8r_one_element() {
     common::assert_deck_matches_ccx("m3d8r_one_element");

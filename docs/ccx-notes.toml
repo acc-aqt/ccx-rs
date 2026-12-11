@@ -280,7 +280,7 @@ note = "Heat-transfer material data: only used by thermal analyses, which ccx-rs
 render = ["readme", "report"]
 what = "Singular models"
 ccx = "Does not detect rigid-body modes from missing boundary conditions: exits 0 with displacements of about 1e11-1e12."
-ccx_rs = "Stops with \"the stiffness matrix is singular\" and a non-zero exit code, keeping the .dat and .frd output written before it (as on any error once solving has begun)."
+ccx_rs = "Stops with \"the stiffness matrix is singular\" and a non-zero exit code, keeping the .dat and .frd output written before it (as on any error once solving has begun). Not in a step without NLGEOM of a deck with M3D3 and no M3D8R elements, which it solves as ccx does."
 why = "Such a model has no unique solution, and the large displacements look like a result. These decks are not compared with ccx."
 
 [[differences]]
@@ -371,7 +371,7 @@ why = "Splitting and truncation silently change the input."
 render = ["readme", "report"]
 what = "*STATIC solver choice"
 ccx = "Solves with the direct solver named by SOLVER= (SPOOLES, PARDISO, PASTIX) or with ITERATIVE SCALING / ITERATIVE CHOLESKY."
-ccx_rs = "Accepts the direct and the iterative solvers and solves all of them with its own direct sparse Cholesky (in Newton iterations, an indefinite tangent falls back to a pivoting LBLT factorization, and the unsymmetric tangent of contact with sliding friction is solved by a sparse LU factorization with partial pivoting); for ITERATIVE SCALING / ITERATIVE CHOLESKY it prints a warning. Unknown values are hard errors."
+ccx_rs = "Accepts the direct and the iterative solvers and solves all of them with its own direct sparse Cholesky (in Newton iterations and in decks with M3D3 and no M3D8R elements, an indefinite or singular matrix falls back to a pivoting LBLT factorization, and the unsymmetric tangent of contact with sliding friction is solved by a sparse LU factorization with partial pivoting); for ITERATIVE SCALING / ITERATIVE CHOLESKY it prints a warning. Unknown values are hard errors."
 why = "The direct solvers give the same results; the iterative ones converge only to ccx's iterative tolerance, so the warning says results differ from ccx within that tolerance. The test deck beampis is compared at a looser tolerance and beampic is excluded (see the tolerance decision and comparison note in bench/REPORT.md)."
 
 [[differences]]
@@ -538,9 +538,9 @@ why = "A skipped label is output the deck asked for and does not get."
 [[differences]]
 render = ["readme", "report"]
 what = "Membranes whose expansion has a mechanism"
-ccx = "Solves them: the expanded nodes of a membrane element can have a motion without stiffness, the top against the bottom, that only round-off in the matrix holds. In a step without NLGEOM every M3D3 has one, and so do an M3D8R with straight edges and the mesh of tests/decks/m3d8r. With the coordinates moved by 1e-12 the expanded nodes of m3d8r move by several times the largest displacement; the results on the original nodes do not show it."
-ccx_rs = "Stops with the error that the stiffness matrix is singular."
-why = "A singular matrix is the only sign of a model that is not held, and ccx-rs does not tell the two apart. In a step with NLGEOM both programs solve with the round-off, so the iterations can differ: membrane2, flat and not stretched at the start, takes 25 iterations in ccx, and from 21 to 33 with its coordinates moved by 1e-12."
+ccx = "Solves them: the expanded nodes of a membrane element can have a motion without stiffness, the top against the bottom, that only round-off in the matrix holds. In a step without NLGEOM every M3D3 has one, and so do an M3D8R with straight edges and the mesh of tests/decks/m3d8r. With the coordinates moved by 1e-12 the expanded nodes of m3d8r move by several times the largest displacement. The results on the original nodes do not show the motion of M3D3 and of m3d8r, but they can show that of M3D8R with straight edges: a cantilever of one element has no unique displacements, and a mesh of several reaches 1e8 and more, without a warning."
+ccx_rs = "In a step without NLGEOM it solves a deck with M3D3 and no M3D8R elements as ccx does, so there a model that is not held is not reported (see \"Singular models\"). Any other deck, also one with both, stops with the error that the stiffness matrix is singular."
+why = "A singular matrix is the only sign of a model that is not held, and ccx-rs does not tell it from such a motion. The error would reject every M3D3, whose results are right; those of M3D8R can be wrong without a sign of it. In a step with NLGEOM both programs solve with the round-off, so the iterations can differ: membrane2, flat and not stretched at the start, takes 25 iterations in ccx, and from 21 to 33 with its coordinates moved by 1e-12."
 
 [[differences]]
 render = ["readme", "report"]
