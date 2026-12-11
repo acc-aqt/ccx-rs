@@ -1,0 +1,34 @@
+** CPE4R: a distorted cantilever, bent and pulled at its end, so hourglass control carries part of the load;
+** expanded into C3D8R; the default 2D output.
+*NODE,NSET=NALL
+1,0,0,0
+2,2,0.1,0
+3,4.2,0,0
+4,0,1,0
+5,1.8,1.2,0
+6,4,1.1,0
+*ELEMENT,TYPE=CPE4R,ELSET=EALL
+1,1,2,5,4
+2,2,3,6,5
+*BOUNDARY
+1,1,2
+4,1,2
+*MATERIAL,NAME=EL
+*ELASTIC
+210000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=EL
+0.5
+*STEP
+*STATIC
+*CLOAD
+6,2,-10.
+3,1,4.
+*NODE PRINT,NSET=NALL
+U
+*EL PRINT,ELSET=EALL
+E,S
+*NODE FILE
+U,RF
+*EL FILE
+E,S,NOE
+*END STEP

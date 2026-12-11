@@ -10,8 +10,15 @@ ccx-rs computes are listed explicitly as Accepted (no effect) rather than skippe
 
 ## Amendment: iterative solvers
 
-`*STATIC, SOLVER=ITERATIVE SCALING` and `SOLVER=ITERATIVE CHOLESKY` are the one exception: as
+`*STATIC, SOLVER=ITERATIVE SCALING` and `SOLVER=ITERATIVE CHOLESKY` were the first exception: as
 decided in spec #54, ccx-rs accepts them and solves with its direct Cholesky, with a warning that
 results differ from ccx within ccx's iterative tolerance. The parameter changes only how exactly
 the same system is solved, not what is computed, so a warning is enough. Unknown `SOLVER=` values
 are still hard errors.
+
+## Amendment: output requests without effect
+
+Spec #194 adds two exceptions, both about output only. `NT` on `*NODE PRINT` and `*NODE FILE` in a
+run without temperatures gives a warning and is dropped, as in ccx. `OUTPUT=2D` or `OUTPUT=3D` on a
+file card after the first step gives a warning and has no effect, as in ccx, where only the first
+step counts. Neither changes what is computed.

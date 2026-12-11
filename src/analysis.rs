@@ -6,9 +6,11 @@ use std::collections::{BTreeSet, HashMap};
 use crate::constraints::{Affine, DofMap, Equations};
 use crate::contact::ContactElement;
 use crate::elements::{
-    self, BodyForce, ElementState, ElementStiffness, Evaluation, Kinematics, PointState, Rotation,
+    self, BodyForce, ElementState, ElementStiffness, ElementType, Evaluation, Family, Kinematics,
+    PointState, Rotation,
 };
 use crate::error::{Error, Result};
+use crate::expansion::take_original_results;
 use crate::input::Deck;
 use crate::material::{self, Axes, ElasticityMatrix, LinearElastic, Response, Time};
 use crate::model::{
@@ -290,8 +292,23 @@ fn solve_static_step(
     let (dofs, matrix, rhs) = timed(&mut times.assemble, || {
         assemble(model, &deck.equations, step)
     })?;
-    let solution = solve(solver, matrix, &rhs, times)?;
+    let solution = if tolerates_singular_stiffness(model) {
+        solve_tangent(solver, matrix, &rhs, times)?
+    } else {
+        solve(solver, matrix, &rhs, times)?
+    };
     timed(&mut times.recovery, || recover(model, &dofs, &solution))
+}
+
+/// Whether a linear step is solved although its stiffness may be singular, as ccx does for
+/// every deck. The expanded nodes of an M3D3 element always have a motion without stiffness,
+/// which the results do not show. Those of an M3D8R can have one that the results show.
+fn tolerates_singular_stiffness(model: &Model) -> bool {
+    let has_membrane = |solid| {
+        let mut elements = model.structural_elements.values();
+        elements.any(|e| e.spec.family == Family::Membrane && e.spec.solid == solid)
+    };
+    has_membrane(ElementType::C3D6) && !has_membrane(ElementType::C3D20R)
 }
 
 pub(crate) fn solve(
@@ -303,7 +320,8 @@ pub(crate) fn solve(
     solver.solve(matrix, rhs, times).map_err(solver_error)
 }
 
-/// [`solve`] for a tangent stiffness, which may be indefinite.
+/// [`solve`] for a stiffness that may be indefinite, such as a tangent, or singular but for
+/// round-off.
 pub(crate) fn solve_tangent(
     solver: &dyn LinearSolver,
     matrix: SymmetricMatrix,
@@ -518,7 +536,7 @@ pub(crate) fn internal_forces(
 
 /// The results at `displacements` from the element states and the contact elements there:
 /// internal forces as reaction forces (with the equation reactions), Cauchy stress and strain
-/// per point.
+/// per point, and the original nodes of structural elements with their output values.
 pub(crate) fn result_from_states(
     model: &Model,
     dofs: &DofMap,
@@ -534,13 +552,15 @@ pub(crate) fn result_from_states(
         element_energies.push(state.points.iter().map(|p| p.energy * p.volume).sum());
     }
     dofs.add_equation_reactions(&mut forces);
-    StepResult {
+    let mut result = StepResult {
         displacements,
         forces,
         integration_points,
         element_energies,
         contact: contact.iter().map(|element| element.result).collect(),
-    }
+    };
+    take_original_results(model, dofs, &mut result);
+    result
 }
 
 /// Nodal external forces (concentrated loads plus element face and body loads), by node id.

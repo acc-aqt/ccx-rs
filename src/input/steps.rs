@@ -7,6 +7,7 @@ use super::history::{
     CentrifugalLoad, Definitions, DistributedLoads, Gravity, NetworkPressure, Op, StaticFields,
     StepAmplitude,
 };
+use crate::elements::Family;
 use crate::error::Result;
 use crate::model::{Amplitude, ElementId, LoadAmplitude, NodeId, RotationAxis};
 
@@ -179,11 +180,12 @@ impl DeckReader {
             })?;
             amplitude.delay = delay;
         }
+        let divisor = self.model.circle_divisor();
         let mut definitions = Vec::new();
         for data in &card.data {
             let nodes = self.target_nodes(data)?;
             let dof = data.int(1)?;
-            let value = data.real(2)?;
+            let value = data.real(2)? / divisor;
             for node in nodes {
                 match self.distributed_load(node, dof, value) {
                     Some(forces) => definitions.extend(forces),
@@ -226,7 +228,7 @@ impl DeckReader {
                         point: [data.real(3)?, data.real(4)?, data.real(5)?],
                         direction,
                     },
-                    elements: self.target_elements(data)?,
+                    elements: self.centrifugal_elements(data)?,
                     speed_squared: data.real(2)?,
                 });
                 continue;
@@ -249,10 +251,11 @@ impl DeckReader {
                 .map(|digit| digit.parse::<usize>().ok());
             let faces = match (face, self.dload_target(data)?) {
                 (Some(Some(face)), DloadTarget::Elements(ids)) => {
-                    for &id in &ids {
-                        self.check_face(data, id, face)?;
+                    let pressed = self.pressed_faces(data, &ids, face)?;
+                    if network_node.is_some() {
+                        self.check_all_solid(data, &ids)?;
                     }
-                    ids.into_iter().map(|id| (id, face)).collect()
+                    pressed
                 }
                 // On a surface the face comes from the surface; a digit after P is ignored (ccx dloads.f).
                 (Some(_), DloadTarget::Surface(faces)) => faces,
@@ -460,7 +463,7 @@ impl DeckReader {
     fn dload_target(&self, data: &DataLine) -> Result<DloadTarget> {
         let field = data.field(0);
         if field.parse::<usize>().is_ok() || self.model.element_sets.contains_key(field) {
-            return self.target_elements(data).map(DloadTarget::Elements);
+            return self.any_target_elements(data).map(DloadTarget::Elements);
         }
         self.model
             .surfaces
@@ -469,18 +472,97 @@ impl DeckReader {
             .ok_or_else(|| data.error(format!("element set or surface {field} is not defined")))
     }
 
-    /// Field 1 of an element-load line: an element number, or else an element set name.
+    /// The faces of the solids that a pressure on face `face` of the elements acts on. Face n
+    /// of a plane stress or an axisymmetric element is its edge n (ccx dloads.f), which its
+    /// expansion makes face n + 2 of the solid.
+    fn pressed_faces(
+        &self,
+        data: &DataLine,
+        ids: &[ElementId],
+        face: usize,
+    ) -> Result<Vec<(ElementId, usize)>> {
+        let plane = |id: &ElementId| {
+            let element = self.model.structural_element(*id)?;
+            let pressed = match element.spec.family {
+                Family::PlaneStress | Family::Axisymmetric => true,
+                Family::PlaneStrain | Family::Membrane | Family::Truss => false,
+            };
+            pressed.then_some(element.spec)
+        };
+        // ccx takes the faces of every element of a set to be those of the first one.
+        if ids.iter().any(|id| plane(id).is_some()) && ids.iter().any(|id| plane(id).is_none()) {
+            return Err(data.error(format!(
+                "a pressure on {}, which holds plane stress or axisymmetric elements and solid \
+                 or other elements, is not supported",
+                data.field(0)
+            )));
+        }
+        let mut faces = Vec::new();
+        for &id in ids {
+            match plane(&id) {
+                Some(spec) if (1..=spec.vertices).contains(&face) => faces.push((id, face + 2)),
+                Some(spec) => {
+                    return Err(data.error(format!(
+                        "the {} element {id} has no edge {face}",
+                        spec.label
+                    )));
+                }
+                None => {
+                    self.check_all_solid(data, &[id])?;
+                    self.check_face(data, id, face)?;
+                    faces.push((id, face));
+                }
+            }
+        }
+        Ok(faces)
+    }
+
+    /// Field 1 of a CENTRIF line, which must not name structural elements other than
+    /// axisymmetric ones.
+    fn centrifugal_elements(&self, data: &DataLine) -> Result<Vec<ElementId>> {
+        let ids = self.any_target_elements(data)?;
+        for &id in &ids {
+            let element = self.model.structural_element(id);
+            if !element.is_some_and(|element| element.spec.family == Family::Axisymmetric) {
+                self.check_all_solid(data, &[id])?;
+            }
+        }
+        Ok(ids)
+    }
+
+    /// Field 1 of an element-load line, which must not name structural elements.
     pub(super) fn target_elements(&self, data: &DataLine) -> Result<Vec<ElementId>> {
+        let ids = self.any_target_elements(data)?;
+        self.check_all_solid(data, &ids)?;
+        Ok(ids)
+    }
+
+    /// Field 1 of an element-load line: an element number, or else an element set name.
+    fn any_target_elements(&self, data: &DataLine) -> Result<Vec<ElementId>> {
         let field = data.field(0);
-        if let Ok(id) = field.parse::<usize>() {
+        let ids = if let Ok(id) = field.parse::<usize>() {
             if !self.model.element_index.contains_key(&id) {
                 return Err(data.error(format!("element {id} is not defined")));
             }
-            return Ok(vec![id]);
+            vec![id]
+        } else {
+            self.solid_element_set(field)
+                .cloned()
+                .map_err(|message| data.error(message))?
+        };
+        Ok(ids)
+    }
+
+    fn check_all_solid(&self, data: &DataLine, ids: &[ElementId]) -> Result<()> {
+        for &id in ids {
+            if let Some(element) = self.model.structural_element(id) {
+                return Err(data.error(format!(
+                    "a load or surface on the {} element {id} is not supported",
+                    element.spec.label
+                )));
+            }
         }
-        self.solid_element_set(field)
-            .cloned()
-            .map_err(|message| data.error(message))
+        Ok(())
     }
 }
 

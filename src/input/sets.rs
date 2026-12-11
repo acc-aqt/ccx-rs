@@ -2,9 +2,16 @@
 
 use super::cards::{Card, DataLine};
 use super::{DeckReader, positive_id};
-use crate::elements::COUPLING_ELEMENT_LABEL;
+use crate::elements::{COUPLING_ELEMENT_LABEL, Family, StructuralSpec};
 use crate::error::Result;
-use crate::model::{Element, ElementType};
+use crate::model::{CIRCLE_TO_WEDGE, Element, ElementType, ExpandedNodes, StructuralElement};
+
+/// The thickness of a plane element whose section gives none (gen3delem.f).
+pub(super) const DEFAULT_THICKNESS: f64 = 1.0;
+
+/// The angle of the wedge that stands for an axisymmetric element, its thickness in ccx
+/// (solidsections.f).
+const WEDGE_ANGLE: f64 = 2.0 * std::f64::consts::PI / CIRCLE_TO_WEDGE;
 
 impl DeckReader {
     pub(super) fn read_nodes(&mut self, card: &Card) -> Result<()> {
@@ -34,19 +41,24 @@ impl DeckReader {
         if label == COUPLING_ELEMENT_LABEL {
             return self.read_coupling_elements(card);
         }
-        let kind = ElementType::from_label(label)
+        let structural = StructuralSpec::from_label(label);
+        let kind = structural
+            .map(|spec| spec.solid)
+            .or_else(|| ElementType::from_label(label))
             .ok_or_else(|| card.error(format!("unsupported element type {label}")))?;
+        let node_count = structural.map_or(kind.spec().nodes, |spec| spec.nodes);
         let set = card.param("ELSET").map(str::to_string);
+        let conflicting = structural.and_then(|spec| self.without_axisymmetric(spec));
         let mut lines = card.data.iter();
         while let Some(first) = lines.next() {
             let id = positive_id(first, 0)?;
-            let mut nodes = Vec::with_capacity(kind.spec().nodes);
+            let mut nodes = Vec::with_capacity(node_count);
             let mut current = first;
             let mut field = 1;
-            while nodes.len() < kind.spec().nodes {
+            while nodes.len() < node_count {
                 if field >= current.fields.len() {
                     current = lines.next().ok_or_else(|| {
-                        first.error(format!("element {id} needs {} nodes", kind.spec().nodes))
+                        first.error(format!("element {id} needs {node_count} nodes"))
                     })?;
                     field = 0;
                     continue;
@@ -64,6 +76,36 @@ impl DeckReader {
             self.model
                 .element_index
                 .insert(id, self.model.elements.len());
+            if let Some(spec) = structural {
+                if let Some(other) = conflicting {
+                    return Err(first.error(format!(
+                        "the {label} element {id} in a deck with {other} elements is not \
+                         supported: only plane elements may stand beside axisymmetric ones"
+                    )));
+                }
+                if spec.family == Family::Truss {
+                    // ccx makes the mean rotation of its ends anew in every iteration.
+                    self.nonlinear_only.get_or_insert_with(|| {
+                        first.error(format!(
+                            "the {label} element {id} in a deck with a nonlinear step is not \
+                             supported"
+                        ))
+                    });
+                }
+                let thickness = if spec.family == Family::Axisymmetric {
+                    WEDGE_ANGLE
+                } else {
+                    DEFAULT_THICKNESS
+                };
+                let element = StructuralElement {
+                    spec,
+                    nodes: nodes.clone(),
+                    thickness: vec![thickness; node_count],
+                    expanded: ExpandedNodes::Layers(Vec::new()),
+                };
+                let index = self.model.elements.len();
+                self.model.structural_elements.insert(index, element);
+            }
             self.model.elements.push(Element {
                 id,
                 kind,
@@ -83,6 +125,17 @@ impl DeckReader {
     }
 
     /// `*ELEMENT, TYPE=DCOUP3D`: one line `element, reference node` per element.
+    /// The type of an element read so far that may not stand in one deck with those of type
+    /// `spec`: of the two, one is axisymmetric and the other a membrane or a truss.
+    fn without_axisymmetric(&self, spec: &StructuralSpec) -> Option<&'static str> {
+        let mut read = self.model.structural_elements.values();
+        let other = read.find(|read| {
+            let (a, b) = (spec.family, read.spec.family);
+            (a == Family::Axisymmetric && !b.is_2d()) || (b == Family::Axisymmetric && !a.is_2d())
+        })?;
+        Some(other.spec.label)
+    }
+
     fn read_coupling_elements(&mut self, card: &Card) -> Result<()> {
         for data in &card.data {
             let id = positive_id(data, 0)?;

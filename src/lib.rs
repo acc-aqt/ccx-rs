@@ -1,4 +1,5 @@
-//! ccx-rs: a Rust reimplementation of CalculiX (static analysis, linear and NLGEOM, solid elements).
+//! ccx-rs: a Rust reimplementation of CalculiX (static analysis, linear and NLGEOM, with
+//! solid elements and the structural elements 2D, membrane and truss).
 //! Usage: `ccx-rs -i job [--timing]` reads `job.inp` and writes `job.dat`, `job.frd` and the
 //! status file `job.sta` (attempts and iterations per increment);
 //! `--timing` prints wall-clock time per phase to stderr. The solver uses `OMP_NUM_THREADS` threads
@@ -13,6 +14,7 @@ mod dat;
 mod elements;
 mod error;
 mod error_estimator;
+mod expansion;
 mod frd;
 mod input;
 mod material;

@@ -76,8 +76,23 @@ ELEMENT_STYLE = {
     "C3D10": (SLOTS[6], "^"),
     "C3D15": (SLOTS[7], "D"),
 }
-LINEAR = ["C3D8", "C3D8R", "C3D4", "C3D6"]
-QUADRATIC = ["C3D20", "C3D20R", "C3D10", "C3D15"]
+# Plane elements run in benchmarks of their own and take the style of a solid of their order.
+ALL_STYLES = ELEMENT_STYLE | {
+    "CPS4": ELEMENT_STYLE["C3D8"],
+    "CPS4R": ELEMENT_STYLE["C3D8R"],
+    "CPS3": ELEMENT_STYLE["C3D4"],
+    "CPS8": ELEMENT_STYLE["C3D20"],
+    "CPS8R": ELEMENT_STYLE["C3D20R"],
+    "CPS6": ELEMENT_STYLE["C3D10"],
+    "CAX4": ELEMENT_STYLE["C3D8"],
+    "CAX4R": ELEMENT_STYLE["C3D8R"],
+    "CAX3": ELEMENT_STYLE["C3D4"],
+    "CAX8": ELEMENT_STYLE["C3D20"],
+    "CAX8R": ELEMENT_STYLE["C3D20R"],
+    "CAX6": ELEMENT_STYLE["C3D10"],
+}
+LINEAR = ["C3D8", "C3D8R", "C3D4", "C3D6", "CPS4", "CPS4R", "CPS3", "CAX4", "CAX4R", "CAX3"]
+QUADRATIC = ["C3D20", "C3D20R", "C3D10", "C3D15", "CPS8", "CPS8R", "CPS6", "CAX8", "CAX8R", "CAX6"]
 SOLVER_STYLE = {"ccx": (SLOTS[0], "o", "ccx 2.24"), "ccx-rs": (SLOTS[1], "s", "ccx-rs")}
 
 # ---------------------------------------------------------------- inputs
@@ -434,7 +449,7 @@ def plot_convergence(benchmark, rows, path):
                     and float(r["error_ccx_rs"]) != 0.0
                 )
                 if series:
-                    colour, marker = ELEMENT_STYLE[kind]
+                    colour, marker = ALL_STYLES[kind]
                     series_line(ax, *zip(*series, strict=True), colour, marker, kind)
             if ax.lines:
                 ax.set_xscale("log")
@@ -467,7 +482,7 @@ def plot_accuracy_delta(rows, path):
         ax = axes[index // cols][index % cols]
         style_axes(ax, benchmark)
         ax.axhline(1.0, color=INK_2, linewidth=1, linestyle="--")
-        for element, (colour, marker) in ELEMENT_STYLE.items():
+        for element, (colour, marker) in ALL_STYLES.items():
             worst = {}
             for r in rows:
                 if r["benchmark"] == benchmark and r["element"] == element:

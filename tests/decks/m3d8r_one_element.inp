@@ -1,0 +1,40 @@
+** M3D8R: one distorted membrane element held at its vertices and loaded in and out of its
+** plane at its midside nodes; expanded into C3D20R; 2D output. With straight edges it
+** would have a mechanism.
+*NODE,NSET=NALL
+1,0,0,0
+2,1,0,0
+3,1.1,0.9,0
+4,0,1,0
+5,0.5,0,0
+6,1.05,0.5,0
+7,0.55,0.95,0
+8,0,0.5,0
+*ELEMENT,TYPE=M3D8R,ELSET=EALL
+1,1,2,3,4,5,6,7,8
+*NSET,NSET=NFIX
+1,2,3,4
+*BOUNDARY
+NFIX,1,3
+5,3,3
+8,1,3
+*MATERIAL,NAME=EL
+*ELASTIC
+210000.,0.3
+*MEMBRANE SECTION,ELSET=EALL,MATERIAL=EL,OFFSET=0.
+0.1
+*STEP
+*STATIC
+*CLOAD
+6,1,20.
+7,2,10.
+7,3,-0.5
+*NODE PRINT,NSET=NALL
+U
+*EL PRINT,ELSET=EALL
+E,S
+*NODE FILE,OUTPUT=2D
+U,RF
+*EL FILE
+E,S,NOE
+*END STEP

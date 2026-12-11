@@ -61,6 +61,7 @@ impl DeckReader {
             return Err(card.error("unsupported *TIE, CYCLIC SYMMETRY (epic K, issue #64)"));
         }
         card.check_params(&["NAME", "POSITIONTOLERANCE", "ADJUST"])?;
+        self.check_no_structural_elements(card, "*TIE")?;
         let name = card.required_param("NAME")?.to_string();
         let adjust = match card.param("ADJUST") {
             None => true,
@@ -143,6 +144,7 @@ impl DeckReader {
     /// iterate.
     pub(super) fn read_rigid_body(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["NSET", "REFNODE", "ROTNODE"])?;
+        self.check_no_structural_elements(card, "*RIGID BODY")?;
         card.expect_no_data()?;
         let set = card.required_param("NSET")?;
         let nodes = self.model.node_sets.get(set);
@@ -185,6 +187,7 @@ impl DeckReader {
     /// it, over any number of lines, are its nodes. What they mean depends on the type.
     pub(super) fn read_mpc(&mut self, card: &Card) -> Result<()> {
         card.check_params(&[])?;
+        self.check_no_structural_elements(card, "*MPC")?;
         let Some(first) = card.data.first() else {
             return Err(card.error("*MPC needs a data line: its type and its nodes"));
         };
@@ -361,6 +364,14 @@ impl DeckReader {
             }
             for node in set_nodes.unwrap_or_else(|| vec![terms[0].node]) {
                 terms[0].node = node;
+                let mut along_z = terms.iter().filter(|term| term.dof == 3);
+                if let Some(term) = along_z.find(|term| self.model.is_original_node(term.node)) {
+                    return Err(header.error(format!(
+                        "an *EQUATION with DOF 3 of node {} of a structural element is not \
+                         supported",
+                        term.node
+                    )));
+                }
                 self.equations
                     .add(&self.model, &terms)
                     .map_err(|message| header.error(message))?;
@@ -386,6 +397,16 @@ impl DeckReader {
             ));
         }
         Ok(())
+    }
+
+    /// Fails on `card`, named `name`, in a deck with structural elements.
+    pub(super) fn check_no_structural_elements(&self, card: &Card, name: &str) -> Result<()> {
+        if self.model.structural_elements.is_empty() {
+            return Ok(());
+        }
+        Err(card.error(format!(
+            "{name} in a deck with structural elements is not supported"
+        )))
     }
 
     /// Makes `what`, the card `card` with its nonlinear MPCs, an error in a deck with a

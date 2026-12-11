@@ -20,7 +20,7 @@ pub(crate) use mean_rotation::fix_mean_rotation;
 pub(crate) use rigid::fix_to_rigid_body;
 pub(crate) use tie::tie_slave_nodes;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, Step};
@@ -78,6 +78,7 @@ pub struct DofMap {
     /// After construction, without their terms on hidden nodes.
     equations: Vec<Equation>,
     in_element: Vec<bool>,
+    unused_original_dofs: BTreeSet<(NodeId, Dof)>,
     pub count: usize,
 }
 
@@ -123,9 +124,9 @@ impl DofMap {
                      and also has a boundary condition"
                 )));
             }
-            if active[node][dof - 1] {
-                kinds[node][dof - 1] = DofKind::Dependent(index);
-            }
+            // mastruct.c: also where all DOFs of the equation were inactive, because a later
+            // equation may have activated the independent ones.
+            kinds[node][dof - 1] = DofKind::Dependent(index);
         }
         let mut count = 0;
         for slot in kinds.iter_mut().flatten() {
@@ -140,6 +141,7 @@ impl DofMap {
             kinds,
             equations,
             in_element,
+            unused_original_dofs: step.unused_original_dofs.clone(),
             count,
         };
         map.expansions = (0..model.nodes.len())
@@ -221,6 +223,13 @@ impl DofMap {
             }
         }
         nodes
+    }
+
+    /// Whether the displacement of (original node, direction 0..3) is a free unknown for ccx,
+    /// so that the output shows it and not the mean over the thickness.
+    pub fn keeps_own_value(&self, node: NodeId, direction: usize) -> bool {
+        matches!(self.kinds[node][direction], DofKind::Free(_))
+            && !self.unused_original_dofs.contains(&(node, direction + 1))
     }
 
     /// The displacement of (node, direction 0..3) in terms of the free unknowns.
@@ -649,6 +658,8 @@ pub fn cascade(equations: &[Equation]) -> Result<Vec<Equation>> {
         .enumerate()
         .map(|(index, e)| ((e.dependent().node, e.dependent().dof), index))
         .collect();
+    // Per DOF, the equations before `index` that have it, or had it, as an independent term.
+    let mut holders: HashMap<(NodeId, Dof), Vec<usize>> = HashMap::new();
     for index in 0..equations.len() {
         // Equations before `index` are free of each other's dependents; substituting them
         // never brings one of those dependents back.
@@ -671,7 +682,7 @@ pub fn cascade(equations: &[Equation]) -> Result<Vec<Equation>> {
                 d.node, d.dof
             )));
         }
-        for earlier in 0..index {
+        for earlier in holders.remove(&(d.node, d.dof)).unwrap_or_default() {
             if let Some(position) = equations[earlier]
                 .independents()
                 .iter()
@@ -679,7 +690,14 @@ pub fn cascade(equations: &[Equation]) -> Result<Vec<Equation>> {
             {
                 equations[earlier] =
                     substituted(&equations[earlier], position + 1, &equations[index]);
+                // What it has gained are terms of `index`.
+                for t in equations[index].independents() {
+                    holders.entry((t.node, t.dof)).or_default().push(earlier);
+                }
             }
+        }
+        for t in equations[index].independents() {
+            holders.entry((t.node, t.dof)).or_default().push(index);
         }
     }
     Ok(equations)
@@ -783,6 +801,25 @@ mod tests {
     /// Distinct values for the free unknowns.
     fn solution(map: &DofMap) -> Vec<f64> {
         (0..map.count).map(|i| 0.1 + 0.37 * i as f64).collect()
+    }
+
+    #[test]
+    fn an_equation_acts_once_a_later_one_activates_its_independent_dof() {
+        let mut model = tetrahedron();
+        model.nodes.extend([Some([0.0; 3]); 2]);
+        // Nodes 5 and 6 are in no element; only the second equation links node 6 to one.
+        let equations = equations(
+            &model,
+            &[
+                &[term(5, 1, 1.0), term(6, 1, -2.0)],
+                &[term(1, 1, 1.0), term(6, 1, -1.0)],
+            ],
+        );
+        let map = DofMap::new(&model, &equations, &Step::default()).unwrap();
+        let solution = solution(&map);
+        let driven = displacement(&map, 5, &solution)[0];
+        assert_ne!(driven, 0.0);
+        assert_close(driven, 2.0 * displacement(&map, 1, &solution)[0]);
     }
 
     fn displacement(map: &DofMap, node: NodeId, solution: &[f64]) -> [f64; 3] {

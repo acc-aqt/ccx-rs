@@ -7,10 +7,12 @@
 
 use crate::analysis::StepResult;
 use crate::elements::ErrorHeuristic;
+use crate::expansion::take_mean_over_thickness;
 use crate::model::Model;
 
 /// Estimated stress error in percent, indexed by node id (zero for unused nodes). Midside
-/// nodes get the mean of their edge corners, element by element (later elements win).
+/// nodes get the mean of their edge corners, element by element (later elements win), and the
+/// original nodes of structural elements the mean over the thickness.
 pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
     let mut relative_spread = vec![0.0_f64; model.nodes.len()];
     for (element, points) in model.elements.iter().zip(&result.integration_points) {
@@ -19,22 +21,28 @@ pub fn stress_error(model: &Model, result: &StepResult) -> Vec<f64> {
             relative_spread[node] = relative_spread[node].max(spread);
         }
     }
-    let mut error = vec![0.0_f64; model.nodes.len()];
-    for element in &model.elements {
+    let mut error = vec![[0.0_f64]; model.nodes.len()];
+    for (index, element) in model.elements.iter().enumerate() {
         let spec = element.kind.spec();
+        let heuristic = match model.structural_elements.get(&index) {
+            Some(structural) => structural.spec.error_heuristic(),
+            None => spec.error_heuristic,
+        };
         for &node in &element.nodes[..spec.vertices] {
-            let estimate = spec.error_heuristic.percent(relative_spread[node]);
-            error[node] = error[node].max(estimate);
+            let estimate = heuristic.percent(relative_spread[node]);
+            error[node] = [error[node][0].max(estimate)];
         }
     }
     for element in &model.elements {
         let spec = element.kind.spec();
         for (offset, [a, b]) in spec.midside_edges.iter().enumerate() {
             let midside = element.nodes[spec.vertices + offset];
-            error[midside] = 0.5 * (error[element.nodes[*a]] + error[element.nodes[*b]]);
+            let [corner_a, corner_b] = [a, b].map(|&corner| error[element.nodes[corner]][0]);
+            error[midside] = [0.5 * (corner_a + corner_b)];
         }
     }
-    error
+    take_mean_over_thickness(model, &mut error);
+    error.into_iter().flatten().collect()
 }
 
 impl ErrorHeuristic {

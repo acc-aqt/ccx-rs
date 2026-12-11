@@ -1,0 +1,43 @@
+** CAX4: node 6 gets its first load and node 5 its first boundary condition in the second
+** step, node 3 a load in the first step only. In the first step the .dat and .frd show the
+** mean over the thickness at nodes 5 and 6, from their first use on node 6 and from the
+** start node 3 their own displacement.
+*NODE,NSET=NALL
+1,2,0,0
+2,4,0.1,0
+3,6.2,0,0
+4,2,1,0
+5,3.8,1.2,0
+6,6,1.1,0
+*ELEMENT,TYPE=CAX4,ELSET=EALL
+1,1,2,5,4
+2,2,3,6,5
+*BOUNDARY
+1,2,2
+4,2,2
+*MATERIAL,NAME=EL
+*ELASTIC
+210000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=EL
+*STEP
+*STATIC
+*DLOAD
+1,P4,50.
+*CLOAD
+3,1,500.
+*NODE PRINT,NSET=NALL
+U,RF
+*NODE FILE
+U,RF
+*END STEP
+*STEP
+*STATIC
+*CLOAD,OP=NEW
+6,1,-2000.
+*BOUNDARY
+5,1,1,0.001
+*END STEP
+*STEP
+*STATIC
+*CLOAD,OP=NEW
+*END STEP

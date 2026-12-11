@@ -1,0 +1,36 @@
+** CAX4R: a distorted rotating disk with a hole, bent by a point load, so hourglass
+** control carries part of the load; expanded into C3D8R; 2D output.
+*NODE,NSET=NALL
+1,2,0,0
+2,4,0.1,0
+3,6.2,0,0
+4,2,1,0
+5,3.8,1.2,0
+6,6,1.1,0
+*ELEMENT,TYPE=CAX4R,ELSET=EALL
+1,1,2,5,4
+2,2,3,6,5
+*BOUNDARY
+1,2,2
+4,2,2
+*MATERIAL,NAME=EL
+*ELASTIC
+210000.,0.3
+*DENSITY
+7.8E-9
+*SOLID SECTION,ELSET=EALL,MATERIAL=EL
+*STEP
+*STATIC
+*DLOAD
+EALL,CENTRIF,1.E9,0.,0.,0.,0.,1.,0.
+*CLOAD
+6,2,-2000.
+*NODE PRINT,NSET=NALL
+U
+*EL PRINT,ELSET=EALL
+E,S
+*NODE FILE,OUTPUT=2D
+U,RF
+*EL FILE
+E,S,NOE
+*END STEP

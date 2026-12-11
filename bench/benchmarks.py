@@ -45,6 +45,7 @@ class Benchmark:
     quantities = {}
     # max |relative error| on the finest mesh; None: the ratio to the reference is only reported
     finest_limit = 0.01
+    element_types = meshing.ELEMENT_TYPES  # the types accuracy.py runs it with
     rate_criterion = True  # accuracy.py requires the expected asymptotic rate
     # Why both solvers differ from the closed form alike on every mesh, for the report.
     note = ""
@@ -1344,6 +1345,64 @@ class Lame(Benchmark):
         }
 
 
+class LameAxisymmetric(Lame):
+    """The cylinder of `Lame` with axisymmetric elements: its wall a <= x <= b in the plane
+    z = 0, the axis along y, n square cells through the wall and one along the axis;
+    u_y = 0 at both ends (plane strain), the pressure on the edges P<n> of the bore.
+
+    Same quantities at the bore, from the original nodes (OUTPUT=2D, the default): u_r is ux,
+    sr is sxx and st is szz. ccx 2.24 makes each element a wedge of 2 degrees and shows for a
+    free node the mean over the sides of the wedge, or over its sides and its middle, so that
+    the error stops falling at about 1e-4: no rates are required.
+    """
+
+    name = "lame_axisymmetric"
+    element_types = meshing.AXISYMMETRIC_TYPES
+    rate_criterion = False
+
+    def levels(self, kind):
+        # The radial stress of CAX4 needs n = 256 for 1%, as that of C3D8 in `Lame` would.
+        return super().levels(kind) + ([] if kind in meshing.QUADRATIC else [256])
+
+    def mesh(self, kind, level):
+        height = (self.B_OUT - self.A_IN) / level
+        size = (self.B_OUT - self.A_IN, height, 0.0)
+        return meshing.block(kind, (level, 1, 1), size, origin=(self.A_IN, 0.0, 0.0)), height
+
+    def case(self, kind, level):
+        a, b = self.A_IN, self.B_OUT
+        m, height = self.mesh(kind, level)
+
+        def on_bore(x, y, z):
+            return _close(x, a)
+
+        bore = m.nodes_where(on_bore)
+        lines = [
+            f"** Lame cylinder (axisymmetric), {kind}, level {level}: internal pressure {self.P:g}"
+        ]
+        lines += m.inp_lines()
+        lines += _nset("ENDS", m.nodes_where(lambda x, y, z: _close(y, 0) or _close(y, height)))
+        lines += _nset("BORE", bore)
+        lines += _material(self.E, self.NU)
+        lines += ["*BOUNDARY", "ENDS,2,2", "*STEP", "*STATIC", "*DLOAD"]
+        lines += [f"{f.element},P{f.number},{self.P:.12g}" for f in m.faces_where(on_bore)]
+        # NOE: the stored reference has no stress error estimate
+        lines += ["*NODE PRINT,NSET=BORE", "U", "*NODE FILE", "U", "*EL FILE", "S,NOE"]
+        lines += ["*END STEP", ""]
+        deck = "\n".join(lines)
+        return Case(self.name, kind, level, (b - a) / level, m.dof, deck, {"bore": bore})
+
+    def extract(self, case, dat, frd):
+        disp = outputs.dat_block(dat, "displacements (vx,vy,vz) for set BORE")
+        stress = outputs.frd_field(frd, "STRESS")
+        bore = case.probes["bore"]
+        return {
+            "bore_radial_displacement": sum(row[0] for row in disp.rows) / len(disp.rows),
+            "bore_radial_stress": sum(stress[n][0] for n in bore) / len(bore),
+            "bore_hoop_stress": sum(stress[n][2] for n in bore) / len(bore),
+        }
+
+
 class Kirsch(Benchmark):
     """Plate with a circular hole under uniaxial tension S along x (Kirsch), plane strain.
 
@@ -2486,11 +2545,15 @@ class NafemsLE1(_EllipticQuarter):
     def h(self, level):
         return 1.25 / level
 
-    def case(self, kind, level):
-        m = self.mesh(kind, level)
+    def supports(self, m):
         constraints = [(n, 1, 1) for n in m.nodes_where(lambda x, y, z: _close(x, 0))]
         constraints += [(n, 2, 2) for n in m.nodes_where(lambda x, y, z: _close(y, 0))]
         constraints += [(n, 3, 3) for n in m.nodes_where(lambda x, y, z: _close(z, 0))]
+        return constraints
+
+    def case(self, kind, level):
+        m = self.mesh(kind, level)
+        constraints = self.supports(m)
         dload = [
             f"{f.element},P{f.number},{-self.PRESSURE:.12g}" for f in m.faces_where(self.on_outer)
         ]
@@ -2498,6 +2561,28 @@ class NafemsLE1(_EllipticQuarter):
         return self._deck(
             kind, level, m, "NAFEMS LE1 elliptic membrane", sorted(constraints), dload, d
         )
+
+
+class NafemsLE1PlaneStress(NafemsLE1):
+    """NAFEMS LE1 as it is defined, with plane stress elements of thickness 0.1: the mesh of
+    `NafemsLE1` in the plane z = 0, the pressure on the edges P<n> of the outer ellipse. Value
+    at D = the .frd nodal value of the original node there (OUTPUT=2D, the default)."""
+
+    name = "nafems_le1_plane_stress"
+    element_types = meshing.PLANE_STRESS_TYPES
+    T = 0.0
+    THICKNESS = 0.1
+
+    def supports(self, m):
+        return [support for support in super().supports(m) if support[1] != 3]
+
+    def case(self, kind, level):
+        case = super().case(kind, level)
+        section = "*SOLID SECTION,ELSET=EALL,MATERIAL=MAT\n"
+        case.deck = _replaced(case.deck, section, f"{section}{self.THICKNESS:.12g}\n")
+        # NOE: the stored reference has no stress error estimate
+        case.deck = _replaced(case.deck, "*EL FILE\nS\n", "*EL FILE\nS,NOE\n")
+        return case
 
 
 class NafemsLE10(_EllipticQuarter):
@@ -3758,6 +3843,7 @@ BENCHMARKS = {
         InflatedCylinder(),
         Kirsch(),
         Lame(),
+        LameAxisymmetric(),
         LameSphere(),
         MeanRotationBending(),
         LimitedBar(),
@@ -3769,6 +3855,7 @@ BENCHMARKS = {
         TwistedBeam(),
         MohrCoulombCompression(),
         NafemsLE1(),
+        NafemsLE1PlaneStress(),
         NafemsLE10(),
         NafemsR0031_1(),
         NeoHookeBlocks(),

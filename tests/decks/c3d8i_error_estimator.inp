@@ -1,0 +1,51 @@
+** C3D8I: bending under a pressure and gravity (step 1) and a nearly uniform tension
+** (step 2), whose stress error estimates lie on the two sides of the knee of ccx's
+** heuristic. The .frd holds neither the mode nodes of the elements nor anything at them.
+*NODE,NSET=NALL
+101,0.0,0.0,0.0
+103,0.0,0.0,1.0
+105,0.0,1.0,0.0
+107,0.0,1.0,1.0
+109,1.0,0.0,0.0
+111,1.1,0.0,1.0
+113,1.0,1.0,0.0
+115,1.0,1.0,1.0
+117,2.0,0.0,0.0
+119,2.0,0.0,1.0
+121,2.0,1.0,0.0
+123,2.1,1.05,0.95
+*ELEMENT,TYPE=C3D8I,ELSET=EALL
+20,109,117,121,113,111,119,123,115
+5,101,109,113,105,103,111,115,107
+*NSET,NSET=FIX
+101,103,105,107
+*NSET,NSET=TIP
+117,119,121,123
+*BOUNDARY
+FIX,1,3
+*MATERIAL,NAME=STEEL
+*ELASTIC
+210000.,0.3
+*DENSITY
+7.8E-9
+*SOLID SECTION,ELSET=EALL,MATERIAL=STEEL
+*STEP
+*STATIC
+*DLOAD
+20,P2,15.
+EALL,GRAV,9.81E6,0.,1.,-1.
+*NODE PRINT,NSET=NALL,TOTALS=YES
+U,RF
+*EL PRINT,ELSET=EALL,TOTALS=YES
+S,E,COORD,ELSE
+*NODE FILE
+U,RF
+*EL FILE
+S,E,ERR
+*END STEP
+*STEP
+*STATIC
+*DLOAD,OP=NEW
+*BOUNDARY
+TIP,1,1,0.01
+*END STEP

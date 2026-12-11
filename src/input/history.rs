@@ -794,6 +794,11 @@ impl StepHistory {
         Ok(())
     }
 
+    /// Whether no step of the deck is finished yet.
+    pub fn in_first_step(&self) -> bool {
+        self.finished.is_empty()
+    }
+
     /// Closes the open step, with every load and boundary at its end-of-step value.
     pub fn end_step(&mut self) -> Result<(), String> {
         let open = self.open_step.take().ok_or("*END STEP without *STEP")?;
@@ -838,6 +843,7 @@ impl StepHistory {
             full_volume_forces,
         };
         let step = Step {
+            unused_original_dofs: Default::default(),
             procedure,
             time_period: step_time,
             nonlinear_geometry: self.nonlinear_geometry,

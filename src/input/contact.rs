@@ -195,6 +195,7 @@ impl DeckReader {
     /// surface` per contact pair.
     pub(super) fn read_contact_pair(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["INTERACTION", "TYPE", "ADJUST", "SMALLSLIDING"])?;
+        self.check_no_structural_elements(card, "*CONTACT PAIR")?;
         let formulation = match card.param("TYPE").filter(|kind| !kind.is_empty()) {
             Some("SURFACETOSURFACE") => ContactFormulation::SurfaceToSurface,
             Some("NODETOSURFACE") => ContactFormulation::NodeToSurface,

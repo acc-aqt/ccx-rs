@@ -227,6 +227,20 @@ fn el_file_err_and_noe_control_the_error_block_like_ccx() {
     common::assert_deck_matches_ccx("el_file_error_estimator");
 }
 
+/// Displacements, reaction forces, stresses and the heuristic of C3D8I in the error estimate.
+#[test]
+fn c3d8i_in_linear_steps_matches_ccx() {
+    common::assert_deck_matches_ccx("c3d8i_error_estimator");
+}
+
+#[test]
+fn the_last_iterate_of_c3d8i_leaves_out_the_mode_nodes_like_ccx() {
+    common::assert_failing_deck_matches_ccx(
+        "c3d8i_divergence_fails",
+        &["*ERROR in step 2, increment 1: the increment diverged"],
+    );
+}
+
 #[test]
 fn rectangular_transform_with_local_spcs_loads_and_output_matches_ccx() {
     common::assert_deck_matches_ccx("transform_rectangular");
@@ -562,6 +576,16 @@ fn benchmark_hyperfoam_c3d10_n1_homogeneous_deformations_matches_ccx() {
 #[test]
 fn benchmark_mohr_coulomb_compression_c3d8_n1_plane_strain_failure_matches_ccx() {
     common::assert_deck_matches_ccx("mohr_coulomb_compression_c3d8_n1");
+}
+
+#[test]
+fn benchmark_lame_axisymmetric_cax4_n8_matches_ccx() {
+    common::assert_deck_matches_ccx("lame_axisymmetric_cax4_n8");
+}
+
+#[test]
+fn benchmark_lame_axisymmetric_cax8r_n4_matches_ccx() {
+    common::assert_deck_matches_ccx("lame_axisymmetric_cax8r_n4");
 }
 
 #[test]
@@ -1333,4 +1357,148 @@ fn a_homogeneous_mpc_on_a_fixed_dof_prints_zero_without_a_sign_like_ccx() {
     assert!(of_node_2.contains("  0.000000E+00"), "{of_node_2}");
     assert!(!dat.contains("-0.000000E+00"), "{dat}");
     assert!(!frd.contains("-0.00000E+00"), "{frd}");
+}
+
+#[test]
+fn cpe3() {
+    common::assert_deck_matches_ccx("cpe3");
+}
+
+#[test]
+fn cpe4r() {
+    common::assert_deck_matches_ccx("cpe4r");
+}
+
+#[test]
+fn cax3() {
+    common::assert_deck_matches_ccx("cax3");
+}
+
+#[test]
+fn cax4() {
+    common::assert_deck_matches_ccx("cax4");
+}
+
+#[test]
+fn a_node_of_an_axisymmetric_element_shows_the_mean_until_a_step_uses_it_like_ccx() {
+    common::assert_deck_matches_ccx("cax4_later_load");
+}
+
+#[test]
+fn cax4r() {
+    common::assert_deck_matches_ccx("cax4r");
+}
+
+#[test]
+fn cpe6() {
+    common::assert_deck_matches_ccx("cpe6");
+}
+
+#[test]
+fn cpe8r() {
+    common::assert_deck_matches_ccx("cpe8r");
+}
+
+#[test]
+fn cps3() {
+    common::assert_deck_matches_ccx("cps3");
+}
+
+#[test]
+fn cps4r() {
+    common::assert_deck_matches_ccx("cps4r");
+}
+
+#[test]
+fn cps6() {
+    common::assert_deck_matches_ccx("cps6");
+}
+
+#[test]
+fn plane_elements_and_a_solid_are_written_with_their_original_nodes_like_ccx() {
+    common::assert_deck_matches_ccx("output_2d");
+}
+
+#[test]
+fn an_unconverged_step_is_written_on_the_original_nodes_like_ccx() {
+    common::assert_failing_deck_matches_ccx(
+        "output_2d_fails",
+        &["*ERROR in step 1, increment 1: the increment diverged"],
+    );
+}
+
+#[test]
+fn m3d4r() {
+    common::assert_deck_matches_ccx("m3d4r");
+}
+
+#[test]
+fn m3d6() {
+    common::assert_deck_matches_ccx("m3d6");
+}
+
+/// The expanded nodes have motions without stiffness.
+#[test]
+fn m3d3() {
+    common::assert_deck_matches_ccx("m3d3");
+}
+
+#[test]
+fn m3d8r_one_element() {
+    common::assert_deck_matches_ccx("m3d8r_one_element");
+}
+
+#[test]
+fn t3d3() {
+    common::assert_deck_matches_ccx("t3d3");
+}
+
+#[test]
+fn t3d3_output_3d() {
+    common::assert_deck_matches_ccx("t3d3_output_3d");
+}
+
+#[test]
+fn the_stress_error_estimate_of_structural_elements_matches_ccx() {
+    for family in [
+        "plane_strain",
+        "plane_stress",
+        "axisymmetric",
+        "truss",
+        "membrane",
+    ] {
+        for output in ["", "_output_3d"] {
+            common::assert_deck_matches_ccx(&format!("error_estimator_{family}{output}"));
+        }
+    }
+}
+
+#[test]
+fn a_truss_weighs_four_times_at_a_node_it_shares_with_plane_elements_like_ccx() {
+    common::assert_deck_matches_ccx("plane_truss_shared_node");
+}
+
+#[test]
+fn boundary_fixed_holds_original_nodes_at_their_mean_displacement_like_ccx() {
+    common::assert_deck_matches_ccx("cax_boundary_fixed");
+    common::assert_deck_matches_ccx("m3d8_boundary_fixed");
+}
+
+#[test]
+fn an_nlgeom_step_goes_on_from_the_mean_displacement_of_original_nodes_like_ccx() {
+    common::assert_deck_matches_ccx("cax_carry_over_nlgeom");
+}
+
+/// Hand-written decks whose reference output is stored ahead of scope: the gate's readers
+/// must accept it, and ccx-rs must still reject the deck.
+#[test]
+fn decks_ahead_of_scope_have_a_readable_reference_and_are_rejected() {
+    let reference_dir = common::repo_path("tests/reference");
+    for name in common::DECKS_AHEAD_OF_SCOPE {
+        common::assert_reference_is_readable(&reference_dir, name);
+        assert!(
+            !common::run_stored_deck(name).succeeded(),
+            "{name} runs now: take it off the list and compare it with ccx"
+        );
+    }
 }

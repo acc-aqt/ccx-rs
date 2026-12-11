@@ -123,6 +123,7 @@ fn an_attempt_that_starts_with_a_law_asking_for_a_cutback_takes_the_iterations_o
 ///
 /// contact_repetitive_pattern is left out off aarch64, where the ccx 2.24 reference was made:
 /// the iteration at which its attempt that never settles is abandoned depends on round-off.
+/// Decks ahead of scope are left out too: ccx-rs rejects them.
 #[test]
 fn every_hand_written_deck_writes_the_status_file_of_ccx() {
     let mut names: Vec<String> = std::fs::read_dir(common::repo_path("tests/decks"))
@@ -131,6 +132,7 @@ fn every_hand_written_deck_writes_the_status_file_of_ccx() {
         .filter(|path| path.extension().is_some_and(|e| e == "inp"))
         .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
         .filter(|name| cfg!(target_arch = "aarch64") || name != "contact_repetitive_pattern")
+        .filter(|name| !common::DECKS_AHEAD_OF_SCOPE.contains(&name.as_str()))
         .collect();
     names.sort();
     let differing: Vec<String> = names

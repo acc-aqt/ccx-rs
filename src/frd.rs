@@ -1,14 +1,16 @@
 //! ASCII `.frd` writer reproducing ccx's output (frd.c, frdheader.c): header, node and
 //! element blocks once, then per step one result block per requested field.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use crate::analysis::{ContactElementResult, IntegrationPointResult, StepResult};
 use crate::contact;
-use crate::elements;
+use crate::elements::{self, Family};
 use crate::error_estimator;
+use crate::expansion::take_mean_over_thickness;
 use crate::material;
-use crate::model::{Model, Step, to_local};
+use crate::model::{CIRCLE_TO_WEDGE, Element, Model, NodeId, Step, to_local};
 
 /// The `.frd` file being built: header and mesh first, then per-step result blocks.
 pub struct FrdWriter {
@@ -28,8 +30,9 @@ pub struct FrdWriter {
 impl FrdWriter {
     pub fn new(model: &Model, heading: &[String]) -> Self {
         let mut used = vec![false; model.nodes.len()];
-        for element in &model.elements {
-            for &node in &element.nodes {
+        for index in 0..model.elements.len() {
+            let (_, nodes) = file_element(model, index);
+            for node in nodes {
                 used[node] = true;
             }
         }
@@ -73,7 +76,8 @@ impl FrdWriter {
             self.write_tensor_block(step_number, time, "TOSTRAIN", 'E', &strain);
         }
         if files.reaction_force {
-            let values = output_axes(model, &result.forces, files.reaction_force_local);
+            let forces = file_forces(model, &result.forces);
+            let values = output_axes(model, &forces, files.reaction_force_local);
             self.write_vector_block(step_number, time, "FORC", 'F', &values);
         }
         if files.equivalent_plastic_strain {
@@ -112,7 +116,9 @@ impl FrdWriter {
 
     /// Appends ccx's output event for a run that stops without converging (storeresidual.f):
     /// the last iterate (DISP) and its residual forces (FORC) of increment `increment` of step
-    /// `step_number`, at the total time the attempt aimed at, written for every defined node.
+    /// `step_number`, at the total time the attempt aimed at, written for every node but the
+    /// mode nodes of the elements, or in a deck with structural elements for the nodes of the
+    /// other output events.
     /// The file is then left as [`FrdWriter::stop`] leaves it.
     pub fn write_unconverged(
         &mut self,
@@ -124,11 +130,21 @@ impl FrdWriter {
     ) {
         self.kode += 1;
         self.increment = increment;
-        self.used_nodes = (0..model.nodes.len())
-            .filter(|&node| model.node(node).is_some())
-            .collect();
+        if model.structural_elements.is_empty() {
+            let mut written: Vec<bool> = model.nodes.iter().map(Option::is_some).collect();
+            for &node in model.elements.iter().flat_map(Element::mode_nodes) {
+                written[node] = false;
+            }
+            self.used_nodes = (0..written.len()).filter(|&n| written[n]).collect();
+        }
         self.write_vector_block(step_number, time, "DISP", 'D', displacements);
-        self.write_vector_block(step_number, time, "FORC", 'F', residual);
+        self.write_vector_block(
+            step_number,
+            time,
+            "FORC",
+            'F',
+            &file_forces(model, residual),
+        );
     }
 
     pub fn finish(mut self) -> String {
@@ -193,23 +209,19 @@ impl FrdWriter {
 
     /// Elements in ascending number, as ccx stores them by number.
     fn write_elements(&mut self, model: &Model) {
-        let mut elements: Vec<_> = model.elements.iter().collect();
-        elements.sort_by_key(|e| e.id);
+        let mut order: Vec<usize> = (0..model.elements.len()).collect();
+        order.sort_by_key(|&index| model.elements[index].id);
         let out = &mut self.out;
-        writeln!(out, "    3C{:>30}{:>38}", elements.len(), 1).unwrap();
-        for element in elements {
-            let spec = element.kind.spec();
+        writeln!(out, "    3C{:>30}{:>38}", order.len(), 1).unwrap();
+        for index in order {
+            let element = &model.elements[index];
+            let (code, nodes) = file_element(model, index);
             let material = element.material.expect("validated section") + 1;
-            writeln!(
-                out,
-                " -1{:>10}{:>5}{:>5}{material:>5}",
-                element.id, spec.frd_code, 0
-            )
-            .unwrap();
-            for line in spec.frd_node_order.chunks(10) {
+            writeln!(out, " -1{:>10}{:>5}{:>5}{material:>5}", element.id, code, 0).unwrap();
+            for line in nodes.chunks(10) {
                 write!(out, " -2").unwrap();
-                for &local in line {
-                    write!(out, "{:>10}", element.nodes[local]).unwrap();
+                for node in line {
+                    write!(out, "{node:>10}").unwrap();
                 }
                 writeln!(out).unwrap();
             }
@@ -409,6 +421,38 @@ impl FrdWriter {
     }
 }
 
+/// The element with this index in the model as the file holds it: its `.frd` element type and
+/// its nodes in the order of the `-2` lines. A structural element has its original nodes, or
+/// with `OUTPUT=3D` those of its solid.
+fn file_element(model: &Model, index: usize) -> (u8, Vec<NodeId>) {
+    match model.structural_elements.get(&index) {
+        Some(element) if !model.expanded_output => {
+            let mut nodes = element.nodes.clone();
+            if element.spec.family == Family::Truss {
+                // The middle node of a T3D3 element comes last (frd.c).
+                nodes[1..].reverse();
+            }
+            (element.spec.frd_code, nodes)
+        }
+        _ => {
+            let element = &model.elements[index];
+            let spec = element.kind.spec();
+            let nodes = spec.frd_node_order.iter().map(|&i| element.nodes[i]);
+            (spec.frd_code, nodes.collect())
+        }
+    }
+}
+
+/// The forces as written: in a deck with axisymmetric elements, shown on their original nodes,
+/// those of the full circle (ccx frd.c).
+fn file_forces<'a>(model: &Model, forces: &'a [[f64; 3]]) -> Cow<'a, [[f64; 3]]> {
+    if model.expanded_output || !model.axisymmetric() {
+        return Cow::Borrowed(forces);
+    }
+    let of_circle = |force: &[f64; 3]| force.map(|f| f * CIRCLE_TO_WEDGE);
+    Cow::Owned(forces.iter().map(of_circle).collect())
+}
+
 /// Nodal vectors as written: global, or with `local` (`GLOBAL=NO`) transformed nodes in their
 /// local axes (frdvector.c).
 fn output_axes(model: &Model, values: &[[f64; 3]], local: bool) -> Vec<[f64; 3]> {
@@ -425,7 +469,8 @@ fn output_axes(model: &Model, values: &[[f64; 3]], local: bool) -> Vec<[f64; 3]>
 }
 
 /// ccx extrapolate.f: each element extrapolates its integration-point values to its nodes;
-/// a node gets the plain mean over the elements containing it. Indexed by node id.
+/// a node gets the plain mean over the elements containing it, and an original node of
+/// structural elements the mean of its expanded nodes over the thickness. Indexed by node id.
 pub(crate) fn nodal_average(
     model: &Model,
     result: &StepResult,
@@ -450,6 +495,7 @@ pub(crate) fn nodal_average(
             }
         }
     }
+    take_mean_over_thickness(model, &mut sums);
     sums
 }
 

@@ -193,6 +193,39 @@ fn nlgeom_decks_take_the_attempts_and_iterations_of_ccx() {
     }
 }
 
+#[test]
+fn nlgeom_decks_of_structural_and_c3d8i_elements_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["ax6", "axiplane", "dloadlinI"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
+/// membrane2 is left out. The first tangent of its flat membrane is singular out of the plane,
+/// so its first step starts from round-off: with the coordinates moved by 1e-12 ccx itself
+/// takes from 21 to 33 iterations, some with cutbacks, to the same results.
+#[test]
+fn membrane_decks_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["membrane1", "membrane3"] {
+        let run = common::run_suite_deck(name);
+        let actual =
+            common::sta::parse(&run.sta_text()).unwrap_or_else(|e| panic!("{name} .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}\n{}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
+}
+
 /// The decks of the user materials UNDO_NLGEOM_LIN_ISO_EL and UNDO_NLGEOM_LIN_EL, and of
 /// `*ELASTIC` after a `*USER MATERIAL` without constants. The tangent of the two laws is not
 /// the derivative of their stress, and UNDO_NLGEOM_LIN_EL gives no stress in the linear first
@@ -226,17 +259,7 @@ fn a_no_analysis_job_writes_the_heading_of_the_status_file_only() {
 fn target_deck_references_are_stored_and_readable() {
     let reference_dir = common::repo_path("tests/suite/reference");
     for name in read_list("tests/suite/targets.txt").keys() {
-        let read = |suffix: &str| {
-            let path = reference_dir.join(format!("{name}.{suffix}"));
-            std::fs::read_to_string(&path)
-                .unwrap_or_else(|e| panic!("target deck {name}: no reference .{suffix}: {e}"))
-        };
-        common::dat::parse(&read("dat"))
-            .unwrap_or_else(|e| panic!("target deck {name}: reference .dat: {e}"));
-        common::frd::parse(&read("frd"))
-            .unwrap_or_else(|e| panic!("target deck {name}: reference .frd: {e}"));
-        common::sta::parse(&read("sta"))
-            .unwrap_or_else(|e| panic!("target deck {name}: reference .sta: {e}"));
+        common::assert_reference_is_readable(&reference_dir, name);
     }
 }
 
