@@ -1473,6 +1473,11 @@ fn the_stress_error_estimate_of_structural_elements_matches_ccx() {
     }
 }
 
+#[test]
+fn a_truss_weighs_four_times_at_a_node_it_shares_with_plane_elements_like_ccx() {
+    common::assert_deck_matches_ccx("plane_truss_shared_node");
+}
+
 /// Hand-written decks whose reference output is stored ahead of scope: the gate's readers
 /// must accept it, and ccx-rs must still reject the deck.
 #[test]

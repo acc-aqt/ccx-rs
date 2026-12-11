@@ -592,7 +592,7 @@ pub fn take_mean_over_thickness<const N: usize>(model: &Model, values: &mut [[f6
 }
 
 /// For each original node the mean over the elements at the node of the mean over their
-/// thickness.
+/// thickness. As in ccx each corner of a truss counts like a whole element of another family.
 fn means_over_thickness<const N: usize>(
     model: &Model,
     values: &[[f64; N]],
@@ -601,12 +601,17 @@ fn means_over_thickness<const N: usize>(
     for element in model.structural_elements.values() {
         for (local, &node) in element.nodes.iter().enumerate() {
             let (sum, count) = sums.entry(node).or_insert(([0.0; N], 0.0));
+            let counted = if element.spec.truss() {
+                truss::CORNERS as f64
+            } else {
+                1.0
+            };
             for (expanded, weight) in element.weighted_nodes(local) {
                 for (sum, value) in sum.iter_mut().zip(values[expanded]) {
-                    *sum += weight * value;
+                    *sum += counted * weight * value;
                 }
             }
-            *count += 1.0;
+            *count += counted;
         }
     }
     sums.into_iter()
