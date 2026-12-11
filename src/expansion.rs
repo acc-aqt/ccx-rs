@@ -138,7 +138,7 @@ fn check_same_family(model: &Model) -> Result<()> {
 /// highest id of the deck on, also where no solid uses the middle one (gen3dnor.f). Plane
 /// elements that differ at a node get their own, the highest element first; the others share
 /// them. Membranes do not: at a node of several membranes each one has its own, by ascending
-/// element id. So does each truss, after the plane elements. Returns the nodes where plane
+/// element id. So does each truss, after the 2D elements. Returns the nodes where 2D
 /// elements differ or meet a truss, each with the middle nodes there.
 fn number_expanded_nodes(model: &mut Model) -> Result<Vec<(NodeId, Vec<NodeId>)>> {
     check_same_family(model)?;
@@ -182,8 +182,7 @@ fn number_expanded_nodes(model: &mut Model) -> Result<Vec<(NodeId, Vec<NodeId>)>
             expanded.insert(place, add_layers(model, at, offset));
         }
         if places.len() > 1 {
-            // ccx makes the rotation and the expansion node of a knot, and ties nothing to
-            // them.
+            // ccx makes two more nodes here, which it ties nothing to.
             model.add_node(at);
             model.add_node(at);
         }
@@ -197,7 +196,7 @@ fn number_expanded_nodes(model: &mut Model) -> Result<Vec<(NodeId, Vec<NodeId>)>
     Ok(differing)
 }
 
-/// For each node of plane elements its places in them, by descending element id.
+/// For each node of 2D elements its places in them, by descending element id.
 fn plane_places(model: &Model) -> BTreeMap<NodeId, Vec<Place>> {
     let mut places: BTreeMap<NodeId, Vec<Place>> = BTreeMap::new();
     for (index, element) in by_element_id(model).into_iter().rev() {
@@ -215,15 +214,15 @@ fn thickness_at(model: &Model, (index, local): Place) -> f64 {
     model.structural_elements[&index].thickness[local]
 }
 
-/// Whether two plane elements share their expanded nodes at a node.
+/// Whether two 2D elements share their expanded nodes at a node.
 fn shares_expanded_nodes(model: &Model, a: Place, b: Place) -> bool {
     let family = |(index, _): Place| model.structural_elements[&index].spec.family();
     let difference = thickness_at(model, a) - thickness_at(model, b);
     family(a) == family(b) && difference.abs() < SAME_THICKNESS
 }
 
-/// Where plane elements differ at an original node, the middle node of each moves with it in
-/// the plane (gen3dnor.f: a knot without rotation).
+/// Where 2D elements differ at an original node, the middle node of each moves with it in the
+/// plane (gen3dnor.f).
 fn join_at_original_nodes(
     equations: &mut Equations,
     differing: &[(NodeId, Vec<NodeId>)],
@@ -319,8 +318,9 @@ fn replace_by_solids(model: &mut Model) {
 /// (gen3dfrom2d.f). Linear plane stress elements have no middle nodes to hold them in place
 /// over the thickness: their bottom and top nodes move by opposite amounts. The sides of an
 /// axisymmetric wedge take the radial displacement of the middle in their own planes; the
-/// middle has none across. An original node that elements share is tied once. Membrane: the original node moves as the mean of the
-/// bottom and the top node (gen3dmembrane.f), a hinge between elements.
+/// middle has none across. Where elements share expanded nodes, they are tied once. The
+/// original node of a membrane moves as the mean of the bottom and the top node
+/// (gen3dmembrane.f), a hinge between elements.
 fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
     for (_, element) in by_element_id(model) {
         if element.spec.membrane() {
@@ -694,9 +694,9 @@ mod tests {
     #[test]
     fn each_membrane_at_a_node_gets_its_own_expanded_nodes_by_ascending_element() {
         // As in suite deck membrane1, where the nodes 10 to 21 of ccx 2.24 are those of the
-        // four elements at node 1 and the nodes 22 and 23 those of its knot.
+        // four elements at node 1, and the nodes 22 and 23 are tied to nothing.
         let model = membranes("").model;
-        // Node 1: element 5, element 7, the knot; node 2: element 5; and so on.
+        // Node 1: element 5, element 7, two more; node 2: element 5; and so on.
         assert_eq!(model.elements[0].id, 7);
         assert_eq!(model.elements[0].nodes, [8, 19, 24, 10, 21, 26]);
         assert_eq!(model.elements[1].nodes, [5, 13, 16, 7, 15, 18]);
