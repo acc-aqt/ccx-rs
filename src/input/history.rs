@@ -843,6 +843,7 @@ impl StepHistory {
             full_volume_forces,
         };
         let step = Step {
+            unused_original_dofs: Default::default(),
             procedure,
             time_period: step_time,
             nonlinear_geometry: self.nonlinear_geometry,

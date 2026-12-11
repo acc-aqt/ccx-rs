@@ -530,11 +530,14 @@ impl DeckReader {
             );
         }
         let thickness = if structural && !nodal_thickness {
-            section_thickness(card)?
+            section_thickness(card, self.model.circle_divisor())?
         } else {
             card.expect_no_data()?;
             None
         };
+        if thickness.is_some() && self.model.axisymmetric() {
+            self.check_one_kind_of_section(card, &ids)?;
+        }
         // A section on a DCOUP3D element is accepted and has no effect (ccx calinput.f: the
         // element needs no material).
         for id in ids {
@@ -559,9 +562,26 @@ impl DeckReader {
             }
             if let Some(thickness) = thickness
                 && let Some(element) = self.model.structural_elements.get_mut(&index)
+                && !element.spec.axisymmetric()
             {
                 element.thickness.fill(thickness);
             }
+        }
+        Ok(())
+    }
+
+    /// In a deck with axisymmetric elements ccx decides by the first element of a section's set
+    /// what becomes of the thickness (solidsections.f).
+    fn check_one_kind_of_section(&self, card: &Card, ids: &[ElementId]) -> Result<()> {
+        let kinds: BTreeSet<Option<bool>> = ids
+            .iter()
+            .map(|&id| Some(self.model.structural_element(id)?.spec.axisymmetric()))
+            .collect();
+        if kinds.len() > 1 {
+            return Err(card.error(
+                "a thickness for a set that holds axisymmetric elements and others, or plane \
+                 and solid elements in a deck with axisymmetric ones, is not supported",
+            ));
         }
         Ok(())
     }
@@ -596,6 +616,13 @@ impl DeckReader {
     /// Gives the elements whose section has `NODAL THICKNESS` the thickness of their nodes.
     /// The sections and the thicknesses may stand in any order.
     pub(super) fn apply_nodal_thickness(&mut self) -> Result<()> {
+        if !self.with_nodal_thickness.is_empty() && self.model.axisymmetric() {
+            return Err(Error::Model(
+                "NODAL THICKNESS on a section in a deck with axisymmetric elements is not \
+                 supported"
+                    .to_string(),
+            ));
+        }
         for index in &self.with_nodal_thickness {
             let Some(element) = self.model.structural_elements.get_mut(index) else {
                 continue;
@@ -677,9 +704,9 @@ fn check_zero_offset(card: &Card, name: &str) -> Result<()> {
     }
 }
 
-/// The thickness on the data line of a section of plane elements, if it has one. As in ccx a
-/// zero counts as the default.
-fn section_thickness(card: &Card) -> Result<Option<f64>> {
+/// The thickness on the data line of a section of plane elements, if it has one, divided by
+/// `divisor`. As in ccx a zero counts as the default.
+fn section_thickness(card: &Card, divisor: f64) -> Result<Option<f64>> {
     if let Some(extra) = card.data.get(1) {
         return Err(extra.error("*SOLID SECTION takes at most one data line"));
     }
@@ -696,7 +723,7 @@ fn section_thickness(card: &Card) -> Result<Option<f64>> {
     Ok(Some(if thickness == 0.0 {
         DEFAULT_THICKNESS
     } else {
-        thickness
+        thickness / divisor
     }))
 }
 

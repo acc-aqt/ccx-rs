@@ -78,6 +78,12 @@ FAMILY = {
     "C3D10": "tet",
     "C3D6": "wedge",
     "C3D15": "wedge",
+    "CAX4": "quad",
+    "CAX4R": "quad",
+    "CAX8": "quad",
+    "CAX8R": "quad",
+    "CAX3": "triangle",
+    "CAX6": "triangle",
     "CPS4": "quad",
     "CPS4R": "quad",
     "CPS8": "quad",
@@ -85,8 +91,9 @@ FAMILY = {
     "CPS3": "triangle",
     "CPS6": "triangle",
 }
-QUADRATIC = {"C3D20", "C3D20R", "C3D10", "C3D15", "CPS8", "CPS8R", "CPS6"}
+QUADRATIC = {"C3D20", "C3D20R", "C3D10", "C3D15", "CPS8", "CPS8R", "CPS6", "CAX8", "CAX8R", "CAX6"}
 ELEMENT_TYPES = ["C3D8", "C3D8R", "C3D20", "C3D20R", "C3D4", "C3D10", "C3D6", "C3D15"]
+AXISYMMETRIC_TYPES = ["CAX4", "CAX4R", "CAX8", "CAX8R", "CAX3", "CAX6"]
 PLANE_STRESS_TYPES = ["CPS4", "CPS4R", "CPS8", "CPS8R", "CPS3", "CPS6"]
 
 

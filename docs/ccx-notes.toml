@@ -33,7 +33,7 @@ note = "INTERACTION= with the name of a surface interaction, in a step: the *SUR
 
 [items."*CLOAD"]
 partial = true
-note = "Forces on DOFs 1-3 with OP=, AMPLITUDE= and TIME DELAY= (the amplitude is read that much earlier, in linear and nonlinear steps). On the reference node of a *COUPLING with *KINEMATIC also moments on DOFs 4-6. A load on the reference node of a *COUPLING with *DISTRIBUTING, on DOFs 1-3 or on a DOF 4-6 listed under *DISTRIBUTING, becomes forces on the nodes of its surface when the card is read and leaves nothing on the reference node; these forces follow OP= and AMPLITUDE= like any other and add to forces given on the same nodes in the step, as in ccx. Loads on *TRANSFORM nodes act in the local axes of the undeformed node, also under NLGEOM. No DOFs 4-6 on any other node, no USER, SUBMODEL, SECTOR, LOAD CASE or OMEGA0."
+note = "Forces on DOFs 1-3 with OP=, AMPLITUDE= and TIME DELAY= (the amplitude is read that much earlier, in linear and nonlinear steps). On the reference node of a *COUPLING with *KINEMATIC also moments on DOFs 4-6. A load on the reference node of a *COUPLING with *DISTRIBUTING, on DOFs 1-3 or on a DOF 4-6 listed under *DISTRIBUTING, becomes forces on the nodes of its surface when the card is read and leaves nothing on the reference node; these forces follow OP= and AMPLITUDE= like any other and add to forces given on the same nodes in the step, as in ccx. Loads on *TRANSFORM nodes act in the local axes of the undeformed node, also under NLGEOM. In a deck with an axisymmetric element every load is divided by 180, as in ccx: it is that of the full circle, and 2 degrees of it are solved. No DOFs 4-6 on any other node, no USER, SUBMODEL, SECTOR, LOAD CASE or OMEGA0."
 
 [items."*CONTACT FILE"]
 partial = true
@@ -89,7 +89,7 @@ note = "Rectangular element orientations for an *ORIENTATION used by a *SOLID SE
 
 [items."*DLOAD"]
 partial = true
-note = "Uniform face pressure Pn (on elements, element sets or surfaces; on a plane stress element Pn is the pressure on edge n, and a set with such elements must hold no others), PnNP with the pressure given by a *BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. Under NLGEOM a pressure Pn follows the deformed face as in ccx's static steps: it acts on the geometry of the previous iteration and adds nothing to the tangent stiffness. A nonlinear step takes no PnNP or CENTRIF loads (a CENTRIF load removed by OP=NEW ramps down over the step that removes it and stops counting after it) and no AMPLITUDE= on GRAV, CENTRIF or BX/BY/BZ (*STEP, AMPLITUDE=STEP applies their full value from the first increment). No NEWTON, non-uniform (user subroutine) or edge loads."
+note = "Uniform face pressure Pn (on elements, element sets or surfaces; on a plane stress or axisymmetric element Pn is the pressure on edge n, and a set with such elements must hold no others), PnNP with the pressure given by a *BOUNDARY on DOF 2 of the node (no fluid network pressure), GRAV, CENTRIF (one per element) and BX/BY/BZ, with OP= and AMPLITUDE=. Under NLGEOM a pressure Pn follows the deformed face as in ccx's static steps: it acts on the geometry of the previous iteration and adds nothing to the tangent stiffness. A nonlinear step takes no PnNP or CENTRIF loads (a CENTRIF load removed by OP=NEW ramps down over the step that removes it and stops counting after it) and no AMPLITUDE= on GRAV, CENTRIF or BX/BY/BZ (*STEP, AMPLITUDE=STEP applies their full value from the first increment). No NEWTON, non-uniform (user subroutine) or edge loads."
 
 [items."*DSLOAD"]
 partial = true
@@ -109,7 +109,7 @@ note = "All TYPEs (ISO, ORTHO, ENGINEERING CONSTANTS, ANISO) at one temperature;
 
 [items."*ELEMENT"]
 partial = true
-note = "TYPE= one of the supported element types, with ELSET=. No PARENT=. Plane strain (CPE3, CPE4, CPE4R, CPE6, CPE8, CPE8R) and plane stress elements (CPS3, CPS4, CPS4R, CPS6, CPS8, CPS8R) must lie in the plane z=0 and are expanded into solid elements and MPCs as in ccx (gen3delem.f), with ccx's numbers for the expanded nodes. Elements of different thickness at a node get their own expanded nodes there, which move together in the plane. Membrane elements (M3D3, M3D4, M3D4R, M3D6, M3D8, M3D8R) are expanded into solid elements hinged at the original nodes (gen3dmembrane.f). Errors in a deck with any of these elements: *SURFACE or *DLOAD on them (but a pressure Pn on plane stress elements), elements of two of these three families at a node, a node shared with a solid element, a *BOUNDARY on a node of a quadratic membrane after the first step, an *ORIENTATION on their section, a *TRANSFORM on their nodes, the stress error estimate in the .frd, and *CONTACT PAIR, *TIE, *COUPLING, *MPC, *RIGID BODY or DCOUP3D anywhere in the deck."
+note = "TYPE= one of the supported element types, with ELSET=. No PARENT=. Plane strain (CPE3, CPE4, CPE4R, CPE6, CPE8, CPE8R), plane stress (CPS3, CPS4, CPS4R, CPS6, CPS8, CPS8R) and axisymmetric elements (CAX3, CAX4, CAX4R, CAX6, CAX8, CAX8R, about the y axis) must lie in the plane z=0 and are expanded into solid elements and MPCs as in ccx (gen3delem.f), with ccx's numbers for the expanded nodes. An axisymmetric element becomes a wedge of 2 degrees, and one of them makes the *CLOADs and plane sections of the whole deck those of a wedge (see *CLOAD, *SOLID SECTION). Elements of different thickness, or axisymmetric and plane stress elements, at a node get their own expanded nodes there, which move together in the plane. Membrane elements (M3D3, M3D4, M3D4R, M3D6, M3D8, M3D8R) are expanded into solid elements hinged at the original nodes (gen3dmembrane.f). Errors in a deck with any of these elements: *SURFACE or *DLOAD on them (but a pressure Pn on plane stress and axisymmetric elements and CENTRIF on axisymmetric ones), elements of two of these families at a node (but axisymmetric and plane stress), axisymmetric elements and membranes in one deck, a node shared with a solid element, a *BOUNDARY on a node of a quadratic membrane after the first step, an *ORIENTATION on their section, a *TRANSFORM on their nodes, the stress error estimate in the .frd, and *CONTACT PAIR, *TIE, *COUPLING, *MPC, *RIGID BODY or DCOUP3D anywhere in the deck."
 
 [items."C3D8I"]
 note = "The linear brick with incompatible modes, in linear and NLGEOM steps. As in ccx each element gets three more nodes at its centre, numbered after all others, whose displacements are nine more unknowns of the system; they carry no load and are not written to the .dat and .frd."
@@ -139,11 +139,11 @@ note = "MEANROT, BEAM, STRAIGHT, PLANE and DIST before the first step. BEAM, a, 
 
 [items."*NODAL THICKNESS"]
 partial = true
-note = "The thickness at a node or at the nodes of a set, for the plane elements whose *SOLID SECTION has NODAL THICKNESS; a node of such an element without a positive thickness is an error. No second thickness."
+note = "The thickness at a node or at the nodes of a set, for the plane elements whose *SOLID SECTION has NODAL THICKNESS; a node of such an element without a positive thickness is an error. No second thickness, and no axisymmetric element in the deck."
 
 [items."*NODE FILE"]
 partial = true
-note = "Outputs U and RF (NT gives a warning and no output, as in ccx without temperatures), with GLOBAL= and FREQUENCY=. OUTPUT= in a deck with structural elements: with 2D, the default for plane and membrane elements, the .frd file holds them on their original nodes, with values averaged over the thickness and summed forces; with 3D it holds the expanded nodes and the solid elements. As in ccx the last OUTPUT= in the first step decides for every file card of the deck. Without structural elements OUTPUT= is an error. No NSET or TIME POINTS."
+note = "Outputs U and RF (NT gives a warning and no output, as in ccx without temperatures), with GLOBAL= and FREQUENCY=. OUTPUT= in a deck with structural elements: with 2D, the default for plane, axisymmetric and membrane elements, the .frd file holds them on their original nodes, with values averaged over the thickness and summed forces, RF times 180 if the deck has an axisymmetric element (the .dat and 3D output hold the forces of the wedge); with 3D it holds the expanded nodes and the solid elements. As in ccx the last OUTPUT= in the first step decides for every file card of the deck. Without structural elements OUTPUT= is an error. No NSET or TIME POINTS."
 
 [items."*KINEMATIC"]
 partial = true
@@ -183,7 +183,7 @@ note = "SOF, SOM and SOAREA (all three print the same force and moment statistic
 
 [items."*SOLID SECTION"]
 partial = true
-note = "ELSET=, MATERIAL= and ORIENTATION=. For plane strain and plane stress elements one data line with the thickness, 1 if it is missing or zero, as in ccx. OFFSET= with the value zero only: ccx ignores any value with a warning. For those elements also NODAL THICKNESS, without a data line: the thickness of each node is that of *NODAL THICKNESS."
+note = "ELSET=, MATERIAL= and ORIENTATION=. For plane strain and plane stress elements one data line with the thickness, 1 if it is missing or zero, as in ccx. It has no effect on axisymmetric elements, whose wedge has 2 degrees; as in ccx one such element in the deck divides a thickness given for plane elements by 180, but not the 1 of a section without one. A thickness for a set of axisymmetric and other elements is an error. OFFSET= with the value zero only: ccx ignores any value with a warning. For those elements also NODAL THICKNESS, without a data line: the thickness of each node is that of *NODAL THICKNESS."
 
 [items."*STATIC"]
 partial = true

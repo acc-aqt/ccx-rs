@@ -44,6 +44,8 @@ DECKS = [
     ("lame", "C3D20", 4),
     ("lame", "C3D8", 4),
     ("lame", "C3D8", 8),
+    ("lame_axisymmetric", "CAX4", 8),
+    ("lame_axisymmetric", "CAX8R", 4),
     ("lame_sphere", "C3D20", 2),
     ("limited_bar", "C3D8", 2),
     ("limited_bar", "C3D6", 1),

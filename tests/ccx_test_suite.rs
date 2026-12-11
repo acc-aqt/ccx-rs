@@ -194,15 +194,18 @@ fn nlgeom_decks_take_the_attempts_and_iterations_of_ccx() {
 }
 
 #[test]
-fn the_nlgeom_deck_of_c3d8i_takes_the_attempts_and_iterations_of_ccx() {
-    let run = common::run_suite_deck("dloadlinI");
-    let actual = common::sta::parse(&run.sta_text()).unwrap_or_else(|e| panic!("ccx-rs .sta: {e}"));
-    let reference = reference_attempts("dloadlinI");
-    assert!(
-        actual == reference,
-        "{}",
-        common::sta::iteration_table(&actual, &reference).unwrap_or_default()
-    );
+fn nlgeom_decks_of_structural_and_c3d8i_elements_take_the_attempts_and_iterations_of_ccx() {
+    for name in ["ax6", "axiplane", "dloadlinI"] {
+        let run = common::run_suite_deck(name);
+        let actual = common::sta::parse(&run.sta_text())
+            .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));
+        let reference = reference_attempts(name);
+        assert!(
+            actual == reference,
+            "{name}: {}",
+            common::sta::iteration_table(&actual, &reference).unwrap_or_default()
+        );
+    }
 }
 
 /// membrane2 is left out. The first tangent of its flat membrane is singular out of the plane,

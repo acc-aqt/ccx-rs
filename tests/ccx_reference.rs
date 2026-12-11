@@ -579,6 +579,16 @@ fn benchmark_mohr_coulomb_compression_c3d8_n1_plane_strain_failure_matches_ccx()
 }
 
 #[test]
+fn benchmark_lame_axisymmetric_cax4_n8_matches_ccx() {
+    common::assert_deck_matches_ccx("lame_axisymmetric_cax4_n8");
+}
+
+#[test]
+fn benchmark_lame_axisymmetric_cax8r_n4_matches_ccx() {
+    common::assert_deck_matches_ccx("lame_axisymmetric_cax8r_n4");
+}
+
+#[test]
 fn benchmark_lame_c3d8_n4_matches_ccx() {
     common::assert_deck_matches_ccx("lame_c3d8_n4");
 }
@@ -1357,6 +1367,26 @@ fn cpe3() {
 #[test]
 fn cpe4r() {
     common::assert_deck_matches_ccx("cpe4r");
+}
+
+#[test]
+fn cax3() {
+    common::assert_deck_matches_ccx("cax3");
+}
+
+#[test]
+fn cax4() {
+    common::assert_deck_matches_ccx("cax4");
+}
+
+#[test]
+fn a_node_of_an_axisymmetric_element_shows_the_mean_until_a_step_uses_it_like_ccx() {
+    common::assert_deck_matches_ccx("cax4_later_load");
+}
+
+#[test]
+fn cax4r() {
+    common::assert_deck_matches_ccx("cax4r");
 }
 
 #[test]

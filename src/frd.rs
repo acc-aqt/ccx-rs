@@ -1,6 +1,7 @@
 //! ASCII `.frd` writer reproducing ccx's output (frd.c, frdheader.c): header, node and
 //! element blocks once, then per step one result block per requested field.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use crate::analysis::{ContactElementResult, IntegrationPointResult, StepResult};
@@ -9,7 +10,7 @@ use crate::elements;
 use crate::error_estimator;
 use crate::expansion::take_mean_over_thickness;
 use crate::material;
-use crate::model::{Element, Model, NodeId, Step, to_local};
+use crate::model::{CIRCLE_TO_WEDGE, Element, Model, NodeId, Step, to_local};
 
 /// The `.frd` file being built: header and mesh first, then per-step result blocks.
 pub struct FrdWriter {
@@ -75,7 +76,8 @@ impl FrdWriter {
             self.write_tensor_block(step_number, time, "TOSTRAIN", 'E', &strain);
         }
         if files.reaction_force {
-            let values = output_axes(model, &result.forces, files.reaction_force_local);
+            let forces = file_forces(model, &result.forces);
+            let values = output_axes(model, &forces, files.reaction_force_local);
             self.write_vector_block(step_number, time, "FORC", 'F', &values);
         }
         if files.equivalent_plastic_strain {
@@ -136,7 +138,13 @@ impl FrdWriter {
             self.used_nodes = (0..written.len()).filter(|&n| written[n]).collect();
         }
         self.write_vector_block(step_number, time, "DISP", 'D', displacements);
-        self.write_vector_block(step_number, time, "FORC", 'F', residual);
+        self.write_vector_block(
+            step_number,
+            time,
+            "FORC",
+            'F',
+            &file_forces(model, residual),
+        );
     }
 
     pub fn finish(mut self) -> String {
@@ -426,6 +434,16 @@ fn file_element(model: &Model, index: usize) -> (u8, Vec<NodeId>) {
             (spec.frd_code, nodes.collect())
         }
     }
+}
+
+/// The forces as written: in a deck with axisymmetric elements, shown on their original nodes,
+/// those of the full circle (ccx frd.c).
+fn file_forces<'a>(model: &Model, forces: &'a [[f64; 3]]) -> Cow<'a, [[f64; 3]]> {
+    if model.expanded_output || !model.axisymmetric() {
+        return Cow::Borrowed(forces);
+    }
+    let of_circle = |force: &[f64; 3]| force.map(|f| f * CIRCLE_TO_WEDGE);
+    Cow::Owned(forces.iter().map(of_circle).collect())
 }
 
 /// Nodal vectors as written: global, or with `local` (`GLOBAL=NO`) transformed nodes in their

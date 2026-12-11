@@ -24,13 +24,17 @@ impl StructuralSpec {
     }
 
     /// The first three letters of the label (ccx's lakon(1:3)): CPE for plane strain, CPS for
-    /// plane stress, M3D for a membrane.
+    /// plane stress, CAX for an axisymmetric element, M3D for a membrane.
     pub fn family(&self) -> &'static str {
         &self.label[..3]
     }
 
     pub fn plane_stress(&self) -> bool {
         self.family() == "CPS"
+    }
+
+    pub fn axisymmetric(&self) -> bool {
+        self.family() == "CAX"
     }
 
     pub fn membrane(&self) -> bool {
@@ -85,7 +89,13 @@ const fn spec(
 }
 
 /// Every supported structural element type (ccx gen3dfrom2d.f).
-pub static STRUCTURAL_SPECS: [StructuralSpec; 18] = [
+pub static STRUCTURAL_SPECS: [StructuralSpec; 24] = [
+    spec("CAX3", 3, 3, ElementType::C3D6, 7),
+    spec("CAX4", 4, 4, ElementType::C3D8, 9),
+    spec("CAX4R", 4, 4, ElementType::C3D8R, 9),
+    spec("CAX6", 6, 3, ElementType::C3D15, 8),
+    spec("CAX8", 8, 4, ElementType::C3D20, 10),
+    spec("CAX8R", 8, 4, ElementType::C3D20R, 10),
     spec("CPE3", 3, 3, ElementType::C3D6, 7),
     spec("CPE4", 4, 4, ElementType::C3D8, 9),
     spec("CPE4R", 4, 4, ElementType::C3D8R, 9),

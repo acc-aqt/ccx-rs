@@ -314,6 +314,10 @@ impl Transform {
     }
 }
 
+/// The full circle over the wedge of two degrees that stands for it in a deck with
+/// axisymmetric elements (ccx `iaxial`).
+pub const CIRCLE_TO_WEDGE: f64 = 180.0;
+
 /// Sets keep ccx semantics: input order, duplicates kept.
 #[derive(Debug, Default)]
 pub struct Model {
@@ -576,6 +580,23 @@ impl Model {
     /// Whether `id` is an element of the deck, of any type.
     pub fn has_element(&self, id: ElementId) -> bool {
         self.element_index.contains_key(&id) || self.coupling_elements.contains_key(&id)
+    }
+
+    /// Whether the deck has an axisymmetric element, which makes loads, plane sections and
+    /// reaction forces those of a wedge ([`CIRCLE_TO_WEDGE`]).
+    pub fn axisymmetric(&self) -> bool {
+        let mut elements = self.structural_elements.values();
+        elements.any(|element| element.spec.axisymmetric())
+    }
+
+    /// What ccx divides the concentrated loads and the thicknesses of plane sections of the
+    /// deck by: those of the circle become those of the wedge.
+    pub fn circle_divisor(&self) -> f64 {
+        if self.axisymmetric() {
+            CIRCLE_TO_WEDGE
+        } else {
+            1.0
+        }
     }
 
     /// The structural element with the id `id`.
@@ -1016,6 +1037,9 @@ pub struct Step {
     /// during analysis): held at the displacement at the end of the given step (1-based;
     /// 0: zero).
     pub fixed_displacements: BTreeMap<(NodeId, Dof), usize>,
+    /// The DOFs of original nodes that only a later step uses. ccx ties them to the model in
+    /// that step; until then it writes the mean over the thickness for them.
+    pub unused_original_dofs: BTreeSet<(NodeId, Dof)>,
     /// Concentrated loads active in the step, end-of-step values (amplitudes applied).
     pub concentrated_loads: BTreeMap<(NodeId, Dof), f64>,
     /// The prescribed displacements and concentrated loads above that follow an amplitude,

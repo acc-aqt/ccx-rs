@@ -179,11 +179,12 @@ impl DeckReader {
             })?;
             amplitude.delay = delay;
         }
+        let divisor = self.model.circle_divisor();
         let mut definitions = Vec::new();
         for data in &card.data {
             let nodes = self.target_nodes(data)?;
             let dof = data.int(1)?;
-            let value = data.real(2)?;
+            let value = data.real(2)? / divisor;
             for node in nodes {
                 match self.distributed_load(node, dof, value) {
                     Some(forces) => definitions.extend(forces),
@@ -226,7 +227,7 @@ impl DeckReader {
                         point: [data.real(3)?, data.real(4)?, data.real(5)?],
                         direction,
                     },
-                    elements: self.target_elements(data)?,
+                    elements: self.centrifugal_elements(data)?,
                     speed_squared: data.real(2)?,
                 });
                 continue;
@@ -471,8 +472,8 @@ impl DeckReader {
     }
 
     /// The faces of the solids that a pressure on face `face` of the elements acts on. Face n
-    /// of a plane stress element is its edge n (ccx dloads.f), which its expansion makes face
-    /// n + 2 of the solid.
+    /// of a plane stress or an axisymmetric element is its edge n (ccx dloads.f), which its
+    /// expansion makes face n + 2 of the solid.
     fn pressed_faces(
         &self,
         data: &DataLine,
@@ -481,13 +482,14 @@ impl DeckReader {
     ) -> Result<Vec<(ElementId, usize)>> {
         let plane = |id: &ElementId| {
             let element = self.model.structural_element(*id)?;
-            element.spec.plane_stress().then_some(element.spec)
+            let pressed = element.spec.plane_stress() || element.spec.axisymmetric();
+            pressed.then_some(element.spec)
         };
         // ccx takes the faces of every element of a set to be those of the first one.
         if ids.iter().any(|id| plane(id).is_some()) && ids.iter().any(|id| plane(id).is_none()) {
             return Err(data.error(format!(
-                "a pressure on {}, which holds plane stress elements and solid or other \
-                 elements, is not supported",
+                "a pressure on {}, which holds plane stress or axisymmetric elements and solid \
+                 or other elements, is not supported",
                 data.field(0)
             )));
         }
@@ -509,6 +511,19 @@ impl DeckReader {
             }
         }
         Ok(faces)
+    }
+
+    /// Field 1 of a CENTRIF line, which must not name structural elements other than
+    /// axisymmetric ones.
+    fn centrifugal_elements(&self, data: &DataLine) -> Result<Vec<ElementId>> {
+        let ids = self.any_target_elements(data)?;
+        for &id in &ids {
+            let element = self.model.structural_element(id);
+            if !element.is_some_and(|element| element.spec.axisymmetric()) {
+                self.check_all_solid(data, &[id])?;
+            }
+        }
+        Ok(ids)
     }
 
     /// Field 1 of an element-load line, which must not name structural elements.

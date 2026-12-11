@@ -4,10 +4,14 @@ use super::cards::{Card, DataLine};
 use super::{DeckReader, positive_id};
 use crate::elements::{COUPLING_ELEMENT_LABEL, StructuralSpec};
 use crate::error::Result;
-use crate::model::{Element, ElementType, StructuralElement};
+use crate::model::{CIRCLE_TO_WEDGE, Element, ElementType, StructuralElement};
 
 /// The thickness of a plane element whose section gives none (gen3delem.f).
 pub(super) const DEFAULT_THICKNESS: f64 = 1.0;
+
+/// The angle of the wedge that stands for an axisymmetric element, its thickness in ccx
+/// (solidsections.f).
+const WEDGE_ANGLE: f64 = 2.0 * std::f64::consts::PI / CIRCLE_TO_WEDGE;
 
 impl DeckReader {
     pub(super) fn read_nodes(&mut self, card: &Card) -> Result<()> {
@@ -72,10 +76,15 @@ impl DeckReader {
                 .element_index
                 .insert(id, self.model.elements.len());
             if let Some(spec) = structural {
+                let thickness = if spec.axisymmetric() {
+                    WEDGE_ANGLE
+                } else {
+                    DEFAULT_THICKNESS
+                };
                 let element = StructuralElement {
                     spec,
                     nodes: nodes.clone(),
-                    thickness: vec![DEFAULT_THICKNESS; node_count],
+                    thickness: vec![thickness; node_count],
                     expanded: Vec::new(),
                 };
                 let index = self.model.elements.len();

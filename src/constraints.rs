@@ -20,7 +20,7 @@ pub(crate) use mean_rotation::fix_mean_rotation;
 pub(crate) use rigid::fix_to_rigid_body;
 pub(crate) use tie::tie_slave_nodes;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, Step};
@@ -78,6 +78,7 @@ pub struct DofMap {
     /// After construction, without their terms on hidden nodes.
     equations: Vec<Equation>,
     in_element: Vec<bool>,
+    unused_original_dofs: BTreeSet<(NodeId, Dof)>,
     pub count: usize,
 }
 
@@ -140,6 +141,7 @@ impl DofMap {
             kinds,
             equations,
             in_element,
+            unused_original_dofs: step.unused_original_dofs.clone(),
             count,
         };
         map.expansions = (0..model.nodes.len())
@@ -223,9 +225,11 @@ impl DofMap {
         nodes
     }
 
-    /// Whether the displacement of (node, direction 0..3) is a free unknown.
-    pub fn is_free(&self, node: NodeId, direction: usize) -> bool {
+    /// Whether the displacement of (original node, direction 0..3) is a free unknown for ccx,
+    /// so that the output shows it and not the mean over the thickness.
+    pub fn keeps_own_value(&self, node: NodeId, direction: usize) -> bool {
         matches!(self.kinds[node][direction], DofKind::Free(_))
+            && !self.unused_original_dofs.contains(&(node, direction + 1))
     }
 
     /// The displacement of (node, direction 0..3) in terms of the free unknowns.

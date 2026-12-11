@@ -29,6 +29,7 @@ pub fn expand(model: &mut Model, equations: &mut Equations, steps: &mut [Step]) 
     check_supported(model, equations)?;
     check_lies_in_plane(model)?;
     let differing = number_expanded_nodes(model)?;
+    mark_unused_original_dofs(model, equations, &differing, steps);
     replace_by_solids(model);
     join_at_original_nodes(equations, &differing)?;
     tie_outer_nodes(model, equations)?;
@@ -66,7 +67,14 @@ fn check_supported(model: &Model, equations: &Equations) -> Result<()> {
         )));
     }
 
+    let with_axisymmetric = model.axisymmetric();
     for (&index, element) in &model.structural_elements {
+        if with_axisymmetric && !["CAX", "CPE", "CPS"].contains(&element.spec.family()) {
+            return Err(Error::Model(format!(
+                "a deck with axisymmetric elements and the {} element {} is not supported",
+                element.spec.label, model.elements[index].id
+            )));
+        }
         if model.elements[index].orientation.is_some() {
             return Err(Error::Model(format!(
                 "an *ORIENTATION on the {} element {} is not supported",
@@ -130,13 +138,16 @@ fn original_nodes(model: &Model) -> BTreeSet<NodeId> {
     elements.flat_map(|e| e.nodes.iter().copied()).collect()
 }
 
-/// Elements share expanded nodes only within a family (gen3dnor.f).
+/// Elements share expanded nodes only within a family (gen3dnor.f). Of elements of different
+/// families only axisymmetric and plane stress elements may meet at a node.
 fn check_same_family(model: &Model) -> Result<()> {
     let mut first_at: BTreeMap<NodeId, &StructuralElement> = BTreeMap::new();
     for element in model.structural_elements.values() {
         for &node in &element.nodes {
             let first = first_at.entry(node).or_insert(element).spec;
-            if first.family() != element.spec.family() {
+            let mut families = [first.family(), element.spec.family()];
+            families.sort_unstable();
+            if families[0] != families[1] && families != ["CAX", "CPS"] {
                 return Err(Error::Model(format!(
                     "{} and {} elements share node {node}, which is not supported",
                     first.label, element.spec.label
@@ -169,8 +180,12 @@ fn number_expanded_nodes(model: &mut Model) -> Result<Vec<(NodeId, Vec<NodeId>)>
                 Some(first) => expanded[first],
                 None => {
                     groups.push(place);
-                    let offset = [0.0, 0.0, 0.5 * thickness_at(model, place)];
-                    add_layers(model, at, offset)
+                    let half = 0.5 * thickness_at(model, place);
+                    if model.structural_elements[&place.0].spec.axisymmetric() {
+                        add_wedge_layers(model, at, half)
+                    } else {
+                        add_layers(model, at, [0.0, 0.0, half])
+                    }
                 }
             };
             expanded.insert(place, nodes);
@@ -245,6 +260,13 @@ fn add_layers(model: &mut Model, at: [f64; 3], offset: [f64; 3]) -> [NodeId; 3] 
     [-1.0, 0.0, 1.0].map(|side| model.add_node(std::array::from_fn(|i| at[i] + side * offset[i])))
 }
 
+/// The bottom, middle and top node at `at` of a wedge about the y axis, its sides at the angle
+/// `half` from the middle (gen3dfrom2d.f).
+fn add_wedge_layers(model: &mut Model, [x, y, _]: [f64; 3], half: f64) -> [NodeId; 3] {
+    let (sin, cos) = half.sin_cos();
+    [[x * cos, y, -x * sin], [x, y, 0.0], [x * cos, y, x * sin]].map(|at| model.add_node(at))
+}
+
 /// An original node of an element: the index of the element and the place of the node in it.
 type Place = (usize, usize);
 
@@ -304,8 +326,9 @@ fn replace_by_solids(model: &mut Model) {
 
 /// The bottom and top nodes move with the middle one, in plane stress only in the plane
 /// (gen3dfrom2d.f). Linear plane stress elements have no middle nodes to hold them in place
-/// over the thickness: their bottom and top nodes move by opposite amounts. An original node
-/// that elements share is tied once. Membrane: the original node moves as the mean of the
+/// over the thickness: their bottom and top nodes move by opposite amounts. The sides of an
+/// axisymmetric wedge take the radial displacement of the middle in their own planes; the
+/// middle has none across. An original node that elements share is tied once. Membrane: the original node moves as the mean of the
 /// bottom and the top node (gen3dmembrane.f), a hinge between elements.
 fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
     for (_, element) in by_element_id(model) {
@@ -313,6 +336,17 @@ fn tie_outer_nodes(model: &Model, equations: &mut Equations) -> Result<()> {
             for (&original, nodes) in element.nodes.iter().zip(&element.expanded) {
                 for dof in 1..=3 {
                     tie_mean(equations, nodes, original, dof)?;
+                }
+            }
+            continue;
+        }
+        if element.spec.axisymmetric() {
+            let (sin, cos) = (0.5 * element.thickness[0]).sin_cos();
+            for &[bottom, middle, top] in &element.expanded {
+                for (side, sin) in [(bottom, -sin), (top, sin)] {
+                    add_tie(equations, (side, 1, 1.0), (middle, 1, -cos))?;
+                    add_tie(equations, (side, 2, 1.0), (middle, 2, -1.0))?;
+                    add_tie(equations, (side, 3, 1.0), (middle, 1, -sin))?;
                 }
             }
             continue;
@@ -380,6 +414,36 @@ fn tie_original_nodes(model: &Model, equations: &mut Equations, steps: &[Step]) 
         }
     }
     Ok(())
+}
+
+/// Notes in each step the DOFs of original nodes that only a later step uses. Those in an
+/// `*EQUATION` and those of the nodes `differing` are used from the start.
+fn mark_unused_original_dofs(
+    model: &Model,
+    equations: &Equations,
+    differing: &[(NodeId, Vec<NodeId>)],
+    steps: &mut [Step],
+) {
+    let originals: BTreeSet<NodeId> = plane_elements(model)
+        .flat_map(|element| element.nodes.iter().copied())
+        .collect();
+    let used_by = |step: &Step| -> Vec<(NodeId, Dof)> {
+        let boundaries = step.prescribed_displacements.keys();
+        let used = boundaries.chain(step.concentrated_loads.keys()).copied();
+        used.filter(|(node, dof)| originals.contains(node) && *dof <= 2)
+            .collect()
+    };
+    let terms = equations.as_slice().iter().flat_map(|e| &e.terms);
+    let joined = differing
+        .iter()
+        .flat_map(|(node, _)| [(*node, 1), (*node, 2)]);
+    let mut used: BTreeSet<_> = terms.map(|t| (t.node, t.dof)).chain(joined).collect();
+    let mut unused: BTreeSet<_> = steps.iter().flat_map(used_by).collect();
+    for step in steps {
+        used.extend(used_by(step));
+        unused.retain(|dof| !used.contains(dof));
+        step.unused_original_dofs = unused.clone();
+    }
 }
 
 /// At a node of one membrane only the middle node moves with the original node in a DOF with
@@ -462,12 +526,12 @@ pub fn take_original_results(model: &Model, dofs: &DofMap, result: &mut StepResu
 }
 
 /// Sets the displacement of each original node to the mean over the thickness, but where it
-/// is an unknown of the system, because a load or an MPC uses it: there the node keeps its
-/// own (map3dto1d2d_v.f).
+/// is an unknown of the system, because a load or an MPC of this or an earlier step uses it:
+/// there the node keeps its own (map3dto1d2d_v.f).
 pub fn take_mean_displacements(model: &Model, dofs: &DofMap, displacements: &mut [[f64; 3]]) {
     for (node, mean) in means_over_thickness(model, displacements) {
         for (direction, value) in mean.into_iter().enumerate() {
-            if !dofs.is_free(node, direction) {
+            if !dofs.keeps_own_value(node, direction) {
                 displacements[node][direction] = value;
             }
         }
@@ -705,6 +769,49 @@ mod tests {
         let ties = signed_ties("CPS6\n1,1,2,3,4,5,6");
         assert_eq!(ties.len(), 6 * 4);
         assert!(ties.iter().all(|tie| !tie.contains(".3")), "{ties:?}");
+    }
+
+    #[test]
+    fn an_axisymmetric_element_becomes_a_wedge_of_two_degrees_whose_sides_turn_with_the_middle() {
+        let nodes = "1,2,0,0\n2,3,0,0\n3,2,1,0\n";
+        // The thickness of the section, 0.5, has no effect.
+        let deck = read(nodes, "*ELEMENT,TYPE=CAX3\n1,1,2,3\n", "").unwrap();
+        // cos and sin of 1 degree.
+        let (cos, sin) = (0.999_847_695_156_391_2, 0.017_452_406_437_283_51);
+        for (node, expected) in [
+            (4, [2.0 * cos, 0.0, -2.0 * sin]),
+            (5, [2.0, 0.0, 0.0]),
+            (6, [2.0 * cos, 0.0, 2.0 * sin]),
+            (9, [3.0 * cos, 0.0, 3.0 * sin]),
+            (12, [2.0 * cos, 1.0, 2.0 * sin]),
+        ] {
+            let at = deck.model.node(node).unwrap();
+            for (actual, expected) in at.into_iter().zip(expected) {
+                assert!((actual - expected).abs() < 1e-14, "node {node}: {at:?}");
+            }
+        }
+        // The side nodes 4 and 6 move with node 5 along the radius in their plane.
+        let expected = [
+            ((4, 1), (5, 1), -cos),
+            ((4, 2), (5, 2), -1.0),
+            ((4, 3), (5, 1), sin),
+            ((6, 1), (5, 1), -cos),
+            ((6, 2), (5, 2), -1.0),
+            ((6, 3), (5, 1), -sin),
+        ];
+        let equations = deck.equations.as_slice();
+        assert_eq!(equations.len(), 3 * expected.len());
+        for (equation, (dependent, independent, coefficient)) in equations.iter().zip(expected) {
+            let [a, b] = &equation.terms[..] else {
+                panic!("{equation:?}")
+            };
+            assert_eq!(((a.node, a.dof), a.coefficient), (dependent, 1.0));
+            assert_eq!((b.node, b.dof), independent);
+            assert!((b.coefficient - coefficient).abs() < 1e-14, "{equation:?}");
+        }
+        let held = &deck.steps[0].prescribed_displacements;
+        let held: Vec<_> = held.keys().copied().collect();
+        assert_eq!(held, [(5, 3), (8, 3), (11, 3)]);
     }
 
     #[test]
