@@ -33,6 +33,13 @@ pub(super) fn points(section: SectionPoints) -> Vec<Point> {
     }
 }
 
+/// The points over the cross-section of a pipe or a box, those at the first place along the
+/// beam (beamintscheme.f), as section forces take them (map3dto1d2d.f).
+pub fn cross_section_points(section: SectionPoints) -> Vec<Point> {
+    let points = points(section);
+    points[..points.len() / 2].to_vec()
+}
+
 /// gauss3d13: the points of C3D20R come first, then the others by xi, zeta and eta.
 fn solid_points() -> Vec<Point> {
     // ccx gives eta and zeta, and through them the weights, to ten digits only.

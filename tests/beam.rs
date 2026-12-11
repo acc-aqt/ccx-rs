@@ -1,9 +1,10 @@
-//! Beam elements through the in-process entry point: a cantilever under an end moment, and
-//! the errors for what is not supported.
+//! Beam elements through the in-process entry point: a cantilever under an end moment, its
+//! section forces and volume, and the errors for what is not supported.
 
 mod common;
 
 use common::in_memory::{assert_fails_with, solve_text, succeeded};
+use common::run_deck;
 
 const YOUNG: f64 = 1000.0;
 const LENGTH: f64 = 4.0;
@@ -140,6 +141,72 @@ fn a_box_bends_like_beam_theory() {
     // The first direction of the section is z: a moment about y bends the box across a.
     assert_bends_like_beam_theory(&section, 5, box_inertia(a, b, [t3, t1], [t4, t2]));
     assert_bends_like_beam_theory(&section, 6, box_inertia(b, a, [t4, t2], [t3, t1]));
+}
+
+/// The section forces of a cantilever of B32R elements loaded at its end across the beam, as
+/// `*EL FILE` writes them on the original nodes: no axial force or torsion, the load as shear
+/// force, and the moment of the load about the section. The `.frd` holds the forces along the
+/// two directions of the section and along the beam, then the moments about the beam and about
+/// the two directions of the section. The load bends the beam far, but a linear step takes the
+/// sections where they were at its start, as ccx does.
+#[test]
+fn section_forces_of_a_cantilever_are_those_of_statics() {
+    const LOAD: f64 = 1e-3;
+    let end = 2 * ELEMENTS + 1;
+    let step =
+        format!("*CLOAD\n{end},2,{LOAD}\n*NODE FILE,OUTPUT=2D\nU\n*EL FILE,SECTION FORCES\nS\n");
+    let run = run_deck("beam", &cantilever("B32R", &rectangle(), &step));
+    assert!(run.succeeded(), "{}", run.stderr);
+    let frd = run.frd();
+    let stress = frd.result(1, "STRESS");
+    assert_eq!(stress.rows.len(), end);
+    for row in &stress.rows {
+        let x = LENGTH * (row.node - 1) as f64 / (2 * ELEMENTS) as f64;
+        let v = &row.values;
+        let at = format!("node {}: {v:?}", row.node);
+        assert!(v[2].abs() < 1e-3 * LOAD, "axial force at {at}");
+        assert!(v[3].abs() < 1e-3 * LOAD * LENGTH, "torsion at {at}");
+        let shear = v[0].hypot(v[1]);
+        assert!((shear / LOAD - 1.0).abs() < 1e-3, "shear force at {at}");
+        let bending = v[4].hypot(v[5]);
+        let moment = LOAD * (LENGTH - x);
+        assert!(
+            (bending - moment).abs() < 1e-3 * LOAD * LENGTH,
+            "bending moment at {at}"
+        );
+    }
+}
+
+#[test]
+fn section_forces_need_the_output_on_the_original_nodes() {
+    let step = "*EL FILE,SECTION FORCES\nS\n";
+    let deck = cantilever("B32", &rectangle(), step);
+    assert_rejected(&deck, &["line", "SECTION FORCES", "OUTPUT=3D"]);
+    let step = "*EL FILE,OUTPUT=3D,SECTION FORCES\nS\n";
+    let deck = cantilever("B32", &rectangle(), step);
+    assert_rejected(&deck, &["line", "SECTION FORCES", "OUTPUT=3D"]);
+}
+
+/// `EVOL` on `*EL PRINT`: the volume of each beam, that of its section times its length,
+/// and with `TOTALS=YES` their sum.
+#[test]
+fn the_volume_of_beams_is_their_section_times_their_length() {
+    let step = "*EL PRINT,ELSET=EALL,TOTALS=YES\nEVOL\n";
+    let run = run_deck("beam", &cantilever("B32R", &rectangle(), step));
+    assert!(run.succeeded(), "{}", run.stderr);
+    let dat = run.dat_text();
+    let [a, b] = SECTION;
+    let each = a * b * LENGTH / ELEMENTS as f64;
+    let rows: String = (1..=ELEMENTS)
+        .map(|id| format!("{id:>10}  {each:.6E}\n"))
+        .collect();
+    let expected = format!(
+        " volume (element, volume) for set EALL and time  0.1000000E+01\n\n{rows}\n \
+         total volume for set EALL and time  0.1000000E+01\n\n        {:.6E}",
+        each * ELEMENTS as f64
+    )
+    .replace("E-", "E-0");
+    assert!(dat.contains(&expected), "{dat}\nlacks\n{expected}");
 }
 
 fn assert_rejected(deck: &str, needles: &[&str]) {

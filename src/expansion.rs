@@ -7,12 +7,14 @@ mod knot;
 mod membrane;
 mod results;
 mod rotations;
+mod section_forces;
 mod shell;
 mod truss;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use results::{take_mean_displacements, take_mean_over_thickness, take_original_results};
+pub use section_forces::take_section_forces;
 pub use shell::add_shell_orientations;
 
 use crate::constraints::Equations;
