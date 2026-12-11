@@ -46,6 +46,9 @@ pub struct StructuralElement {
     /// The thickness at each original node; of a truss the side of its square cross-section,
     /// of a beam the thickness in the first direction of its section.
     pub thickness: Vec<f64>,
+    /// Of a beam the thickness in the second direction of its section at each original node;
+    /// empty for any other element.
+    pub second_thickness: Vec<f64>,
     /// `OFFSET=` of a shell: how far its middle lies from its original nodes against its normal,
     /// in thicknesses.
     pub offset: f64,
@@ -55,7 +58,8 @@ pub struct StructuralElement {
     pub beam: Option<BeamSection>,
     /// The layers of a composite shell, from the bottom up; empty for any other element.
     pub layers: Vec<CompositeLayer>,
-    /// The unit normals that `*NORMAL` gives a shell, by the place of the node in `nodes`.
+    /// The unit normals that `*NORMAL` gives a shell, or the second direction of the section
+    /// that it gives a beam, by the place of the node in `nodes`.
     pub given_normals: BTreeMap<usize, [f64; 3]>,
     pub expanded: ExpandedNodes,
 }
@@ -91,7 +95,9 @@ pub struct ShellOrientation {
 #[derive(Debug, Clone, Copy)]
 pub struct BeamSection {
     pub shape: BeamShape,
-    pub second_thickness: f64,
+    /// `OFFSET1=` and `OFFSET2=`: how far the middle of the section lies from the original
+    /// node against its first and second direction, in thicknesses.
+    pub offsets: [f64; 2],
     /// The first direction, which the cross-section is turned to as far as it goes across the
     /// beam.
     pub direction: [f64; 3],

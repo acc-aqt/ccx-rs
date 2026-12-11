@@ -85,7 +85,7 @@ impl NonlinearMpc {
             NonlinearMpc::Plane(_) => "an *MPC PLANE",
             NonlinearMpc::MeanRotation(Cloud::Card) => "an *MPC MEANROT",
             NonlinearMpc::MeanRotation(Cloud::Section) => "a rotation or moment",
-            NonlinearMpc::Knot(_) => "a knot of shells",
+            NonlinearMpc::Knot(_) => "a knot of shells or beams",
             NonlinearMpc::Dist(_) => "an *MPC DIST",
             #[cfg(test)]
             NonlinearMpc::Given(_) => "a test",
@@ -96,6 +96,12 @@ impl NonlinearMpc {
     /// increment that starts with it does not continue the one before.
     pub(crate) fn switched(&self) -> bool {
         matches!(self, NonlinearMpc::Dist(mpc) if mpc.switched())
+    }
+
+    /// Whether linearising the MPC has ccx make the system anew (nonlinmpc.f sets `icascade`
+    /// 1): a knot in a plane does so every time.
+    pub(crate) fn restructures(&self) -> bool {
+        matches!(self, NonlinearMpc::Knot(mpc) if mpc.stretches_in_plane())
     }
 
     /// Takes the internal force at the dependent DOF of the MPC after an iteration and the

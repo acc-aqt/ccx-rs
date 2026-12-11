@@ -641,15 +641,19 @@ impl DeckReader {
         Ok(())
     }
 
-    /// `*NODAL THICKNESS`: one line `node or node set, thickness` each; a later one replaces
-    /// an earlier one.
+    /// `*NODAL THICKNESS`: one line `node or node set, thickness, second thickness` each, the
+    /// second one for beams only; a later one replaces an earlier one.
     pub(super) fn read_nodal_thickness(&mut self, card: &Card) -> Result<()> {
         card.check_params(&[])?;
         for data in &card.data {
-            if data.fields.iter().skip(2).any(|field| !field.is_empty()) {
-                return Err(data.error("a second thickness is not supported"));
+            if data.fields.iter().skip(3).any(|field| !field.is_empty()) {
+                return Err(data.error("*NODAL THICKNESS has two thicknesses at most"));
             }
-            let thickness = data.real(1)?;
+            let second = match data.fields.get(2).filter(|field| !field.is_empty()) {
+                Some(_) => Some(data.real(2)?),
+                None => None,
+            };
+            let thickness = (data.real(1)?, second);
             let field = &data.fields[0];
             let nodes = if field.parse::<i64>().is_ok() {
                 vec![positive_id(data, 0)?]
@@ -669,13 +673,19 @@ impl DeckReader {
     }
 
     /// `*NORMAL` (ccx normals.f): lines `element, node, x, y, z` with the normal of a shell at
-    /// one of its nodes; a later one replaces an earlier one.
+    /// one of its nodes, or the second direction of the section of a beam; a later one
+    /// replaces an earlier one.
     pub(super) fn read_normal(&mut self, card: &Card) -> Result<()> {
         card.check_params(&[])?;
         for data in &card.data {
             let id = positive_id(data, 0)?;
             let node = positive_id(data, 1)?;
-            let direction = [data.real(2)?, data.real(3)?, data.real(4)?];
+            // ccx takes a missing component as zero.
+            let component = |index: usize| match data.fields.get(index) {
+                Some(field) if !field.is_empty() => data.real(index),
+                _ => Ok(0.0),
+            };
+            let direction = [data.real(2)?, component(3)?, component(4)?];
             let Some(normal) = normalized(direction) else {
                 return Err(data.error("the normal is zero"));
             };
@@ -690,8 +700,8 @@ impl DeckReader {
                 continue;
             };
             match self.model.structural_elements.get_mut(&index) {
-                Some(shell) if shell.spec.family == Family::Shell => {
-                    shell.given_normals.insert(local, normal);
+                Some(element) if matches!(element.spec.family, Family::Shell | Family::Beam) => {
+                    element.given_normals.insert(local, normal);
                 }
                 Some(other) => {
                     return Err(data.error(format!(
@@ -723,16 +733,30 @@ impl DeckReader {
             let Some(element) = self.model.structural_elements.get_mut(index) else {
                 continue;
             };
-            for (node, thickness) in element.nodes.iter().zip(&mut element.thickness) {
-                let given = self.nodal_thickness.get(node).copied().unwrap_or(0.0);
-                if given <= 0.0 {
+            let beam = element.spec.family == Family::Beam;
+            let id = self.model.elements[*index].id;
+            for (local, node) in element.nodes.iter().enumerate() {
+                let (first, second) = self.nodal_thickness.get(node).copied().unwrap_or_default();
+                let needed = if beam { 2 } else { 1 };
+                let given = [first, second.unwrap_or(0.0)];
+                if let Some(number) = (0..needed).find(|&k| given[k] <= 0.0) {
+                    let which = ["a positive thickness", "a positive second thickness"][number];
                     return Err(card.error(format!(
-                        "node {node} of the {} element {} needs a positive thickness from \
-                         *NODAL THICKNESS",
-                        element.spec.label, self.model.elements[*index].id
+                        "node {node} of the {} element {id} needs {which} from *NODAL THICKNESS",
+                        element.spec.label
                     )));
                 }
-                *thickness = given;
+                if !beam && second.is_some() {
+                    return Err(card.error(format!(
+                        "node {node} of the {} element {id} has a second thickness from *NODAL \
+                         THICKNESS, which only beams have",
+                        element.spec.label
+                    )));
+                }
+                element.thickness[local] = first;
+                if beam {
+                    element.second_thickness[local] = given[1];
+                }
             }
         }
         Ok(())
@@ -788,7 +812,7 @@ impl DeckReader {
             "OFFSET",
             "NODALTHICKNESS",
         ])?;
-        let offset = offset_param(card)?.unwrap_or(0.0);
+        let offset = offset_param(card, "OFFSET")?.unwrap_or(0.0);
         let orientation = self.shell_orientation(card, card.param("ORIENTATION"))?;
         let nodal_thickness = card.params.iter().any(|p| p.name == "NODALTHICKNESS");
         let material = self.section_material(card)?;
@@ -828,7 +852,7 @@ impl DeckReader {
     /// the first one that of the card.
     fn read_composite_section(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["ELSET", "COMPOSITE", "ORIENTATION", "OFFSET"])?;
-        let offset = offset_param(card)?.unwrap_or(0.0);
+        let offset = offset_param(card, "OFFSET")?.unwrap_or(0.0);
         let mut orientation = self.shell_orientation(card, card.param("ORIENTATION"))?;
         let mut layers = Vec::new();
         for line in &card.data {
@@ -921,20 +945,33 @@ impl DeckReader {
 
     /// `*BEAM SECTION` (ccx beamsections.f): one data line with the thickness in the first
     /// direction of the section and, if it differs, the one in the second direction; then the
-    /// first direction, if it is not -z.
+    /// first direction, if it is not -z. With `NODAL THICKNESS` ccx takes the first data line
+    /// whatever it is, and ignores it. A first direction replaces the `*NORMAL` before it.
     pub(super) fn read_beam_section(&mut self, card: &Card) -> Result<()> {
-        card.check_params(&["ELSET", "MATERIAL", "SECTION"])?;
+        card.check_params(&[
+            "ELSET",
+            "MATERIAL",
+            "SECTION",
+            "OFFSET1",
+            "OFFSET2",
+            "NODALTHICKNESS",
+        ])?;
         // ccx reads the first four characters.
         let shape = match card.required_param("SECTION")? {
             section if section.starts_with("RECT") => BeamShape::Rectangle,
             section if section.starts_with("CIRC") => BeamShape::Circle,
             other => return Err(card.error(format!("unsupported SECTION={other}"))),
         };
+        let offsets = [
+            offset_param(card, "OFFSET1")?.unwrap_or(0.0),
+            offset_param(card, "OFFSET2")?.unwrap_or(0.0),
+        ];
+        let nodal_thickness = card.params.iter().any(|p| p.name == "NODALTHICKNESS");
         let material = self.section_material(card)?;
         let ids = self.section_elements(card)?;
         let (line, direction) = match card.data.as_slice() {
-            [line] => (line, [0.0, 0.0, -1.0]),
-            [line, second] => (line, beam_direction(second)?),
+            [line] => (line, None),
+            [line, second] => (line, Some(beam_direction(second)?)),
             _ => {
                 return Err(card.error(
                     "*BEAM SECTION needs one data line with the thicknesses and may have \
@@ -942,19 +979,11 @@ impl DeckReader {
                 ));
             }
         };
-        if line.fields.iter().skip(2).any(|field| !field.is_empty()) {
-            return Err(line.error("a *BEAM SECTION has two thicknesses at most"));
-        }
-        let thickness = line.real(0)?;
-        let second_thickness = match line.fields.len() {
-            1 => thickness,
-            _ => line.real(1)?,
+        let thicknesses = if nodal_thickness {
+            [0.0; 2]
+        } else {
+            beam_thicknesses(line)?
         };
-        for thickness in [thickness, second_thickness] {
-            if thickness <= 0.0 {
-                return Err(line.error(format!("the thickness {thickness} is not positive")));
-            }
-        }
         for id in ids {
             let index = self.model.element_index.get(&id).copied();
             let element = index.and_then(|i| self.model.structural_elements.get_mut(&i));
@@ -971,13 +1000,23 @@ impl DeckReader {
                     element.spec.label
                 )));
             }
-            element.thickness.fill(thickness);
+            element.thickness.fill(thicknesses[0]);
+            element.second_thickness = vec![thicknesses[1]; element.nodes.len()];
+            if direction.is_some() {
+                element.given_normals.clear();
+            }
             element.beam = Some(BeamSection {
                 shape,
-                second_thickness,
-                direction,
+                offsets,
+                direction: direction.unwrap_or([0.0, 0.0, -1.0]),
             });
             self.model.elements[index].material = Some(material);
+            if nodal_thickness {
+                self.with_nodal_thickness
+                    .insert(index, Rc::new(card.clone()));
+            } else {
+                self.with_nodal_thickness.remove(&index);
+            }
         }
         Ok(())
     }
@@ -1018,6 +1057,25 @@ impl DeckReader {
 }
 
 /// The unit vector on the second data line of a `*BEAM SECTION`.
+/// The two thicknesses on the first data line of a `*BEAM SECTION`; the second one is the
+/// first if the line lacks it.
+fn beam_thicknesses(line: &DataLine) -> Result<[f64; 2]> {
+    if line.fields.iter().skip(2).any(|field| !field.is_empty()) {
+        return Err(line.error("a *BEAM SECTION has two thicknesses at most"));
+    }
+    let thickness = line.real(0)?;
+    let second_thickness = match line.fields.len() {
+        1 => thickness,
+        _ => line.real(1)?,
+    };
+    for thickness in [thickness, second_thickness] {
+        if thickness <= 0.0 {
+            return Err(line.error(format!("the thickness {thickness} is not positive")));
+        }
+    }
+    Ok([thickness, second_thickness])
+}
+
 fn beam_direction(line: &DataLine) -> Result<[f64; 3]> {
     if line.fields.iter().skip(3).any(|field| !field.is_empty()) {
         return Err(line.error("the first direction of a *BEAM SECTION has three components"));
@@ -1033,22 +1091,22 @@ fn beam_direction(line: &DataLine) -> Result<[f64; 3]> {
 /// Only zero is taken: ccx 2.24 ignores OFFSET= on `*SOLID SECTION` with a warning, and no
 /// deck checks another value on `*MEMBRANE SECTION`.
 fn check_zero_offset(card: &Card, name: &str) -> Result<()> {
-    match offset_param(card)? {
+    match offset_param(card, "OFFSET")? {
         None | Some(0.0) => Ok(()),
         Some(offset) => Err(card.error(format!("{name}: OFFSET={offset} is not zero"))),
     }
 }
 
 /// `OFFSET=` of a section card.
-fn offset_param(card: &Card) -> Result<Option<f64>> {
-    if !card.params.iter().any(|p| p.name == "OFFSET") {
+fn offset_param(card: &Card, name: &str) -> Result<Option<f64>> {
+    if !card.params.iter().any(|p| p.name == name) {
         return Ok(None);
     }
-    let text = card.param("OFFSET").unwrap_or_default();
+    let text = card.param(name).unwrap_or_default();
     let offset = parse_fortran_real(text).filter(|_| !text.is_empty());
     match offset {
         Some(_) => Ok(offset),
-        None => Err(card.error(format!("OFFSET={text} is not a number"))),
+        None => Err(card.error(format!("{name}={text} is not a number"))),
     }
 }
 

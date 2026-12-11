@@ -17,7 +17,7 @@ mod tie;
 pub(crate) use coupling::{KinematicCard, couple_kinematically};
 pub(crate) use distance::limit_distance;
 pub(crate) use distributing::distribute_over_surface;
-pub(crate) use knot::{KnotNodes, tie_to_knot};
+pub(crate) use knot::{KnotNodes, Stretch, tie_to_knot};
 pub(crate) use mean_displacement::couple_mean_displacement;
 pub(crate) use mean_rotation::{fix_mean_rotation, fix_section_rotation};
 pub(crate) use pretension::cut_along;
@@ -505,6 +505,7 @@ impl Equations {
     ) -> Result<LinearisedMpcs> {
         let mut equations = self.clone();
         let mut discontinuous = false;
+        let mut restructured = false;
         let dof_of = |equation: &Equation| (equation.dependent().node, equation.dependent().dof);
         for (slot, (index, mpc)) in self.nonlinear.iter().enumerate() {
             let index = *index;
@@ -521,6 +522,7 @@ impl Equations {
             let linearisation =
                 (mpc.linearised(model, displacements, before)).map_err(Error::Model)?;
             discontinuous |= mpc.switched();
+            restructured |= mpc.restructures();
             equations.nonlinear[slot].1 = mpc;
             equations.residuals[slot] = linearisation.residual;
             let equation = linearisation.equation(displacements);
@@ -541,6 +543,7 @@ impl Equations {
         Ok(LinearisedMpcs {
             equations,
             discontinuous,
+            restructured,
         })
     }
 
@@ -609,6 +612,9 @@ pub struct LinearisedMpcs {
     /// Whether an MPC changed what it constrains (ccx `idiscon`): the increment that starts
     /// here does not continue the one before.
     pub discontinuous: bool,
+    /// Whether an MPC has ccx make the system anew (`icascade` 1), which puts the
+    /// displacements on the constraints as they are linearised now.
+    pub restructured: bool,
 }
 
 /// The step's SPCs with those on transformed nodes rewritten as in ccx bounadd.f: an SPC
