@@ -9,7 +9,7 @@ use super::sets::DEFAULT_THICKNESS;
 use super::{DeckReader, Distribution, positive_id};
 use crate::elements::Family;
 use crate::error::{Error, Result};
-use crate::material::{self, Axes};
+use crate::material::{self, Axes, normalized};
 use crate::model::{
     AnisotropicConstants, CompositeLayer, Creep, CylindricalOrientation, Elastic, ElementId,
     HardeningPoint, IsotropicElastic, LawDefinition, Material, Model, Norton, Orientation,
@@ -651,6 +651,46 @@ impl DeckReader {
                     return Err(data.error(format!("node {node} is not defined")));
                 }
                 self.nodal_thickness.insert(node, thickness);
+            }
+        }
+        Ok(())
+    }
+
+    /// `*NORMAL` (ccx normals.f): lines `element, node, x, y, z` with the normal of a shell at
+    /// one of its nodes; a later one replaces an earlier one.
+    pub(super) fn read_normal(&mut self, card: &Card) -> Result<()> {
+        card.check_params(&[])?;
+        for data in &card.data {
+            let id = positive_id(data, 0)?;
+            let node = positive_id(data, 1)?;
+            let direction = [data.real(2)?, data.real(3)?, data.real(4)?];
+            let Some(normal) = normalized(direction) else {
+                return Err(data.error("the normal is zero"));
+            };
+            let Some(&index) = self.model.element_index.get(&id) else {
+                return Err(data.error(format!("element {id} is not defined")));
+            };
+            let element = &self.model.elements[index];
+            let Some(local) = element.nodes.iter().position(|&n| n == node) else {
+                let message =
+                    format!("node {node} does not belong to element {id}: the normal is discarded");
+                self.diagnostics.push(data.warning(message));
+                continue;
+            };
+            match self.model.structural_elements.get_mut(&index) {
+                Some(shell) if shell.spec.family == Family::Shell => {
+                    shell.given_normals.insert(local, normal);
+                }
+                Some(other) => {
+                    return Err(data.error(format!(
+                        "a normal of the {} element {id} is not supported",
+                        other.spec.label
+                    )));
+                }
+                None => {
+                    let message = format!("a normal of the 3D element {id} has no effect");
+                    self.diagnostics.push(data.warning(message));
+                }
             }
         }
         Ok(())

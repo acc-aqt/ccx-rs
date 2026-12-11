@@ -119,6 +119,7 @@ _Avoid_: laminate, ply (for a layer)
 An original node where expansions with different directions, thicknesses or types meet. Its
 expanded nodes move as one, by a translation and, where a shell or beam is involved, a rotation
 and a stretch. The stretch is the same in all directions or, at some beams, differs in two.
+Its rotation is on a node of its own, which rotations and moments at the original node act on.
 _Avoid_: rigid body (which does not stretch)
 
 ## Contact

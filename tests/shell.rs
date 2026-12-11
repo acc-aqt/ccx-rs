@@ -386,3 +386,72 @@ fn a_plane_element_at_a_node_of_a_shell_is_an_error() {
         );
     assert_rejected(&deck, &["S4 and CPS3 elements share node 1"]);
 }
+
+/// Two flanges at a right angle that a knot joins along their common edge, through which
+/// the edge is turned by `angle` about y in ten increments.
+fn turned_flanges(angle: f64) -> String {
+    format!(
+        "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n5,1,0,1\n6,1,1,1\n\
+         *ELEMENT,TYPE=S4,ELSET=EALL\n1,1,2,3,4\n2,2,5,6,3\n\
+         *MATERIAL,NAME=M\n*ELASTIC\n{YOUNG},0.3\n\
+         *SHELL SECTION,ELSET=EALL,MATERIAL=M\n0.1\n\
+         *STEP,NLGEOM,INC=100\n*STATIC\n0.1,1.\n\
+         *BOUNDARY\n2,1,4\n2,5,5,{angle}\n2,6,6\n3,1,4\n3,5,5,{angle}\n3,6,6\n*END STEP\n"
+    )
+}
+
+#[test]
+fn a_knot_turned_by_a_large_rotation_keeps_its_shape() {
+    let angle = 1.5_f64;
+    let analysis = succeeded(solve_text("knot.inp", &turned_flanges(angle)));
+    let result = &analysis.steps[0].result;
+    // About y the flanges turn without stress: node 5 one above node 2, node 1 one before.
+    // The iterations stop short of the exact rotation by a few 1e-9.
+    let (sin, cos) = angle.sin_cos();
+    for (node, expected) in [(5, [sin, 0.0, cos - 1.0]), (1, [1.0 - cos, 0.0, sin])] {
+        let actual = result.displacements[node];
+        for (actual, expected) in actual.iter().zip(expected) {
+            assert!(
+                (actual - expected).abs() < 1e-7,
+                "node {node}: {actual} {expected}"
+            );
+        }
+    }
+    for point in result.integration_points.iter().flatten() {
+        let largest = point.stress.iter().fold(0.0_f64, |m, s| m.max(s.abs()));
+        assert!(largest < 1e-6 * YOUNG, "{:?}", point.stress);
+    }
+}
+
+#[test]
+fn normals_that_are_not_supported_are_errors() {
+    let with = |lines: &str| square().replace("*MATERIAL", &format!("*NORMAL\n{lines}*MATERIAL"));
+    assert_rejected(&with("7,1,0,0,1\n"), &["element 7 is not defined"]);
+    assert_rejected(&with("1,1,0,0,0\n"), &["normal is zero"]);
+    let truss = with("2,11,0,0,1\n").replace(
+        "*SHELL SECTION",
+        "*NODE\n11,5,0,0\n12,6,0,0\n*ELEMENT,TYPE=T3D2,ELSET=BAR\n2,11,12\n\
+         *SOLID SECTION,ELSET=BAR,MATERIAL=M\n0.01\n*SHELL SECTION",
+    );
+    assert_rejected(&truss, &["T3D2 element 2"]);
+    let in_step = square().replace("*STATIC\n", "*STATIC\n*NORMAL\n1,1,0,0,1\n");
+    assert_rejected(&in_step, &["*NORMAL", "before the first *STEP"]);
+}
+
+#[test]
+fn a_normal_at_a_node_that_is_not_the_elements_is_dropped_with_a_warning() {
+    let deck = square().replace("*MATERIAL", "*NORMAL\n1,9,0,0,1\n*MATERIAL");
+    let analysis = succeeded(solve_text("shell.inp", &deck));
+    let warnings: Vec<_> = (analysis.diagnostics.iter())
+        .filter_map(|d| match d {
+            ccx_rs::Diagnostic::Warning(w) => Some(w.as_str()),
+            ccx_rs::Diagnostic::Info(_) => None,
+        })
+        .collect();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("node 9 does not belong to element 1")),
+        "{warnings:?}"
+    );
+}

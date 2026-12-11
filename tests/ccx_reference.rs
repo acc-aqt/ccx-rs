@@ -1552,6 +1552,14 @@ fn rotations_and_moments_on_shells_match_ccx() {
     common::assert_deck_matches_ccx("shell_rotation_nlgeom");
 }
 
+#[test]
+fn knots_of_shells_match_ccx() {
+    common::assert_deck_matches_ccx("shell_knot");
+    common::assert_deck_matches_ccx("shell_knot_nlgeom");
+    common::assert_deck_matches_ccx("shell_knot_thickness");
+    common::assert_deck_matches_ccx("shell_knot_thickness_nlgeom");
+}
+
 /// Hand-written decks whose reference output is stored ahead of scope: the gate's readers
 /// must accept it, and ccx-rs must still reject the deck.
 #[test]

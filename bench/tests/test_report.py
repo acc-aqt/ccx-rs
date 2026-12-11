@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import mesh as meshing
 import perf
 import report
 
@@ -681,6 +682,34 @@ def test_plane_stress_elements_get_a_ratio_table_of_their_own_and_stay_out_of_th
     assert "| case | quantity | solver | CPS4 | CPS8R |" in text
     assert "- **cooks_membrane_plane_stress**: CPS4 (0.478 tip_deflection)" in text
     assert report.ratio_grid(rows) == []
+
+
+def test_shell_benchmarks_get_ratio_tables_of_their_own_and_stay_out_of_the_chart():
+    rows = ratio_rows("scordelis_lo_roof", "S8R", "edge_deflection", [0.986, 1.003])
+    rows += ratio_rows("pinched_cylinder", "S4", "load_deflection", [0.45])
+    summary = [
+        reported_summary("scordelis_lo_roof", "S8R", "edge_deflection"),
+        reported_summary("pinched_cylinder", "S4", "load_deflection"),
+    ]
+    text = "\n".join(report.locking_section(rows, summary))
+    assert "| case | quantity | solver | S8R |" in text
+    assert "| case | quantity | solver | S4 |" in text
+    assert "- **pinched_cylinder**: S4 (0.450 load_deflection)" in text
+    assert report.ratio_grid(rows) == []
+
+
+def test_an_element_whose_series_starts_later_is_listed_by_its_own_coarsest_mesh():
+    rows = ratio_rows("pinched_cylinder", "S8", "load_deflection", [0.14, 0.52])
+    rows += ratio_rows("pinched_cylinder", "S4", "load_deflection", [0.0, 0.45, 0.85])[1:]
+    assert report.off_reference("pinched_cylinder", rows) == (
+        "S4 (0.450 load_deflection), S8 (0.140 load_deflection)"
+    )
+
+
+def test_every_shell_type_has_a_place_in_the_convergence_plots():
+    for kinds in (report.LINEAR, report.QUADRATIC):
+        styles = [report.ALL_STYLES[k] for k in kinds if k in meshing.SHELL_TYPES]
+        assert len(styles) == len(set(styles)) == 3
 
 
 def test_elements_more_than_ten_percent_off_are_listed_with_their_worst_ratio():

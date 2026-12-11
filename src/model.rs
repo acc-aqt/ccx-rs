@@ -52,6 +52,8 @@ pub struct StructuralElement {
     pub orientation: Option<ShellOrientation>,
     /// The layers of a composite shell, from the bottom up; empty for any other element.
     pub layers: Vec<CompositeLayer>,
+    /// The unit normals that `*NORMAL` gives a shell, by the place of the node in `nodes`.
+    pub given_normals: BTreeMap<usize, [f64; 3]>,
     pub expanded: ExpandedNodes,
 }
 
