@@ -1,0 +1,31 @@
+** Single distorted C3D8R whose Jacobian at the centre (8 x J = 4.609) is not its mean
+** (volume 4.686): EVOL and ELSE as in ccx, which integrates the volume exactly (shape8hr.f).
+*NODE,NSET=NALL
+1,0.0,0.0,0.0
+2,2.0,0.1,0.0
+3,2.5,1.8,0.3
+4,-0.2,1.2,0.0
+5,0.1,0.0,1.0
+6,1.6,-0.3,1.4
+7,2.2,2.4,2.1
+8,0.0,1.0,1.2
+*ELEMENT,TYPE=C3D8R,ELSET=EALL
+1,1,2,3,4,5,6,7,8
+*MATERIAL,NAME=M
+*ELASTIC
+1000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=M
+*BOUNDARY
+1,1,3
+2,2,3
+4,3,3
+4,1,1
+*STEP
+*STATIC
+*CLOAD
+7,1,1.
+*EL PRINT,ELSET=EALL,TOTALS=YES
+EVOL,ELSE
+*NODE PRINT,NSET=NALL
+U
+*END STEP

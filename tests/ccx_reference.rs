@@ -13,6 +13,11 @@ fn single_distorted_c3d8r_with_point_load_matches_ccx() {
 }
 
 #[test]
+fn volume_and_energy_of_a_distorted_c3d8r_match_ccx() {
+    common::assert_deck_matches_ccx("c3d8r_distorted_volume");
+}
+
+#[test]
 fn c3d8r_pressure_on_warped_faces_matches_ccx() {
     common::assert_deck_matches_ccx("c3d8r_pressure_surface");
 }
