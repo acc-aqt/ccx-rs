@@ -912,12 +912,11 @@ LOCKING_NOTES = [
     "deflection of the roof passes the reference and reaches 1.38 at n = 64; at n = 128, "
     "outside this series, ccx-rs has 2.04 and, on the cylinder, 1.55.",
     "**Beams.** The Timoshenko cantilever of the [convergence section]({accuracy}) with beam "
-    "elements, held "
-    "at the root node and loaded at the tip node: ccx makes one solid element across the "
-    "section of each beam. B32 and B32R (C3D20 and C3D20R) are within 0.3% from n = 1, and "
-    "B31 (C3D8I) within 0.7%: its incompatible modes bend. B31R becomes C3D8R, whose one "
-    "integration point sees no bending: the beam is 5.4 times too soft at n = 2 and 8.1 times "
-    "at n = 16, held only by ccx's hourglass control.",
+    "elements, held at the root node and loaded at the tip node: ccx makes one solid element "
+    "across the section of each beam. B32 and B32R (C3D20 and C3D20R) are within 0.3% from "
+    "n = 1, and B31 (C3D8I) within 0.7%: its incompatible modes bend. B31R becomes C3D8R, "
+    "whose one integration point sees no bending: the beam is 5.4 times too soft at n = 2 and "
+    "8.1 times at n = 16, held only by ccx's hourglass control.",
 ]
 
 
