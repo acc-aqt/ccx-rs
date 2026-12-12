@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use super::by_element_id;
 use crate::elements::{
-    ElementType, FaceShape, Family, SectionPoints, cross_section_points, face_sample,
+    ElementType, FaceShape, Family, QUAD_GAUSS_2X2, SectionPoints, cross_section_points,
+    face_sample,
 };
 use crate::material::{cross, dot, normalized};
 use crate::model::{Model, NodeId, StructuralElement};
@@ -144,12 +145,7 @@ fn face_points(kind: ElementType, end: usize) -> Vec<([f64; 2], f64)> {
                 })
                 .collect()
         }
-        _ => {
-            let g = 1.0 / 3f64.sqrt();
-            [[-g, -g], [g, -g], [-g, g], [g, g]]
-                .map(|point| (point, 1.0))
-                .to_vec()
-        }
+        _ => QUAD_GAUSS_2X2.to_vec(),
     }
 }
 
