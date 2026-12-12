@@ -955,12 +955,12 @@ impl DeckReader {
             "OFFSET2",
             "NODALTHICKNESS",
         ])?;
-        // ccx reads the first four characters.
+        // ccx reads the first four characters; names match exactly here (ADR 0002).
         let shape = match card.required_param("SECTION")? {
-            section if section.starts_with("RECT") => BeamShape::Rectangle,
-            section if section.starts_with("CIRC") => BeamShape::Circle,
-            section if section.starts_with("PIPE") => BeamShape::Pipe,
-            section if section.starts_with("BOX") => BeamShape::Box,
+            "RECT" => BeamShape::Rectangle,
+            "CIRC" => BeamShape::Circle,
+            "PIPE" => BeamShape::Pipe,
+            "BOX" => BeamShape::Box,
             other => return Err(card.error(format!("unsupported SECTION={other}"))),
         };
         let offsets = [

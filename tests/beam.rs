@@ -235,6 +235,16 @@ fn pipes_and_boxes_on_other_beams_than_b32r_are_an_error() {
     }
 }
 
+/// ccx reads the first four characters; ccx-rs matches the name exactly (ADR 0002).
+#[test]
+fn a_section_name_that_only_starts_like_a_supported_one_is_an_error() {
+    for name in ["RECTANGULAR", "CIRCLE", "PIPES", "BOXED"] {
+        let section = rectangle().replace("SECTION=RECT", &format!("SECTION={name}"));
+        let deck = cantilever("B32R", &section, "");
+        assert_rejected(&deck, &[&format!("unsupported SECTION={name}")]);
+    }
+}
+
 #[test]
 fn nodal_thickness_on_a_pipe_or_box_is_an_error() {
     let section = rectangle().replace("SECTION=RECT", "SECTION=PIPE,NODAL THICKNESS");
