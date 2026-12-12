@@ -14,6 +14,7 @@ mod materials;
 mod mohr_coulomb;
 mod pretension;
 mod requests;
+mod sections;
 mod sets;
 mod source;
 mod steps;
