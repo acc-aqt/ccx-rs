@@ -853,8 +853,8 @@ LOCKING_NOTES = [
     "The trapezoidal mesh costs it 4 to 9% against the rectangular one.",
     "**C3D20R** is not run on the straight beam: a row of single elements with 2 x 2 x 2 "
     "integration has a zero-energy mode, the stiffness matrix is singular, and ccx-rs stops "
-    '(see "Singular models" below; the paper notes the same singularity for its HEX20(R)). '
-    "Where it runs it is the most accurate element of every case.",
+    '(see "Singular models" in REPORT.md; the paper notes the same singularity for its '
+    "HEX20(R)). Where it runs it is the most accurate element of every case.",
     "**Quadratic tetrahedra and wedges (C3D10, C3D15)** match C3D20 on the rectangular beam "
     "(0.96 to 0.97) but lose most of it when the cells they split are distorted: 0.31 to 0.58 "
     "on the trapezoidal mesh and 0.69 to 0.85 on the parallelogram mesh. On the curved and "
