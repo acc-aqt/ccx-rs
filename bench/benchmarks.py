@@ -2881,8 +2881,8 @@ class _TipLoadedBeam(Benchmark):
     traction over the end section (Fig. 11 of the paper). Quantity: the displacement the unit
     load works on, sum of F_i u_i over the nodes of the end section, which for equal nodal
     forces is the mean displacement along the load. References: Table 3 of the paper, values
-    of beam theory. The ratio to them is the result (bench/REPORT.md); there is no criterion,
-    an element that locks on a mesh is a finding.
+    of beam theory. The ratio to them is the result (bench/REPORT-locking.md); there is no
+    criterion, an element that locks on a mesh is a finding.
     """
 
     element_types = meshing.LOCKING_TYPES
@@ -3169,9 +3169,9 @@ class CooksMembrane(Benchmark):
     Plane stress as a slab of solid elements, as in `NafemsLE1`: the half 0 <= z <= 0.5 of the
     thickness with u_z = 0 on the mid-plane z = 0 and the face z = 0.5 free, one element
     through it, u_x = u_y = 0 on x = 0 (u_z is free there, as in plane stress). The solid slab
-    is therefore only close to the reference; bench/REPORT.md states the difference. Level n
-    = n x n cells, the bilinear map of the unit square onto the panel, so every cell is a
-    tapered and skewed quadrilateral. The ratio to the reference is the result; there is no
+    is therefore only close to the reference; bench/REPORT-locking.md states the difference.
+    Level n = n x n cells, the bilinear map of the unit square onto the panel, so every cell is
+    a tapered and skewed quadrilateral. The ratio to the reference is the result; there is no
     criterion.
     """
 

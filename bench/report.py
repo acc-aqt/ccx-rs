@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Benchmark report: regenerates bench/REPORT.md and its plots from the result CSVs.
+"""Benchmark report: regenerates bench/REPORT.md, its section files and plots from the CSVs.
 
 Reads <results>/accuracy.csv, accuracy_summary.csv, perf.csv, suite.csv (and
 environment.csv if present), <suite-dir>/classification.txt and expected_failures.txt, and the
 "report"-tagged entries of docs/ccx-notes.toml (shared with the README), and writes the Markdown
-report with PNG plots in <report dir>/plots. By default the existing CSVs are reused;
---rerun measures again first (release build, then the named harnesses):
+report with PNG plots in <report dir>/plots. The long sections go into files beside the report,
+named after it (REPORT-accuracy.md, REPORT-locking.md, REPORT-agreement.md,
+REPORT-performance.md), which REPORT.md links under Sections. By default the existing CSVs are
+reused; --rerun measures again first (release build, then the named harnesses):
   accuracy  bench/accuracy.py (analytical benchmarks, ccx-rs and ccx 2.24)      ~2 min
   models    bench/models.py (model picture and GIFs per benchmark, after accuracy)
   suite     every in-scope test-suite deck vs its stored ccx 2.24 reference    ~10 s
@@ -851,8 +853,8 @@ LOCKING_NOTES = [
     "The trapezoidal mesh costs it 4 to 9% against the rectangular one.",
     "**C3D20R** is not run on the straight beam: a row of single elements with 2 x 2 x 2 "
     "integration has a zero-energy mode, the stiffness matrix is singular, and ccx-rs stops "
-    '(see "Singular models" below; the paper notes the same singularity for its HEX20(R)). '
-    "Where it runs it is the most accurate element of every case.",
+    '(see "Singular models" in REPORT.md; the paper notes the same singularity for its '
+    "HEX20(R)). Where it runs it is the most accurate element of every case.",
     "**Quadratic tetrahedra and wedges (C3D10, C3D15)** match C3D20 on the rectangular beam "
     "(0.96 to 0.97) but lose most of it when the cells they split are distorted: 0.31 to 0.58 "
     "on the trapezoidal mesh and 0.69 to 0.85 on the parallelogram mesh. On the curved and "
@@ -896,7 +898,7 @@ LOCKING_NOTES = [
     "and falls with the mesh size. From far too stiff (0.02 on the coarsest meshes) the "
     "deflection of the roof passes the reference and reaches 1.38 at n = 64; at n = 128, "
     "outside this series, ccx-rs has 2.04 and, on the cylinder, 1.55.",
-    "**Beams.** The Timoshenko cantilever of the convergence section with beam elements, held "
+    "**Beams.** The Timoshenko cantilever of REPORT-accuracy.md with beam elements, held "
     "at the root node and loaded at the tip node: ccx makes one solid element across the "
     "section of each beam. B32 and B32R (C3D20 and C3D20R) are within 0.3% from n = 1, and "
     "B31 (C3D8I) within 0.7%: its incompatible modes bend. B31R becomes C3D8R, whose one "
@@ -1174,7 +1176,7 @@ def agreement_section(rows, summary, suite, plots, notes):
         "",
         "Run time: wall time of all decks of the benchmark, one thread per run, measured "
         "while the other decks of the harness ran in parallel (a rough figure; the timing "
-        "sweep is in the performance section).",
+        "sweep is in the performance section, REPORT-performance.md).",
         "",
         f"Largest benchmark gate ratio: {worst['gate_ratio']} ({worst['benchmark']} "
         f"{worst['element']} level {worst['level']}, {int(worst['dof']):,} DOF).",
@@ -1310,9 +1312,9 @@ def performance_section(perf, environment, plots):
         "",
         "Scope: the size sweep covers C3D10 and C3D20R, the element types ticket #19 asks to "
         "time. The other six types (C3D4, C3D6, C3D8, C3D8R, C3D15, C3D20) are covered by the "
-        "accuracy benchmarks and the test suite above but not timed. 1M DOF was not run: the "
-        "sparse factor alone would exceed this machine's memory (see the soft performance "
-        "goal).",
+        "accuracy benchmarks (REPORT-accuracy.md) and the test suite (coverage in REPORT.md) but "
+        "not timed. 1M DOF was not run: the sparse factor alone would exceed this machine's "
+        "memory (see the soft performance goal in REPORT.md).",
         "",
         "Real decks: the NAFEMS LE10 fine meshes (C3D20 and C3D20R) from the calculix-models "
         "project, with only *EL PRINT S, COORD reduced to S. Those meshes are mapped, not "
@@ -1594,6 +1596,11 @@ def headline(summary, classification, expected_failures):
     ]
 
 
+def sibling(report, key):
+    """The file beside the report that holds one of its long sections, e.g. REPORT-accuracy.md."""
+    return report.with_name(f"{report.stem}-{key}.md")
+
+
 def build_report(results, suite_dir, report, environment, notes):
     rows = read_csv(results / "accuracy.csv")
     summary = read_csv(results / "accuracy_summary.csv")
@@ -1603,24 +1610,51 @@ def build_report(results, suite_dir, report, environment, notes):
     expected_failures = read_expected_failures(suite_dir / "expected_failures.txt")
     plots = report.parent / "plots"
     plots.mkdir(parents=True, exist_ok=True)
-    performance = performance_section(perf, environment, plots)
     soft_goal = soft_goal_section(perf, environment)
+    siblings = [
+        (
+            "accuracy",
+            "convergence of every analytical benchmark, waivers and convergence plots",
+            accuracy_section(rows, summary, plots),
+        ),
+        (
+            "locking",
+            "ratios to the reference on distorted meshes and for locking elements",
+            locking_section(rows, summary, plots),
+        ),
+        (
+            "agreement",
+            "ccx-rs against ccx 2.24 on the benchmarks and the test suite",
+            agreement_section(rows, summary, suite, plots, notes),
+        ),
+        (
+            "performance",
+            "timing sweep, real decks and solver phases",
+            performance_section(perf, environment, plots),
+        ),
+    ]
+    links = []
+    for key, description, body in siblings:
+        path = sibling(report, key)
+        if not body:
+            path.unlink(missing_ok=True)
+            continue
+        path.write_text("\n".join(body + ["", f"Back to [the report]({report.name}).", ""]))
+        title = body[0].removeprefix("## ")
+        links.append(f"- [{title}]({path.name}): {description}.")
     lines = [
         "# ccx-rs v1 benchmark report",
         "",
         "Generated by `python3 bench/report.py` from the CSVs in bench/results (raw data). "
-        "Re-measure with `--rerun all` (see the script header).",
+        "Re-measure with `--rerun all` (see the script header). The long sections are in the "
+        "files listed under Sections.",
         "",
     ]
     lines += headline(summary, classification, expected_failures)
     lines += ["- " + next(line for line in soft_goal if line.startswith("Soft goal")), ""]
+    lines += ["## Sections", "", *links, ""]
     lines += environment_section(environment, perf) + [""]
-    lines += accuracy_section(rows, summary, plots) + [""]
-    if locking := locking_section(rows, summary, plots):
-        lines += locking + [""]
-    lines += agreement_section(rows, summary, suite, plots, notes) + [""]
     lines += coverage_section(classification, expected_failures) + [""]
-    lines += performance + [""]
     lines += soft_goal + [""]
     lines += differences_section(notes) + [""]
     report.write_text("\n".join(lines))
@@ -1633,7 +1667,12 @@ def main():
     )
     parser.add_argument("--results", type=Path, default=REPO / "bench/results")
     parser.add_argument("--suite-dir", type=Path, default=REPO / "tests/suite")
-    parser.add_argument("--report", type=Path, default=REPO / "bench/REPORT.md")
+    parser.add_argument(
+        "--report",
+        type=Path,
+        default=REPO / "bench/REPORT.md",
+        help="main report; its section files are written beside it",
+    )
     parser.add_argument("--notes", type=Path, default=NOTES)
     parser.add_argument("--ccx", type=Path, default=Path(os.environ.get("CCX", DEFAULT_CCX)))
     parser.add_argument(
@@ -1668,7 +1707,7 @@ def main():
         run_perf(args.results)
     environment = read_environment(environment_file) or collect_environment(args.ccx, solver)
     build_report(args.results, args.suite_dir, args.report, environment, read_notes(args.notes))
-    print(f"wrote {args.report} and plots in {args.report.parent / 'plots'}")
+    print(f"wrote {args.report}, its section files and plots in {args.report.parent / 'plots'}")
 
 
 if __name__ == "__main__":

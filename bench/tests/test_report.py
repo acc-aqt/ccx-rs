@@ -164,7 +164,20 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
-def make_results(tmp_path, ccx_rs_100k_1t=4.0, environment=None):
+# The accuracy.csv columns a series from ratio_rows does not set.
+ACCURACY_DEFAULTS = {
+    "dof": 84,
+    "error_ccx": 0.0,
+    "outputs_agree": True,
+    "gate_ratio": 0.0,
+    "mismatch": "",
+    "seconds_ccx_rs": 0.25,
+    "seconds_ccx": 0.5,
+}
+
+
+def make_results(tmp_path, ccx_rs_100k_1t=4.0, environment=None, locking=((), ())):
+    """locking: (accuracy rows, summary rows) of reported series added to the fixture."""
     results, suite = tmp_path / "results", tmp_path / "suite"
     results.mkdir()
     suite.mkdir()
@@ -192,9 +205,13 @@ def make_results(tmp_path, ccx_rs_100k_1t=4.0, environment=None):
                 "seconds_ccx": 0.5 * lv,
             }
             for b, e, lv, h, d, q, ex, v, err, g in ACCURACY
-        ],
+        ]
+        + [{**ACCURACY_DEFAULTS, **row} for row in locking[0]],
     )
-    write_csv(results / "accuracy_summary.csv", SUMMARY)
+    write_csv(
+        results / "accuracy_summary.csv",
+        SUMMARY + [{**SUMMARY[0], **row} for row in locking[1]],
+    )
     write_csv(results / "perf.csv", perf_rows(ccx_rs_100k_1t))
     write_csv(results / "suite.csv", SUITE)
     (suite / "classification.txt").write_text(CLASSIFICATION)
@@ -226,7 +243,8 @@ def generate(tmp_path, fixture_notes=True, media=(), **kwargs):
         capture_output=True,
         text=True,
     )
-    return report.read_text(), report.parent
+    siblings = sorted(report.parent.glob("REPORT-*.md"))
+    return "\n".join(path.read_text() for path in [report, *siblings]), report.parent
 
 
 def section(text, heading):
@@ -808,3 +826,42 @@ def test_a_picture_only_benchmark_is_not_linked_again_under_the_convergence_plot
     text = "\n".join(report.accuracy_section(rows, summary, plots))
     assert "convergence_cooks_membrane.png" in text
     assert "model_cooks_membrane.png" not in text
+
+
+SIBLINGS = {
+    "REPORT-accuracy.md": "Accuracy against analytical solutions",
+    "REPORT-agreement.md": "Agreement between ccx-rs and ccx 2.24",
+    "REPORT-performance.md": "Performance",
+}
+
+
+def test_report_links_each_sibling_file_which_holds_its_section(tmp_path):
+    generate(tmp_path)
+    main = (tmp_path / "REPORT.md").read_text()
+    sections = section(main, "Sections")
+    for name, heading in SIBLINGS.items():
+        assert f"]({name})" in sections
+        assert f"\n## {heading}\n" not in main
+        assert (tmp_path / name).read_text().startswith(f"## {heading}\n")
+    for kept in ("Summary", "Environment", "CalculiX test-suite coverage", "Soft performance goal"):
+        assert f"\n## {kept}" in main
+    assert "\n## Deliberate behavioural differences from ccx 2.24\n" in main
+
+
+def test_a_stale_locking_file_is_removed_when_there_is_no_locking_case(tmp_path):
+    (tmp_path / "REPORT-locking.md").write_text("## Distorted meshes and locking\n")
+    generate(tmp_path)
+    assert not (tmp_path / "REPORT-locking.md").exists()
+    assert "REPORT-locking.md" not in (tmp_path / "REPORT.md").read_text()
+
+
+def test_report_links_the_locking_file_which_holds_the_locking_section(tmp_path):
+    rows = ratio_rows("cooks_membrane", "C3D8", "tip_deflection", [0.478, 0.742])
+    summary = [reported_summary("cooks_membrane", "C3D8", "tip_deflection")]
+    generate(tmp_path, locking=(rows, summary))
+    main = (tmp_path / "REPORT.md").read_text()
+    assert "](REPORT-locking.md)" in section(main, "Sections")
+    assert "\n## Distorted meshes and locking\n" not in main
+    locking = (tmp_path / "REPORT-locking.md").read_text()
+    assert locking.startswith("## Distorted meshes and locking\n")
+    assert locking.endswith("Back to [the report](REPORT.md).\n")
