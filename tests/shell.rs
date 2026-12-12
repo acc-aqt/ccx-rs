@@ -5,7 +5,7 @@ mod common;
 
 use std::fmt::Write as _;
 
-use common::in_memory::{assert_fails_with, solve_text, succeeded};
+use common::in_memory::{assert_rejected, solve_text, succeeded};
 
 const YOUNG: f64 = 1000.0;
 
@@ -182,10 +182,6 @@ fn a_plate_of_shells_bends_as_one_of_solids() {
 
 fn square() -> String {
     pulled_square("S4", "1,1,2,3,4\n")
-}
-
-fn assert_rejected(deck: &str, needles: &[&str]) {
-    assert_fails_with(solve_text("shell.inp", deck), needles);
 }
 
 #[test]

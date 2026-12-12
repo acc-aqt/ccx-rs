@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::in_memory::{assert_fails_with, solve_text, succeeded};
+use common::in_memory::{assert_rejected, solve_text, succeeded};
 use common::run_deck;
 
 const YOUNG: f64 = 1000.0;
@@ -207,10 +207,6 @@ fn the_volume_of_beams_is_their_section_times_their_length() {
     )
     .replace("E-", "E-0");
     assert!(dat.contains(&expected), "{dat}\nlacks\n{expected}");
-}
-
-fn assert_rejected(deck: &str, needles: &[&str]) {
-    assert_fails_with(solve_text("beam.inp", deck), needles);
 }
 
 #[test]

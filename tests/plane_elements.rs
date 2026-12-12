@@ -5,7 +5,7 @@ mod common;
 
 use std::fmt::Write as _;
 
-use common::in_memory::{assert_fails_with, solve_text, succeeded};
+use common::in_memory::{assert_rejected, solve_text, succeeded};
 
 const YOUNG: f64 = 1000.0;
 const NU: f64 = 0.3;
@@ -227,10 +227,6 @@ fn the_reaction_of_an_original_node_is_that_of_its_expanded_nodes() {
     for node in [1, 2] {
         assert_close(forces[node][1], -1.0, 1.0, "reaction");
     }
-}
-
-fn assert_rejected(deck: &str, needles: &[&str]) {
-    assert_fails_with(solve_text("square.inp", deck), needles);
 }
 
 #[test]

@@ -57,6 +57,11 @@ pub fn assert_fails_with(result: Result<Analysis>, needles: &[&str]) {
     }
 }
 
+/// Asserts that `deck`, analyzed in memory, fails with an error that contains every needle.
+pub fn assert_rejected(deck: &str, needles: &[&str]) {
+    assert_fails_with(solve_text("deck.inp", deck), needles);
+}
+
 /// Asserts that both analyses solved the same steps with bit-identical results.
 pub fn assert_same_results(actual: &Analysis, expected: &Analysis) {
     assert_eq!(actual.steps.len(), expected.steps.len(), "number of steps");

@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::in_memory::{assert_fails_with, solve_text, succeeded};
+use common::in_memory::{assert_rejected, solve_text, succeeded};
 
 const YOUNG: f64 = 1000.0;
 const AREA: f64 = 0.04;
@@ -85,10 +85,6 @@ fn a_bar_in_tension_has_the_stress_f_over_a_and_stretches_by_fl_over_ea() {
             }
         }
     }
-}
-
-fn assert_rejected(deck: &str, needles: &[&str]) {
-    assert_fails_with(solve_text("truss.inp", deck), needles);
 }
 
 fn inclined_bar() -> String {

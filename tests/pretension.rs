@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::in_memory::{assert_fails_with, solve_text, succeeded};
+use common::in_memory::{assert_rejected, solve_text, succeeded};
 
 /// Three CPE4 squares in a row along x, 0.2 thick, held unevenly at both ends so that the
 /// stress varies over the height, and cut by a section between the first two. `step` holds
@@ -62,10 +62,6 @@ fn a_preload_given_as_a_displacement_is_the_overlap_of_the_two_sides() {
         resultants.iter().all(|&stress| stress > 1.0),
         "{resultants:?}"
     );
-}
-
-fn assert_rejected(deck: &str, needles: &[&str]) {
-    assert_fails_with(solve_text("row.inp", deck), needles);
 }
 
 #[test]
