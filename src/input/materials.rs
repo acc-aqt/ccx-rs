@@ -499,33 +499,65 @@ impl DeckReader {
         ])?;
         check_zero_offset(card, "*SOLID SECTION")?;
         let nodal_thickness = card.params.iter().any(|p| p.name == "NODALTHICKNESS");
+        let orientation = self.solid_section_orientation(card)?;
+        let material = self.section_material(card)?;
+        let ids = self.section_elements(card)?;
+        let thickness = self.solid_section_thickness(card, &ids, nodal_thickness)?;
+        let nodal_thickness = nodal_thickness.then(|| Rc::new(card.clone()));
+        // A section on a DCOUP3D element is accepted and has no effect (ccx calinput.f: the
+        // element needs no material).
+        for id in ids {
+            let Some(&index) = self.model.element_index.get(&id) else {
+                continue;
+            };
+            let orientation = self.element_orientation(index, orientation);
+            self.give_solid_section(card, index, material, orientation)?;
+            if let Some(card) = &nodal_thickness {
+                self.with_nodal_thickness.insert(index, Rc::clone(card));
+            } else if thickness.is_some() {
+                self.with_nodal_thickness.remove(&index);
+            }
+            if let Some(thickness) = thickness {
+                self.give_section_thickness(index, thickness);
+            }
+        }
+        Ok(())
+    }
+
+    /// The orientation that `ORIENTATION=` of a `*SOLID SECTION` names, if it names one.
+    fn solid_section_orientation(&self, card: &Card) -> Result<Option<usize>> {
+        let Some(name) = card.param("ORIENTATION") else {
+            return Ok(None);
+        };
         let cylindrical = &self.model.cylindrical_orientations;
-        if let Some(name) = card.param("ORIENTATION")
-            && cylindrical.iter().any(|o| o.name == name)
-        {
+        if cylindrical.iter().any(|o| o.name == name) {
             return Err(card.error(format!(
                 "orientation {name} is cylindrical (*ORIENTATION, SYSTEM=CYLINDRICAL), which \
                  is supported for a *COUPLING and a *SHELL SECTION only"
             )));
         }
-        let orientation = match card.param("ORIENTATION") {
-            None => None,
-            Some(name) => Some(
-                self.model
-                    .orientations
-                    .iter()
-                    .position(|o| o.name == name)
-                    .ok_or_else(|| card.error(format!("orientation {name} is not defined")))?,
-            ),
-        };
-        let material = self.section_material(card)?;
-        let ids = self.section_elements(card)?;
+        let mut orientations = self.model.orientations.iter();
+        let index = orientations.position(|o| o.name == name);
+        let index =
+            index.ok_or_else(|| card.error(format!("orientation {name} is not defined")))?;
+        Ok(Some(index))
+    }
+
+    /// The thickness or cross-section area of the structural elements `ids` from the data line
+    /// of a `*SOLID SECTION`, none for solid elements or with `NODAL THICKNESS`; fails on
+    /// elements that need another section.
+    fn solid_section_thickness(
+        &self,
+        card: &Card,
+        ids: &[ElementId],
+        nodal_thickness: bool,
+    ) -> Result<Option<f64>> {
         for (family, name, section) in [
             (Family::Membrane, "a membrane", "*MEMBRANE SECTION"),
             (Family::Shell, "a shell", "*SHELL SECTION"),
             (Family::Beam, "a beam", "*BEAM SECTION"),
         ] {
-            if let Some(id) = self.first_of_family(&ids, family) {
+            if let Some(id) = self.first_of_family(ids, family) {
                 return Err(card.error(format!(
                     "element {id} is {name} element, which needs a {section}"
                 )));
@@ -539,7 +571,7 @@ impl DeckReader {
                 card.error("NODAL THICKNESS on a section without plane elements is not supported")
             );
         }
-        if let Some(id) = self.first_of_family(&ids, Family::Truss) {
+        if let Some(id) = self.first_of_family(ids, Family::Truss) {
             let area = card.data.first().map(|line| line.real(0)).transpose()?;
             if nodal_thickness || area.is_none_or(|area| area <= 0.0) {
                 return Err(card.error(format!(
@@ -555,50 +587,57 @@ impl DeckReader {
             None
         };
         if thickness.is_some() && self.model.axisymmetric() {
-            self.check_one_kind_of_section(card, &ids)?;
+            self.check_one_kind_of_section(card, ids)?;
         }
-        let nodal_thickness = nodal_thickness.then(|| Rc::new(card.clone()));
-        // A section on a DCOUP3D element is accepted and has no effect (ccx calinput.f: the
-        // element needs no material).
-        for id in ids {
-            let Some(&index) = self.model.element_index.get(&id) else {
-                continue;
-            };
-            // solidsections.f: an element listed in the distribution of the section's
-            // orientation gets its own entry; every other element the first (default) one.
-            let own = orientation.and_then(|default| {
-                let &(distribution, entry) = self.distributed_elements.get(&index)?;
-                let own = self.distributions[distribution].first_orientation? + entry;
-                let orientations = &self.model.orientations;
-                (orientations[own].name == orientations[default].name).then_some(own)
-            });
-            let element = &mut self.model.elements[index];
-            element.material = Some(material);
-            element.orientation = own.or(orientation);
-            if element.orientation.is_some()
-                && let Some(structural) = self.model.structural_elements.get(&index)
-            {
-                return Err(card.error(format!(
-                    "an *ORIENTATION on the {} element {id} is not supported",
-                    structural.spec.label
-                )));
-            }
-            if let Some(card) = &nodal_thickness {
-                self.with_nodal_thickness.insert(index, Rc::clone(card));
-            } else if thickness.is_some() {
-                self.with_nodal_thickness.remove(&index);
-            }
-            if let Some(thickness) = thickness
-                && let Some(element) = self.model.structural_elements.get_mut(&index)
-                && element.spec.family != Family::Axisymmetric
-            {
-                let truss = element.spec.family == Family::Truss;
-                element
-                    .thickness
-                    .fill(if truss { thickness.sqrt() } else { thickness });
-            }
+        Ok(thickness)
+    }
+
+    /// The orientation of the element at `index` under a section with the orientation
+    /// `orientation`. solidsections.f: an element listed in the distribution of the section's
+    /// orientation gets its own entry; every other element the first (default) one.
+    fn element_orientation(&self, index: usize, orientation: Option<usize>) -> Option<usize> {
+        let own = orientation.and_then(|default| {
+            let &(distribution, entry) = self.distributed_elements.get(&index)?;
+            let own = self.distributions[distribution].first_orientation? + entry;
+            let orientations = &self.model.orientations;
+            (orientations[own].name == orientations[default].name).then_some(own)
+        });
+        own.or(orientation)
+    }
+
+    /// Gives the element at `index` the material and the orientation of a `*SOLID SECTION`.
+    fn give_solid_section(
+        &mut self,
+        card: &Card,
+        index: usize,
+        material: usize,
+        orientation: Option<usize>,
+    ) -> Result<()> {
+        let element = &mut self.model.elements[index];
+        element.material = Some(material);
+        element.orientation = orientation;
+        if element.orientation.is_some()
+            && let Some(structural) = self.model.structural_elements.get(&index)
+        {
+            return Err(card.error(format!(
+                "an *ORIENTATION on the {} element {} is not supported",
+                structural.spec.label, element.id
+            )));
         }
         Ok(())
+    }
+
+    /// Gives the structural element at `index`, but an axisymmetric one, the thickness of a
+    /// `*SOLID SECTION`: a truss the side of a square of that area.
+    fn give_section_thickness(&mut self, index: usize, thickness: f64) {
+        if let Some(element) = self.model.structural_elements.get_mut(&index)
+            && element.spec.family != Family::Axisymmetric
+        {
+            let truss = element.spec.family == Family::Truss;
+            element
+                .thickness
+                .fill(if truss { thickness.sqrt() } else { thickness });
+        }
     }
 
     /// The first of the elements `ids` that is a structural element of the family `family`.
