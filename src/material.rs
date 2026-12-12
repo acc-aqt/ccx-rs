@@ -339,6 +339,12 @@ pub fn normalized(v: [f64; 3]) -> Option<[f64; 3]> {
     (length > 0.0).then(|| v.map(|x| x / length))
 }
 
+/// `v` scaled to length 1, or none where it is shorter than `smallest`.
+pub fn normalized_at_least(v: [f64; 3], smallest: f64) -> Option<[f64; 3]> {
+    let length = dot(v, v).sqrt();
+    (length >= smallest).then(|| v.map(|x| x / length))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

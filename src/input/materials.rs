@@ -1117,11 +1117,8 @@ fn beam_direction(line: &DataLine) -> Result<[f64; 3]> {
         return Err(line.error("the first direction of a *BEAM SECTION has three components"));
     }
     let direction = [line.real(0)?, line.real(1)?, line.real(2)?];
-    let size = material::dot(direction, direction).sqrt();
-    if size < SMALLEST_DIRECTION {
-        return Err(line.error("the first direction of the *BEAM SECTION is zero"));
-    }
-    Ok(direction.map(|x| x / size))
+    material::normalized_at_least(direction, SMALLEST_DIRECTION)
+        .ok_or_else(|| line.error("the first direction of the *BEAM SECTION is zero"))
 }
 
 /// Only zero is taken: ccx 2.24 ignores OFFSET= on `*SOLID SECTION` with a warning, and no

@@ -10,7 +10,7 @@ use super::{
 use crate::constraints::Equations;
 use crate::elements::Family;
 use crate::error::{Error, Result};
-use crate::material::{Axes, cross, dot, normalized};
+use crate::material::{Axes, cross, dot, normalized, normalized_at_least};
 use crate::model::{
     Dof, Layers, Model, NodeId, Orientation, ShellOrientation, Step, StructuralElement,
 };
@@ -221,14 +221,12 @@ fn original_coords(model: &Model, element: &StructuralElement) -> Vec<[f64; 3]> 
 fn unit_normal(model: &Model, node: NodeId, (index, local): Place) -> Result<[f64; 3]> {
     let element = &model.structural_elements[&index];
     let normal = element.spec.normal(&original_coords(model, element), local);
-    let size = dot(normal, normal).sqrt();
-    if size < SMALLEST_NORMAL {
-        return Err(Error::Model(format!(
+    normalized_at_least(normal, SMALLEST_NORMAL).ok_or_else(|| {
+        Error::Model(format!(
             "the {} element {} has no normal at node {node}",
             element.spec.label, model.elements[index].id
-        )));
-    }
-    Ok(normal.map(|x| x / size))
+        ))
+    })
 }
 
 /// Gives each shell and each layer of one the orientation ccx makes for it, in which its

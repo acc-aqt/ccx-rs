@@ -10,7 +10,7 @@ use super::{
 use crate::constraints::Equations;
 use crate::elements::Family;
 use crate::error::{Error, Result};
-use crate::material::{cross, dot, normalized};
+use crate::material::{cross, dot, normalized, normalized_at_least};
 use crate::model::{
     BeamSection, BeamShape, Dof, ElementId, Model, NodeId, Step, StructuralElement,
 };
@@ -57,15 +57,13 @@ impl CrossSection {
             Some(second) => second,
             None => {
                 let across = cross(tangent, section.direction);
-                let size = dot(across, across).sqrt();
-                if size < SMALLEST_DIRECTION {
-                    return Err(Error::Model(format!(
+                normalized_at_least(across, SMALLEST_DIRECTION).ok_or_else(|| {
+                    Error::Model(format!(
                         "the first direction of the section of the {} element {} is along the \
                          beam at node {}",
                         element.spec.label, model.elements[index].id, element.nodes[local]
-                    )));
-                }
-                across.map(|x| x / size)
+                    ))
+                })?
             }
         };
         Ok(Self {
