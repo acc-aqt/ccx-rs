@@ -170,7 +170,8 @@ fn c3d20_on_a_four_by_four_cooks_membrane_is_within_two_percent() {
     assert_ratio("deflection at C", deflection / COOK_DEFLECTION, 1.0, 0.02);
 }
 
-/// C3D8 reaches less than a tenth of the two shear displacements on this mesh (bench/REPORT-locking.md).
+/// C3D8 reaches less than a tenth of the two shear displacements on this mesh
+/// (bench/REPORT-locking.md).
 #[test]
 fn c3d8i_on_the_rectangular_straight_beam_is_within_three_percent() {
     let ratios = tip_ratios(
