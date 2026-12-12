@@ -819,8 +819,9 @@ def with_locking_case(tmp_path):
     return results, suite
 
 
-def build(tmp_path, results, suite):
-    path = tmp_path / "REPORT.md"
+def build(tmp_path, results, suite, name="REPORT.md"):
+    """build_report called in-process, which lets a test hand it results of its own."""
+    path = tmp_path / name
     notes = report.read_notes(tmp_path / "notes.toml")
     report.build_report(results, suite, path, {"ccx version": "fixture"}, notes)
     return path
@@ -842,10 +843,8 @@ def test_a_stale_locking_file_is_removed_when_there_are_no_such_cases(tmp_path):
 
 
 def test_section_files_are_named_after_the_report_option(tmp_path):
-    results, suite = make_results(tmp_path)
-    notes = report.read_notes(tmp_path / "notes.toml")
-    report.build_report(results, suite, tmp_path / "OUT.md", {}, notes)
-    assert "](OUT-accuracy.md)" in (tmp_path / "OUT.md").read_text()
+    path = build(tmp_path, *make_results(tmp_path), name="OUT.md")
+    assert "](OUT-accuracy.md)" in path.read_text()
     assert "](OUT.md)" in (tmp_path / "OUT-accuracy.md").read_text()
     assert not list(tmp_path.glob("REPORT*.md"))
 
