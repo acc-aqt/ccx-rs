@@ -69,11 +69,6 @@ pub fn expand(
 
 /// Fails on elements that are not handled in a deck with structural elements.
 fn check_other_elements(model: &Model) -> Result<()> {
-    if let Some(id) = model.coupling_elements.keys().min() {
-        return Err(Error::Model(format!(
-            "the DCOUP3D element {id} in a deck with structural elements is not supported"
-        )));
-    }
     let mut families: BTreeMap<NodeId, &'static StructuralSpec> = BTreeMap::new();
     for element in model.structural_elements.values() {
         for &node in &element.nodes {

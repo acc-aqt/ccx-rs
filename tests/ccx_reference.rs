@@ -1532,6 +1532,12 @@ fn shells_of_every_type_match_ccx() {
 }
 
 #[test]
+fn a_distributing_coupling_on_shells_and_on_beams_matches_ccx() {
+    common::assert_deck_matches_ccx("distributing_coupling_shell");
+    common::assert_deck_matches_ccx("distributing_coupling_beam");
+}
+
+#[test]
 fn shells_under_nlgeom_match_ccx() {
     common::assert_deck_matches_ccx("shell_nlgeom");
 }
