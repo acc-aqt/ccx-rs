@@ -26,7 +26,7 @@ Terms as in [GLOSSARY.md](../GLOSSARY.md).
    python3 bench/report.py --rerun all
    ```
 
-   This builds the release binary, runs the accuracy, suite and perf harnesses (perf takes 1–2 h), rewrites `bench/results/*.csv` including `environment.csv`, and regenerates `bench/REPORT.md` and `bench/plots/`. Commit all of them. The perf harness runs under `caffeinate`, but the machine must still be idle.
+   This builds the release binary, runs the accuracy, suite and perf harnesses (perf takes 1–2 h), rewrites `bench/results/*.csv` including `environment.csv`, and regenerates `bench/REPORT.md`, its section files `bench/REPORT-*.md` and `bench/plots/`. Commit all of them. The perf harness runs under `caffeinate`, but the machine must still be idle.
 
    Before going on, check both release blockers; either failure blocks the release:
    - accuracy and benchmark agreement: `bench/accuracy.py` printed no `FAIL` verdict (on one it exits non-zero and `report.py` stops);
@@ -53,7 +53,7 @@ Terms as in [GLOSSARY.md](../GLOSSARY.md).
 Same steps, with these differences:
 
 - The changelog heading links the epic whose released feature the patch fixes. Step 6 only merges the PR; the roadmap and the epic stay as they are.
-- In step 2, skip the perf harness unless the fix touches solver code: `python3 bench/report.py --rerun accuracy,suite`. The Performance section then says the numbers are unchanged from the previous release.
+- In step 2, skip the perf harness unless the fix touches solver code: `python3 bench/report.py --rerun accuracy,suite`. The Performance section (`bench/REPORT-performance.md`) then says the numbers are unchanged from the previous release.
 
 ## Changelog entry
 
@@ -76,7 +76,7 @@ ccx-rs/ccx 2.24 (<ccx solver>) wall-time ratio per size, at 1 and 10 threads, an
 How to draft each section (`vPREV` is the previous release tag):
 
 - **Coverage:** `<coverage>` is coverage as `GLOSSARY.md` defines it: the `in-scope` count of `tests/suite/classification.txt` (which already leaves out excluded decks) minus the decks listed in `tests/suite/expected_failures.txt`. The README's migration-status section shows the same number. It must come first, before " of ": the changelog test reads it there. `<old>` is the previous entry's coverage. `<n>` is the epic's own estimate, the "only this N" from the `**Decks:**` line of the epic issue (not #71's counts, which are cumulative in roadmap order). If `<coverage> - <old>` falls short of it, file a follow-up ticket on the epic.
-- **Performance:** for each sweep size and thread count (1, 10), divide the ccx-rs `median_s` by the ccx `median_s` from `bench/results/perf.csv`. Both come from the same session, so ratios stay comparable across machines and loads; absolute times stay in `bench/REPORT.md`. Name the ccx solver next to the ratios, from the `ccx solver` row of `bench/results/environment.csv` (SPOOLES for the calculix-bench ccx): ccx's direct solvers differ a lot in speed, so a ratio without it reads as a claim against all of them. Give each ratio's change since the previous entry. Any ratio that got worse is a regression: say so here and file an issue.
+- **Performance:** for each sweep size and thread count (1, 10), divide the ccx-rs `median_s` by the ccx `median_s` from `bench/results/perf.csv`. Both come from the same session, so ratios stay comparable across machines and loads; absolute times stay in `bench/REPORT-performance.md`. Name the ccx solver next to the ratios, from the `ccx solver` row of `bench/results/environment.csv` (SPOOLES for the calculix-bench ccx): ccx's direct solvers differ a lot in speed, so a ratio without it reads as a claim against all of them. Give each ratio's change since the previous entry. Any ratio that got worse is a regression: say so here and file an issue.
 - **Added:** keywords and element types that became Supported or Partial, from `git diff vPREV -- docs/ccx-inventory.toml`.
 - **Changed:** behaviour differences from ccx 2.24 that were added or removed, from `git diff vPREV -- docs/ccx-notes.toml`.
 - **Fixed:** merged PRs labelled or titled as fixes since `vPREV`, e.g. `gh pr list --state merged --search "merged:>YYYY-MM-DD fix"`.
