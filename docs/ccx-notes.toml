@@ -585,6 +585,13 @@ ccx = "Takes the tangent of a contact point as that of a sticking or of a slidin
 ccx_rs = "Compares the same two numbers, with its own round-off. The iterations then take another path to the same tolerance: in that block the contact stresses differed from ccx by 6e-5 of the largest one after the first increment, and by more once slave nodes that had lifted off came back. Taking every such point as sticking, or every one as sliding, changes the result by as much."
 why = "The decision is ccx's; its outcome is not reproducible. Where the motion turns round within a step the increments start from a prediction, the decision is clear and ccx-rs agrees with ccx within the gate (tests/decks/contact_n2s_friction_back, which slides forth, sticks again and slides back). A step that starts from a sticking state, or without friction, is not affected."
 
+[[differences]]
+render = ["readme", "report"]
+what = "B32R beams under large torsion in an NLGEOM step"
+ccx = "Takes the same first three iterations of an increment as ccx-rs; from the fourth its solution differs from that of ccx-rs by about 1e-4, and its iterations stall."
+ccx_rs = "Converges in that increment."
+why = "Not resolved. No suite deck turns a B32R that far, so no comparison with ccx is affected; beamtor, with B32 elements under torsion, takes ccx's iterations."
+
 # ------------------------------------------------------------------ report-only entries
 
 [[tolerance_decisions]]
@@ -770,7 +777,12 @@ text = "The 19 contact decks of spec #134 were target decks. metalforming (a she
 [[comparison_notes]]
 render = ["report"]
 title = "Nonlinear steps: same increments, same gate"
-text = "A nonlinear step is compared increment by increment. ccx-rs must write the same increments as ccx 2.24 (same count and numbering, times within the gate), and every output block of every increment must pass the plain 1e-6 gate; there is no looser rule tied to ccx's convergence tolerance and no comparison of end-of-step results only. That requires both solvers to take the same number of iterations in every increment, which holds for all 12 in-scope NLGEOM suite decks: their largest gate ratio is 0.0028 (beamp2rotate, measured 2026-12-07). A deck that writes other increments is first treated as a ccx-rs bug and listed as an expected failure; it becomes an excluded deck only once the investigation shows both runs are correct. A deck that keeps the increments but cannot meet 1e-6 gets its own tolerance decision. To tell the causes apart, every reference output includes ccx 2.24's status file (.sta), and a deck with a nonlinear step that fails the gate reports the attempts and iterations of both solvers side by side, with the first row that differs marked (tests/common/sta.rs, bench/outputs.py); if all rows match, the difference is round-off and not iterations. The status file itself is not gated."
+text = "A nonlinear step is compared increment by increment. ccx-rs must write the same increments as ccx 2.24 (same count and numbering, times within the gate), and every output block of every increment must pass the plain 1e-6 gate; there is no looser rule tied to ccx's convergence tolerance and no comparison of end-of-step results only. That requires both solvers to take the same number of iterations in every increment, which holds for the in-scope NLGEOM suite decks but truss2 (see below): their largest gate ratio is 0.0028 (beamp2rotate, measured 2026-12-07). A deck that writes other increments is first treated as a ccx-rs bug and listed as an expected failure; it becomes an excluded deck only once the investigation shows both runs are correct. A deck that keeps the increments but cannot meet 1e-6 gets its own tolerance decision. To tell the causes apart, every reference output includes ccx 2.24's status file (.sta), and a deck with a nonlinear step that fails the gate reports the attempts and iterations of both solvers side by side, with the first row that differs marked (tests/common/sta.rs, bench/outputs.py); if all rows match, the difference is round-off and not iterations. The status file itself is not gated."
+
+[[comparison_notes]]
+render = ["report"]
+title = "truss2: within the gate without ccx's iterations"
+text = "truss2 is the suite deck closest to the gate (ratio 0.761) and the one in-scope NLGEOM deck that does not take the iterations of ccx 2.24: 26, 45 and 6 in its three increments in ccx, 21, 39 and 6 in ccx-rs. Its hanging chain of trusses starts as a mechanism, held by nothing but round-off in the first iterations, so the path of its first increment depends on round-off. Both solvers end each increment at the same equilibrium to the convergence tolerance, and every block passes the plain gate."
 
 [[comparison_notes]]
 render = ["report"]
