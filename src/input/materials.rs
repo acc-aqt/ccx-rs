@@ -524,32 +524,16 @@ impl DeckReader {
         };
         let material = self.section_material(card)?;
         let ids = self.section_elements(card)?;
-        let membrane = |id: &&ElementId| {
-            let element = self.model.structural_element(**id);
-            element.is_some_and(|element| element.spec.family == Family::Membrane)
-        };
-        if let Some(id) = ids.iter().find(membrane) {
-            return Err(card.error(format!(
-                "element {id} is a membrane element, which needs a *MEMBRANE SECTION"
-            )));
-        }
-        let shell = |id: &&ElementId| {
-            let element = self.model.structural_element(**id);
-            element.is_some_and(|element| element.spec.family == Family::Shell)
-        };
-        if let Some(id) = ids.iter().find(shell) {
-            return Err(card.error(format!(
-                "element {id} is a shell element, which needs a *SHELL SECTION"
-            )));
-        }
-        let beam = |id: &&ElementId| {
-            let element = self.model.structural_element(**id);
-            element.is_some_and(|element| element.spec.family == Family::Beam)
-        };
-        if let Some(id) = ids.iter().find(beam) {
-            return Err(card.error(format!(
-                "element {id} is a beam element, which needs a *BEAM SECTION"
-            )));
+        for (family, name, section) in [
+            (Family::Membrane, "a membrane", "*MEMBRANE SECTION"),
+            (Family::Shell, "a shell", "*SHELL SECTION"),
+            (Family::Beam, "a beam", "*BEAM SECTION"),
+        ] {
+            if let Some(id) = self.first_of_family(&ids, family) {
+                return Err(card.error(format!(
+                    "element {id} is {name} element, which needs a {section}"
+                )));
+            }
         }
         let structural = ids
             .iter()
@@ -559,11 +543,7 @@ impl DeckReader {
                 card.error("NODAL THICKNESS on a section without plane elements is not supported")
             );
         }
-        let truss = |id: &&ElementId| {
-            let element = self.model.structural_element(**id);
-            element.is_some_and(|element| element.spec.family == Family::Truss)
-        };
-        if let Some(id) = ids.iter().find(truss) {
+        if let Some(id) = self.first_of_family(&ids, Family::Truss) {
             let area = card.data.first().map(|line| line.real(0)).transpose()?;
             if nodal_thickness || area.is_none_or(|area| area <= 0.0) {
                 return Err(card.error(format!(
@@ -623,6 +603,15 @@ impl DeckReader {
             }
         }
         Ok(())
+    }
+
+    /// The first of the elements `ids` that is a structural element of the family `family`.
+    fn first_of_family(&self, ids: &[ElementId], family: Family) -> Option<ElementId> {
+        let of_family = |id: &&ElementId| {
+            let element = self.model.structural_element(**id);
+            element.is_some_and(|element| element.spec.family == family)
+        };
+        ids.iter().find(of_family).copied()
     }
 
     /// In a deck with axisymmetric elements ccx decides by the first element of a section's set
