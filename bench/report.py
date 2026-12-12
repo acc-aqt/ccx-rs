@@ -1615,20 +1615,15 @@ def headline(summary, classification, expected_failures):
     ]
 
 
-# The long sections, each in a file of its own beside the report: (key, title of the file).
-SECTION_FILES = [
-    ("accuracy", "Accuracy against analytical solutions"),
-    ("waivers", "Waivers"),
-    ("locking", "Distorted meshes and locking"),
-    ("agreement", "Agreement between ccx-rs and ccx 2.24"),
-    ("performance", "Performance"),
-]
+# The long sections, each in a file of its own beside the report, titled after the "## "
+# heading its section starts with.
+SECTION_FILES = ["accuracy", "waivers", "locking", "agreement", "performance"]
 
 
 def section_files(stem):
     """File name of each section file of the report `<stem>.md`, and `report` for the report,
     with the anchor of the deliberate differences in `differences`."""
-    files = {key: f"{stem}-{key}.md" for key, _ in SECTION_FILES}
+    files = {key: f"{stem}-{key}.md" for key in SECTION_FILES}
     files["report"] = f"{stem}.md"
     files["differences"] = f"{stem}.md#{anchor(DIFFERENCES)}"
     return files
@@ -1639,10 +1634,15 @@ def anchor(heading):
     return re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
 
 
-def section_file(stem, title, lines):
+def title(lines):
+    """The heading of a section, without its "## "."""
+    return lines[0].removeprefix("## ")
+
+
+def section_file(stem, lines):
     """A section file: its title, a link back to the report, then the section."""
     return [
-        f"# ccx-rs v1 benchmark report: {title}",
+        f"# ccx-rs v1 benchmark report: {title(lines)}",
         "",
         f"Part of the [benchmark report]({stem}.md).",
         "",
@@ -1654,9 +1654,8 @@ def section_file(stem, title, lines):
 def contents(stem, sections, headings):
     """The list of the sections: the files of their own, then the headings of the report."""
     files = section_files(stem)
-    titles = dict(SECTION_FILES)
     out = ["## Sections", ""]
-    out += [f"- [{titles[key]}]({files[key]})" for key in sections]
+    out += [f"- [{title(lines)}]({files[key]})" for key, lines in sections.items()]
     out += [f"- [{heading}](#{anchor(heading)})" for heading in headings]
     return out
 
@@ -1701,11 +1700,11 @@ def build_report(results, suite_dir, report, environment, notes):
     for part in rest:
         lines += part + [""]
     report.write_text("\n".join(lines))
-    titles = dict(SECTION_FILES)
-    for key, title in titles.items():
-        path = report.with_name(section_files(stem)[key])
+    files = section_files(stem)
+    for key in SECTION_FILES:
+        path = report.with_name(files[key])
         if key in sections:
-            path.write_text("\n".join(section_file(stem, title, sections[key])))
+            path.write_text("\n".join(section_file(stem, sections[key])))
         else:
             path.unlink(missing_ok=True)
 
