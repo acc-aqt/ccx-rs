@@ -483,19 +483,18 @@ fn normals_that_are_not_supported_are_errors() {
 }
 
 #[test]
-fn a_normal_at_a_node_that_is_not_the_elements_is_dropped_with_a_warning() {
+fn a_normal_at_a_node_that_is_not_the_elements_is_an_error() {
     let deck = square().replace("*MATERIAL", "*NORMAL\n1,9,0,0,1\n*MATERIAL");
-    let analysis = succeeded(solve_text("shell.inp", &deck));
-    let warnings: Vec<_> = (analysis.diagnostics.iter())
-        .filter_map(|d| match d {
-            ccx_rs::Diagnostic::Warning(w) => Some(w.as_str()),
-            ccx_rs::Diagnostic::Info(_) => None,
-        })
-        .collect();
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w.contains("node 9 does not belong to element 1")),
-        "{warnings:?}"
+    assert_rejected(&deck, &["node 9 does not belong to element 1"]);
+}
+
+#[test]
+fn a_normal_of_a_solid_element_is_an_error() {
+    let deck = square().replace(
+        "*SHELL SECTION",
+        "*NODE\n11,5,0,0\n12,6,0,0\n13,5,1,0\n14,5,0,1\n\
+         *ELEMENT,TYPE=C3D4,ELSET=SOLID\n2,11,12,13,14\n\
+         *SOLID SECTION,ELSET=SOLID,MATERIAL=M\n*NORMAL\n2,11,0,0,1\n*SHELL SECTION",
     );
+    assert_rejected(&deck, &["normal of the C3D4 element 2"]);
 }

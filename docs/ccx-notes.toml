@@ -157,7 +157,7 @@ note = "ELSET=, MATERIAL=, ORIENTATION=, OFFSET= and NODAL THICKNESS, for a set 
 
 [items."*NORMAL"]
 partial = true
-note = "Lines element, node, x, y, z (y and z default to 0) before the first step: the normal of a shell element at one of its nodes, or the second direction of the section of a beam element there, as in ccx (normals.f). Shells at the node then share expanded nodes only with normals within 0.5 degrees of it, and the expanded nodes lie along it; beams likewise, with tangents within 0.5 degrees too. A node that is not one of the element's gives a warning and no normal, and so does a solid element, as in ccx. No parameters; a normal on any other structural element, an element that is not defined and a zero normal are errors."
+note = "Lines element, node, x, y, z (y and z default to 0) before the first step: the normal of a shell element at one of its nodes, or the second direction of the section of a beam element there, as in ccx (normals.f). Shells at the node then share expanded nodes only with normals within 0.5 degrees of it, and the expanded nodes lie along it; beams likewise, with tangents within 0.5 degrees too. No parameters; a normal on any other element (solid elements included, which ccx ignores with a warning), at a node that is not one of the element's (ccx warns and drops it), on an element that is not defined, and a zero normal are errors."
 
 [items."*NODE FILE"]
 partial = true

@@ -693,11 +693,9 @@ impl DeckReader {
                 return Err(data.error(format!("element {id} is not defined")));
             };
             let element = &self.model.elements[index];
+            let label = element.kind.spec().label;
             let Some(local) = element.nodes.iter().position(|&n| n == node) else {
-                let message =
-                    format!("node {node} does not belong to element {id}: the normal is discarded");
-                self.diagnostics.push(data.warning(message));
-                continue;
+                return Err(data.error(format!("node {node} does not belong to element {id}")));
             };
             match self.model.structural_elements.get_mut(&index) {
                 Some(element) if matches!(element.spec.family, Family::Shell | Family::Beam) => {
@@ -710,8 +708,9 @@ impl DeckReader {
                     )));
                 }
                 None => {
-                    let message = format!("a normal of the 3D element {id} has no effect");
-                    self.diagnostics.push(data.warning(message));
+                    return Err(data.error(format!(
+                        "a normal of the {label} element {id} is not supported"
+                    )));
                 }
             }
         }
