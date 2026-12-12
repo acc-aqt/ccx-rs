@@ -12,6 +12,7 @@ mod logarithmic;
 pub mod logarithmic_total;
 mod lu;
 mod mohr_coulomb;
+mod one_sided;
 mod orthotropic_plastic;
 mod plastic;
 mod rubber;
@@ -333,9 +334,15 @@ pub fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn normalized(v: [f64; 3]) -> Option<[f64; 3]> {
+pub fn normalized(v: [f64; 3]) -> Option<[f64; 3]> {
     let length = dot(v, v).sqrt();
     (length > 0.0).then(|| v.map(|x| x / length))
+}
+
+/// `v` scaled to length 1, or none where it is shorter than `smallest`.
+pub fn normalized_at_least(v: [f64; 3], smallest: f64) -> Option<[f64; 3]> {
+    let length = dot(v, v).sqrt();
+    (length >= smallest).then(|| v.map(|x| x / length))
 }
 
 #[cfg(test)]

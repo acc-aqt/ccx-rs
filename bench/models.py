@@ -84,6 +84,7 @@ PICTURES = {
 }
 
 SKIPPED = {
+    "cantilever_beam": "beam elements: the media show solid ones",
     "cantilever_circle": "NLGEOM on quadratic elements: render_roll_up_gif shows its steps instead",
     "cantilever_sections": "same model as cantilever (one extra print request)",
     "coupled_cantilever": "same model as cantilever (loaded through a reference node)",
@@ -113,6 +114,8 @@ SKIPPED = {
     "mh_cylinder_nu499": "same model as mh_cylinder_nu49 (another Poisson ratio)",
     "mh_cylinder_nu4999": "same model as mh_cylinder_nu49 (another Poisson ratio)",
     "mohr_coulomb_compression": "one cube in a homogeneous state",
+    "pinched_cylinder": "shell elements: the media show solid ones",
+    "scordelis_lo_roof": "shell elements: the media show solid ones",
 }
 
 

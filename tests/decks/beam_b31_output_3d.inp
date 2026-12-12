@@ -1,0 +1,34 @@
+** A cantilever of three B31 elements with a rectangular section, bent slightly at its middle
+** node, loaded at its tip by forces and a torque. Default 3D output.
+*NODE, NSET=NALL
+1, 0, 0, 0
+2, 1, 0, 0
+3, 2, 0.1, 0
+4, 3, 0.2, 0.05
+*ELEMENT, TYPE=B31, ELSET=EALL
+1, 1, 2
+2, 2, 3
+3, 3, 4
+*MATERIAL, NAME=STEEL
+*ELASTIC
+210000., 0.3
+*BEAM SECTION, ELSET=EALL, MATERIAL=STEEL, SECTION=RECT
+0.2, 0.1
+0., 0., 1.
+*BOUNDARY
+1, 1, 6
+*STEP
+*STATIC
+*CLOAD
+4, 2, 10.
+4, 3, -5.
+4, 4, 3.
+*NODE PRINT, NSET=NALL
+U, RF
+*EL PRINT, ELSET=EALL
+S
+*NODE FILE
+U, RF
+*EL FILE
+S, E
+*END STEP

@@ -12,7 +12,9 @@ mod hyperelastic;
 mod loads;
 mod materials;
 mod mohr_coulomb;
+mod pretension;
 mod requests;
+mod sections;
 mod sets;
 mod source;
 mod steps;
@@ -22,9 +24,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use crate::constraints::{Equations, cascade, tie_slave_nodes};
-use crate::elements::COUPLING_ELEMENT_LABEL;
+use crate::elements::{COUPLING_ELEMENT_LABEL, Family};
 use crate::error::{Error, Result};
-use crate::expansion::expand;
+use crate::expansion::{add_shell_orientations, expand};
 use crate::material::Axes;
 use crate::model::{
     ElementId, ElementOutput, LawDefinition, Material, Model, NodeId, PrintRequest, Step,
@@ -135,6 +137,7 @@ fn read_logged_deck(source: &DeckSource, path: &str, log: &DiagnosticLog) -> Res
         coupling: None,
         nodal_thickness: HashMap::new(),
         with_nodal_thickness: BTreeMap::new(),
+        rotating_nodes: HashMap::new(),
     };
     for (_, Reader(read), card) in &cards {
         read(&mut reader, card)?;
@@ -153,12 +156,16 @@ fn before_first_step(keyword: &str) -> Option<&'static str> {
         "*MPC" => Some("*MPC"),
         "*RIGIDBODY" => Some("*RIGID BODY"),
         "*DISTRIBUTINGCOUPLING" => Some("*DISTRIBUTING COUPLING"),
+        "*PRE-TENSIONSECTION" => Some("*PRE-TENSION SECTION"),
         "*TIE" => Some("*TIE"),
         "*SURFACEINTERACTION" => Some("*SURFACE INTERACTION"),
         "*SURFACEBEHAVIOR" => Some("*SURFACE BEHAVIOR"),
         "*FRICTION" => Some("*FRICTION"),
         "*CONTACTPAIR" => Some("*CONTACT PAIR"),
         "*NODALTHICKNESS" => Some("*NODAL THICKNESS"),
+        "*BEAMSECTION" => Some("*BEAM SECTION"),
+        "*SHELLSECTION" => Some("*SHELL SECTION"),
+        "*NORMAL" => Some("*NORMAL"),
         "*COUPLING" => Some("*COUPLING"),
         _ => None,
     }
@@ -298,6 +305,9 @@ pub const KEYWORDS: &[Keyword] = &[
     Keyword::ordered("*SOLIDSECTION", 100, DeckReader::read_solid_section),
     Keyword::ordered("*NODALTHICKNESS", 100, DeckReader::read_nodal_thickness),
     Keyword::ordered("*MEMBRANESECTION", 100, DeckReader::read_membrane_section),
+    Keyword::ordered("*BEAMSECTION", 100, DeckReader::read_beam_section),
+    Keyword::ordered("*SHELLSECTION", 100, DeckReader::read_shell_section),
+    Keyword::ordered("*NORMAL", 100, DeckReader::read_normal),
     Keyword::ordered("*BOUNDARY", 100, DeckReader::read_boundary),
     Keyword::ordered("*EQUATION", 100, DeckReader::read_equation),
     Keyword::ordered(
@@ -307,6 +317,11 @@ pub const KEYWORDS: &[Keyword] = &[
     ),
     Keyword::ordered("*RIGIDBODY", 100, DeckReader::read_rigid_body),
     Keyword::ordered("*MPC", 100, DeckReader::read_mpc),
+    Keyword::ordered(
+        "*PRE-TENSIONSECTION",
+        100,
+        DeckReader::read_pretension_section,
+    ),
     Keyword::ordered("*STEP", 100, DeckReader::read_step),
     Keyword::ordered("*STATIC", 100, DeckReader::read_static),
     Keyword::ordered("*VISCO", 100, DeckReader::read_visco),
@@ -385,10 +400,14 @@ struct DeckReader {
     changing: Option<usize>,
     /// The last `*COUPLING` card, until the card after it is read.
     coupling: Option<couplings::CouplingCard>,
-    /// The thickness that `*NODAL THICKNESS` gives nodes.
-    nodal_thickness: HashMap<NodeId, f64>,
+    /// The thicknesses that `*NODAL THICKNESS` gives nodes: the first and the second one, for
+    /// beams.
+    nodal_thickness: HashMap<NodeId, (f64, Option<f64>)>,
     /// The elements, by index, whose section has `NODAL THICKNESS`, with the section's card.
     with_nodal_thickness: BTreeMap<usize, Rc<Card>>,
+    /// The nodes of the shell and beam elements, which have the DOFs 4 to 6, each with the
+    /// family.
+    rotating_nodes: HashMap<NodeId, Family>,
 }
 
 /// `*DISTRIBUTION`: one set of rectangular axes per data line, the first being the default.
@@ -433,11 +452,16 @@ impl DeckReader {
             return Err(error);
         }
         for element in &self.model.elements {
-            let material = element.material.ok_or_else(|| {
-                Error::Model(format!("element {} has no *SOLID SECTION", element.id))
-            })?;
-            materials::check_law(&self.model.materials[material])?;
+            let materials = self.model.materials_of(element);
+            if materials.is_empty() {
+                let message = format!("element {} has no *SOLID SECTION", element.id);
+                return Err(Error::Model(message));
+            }
+            for material in materials {
+                materials::check_law(&self.model.materials[material])?;
+            }
         }
+        add_shell_orientations(&mut self.model);
         materials::check_laws_in_steps(&self.model, &steps)?;
         contact::check_steps(&self.model, &steps)?;
         let density_loads = steps.iter().flat_map(|step| {
@@ -446,17 +470,21 @@ impl DeckReader {
         });
         for (id, label) in density_loads {
             let element = &self.model.elements[self.model.element_index[id]];
-            let material = self.model.material_of(element);
-            if material.density.is_none() {
-                return Err(Error::Model(format!(
-                    "element {id} has a {label} load but material {} has no *DENSITY",
-                    material.name
-                )));
+            for material in self.model.materials_of(element) {
+                let material = &self.model.materials[material];
+                if material.density.is_none() {
+                    return Err(Error::Model(format!(
+                        "element {id} has a {label} load but material {} has no *DENSITY",
+                        material.name
+                    )));
+                }
             }
         }
         let mut model = self.model;
         let mut equations = self.equations;
-        expand(&mut model, &mut equations, &mut steps)?;
+        for warning in expand(&mut model, &mut equations, &mut steps)? {
+            self.diagnostics.push(Diagnostic::Warning(warning));
+        }
         model.add_mode_nodes();
         // ccx makes the MPCs of the ties once the cards of the first step are read
         // (CalculiX.c), so the boundary conditions of that step count as taken DOFs.

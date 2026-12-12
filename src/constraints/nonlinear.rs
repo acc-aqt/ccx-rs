@@ -6,7 +6,8 @@
 use super::coordinates;
 use super::distance::DistMpc;
 use super::geometric::{BeamMpc, PlaneMpc, StraightMpc};
-use super::mean_rotation;
+use super::knot::KnotMpc;
+use super::mean_rotation::{self, Cloud};
 use super::rigid::RigidMpc;
 use crate::model::{Dof, Equation, EquationTerm, Model, NodeId};
 
@@ -37,8 +38,11 @@ pub(crate) enum NonlinearMpc {
     Straight(StraightMpc),
     /// A node in the plane of three nodes (ccx PLANE).
     Plane(PlaneMpc),
-    /// `*MPC` MEANROT. What there is to know of it is in the terms of its MPC.
-    MeanRotation,
+    /// `*MPC` MEANROT, or a rotation or moment on a structural element. What else there is to
+    /// know of it is in the terms of its MPC.
+    MeanRotation(Cloud),
+    /// An expanded node of a knot in one direction (ccx KNOT).
+    Knot(KnotMpc),
     /// Two nodes that come no farther apart than a limit (ccx DIST).
     Dist(DistMpc),
     /// A constraint given by what it is at some displacements, for the tests of what all
@@ -62,9 +66,10 @@ impl NonlinearMpc {
             NonlinearMpc::Beam(mpc) => mpc.linearised(model, displacements),
             NonlinearMpc::Straight(mpc) => mpc.linearised(model, displacements, before.point),
             NonlinearMpc::Plane(mpc) => Ok(mpc.linearised(model, displacements)),
-            NonlinearMpc::MeanRotation => {
-                mean_rotation::linearised(model, displacements, before.terms, before.taken)
+            NonlinearMpc::MeanRotation(cloud) => {
+                mean_rotation::linearised(*cloud, model, displacements, before.terms, before.taken)
             }
+            NonlinearMpc::Knot(mpc) => Ok(mpc.linearised(model, displacements)),
             NonlinearMpc::Dist(mpc) => mpc.linearised(model, displacements, before),
             #[cfg(test)]
             NonlinearMpc::Given(linearised) => Ok(linearised(displacements)),
@@ -78,7 +83,9 @@ impl NonlinearMpc {
             NonlinearMpc::Beam(_) => "an *MPC BEAM",
             NonlinearMpc::Straight(_) => "an *MPC STRAIGHT",
             NonlinearMpc::Plane(_) => "an *MPC PLANE",
-            NonlinearMpc::MeanRotation => "an *MPC MEANROT",
+            NonlinearMpc::MeanRotation(Cloud::Card) => "an *MPC MEANROT",
+            NonlinearMpc::MeanRotation(Cloud::Section) => "a rotation or moment",
+            NonlinearMpc::Knot(_) => "a knot of shells or beams",
             NonlinearMpc::Dist(_) => "an *MPC DIST",
             #[cfg(test)]
             NonlinearMpc::Given(_) => "a test",
@@ -89,6 +96,12 @@ impl NonlinearMpc {
     /// increment that starts with it does not continue the one before.
     pub(crate) fn switched(&self) -> bool {
         matches!(self, NonlinearMpc::Dist(mpc) if mpc.switched())
+    }
+
+    /// Whether linearising the MPC has ccx make the system anew (nonlinmpc.f sets `icascade`
+    /// 1): a knot in a plane does so every time.
+    pub(crate) fn restructures(&self) -> bool {
+        matches!(self, NonlinearMpc::Knot(mpc) if mpc.stretches_in_plane())
     }
 
     /// Takes the internal force at the dependent DOF of the MPC after an iteration and the

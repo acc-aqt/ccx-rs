@@ -4,10 +4,11 @@
 use super::DeckReader;
 use super::cards::Card;
 use super::history::{ElementFileLabel, Request};
+use crate::elements::Family;
 use crate::error::{Error, Result};
 use crate::model::{
-    ContactOutput, ContactPrint, ElementOutput, ElementPrint, LawDefinition, NodeOutput, NodePrint,
-    PrintRequest, SectionPrint, Step, Totals,
+    ContactOutput, ContactPrint, ElementId, ElementOutput, ElementPrint, ElementType,
+    LawDefinition, NodeOutput, NodePrint, PrintRequest, SectionPrint, Step, Totals,
 };
 
 impl DeckReader {
@@ -66,9 +67,14 @@ impl DeckReader {
                         ElementOutput::EquivalentPlasticStrain
                     }
                     "SDV" => ElementOutput::StateVariables,
-                    "COORD" => ElementOutput::Coordinates,
+                    "COORD" => {
+                        self.check_point_coordinates(&set)
+                            .map_err(|message| data.error(message))?;
+                        ElementOutput::Coordinates
+                    }
                     "CENT" => ElementOutput::Centrifugal,
                     "ELSE" => ElementOutput::InternalEnergy,
+                    "EVOL" => ElementOutput::Volume,
                     "ENER" => {
                         self.check_energy_density(&set)
                             .map_err(|message| data.error(message))?;
@@ -89,25 +95,47 @@ impl DeckReader {
         self.add_request(card, Request::ElementPrint(prints))
     }
 
+    /// ccx finds the first 8 of the 50 points of a B32R beam only and prints anything for the
+    /// others (printoutint.f). The error is the message for the card.
+    fn check_point_coordinates(&self, set: &str) -> std::result::Result<(), String> {
+        let is_beam = |id: &&ElementId| {
+            let element = self.model.element_index.get(id);
+            element.is_some_and(|&index| {
+                matches!(self.model.elements[index].kind, ElementType::C3D20RBeam(_))
+            })
+        };
+        match self.model.element_sets[set].iter().find(is_beam) {
+            Some(id) => Err(format!(
+                "COORD on *EL PRINT for the B32R element {id} is not supported"
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// ENER on `*EL PRINT` for the element set `set` is written for linear elastic material;
     /// the error is the message for the card.
     fn check_energy_density(&self, set: &str) -> std::result::Result<(), String> {
         for id in &self.model.element_sets[set] {
             let element = &self.model.elements[self.model.element_index[id]];
-            let material = element.material.ok_or_else(|| {
-                format!("{ENERGY_DENSITY}: element {id} has no *SOLID SECTION before this card")
-            })?;
-            let material = &self.model.materials[material];
-            let has = match &material.law {
-                Some(LawDefinition::Elastic(_)) => continue,
-                Some(law) => law.cards(),
-                None => "no law",
-            };
-            return Err(format!(
-                "{ENERGY_DENSITY} is supported for linear elastic material only, and material \
-                 {} of element {id} has {has}",
-                material.name
-            ));
+            let materials = self.model.materials_of(element);
+            if materials.is_empty() {
+                return Err(format!(
+                    "{ENERGY_DENSITY}: element {id} has no *SOLID SECTION before this card"
+                ));
+            }
+            for material in materials {
+                let material = &self.model.materials[material];
+                let has = match &material.law {
+                    Some(LawDefinition::Elastic(_)) => continue,
+                    Some(law) => law.cards(),
+                    None => "no law",
+                };
+                return Err(format!(
+                    "{ENERGY_DENSITY} is supported for linear elastic material only, and \
+                     material {} of element {id} has {has}",
+                    material.name
+                ));
+            }
         }
         Ok(())
     }
@@ -121,9 +149,8 @@ impl DeckReader {
         card.check_params(&["SURFACE", "NAME"])?;
         let surface = card.required_param("SURFACE")?.to_string();
         card.required_param("NAME")?;
-        if !self.model.surfaces.contains_key(&surface) {
-            return Err(card.error(format!("surface {surface} is not defined")));
-        }
+        self.solid_surface(&surface)
+            .map_err(|message| card.error(message))?;
         let mut prints = Vec::new();
         for data in &card.data {
             for label in data.fields.iter().filter(|f| !f.is_empty()) {
@@ -163,9 +190,18 @@ impl DeckReader {
 
     pub(super) fn read_element_file(&mut self, card: &Card) -> Result<()> {
         let supported = [&["S", "E", "PEEQ", "SDV", "ERR", "NOE"], CONVERTED_TO_PEEQ].concat();
-        let parameters = ["GLOBAL", "FREQUENCY", "POSITION", "OUTPUT"];
-        let (labels, _) = file_labels(card, &supported, &parameters)?;
+        let parameters = ["GLOBAL", "FREQUENCY", "POSITION", "OUTPUT", "SECTIONFORCES"];
+        let (labels, global) = file_labels(card, &supported, &parameters)?;
+        if !global && self.model.has_shells() {
+            return Err(card.error(
+                "GLOBAL=NO on *EL FILE in a deck with shell elements, where ccx writes local \
+                 stresses and strains, is not supported",
+            ));
+        }
         self.read_file_nodes(card)?;
+        if card.params.iter().any(|p| p.name == "SECTIONFORCES") {
+            self.read_section_forces(card)?;
+        }
         // ccx noelfiles.f does not know the parameter and warns; its .frd holds values at the
         // nodes whatever the deck asks for.
         if card.params.iter().any(|p| p.name == "POSITION") {
@@ -191,6 +227,28 @@ impl DeckReader {
             })
             .collect();
         self.add_request(card, Request::ElementFile(labels))
+    }
+
+    /// `SECTION FORCES` (ccx noelfiles.f): beams and trusses write their section forces in
+    /// place of the stresses, on their original nodes, so the output must be `OUTPUT=2D` once
+    /// the card is read. ccx drops the parameter without a word when `OUTPUT=3D` follows it on
+    /// the card; here that is the error as well.
+    fn read_section_forces(&mut self, card: &Card) -> Result<()> {
+        let mut elements = self.model.structural_elements.values();
+        if !elements.any(|element| matches!(element.spec.family, Family::Beam | Family::Truss)) {
+            return Err(card.error(
+                "SECTION FORCES in a deck without beam or truss elements is not supported",
+            ));
+        }
+        if self.model.expanded_output {
+            return Err(card.error(
+                "SECTION FORCES and OUTPUT=3D are mutually exclusive, as in ccx: the output of \
+                 the deck must be set to OUTPUT=2D on this or an earlier file card of the \
+                 first step",
+            ));
+        }
+        self.model.section_forces = true;
+        Ok(())
     }
 
     /// `OUTPUT=` of a file card (ccx noelfiles.f): the last one in the first step holds for
@@ -576,7 +634,7 @@ mod tests {
 
     #[test]
     fn the_other_whole_element_outputs_of_el_print_are_still_errors_naming_label_and_line() {
-        for label in ["ELKE", "EVOL", "EMAS", "EBHE"] {
+        for label in ["ELKE", "EMAS", "EBHE"] {
             let error = read_error(&format!("*EL PRINT,ELSET=EALL,TOTALS=YES\n{label}"));
 
             assert!(

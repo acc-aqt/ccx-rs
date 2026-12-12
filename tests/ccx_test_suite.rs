@@ -195,7 +195,7 @@ fn nlgeom_decks_take_the_attempts_and_iterations_of_ccx() {
 
 #[test]
 fn nlgeom_decks_of_structural_and_c3d8i_elements_take_the_attempts_and_iterations_of_ccx() {
-    for name in ["ax6", "axiplane", "dloadlinI"] {
+    for name in ["ax6", "axiplane", "dloadlinI", "shell5"] {
         let run = common::run_suite_deck(name);
         let actual = common::sta::parse(&run.sta_text())
             .unwrap_or_else(|e| panic!("{name}: ccx-rs .sta: {e}"));

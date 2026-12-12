@@ -27,7 +27,8 @@ fn reference_corners(kind: ElementType) -> (Vec<[f64; 3]>, f64) {
         | ElementType::C3D8R
         | ElementType::C3D8I
         | ElementType::C3D20
-        | ElementType::C3D20R => (
+        | ElementType::C3D20R
+        | ElementType::C3D20RBeam(_) => (
             vec![
                 [-1.0, -1.0, -1.0],
                 [1.0, -1.0, -1.0],

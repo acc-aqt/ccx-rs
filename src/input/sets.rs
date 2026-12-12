@@ -1,10 +1,14 @@
 //! The mesh cards: `*NODE`, `*ELEMENT`, `*NSET`, `*ELSET` and `*SURFACE`.
 
+use std::collections::BTreeMap;
+
 use super::cards::{Card, DataLine};
 use super::{DeckReader, positive_id};
 use crate::elements::{COUPLING_ELEMENT_LABEL, Family, StructuralSpec};
 use crate::error::Result;
-use crate::model::{CIRCLE_TO_WEDGE, Element, ElementType, ExpandedNodes, StructuralElement};
+use crate::model::{
+    CIRCLE_TO_WEDGE, Element, ElementId, ElementType, ExpandedNodes, StructuralElement,
+};
 
 /// The thickness of a plane element whose section gives none (gen3delem.f).
 pub(super) const DEFAULT_THICKNESS: f64 = 1.0;
@@ -83,14 +87,11 @@ impl DeckReader {
                          supported: only plane elements may stand beside axisymmetric ones"
                     )));
                 }
-                if spec.family == Family::Truss {
-                    // ccx makes the mean rotation of its ends anew in every iteration.
-                    self.nonlinear_only.get_or_insert_with(|| {
-                        first.error(format!(
-                            "the {label} element {id} in a deck with a nonlinear step is not \
-                             supported"
-                        ))
-                    });
+                if matches!(spec.family, Family::Shell | Family::Beam) {
+                    // elements.f: the default for the output of the whole deck.
+                    self.model.expanded_output = true;
+                    let families = &mut self.rotating_nodes;
+                    families.extend(nodes.iter().map(|&node| (node, spec.family)));
                 }
                 let thickness = if spec.family == Family::Axisymmetric {
                     WEDGE_ANGLE
@@ -101,6 +102,12 @@ impl DeckReader {
                     spec,
                     nodes: nodes.clone(),
                     thickness: vec![thickness; node_count],
+                    second_thickness: Vec::new(),
+                    offset: 0.0,
+                    orientation: None,
+                    beam: None,
+                    layers: Vec::new(),
+                    given_normals: BTreeMap::new(),
                     expanded: ExpandedNodes::Layers(Vec::new()),
                 };
                 let index = self.model.elements.len();
@@ -284,14 +291,37 @@ impl DeckReader {
                 .strip_prefix('S')
                 .and_then(|digit| digit.parse::<usize>().ok())
                 .ok_or_else(|| data.error(format!("unsupported surface face label {label}")))?;
-            for id in self.target_elements(data)? {
-                self.check_face(data, id, face)?;
+            for id in self.any_target_elements(data)? {
+                self.check_surface_face(data, id, face)?;
                 faces.push((id, face));
             }
         }
         // A repeated *SURFACE with the same name extends it (ccx surfaces.f).
         self.model.surfaces.entry(name).or_default().extend(faces);
         Ok(())
+    }
+
+    /// Face n of a plane strain or axisymmetric element is its edge n (ccx surfaces.f). Face n
+    /// of a shell is face n of the solid that its expansion makes: 1 the bottom, 2 the top
+    /// and 3 on its edges. The other structural elements have no faces for a surface.
+    fn check_surface_face(&self, data: &DataLine, id: ElementId, face: usize) -> Result<()> {
+        if self.is_shell(id) {
+            return self.check_face(data, id, face);
+        }
+        let element = self.model.structural_element(id);
+        let takes_faces = |e: &&StructuralElement| {
+            matches!(e.spec.family, Family::PlaneStrain | Family::Axisymmetric)
+        };
+        match element.filter(takes_faces) {
+            Some(element) if !(1..=element.spec.vertices).contains(&face) => Err(data.error(
+                format!("the {} element {id} has no edge {face}", element.spec.label),
+            )),
+            Some(_) => Ok(()),
+            None => {
+                self.check_all_solid(data, &[id])?;
+                self.check_face(data, id, face)
+            }
+        }
     }
 
     /// `*SURFACE, TYPE=NODE`: one node or node set per line (ccx surfaces.f).

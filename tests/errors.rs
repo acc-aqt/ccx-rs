@@ -75,8 +75,8 @@ fn unsupported_keyword_names_keyword_and_line() {
 
 #[test]
 fn unsupported_element_type_names_type_and_line() {
-    let deck = MESH.replace("TYPE=C3D8,", "TYPE=S4,");
-    assert_fails_with(solve_text("elem.inp", &deck), &["S4", "line 10"]);
+    let deck = MESH.replace("TYPE=C3D8,", "TYPE=B21,");
+    assert_fails_with(solve_text("elem.inp", &deck), &["B21", "line 10"]);
 }
 
 const FIXED_BOTTOM: &str = "*BOUNDARY\n1,1,3\n2,1,3\n3,1,3\n4,1,3\n";
@@ -256,7 +256,8 @@ fn solid_section_with_undefined_orientation_fails() {
     assert_fails_with(solve_text("noori.inp", &deck), &["OR9", "line 15"]);
 }
 
-/// A cylindrical orientation is for a `*COUPLING` only (tests/kinematic_coupling.rs).
+/// A cylindrical orientation is for a `*COUPLING` (tests/kinematic_coupling.rs) and a
+/// `*SHELL SECTION` only.
 #[test]
 fn cylindrical_orientation_of_a_material_is_rejected_as_unsupported() {
     let deck = MESH.replace(",MATERIAL=STEEL", ",MATERIAL=STEEL,ORIENTATION=CYL")
@@ -522,15 +523,15 @@ fn a_user_material_whose_name_selects_no_built_in_law_names_the_material_and_its
 #[test]
 fn a_user_material_selecting_a_built_in_law_ccx_rs_lacks_names_the_law() {
     let mesh = mesh_with_material(
-        "COMPRESSION_ONLY_1",
+        "ELASTIC_FIBER_1",
         "*USER MATERIAL,CONSTANTS=2\n210000.,0.3\n",
     );
     let deck = format!("{mesh}{FIXED_BOTTOM}{STEP}");
     assert_fails_with(
         solve_text("umat.inp", &deck),
         &[
-            "user material COMPRESSION_ONLY_1",
-            "built-in law COMPRESSION_ONLY is not supported",
+            "user material ELASTIC_FIBER_1",
+            "built-in law ELASTIC_FIBER is not supported",
             "line 13",
         ],
     );

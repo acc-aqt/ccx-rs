@@ -4,8 +4,9 @@
 //! interaction: `*CHANGE FRICTION` is followed by `*FRICTION`, `*CHANGE SURFACE BEHAVIOR` by
 //! `*SURFACE BEHAVIOR` (ccx changefrictions.f, changesurfacebehaviors.f).
 
-use super::cards::{Card, parse_fortran_real};
+use super::cards::{Card, DataLine, parse_fortran_real};
 use super::{DeckReader, Reader};
+use crate::elements::Family;
 use crate::error::{Error, Result};
 use crate::model::{
     Adjust, ContactFormulation, ContactPair, Elastic, Friction, LawDefinition, Model,
@@ -195,7 +196,16 @@ impl DeckReader {
     /// surface` per contact pair.
     pub(super) fn read_contact_pair(&mut self, card: &Card) -> Result<()> {
         card.check_params(&["INTERACTION", "TYPE", "ADJUST", "SMALLSLIDING"])?;
-        self.check_no_structural_elements(card, "*CONTACT PAIR")?;
+        let structural = self.model.structural_elements.values();
+        if structural
+            .into_iter()
+            .any(|e| e.spec.family != Family::Shell)
+        {
+            return Err(card.error(
+                "*CONTACT PAIR in a deck with structural elements other than shells is not \
+                 supported",
+            ));
+        }
         let formulation = match card.param("TYPE").filter(|kind| !kind.is_empty()) {
             Some("SURFACETOSURFACE") => ContactFormulation::SurfaceToSurface,
             Some("NODETOSURFACE") => ContactFormulation::NodeToSurface,
@@ -263,10 +273,41 @@ impl DeckReader {
                 master: surface(1, "master", false)?,
                 adjust: adjust.clone(),
             };
+            self.check_shell_and_solid(data, &pair)?;
             self.model.contact_pairs.push(pair);
         }
         self.history.contact_pair();
         Ok(())
+    }
+
+    /// In a deck with shells a contact pair is supported only with TYPE=SURFACE TO SURFACE
+    /// between a surface of shell faces and one of solid faces.
+    fn check_shell_and_solid(&self, data: &DataLine, pair: &ContactPair) -> Result<()> {
+        if self.model.structural_elements.is_empty() {
+            return Ok(());
+        }
+        let surface_to_surface = pair.formulation == ContactFormulation::SurfaceToSurface;
+        match (self.of_shells(&pair.slave), self.of_shells(&pair.master)) {
+            (Some(slave), Some(master)) if surface_to_surface && slave != master => Ok(()),
+            _ => Err(data.error(
+                "*CONTACT PAIR in a deck with shells is supported only with TYPE=SURFACE TO \
+                 SURFACE between a surface of shell faces and one of solid faces",
+            )),
+        }
+    }
+
+    /// Whether the faces of the surface `name` are all of shells (true) or all of solids
+    /// (false); none for a surface of nodes or one that mixes them.
+    fn of_shells(&self, name: &str) -> Option<bool> {
+        let faces = self.model.surfaces.get(name)?;
+        let ids = || faces.iter().map(|&(id, _)| id);
+        if ids().all(|id| self.is_shell(id)) {
+            Some(true)
+        } else if ids().all(|id| self.model.structural_element(id).is_none()) {
+            Some(false)
+        } else {
+            None
+        }
     }
 
     /// `ADJUST=`: a distance, or else the name of a node set (ccx contactpairs.f).

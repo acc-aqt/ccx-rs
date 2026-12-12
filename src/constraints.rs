@@ -6,17 +6,21 @@ mod coupling;
 mod distance;
 mod distributing;
 mod geometric;
+mod knot;
 mod mean_displacement;
 mod mean_rotation;
 mod nonlinear;
+mod pretension;
 mod rigid;
 mod tie;
 
 pub(crate) use coupling::{KinematicCard, couple_kinematically};
 pub(crate) use distance::limit_distance;
 pub(crate) use distributing::distribute_over_surface;
+pub(crate) use knot::{KnotNodes, Stretch, tie_to_knot};
 pub(crate) use mean_displacement::couple_mean_displacement;
-pub(crate) use mean_rotation::fix_mean_rotation;
+pub(crate) use mean_rotation::{fix_mean_rotation, fix_section_rotation};
+pub(crate) use pretension::{cut_along, tie_ends};
 pub(crate) use rigid::fix_to_rigid_body;
 pub(crate) use tie::tie_slave_nodes;
 
@@ -25,6 +29,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::error::{Error, Result};
 use crate::model::{Dof, Equation, EquationTerm, Model, NodeId, Step};
 pub(crate) use geometric::{keep_distance, keep_in_plane, keep_on_line};
+use mean_rotation::Cloud;
 pub use nonlinear::StepPoint;
 use nonlinear::{Before, NonlinearMpc};
 
@@ -86,7 +91,9 @@ impl DofMap {
     pub fn new(model: &Model, equations: &Equations, step: &Step) -> Result<Self> {
         let spcs = SpcSet::new(model, equations, step)?;
         let node_count = model.nodes.len() + spcs.hidden_nodes;
-        let equations = cascade(spcs.equations.as_slice())?;
+        let equations = spcs
+            .equations
+            .cascaded(|&(node, dof)| step.later_mpcs.contains(&(node, dof)))?;
         let mut in_element = vec![false; node_count];
         for element in &model.elements {
             for &node in &element.nodes {
@@ -327,6 +334,10 @@ pub struct Equations {
     /// What each nonlinear MPC was violated by when it was linearised last (ccx `xbounact`
     /// of its extra node); zero before the first time.
     residuals: Vec<f64>,
+    /// Σ c·u of each MPC at the displacements u it holds the changes from: those it was
+    /// linearised at last, or put on the constraints since ([`Equations::held_from`]); none
+    /// before.
+    linearised_from: Vec<f64>,
 }
 
 impl Equations {
@@ -398,6 +409,48 @@ impl Equations {
         self.push_nonlinear(linearisation.equation(&at_rest), mpc)
     }
 
+    /// The MPCs cascaded ([`cascade`]), without those whose dependent DOF is `left_out`.
+    ///
+    /// ccx evaluates a linear MPC for the displacements and a nonlinear one for their
+    /// changes since its linearisation, or since the displacements were last put on the
+    /// constraints (resultsini.c). It carries what a nonlinear MPC was
+    /// violated by as a term on an extra node, which cascading puts into the linear MPCs
+    /// that depend on it: those hold for the displacements with that constant, not with the
+    /// one the nonlinear MPC has for the changes.
+    fn cascaded(&self, left_out: impl Fn(&(NodeId, Dof)) -> bool) -> Result<Vec<Equation>> {
+        let kept = |equation: &&Equation| {
+            let dependent = equation.dependent();
+            !left_out(&(dependent.node, dependent.dof))
+        };
+        if !self.nonlinear_depend() {
+            let list: Vec<Equation> = self.list.iter().filter(kept).cloned().collect();
+            return cascade(&list);
+        }
+        let mut for_displacements = self.list.clone();
+        let mut for_changes = self.list.clone();
+        let mut linear = vec![true; self.list.len()];
+        for (index, at) in self.linearised_from.iter().enumerate() {
+            for_changes[index].constant = -at;
+        }
+        for (&(index, _), &residual) in self.nonlinear.iter().zip(&self.residuals) {
+            for_displacements[index].constant = residual;
+            for_changes[index].constant = self.list[index].constant;
+            linear[index] = false;
+        }
+        let kept_only = |list: Vec<Equation>| -> Vec<Equation> {
+            list.into_iter().filter(|e| kept(&e)).collect()
+        };
+        let mut cascaded = cascade(&kept_only(for_displacements))?;
+        let for_changes = cascade(&kept_only(for_changes))?;
+        let linear = (self.list.iter().zip(linear)).filter(|(e, _)| kept(e));
+        for ((equation, changes), (_, linear)) in cascaded.iter_mut().zip(for_changes).zip(linear) {
+            if !linear {
+                equation.constant = changes.constant;
+            }
+        }
+        Ok(cascaded)
+    }
+
     /// What each nonlinear MPC was violated by when it was linearised last, in their order.
     pub fn residuals(&self) -> &[f64] {
         &self.residuals
@@ -408,42 +461,67 @@ impl Equations {
         !self.nonlinear.is_empty()
     }
 
-    /// An iterating step takes its nonlinear MPCs apart from every other MPC: that a
-    /// nonlinear MPC has a dependent DOF of another MPC among its terms, or another MPC its
-    /// dependent DOF, is an error naming the DOF and the cards of the nonlinear MPCs. ccx
-    /// makes all MPCs anew in every iteration then (cascade.c, `icascade` 2).
-    pub fn check_nonlinear_apart(&self) -> std::result::Result<(), String> {
-        let card_of: HashMap<usize, &str> = (self.nonlinear.iter())
-            .map(|(index, mpc)| (*index, mpc.card()))
-            .collect();
+    /// Where a nonlinear MPC and another MPC depend on each other: one of the two has the
+    /// dependent DOF of the other among its terms. Each as the place of the MPC with that
+    /// term, the term, and the place of the other.
+    fn nonlinear_dependences(&self) -> Vec<(usize, EquationTerm, usize)> {
+        let nonlinear: HashSet<usize> = self.nonlinear.iter().map(|&(index, _)| index).collect();
         let dependent_of: HashMap<(NodeId, Dof), usize> = (self.list.iter().enumerate())
             .map(|(index, e)| ((e.dependent().node, e.dependent().dof), index))
             .collect();
-        for (index, equation) in self.list.iter().enumerate() {
-            for term in equation.independents() {
-                let Some(&other) = dependent_of.get(&(term.node, term.dof)) else {
-                    continue;
-                };
-                if !card_of.contains_key(&index) && !card_of.contains_key(&other) {
-                    continue;
-                }
-                let dependent = equation.dependent();
-                let with_term = match card_of.get(&index) {
-                    Some(card) => format!("the nonlinear MPC of {card}"),
-                    None => "the MPC".to_string(),
-                };
-                let with_dependent = match card_of.get(&other) {
-                    Some(card) => format!("the nonlinear MPC of {card}"),
-                    None => "another MPC".to_string(),
-                };
-                return Err(format!(
-                    "node {} in direction {} is a term of {with_term} whose dependent DOF is \
-                     node {} in direction {}, and the dependent DOF of {with_dependent}, so that \
-                     they depend on each other, which is not supported in a deck with a \
-                     nonlinear step",
-                    term.node, term.dof, dependent.node, dependent.dof
-                ));
+        let equations = self.list.iter().enumerate();
+        let terms =
+            equations.flat_map(|(index, e)| e.independents().iter().map(move |t| (index, *t)));
+        let dependences = terms.filter_map(|(index, term)| {
+            let other = *dependent_of.get(&(term.node, term.dof))?;
+            Some((index, term, other))
+        });
+        dependences
+            .filter(|(index, _, other)| nonlinear.contains(index) || nonlinear.contains(other))
+            .collect()
+    }
+
+    /// Whether a nonlinear MPC and another MPC depend on each other. ccx makes all MPCs anew
+    /// in every iteration then (cascade.c, `icascade` 2).
+    pub fn nonlinear_depend(&self) -> bool {
+        !self.nonlinear_dependences().is_empty()
+    }
+
+    /// An iterating step takes its nonlinear MPCs apart from every other MPC: that they
+    /// depend on each other is an error naming the DOF and the cards of the nonlinear MPCs.
+    /// Only the knots and rotations of structural elements may, with each other and with
+    /// linear MPCs.
+    pub fn check_nonlinear_apart(&self) -> std::result::Result<(), String> {
+        let of_expansion = |mpc: &NonlinearMpc| {
+            matches!(
+                mpc,
+                NonlinearMpc::Knot(_) | NonlinearMpc::MeanRotation(Cloud::Section)
+            )
+        };
+        let card_of: HashMap<usize, &str> = (self.nonlinear.iter())
+            .filter(|(_, mpc)| !of_expansion(mpc))
+            .map(|(index, mpc)| (*index, mpc.card()))
+            .collect();
+        for (index, term, other) in self.nonlinear_dependences() {
+            if !card_of.contains_key(&index) && !card_of.contains_key(&other) {
+                continue;
             }
+            let dependent = self.list[index].dependent();
+            let with_term = match card_of.get(&index) {
+                Some(card) => format!("the nonlinear MPC of {card}"),
+                None => "the MPC".to_string(),
+            };
+            let with_dependent = match card_of.get(&other) {
+                Some(card) => format!("the nonlinear MPC of {card}"),
+                None => "another MPC".to_string(),
+            };
+            return Err(format!(
+                "node {} in direction {} is a term of {with_term} whose dependent DOF is \
+                 node {} in direction {}, and the dependent DOF of {with_dependent}, so that \
+                 they depend on each other, which is not supported in a deck with a \
+                 nonlinear step",
+                term.node, term.dof, dependent.node, dependent.dof
+            ));
         }
         Ok(())
     }
@@ -470,6 +548,7 @@ impl Equations {
     ) -> Result<LinearisedMpcs> {
         let mut equations = self.clone();
         let mut discontinuous = false;
+        let mut restructured = false;
         let dof_of = |equation: &Equation| (equation.dependent().node, equation.dependent().dof);
         for (slot, (index, mpc)) in self.nonlinear.iter().enumerate() {
             let index = *index;
@@ -486,6 +565,7 @@ impl Equations {
             let linearisation =
                 (mpc.linearised(model, displacements, before)).map_err(Error::Model)?;
             discontinuous |= mpc.switched();
+            restructured |= mpc.restructures();
             equations.nonlinear[slot].1 = mpc;
             equations.residuals[slot] = linearisation.residual;
             let equation = linearisation.equation(displacements);
@@ -503,10 +583,30 @@ impl Equations {
             }
             equations.list[index] = equation;
         }
+        equations.linearised_from = (equations.list.iter())
+            .map(|equation| value_at(equation, displacements))
+            .collect();
         Ok(LinearisedMpcs {
             equations,
             discontinuous,
+            restructured,
         })
+    }
+
+    /// The MPCs from `displacements` (by node id) on, where an iteration has put the
+    /// displacements on the constraints: every MPC holds the changes from there, each
+    /// nonlinear one with its residual taken up. ccx resultsini.c evaluates a nonlinear MPC
+    /// for the changes since the last displacements (`vold`), and not since it was
+    /// linearised. The two differ where linear and nonlinear MPCs depend on each other: a
+    /// linear MPC holds the displacements, so putting them on the constraints leaves the
+    /// nonlinear MPC violated as the cascaded constraints see it.
+    pub fn held_from(&mut self, displacements: &[[f64; 3]]) {
+        self.linearised_from = (self.list.iter())
+            .map(|equation| value_at(equation, displacements))
+            .collect();
+        for &(index, _) in &self.nonlinear {
+            self.list[index].constant = -self.linearised_from[index];
+        }
     }
 
     /// Gives every nonlinear MPC the internal force at its dependent DOF (`internal`, by
@@ -574,6 +674,9 @@ pub struct LinearisedMpcs {
     /// Whether an MPC changed what it constrains (ccx `idiscon`): the increment that starts
     /// here does not continue the one before.
     pub discontinuous: bool,
+    /// Whether an MPC has ccx make the system anew (`icascade` 1), which puts the
+    /// displacements on the constraints as they are linearised now.
+    pub restructured: bool,
 }
 
 /// The step's SPCs with those on transformed nodes rewritten as in ccx bounadd.f: an SPC
@@ -701,6 +804,14 @@ pub fn cascade(equations: &[Equation]) -> Result<Vec<Equation>> {
         }
     }
     Ok(equations)
+}
+
+/// Σ c·u of the terms of `equation` at `displacements` (by node id).
+fn value_at(equation: &Equation, displacements: &[[f64; 3]]) -> f64 {
+    let terms = equation.terms.iter();
+    terms
+        .map(|t| t.coefficient * displacements[t.node][t.dof - 1])
+        .sum()
 }
 
 /// `equation` with its term at `position` replaced by that DOF's expression from `source`
@@ -1044,6 +1155,75 @@ mod tests {
             map.displacement(2, 0, &s),
             map.displacement(1, 0, &s) + 0.15,
         );
+    }
+
+    #[test]
+    fn a_linear_mpc_on_the_dependent_dof_of_a_linearised_one_holds_for_the_displacements() {
+        let model = tetrahedron();
+        let mut equations = with_a_nonlinear_mpc(&model);
+        equations
+            .add(&model, &[term(3, 1, 1.0), term(2, 1, -1.0)])
+            .unwrap();
+        let mut reached = vec![[0.0; 3]; model.nodes.len()];
+        (reached[1][0], reached[2][0]) = (0.2, 0.1);
+
+        let linearised = equations
+            .linearised_at(&model, &reached, &Step::default(), StepPoint::END)
+            .unwrap();
+
+        // The nonlinear MPC holds for the changes: u2 = u1 + 0.15. ccx (resultsini.c) takes
+        // the linear u3 = u2, with it substituted, for the displacements: 0.5 + 2·u1 − 2·u3 = 0.
+        let map = DofMap::new(&model, &linearised.equations, &Step::default()).unwrap();
+        let s = solution(&map);
+        let u1 = map.displacement(1, 0, &s);
+        assert_close(map.displacement(2, 0, &s), u1 + 0.15);
+        assert_close(map.displacement(3, 0, &s), u1 + 0.25);
+    }
+
+    #[test]
+    fn a_nonlinear_mpc_cascaded_with_a_linear_one_holds_the_changes_from_the_displacements_kept() {
+        let model = tetrahedron();
+        // The linear u3 = u4 − u2 with u4 held at 0, and a nonlinear MPC on u2 with a term
+        // on u3: each has the dependent DOF of the other.
+        let mut equations = equations(
+            &model,
+            &[&[term(3, 1, 1.0), term(2, 1, 1.0), term(4, 1, -1.0)]],
+        );
+        let at_input = Equation::homogeneous(vec![term(2, 1, 1.0), term(1, 1, -1.0)]);
+        let linearised = |_: &[[f64; 3]]| nonlinear::Linearisation {
+            terms: vec![term(2, 1, -2.0), term(1, 1, 2.0), term(3, 1, 1.0)],
+            residual: 0.5,
+        };
+        let pushed = equations.push_nonlinear(at_input, NonlinearMpc::Given(linearised));
+        pushed.unwrap();
+        let mut step = Step::default();
+        step.prescribed_displacements.insert((4, 1), 0.0);
+        let mut reached = vec![[0.0; 3]; model.nodes.len()];
+        (reached[1][0], reached[2][0]) = (0.2, 0.1);
+        let mut equations = equations
+            .linearised_at(&model, &reached, &step, StepPoint::END)
+            .unwrap()
+            .equations;
+        let map = DofMap::new(&model, &equations, &step).unwrap();
+        let mut kept = map.displacements(&map.free_values(&reached), model.nodes.len());
+        // ccx keeps another value on a DOF that is not an unknown, as the mean over the
+        // thickness on an original node (map3dto1d2d_v.f).
+        let held = 0.03;
+        kept[4][0] = held;
+
+        equations.held_from(&kept);
+
+        // ccx resultsini.c takes the changes since the displacements it keeps for the
+        // nonlinear MPC, the linear one substituted for the changes too:
+        // −2·Δu2 + 2·Δu1 + Δu3 = 0 with Δu3 = Δu4 − Δu2, where Δu4 = −0.03.
+        let map = DofMap::new(&model, &equations, &step).unwrap();
+        let s = solution(&map);
+        let u1 = map.displacement(1, 0, &s);
+        let changes = 2.0 * (u1 - kept[1][0]) - held;
+        assert_close(map.displacement(2, 0, &s), kept[2][0] + changes / 3.0);
+        // The linear MPC holds the displacements, with the nonlinear one there and its
+        // residual: −2·u2 + 2·u1 + u3 + 0.5 = 0 with u3 = −u2.
+        assert_close(map.displacement(3, 0, &s), -(2.0 * u1 + 0.5) / 3.0);
     }
 
     #[test]

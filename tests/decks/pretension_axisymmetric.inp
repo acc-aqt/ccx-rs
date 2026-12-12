@@ -1,0 +1,68 @@
+** A preloaded ring: *PRE-TENSION SECTION along a curved line across CAX8 elements, with the
+** mean normal of the line. The preload is a force of the full circle; the NLGEOM step then holds
+** the section at the overlap that force gave it and pulls the ring.
+*NODE,NSET=NALL
+1,2,0,0
+2,3,0,0
+3,4,0,0
+4,2,1.0,0
+5,3,1.2,0
+6,4,1.1,0
+7,2,2,0
+8,3,2.1,0
+9,4,2,0
+11,2.5,0,0
+12,3.5,0,0
+13,2.5,1.15,0
+14,3.5,1.2,0
+15,2.5,2.05,0
+16,3.5,2.05,0
+21,2,0.5,0
+22,3,0.6,0
+23,4,0.55,0
+24,2,1.5,0
+25,3,1.65,0
+26,4,1.55,0
+30,0,0,0
+*ELEMENT,TYPE=CAX8,ELSET=EALL
+1,1,2,5,4,11,22,13,21
+2,2,3,6,5,12,23,14,22
+3,4,5,8,7,13,25,15,24
+4,5,6,9,8,14,26,16,25
+*NSET,NSET=BOTTOM
+1,2,3,11,12
+*NSET,NSET=TOP
+7,8,9,15,16
+*NSET,NSET=REF
+30
+*ELSET,ELSET=LOWER
+1,2
+*MATERIAL,NAME=EL
+*ELASTIC
+210000.,0.3
+*SOLID SECTION,ELSET=EALL,MATERIAL=EL
+*BOUNDARY
+BOTTOM,2
+TOP,2
+*SURFACE,NAME=CUT
+LOWER,S3
+*PRE-TENSION SECTION,SURFACE=CUT,NODE=30
+*STEP
+*STATIC
+*CLOAD
+30,1,90000.
+*NODE PRINT,NSET=REF
+U,RF
+*NODE FILE
+U,RF
+*EL FILE
+S
+*END STEP
+*STEP,NLGEOM
+*STATIC
+*CLOAD,OP=NEW
+*BOUNDARY,FIXED
+30,1
+*BOUNDARY
+TOP,2,2,0.005
+*END STEP

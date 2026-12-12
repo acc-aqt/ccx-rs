@@ -4,12 +4,13 @@
 use std::fmt::Write as _;
 
 use crate::analysis::{self, ContactElementResult, IntegrationPointResult, StepResult};
+use crate::elements::{self, composite};
 use crate::material::{self, cross, dot};
 use crate::model::{
     ContactOutput, ContactPair, ContactPrint, ElementOutput, ElementPrint, Model, NodeOutput,
     NodePrint, PrintRequest, SectionPrint, Step, Totals, to_local,
 };
-use crate::{contact, elements, frd};
+use crate::{contact, frd};
 
 /// Appends the step header, which ccx writes before solving a step that has print requests
 /// (calinput.f).
@@ -261,8 +262,18 @@ fn write_element_print(
     step: &Step,
     result: &StepResult,
 ) {
-    if request.output == ElementOutput::InternalEnergy {
-        return write_internal_energies(out, model, request, time, result);
+    match request.output {
+        ElementOutput::InternalEnergy => {
+            let titles = ["internal energy (element, energy)", "total internal energy"];
+            let values = &result.element_energies;
+            return write_element_totals(out, model, request, time, titles, values);
+        }
+        ElementOutput::Volume => {
+            let titles = ["volume (element, volume)", "total volume"];
+            let values = &result.element_volumes;
+            return write_element_totals(out, model, request, time, titles, values);
+        }
+        _ => {}
     }
     let title = match request.output {
         ElementOutput::Stress => "stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)",
@@ -273,7 +284,7 @@ fn write_element_print(
         ElementOutput::Coordinates => "global coordinates (elem, integ.pnt.,x,y,z)",
         ElementOutput::Centrifugal => "centrifugal force(element,omega square)",
         ElementOutput::EnergyDensity => "internal energy density (elem, integ.pnt.,energy)",
-        ElementOutput::InternalEnergy => unreachable!("written above"),
+        ElementOutput::InternalEnergy | ElementOutput::Volume => unreachable!("written above"),
     };
     let blank = match request.output {
         ElementOutput::EquivalentPlasticStrain => "",
@@ -301,43 +312,37 @@ fn write_element_print(
         ElementOutput::StateVariables => write_state_variables(out, model, ids, result),
         ElementOutput::Coordinates => write_point_coordinates(out, model, ids),
         ElementOutput::Centrifugal => write_centrifugal_speeds(out, step, ids),
-        ElementOutput::InternalEnergy => unreachable!("written above"),
+        ElementOutput::InternalEnergy | ElementOutput::Volume => unreachable!("written above"),
     }
 }
 
-/// printout.f, printoutelem.f: the internal energy of each element of the set, unless
-/// TOTALS=ONLY, and with TOTALS=YES or ONLY their sum.
-fn write_internal_energies(
+/// printout.f, printoutelem.f: a value of each element of the set (ELSE, EVOL), `values`
+/// in `Model::elements` order, unless TOTALS=ONLY, and with TOTALS=YES or ONLY their sum.
+/// `titles` name the rows and the total.
+fn write_element_totals(
     out: &mut String,
     model: &Model,
     request: &ElementPrint,
     time: f64,
-    result: &StepResult,
+    [rows_title, total_title]: [&str; 2],
+    values: &[f64],
 ) {
     let set = &request.set;
     let time = e14_7(time);
     let rows = request.totals != Totals::Only;
     if rows {
-        writeln!(
-            out,
-            "\n internal energy (element, energy) for set {set} and time {time}\n"
-        )
-        .unwrap();
+        writeln!(out, "\n {rows_title} for set {set} and time {time}\n").unwrap();
     }
     let mut total = 0.0;
     for id in &model.element_sets[set] {
-        let energy = result.element_energies[model.element_index[id]];
-        total += energy;
+        let value = values[model.element_index[id]];
+        total += value;
         if rows {
-            writeln!(out, "{id:>10}{}", e13_6_columns(&[energy])).unwrap();
+            writeln!(out, "{id:>10}{}", e13_6_columns(&[value])).unwrap();
         }
     }
     if request.totals != Totals::No {
-        writeln!(
-            out,
-            "\n total internal energy for set {set} and time {time}\n"
-        )
-        .unwrap();
+        writeln!(out, "\n {total_title} for set {set} and time {time}\n").unwrap();
         writeln!(out, "      {}", e13_6_columns(&[total])).unwrap();
     }
 }
@@ -406,11 +411,15 @@ fn write_point_tensors(
 ) {
     for &id in ids {
         let element_index = model.element_index[&id];
-        let orientation = model.elements[element_index]
-            .orientation
-            .filter(|_| !request.global)
-            .map(|index| &model.orientations[index]);
-        for (index, point) in result.integration_points[element_index].iter().enumerate() {
+        let layers = model.composite_layers(id);
+        let points = &result.integration_points[element_index];
+        for (index, point) in points.iter().enumerate() {
+            let axes = match layers {
+                [] => model.elements[element_index].orientation,
+                layers => layers[index * layers.len() / points.len()].axes,
+            };
+            let orientation = axes.filter(|_| !request.global);
+            let orientation = orientation.map(|index| &model.orientations[index]);
             let global = tensor(point);
             let (values, suffix) = match orientation {
                 Some(o) => (
@@ -466,7 +475,13 @@ fn write_point_coordinates(out: &mut String, model: &Model, ids: &[usize]) {
     for &id in ids {
         let element = &model.elements[model.element_index[&id]];
         let coords = analysis::element_coords(model, element);
-        let points = elements::integration_point_coordinates(element.kind, &coords);
+        let points = match model.composite_layers(id) {
+            [] => elements::integration_point_coordinates(element.kind, &coords),
+            layers => {
+                let thicknesses: Vec<f64> = layers.iter().map(|layer| layer.thickness).collect();
+                composite::integration_point_coordinates(element.kind, &coords, &thicknesses)
+            }
+        };
         for (index, point) in points.iter().enumerate() {
             writeln!(out, "{id:>10} {:>3}{}", index + 1, e13_6_columns(point)).unwrap();
         }

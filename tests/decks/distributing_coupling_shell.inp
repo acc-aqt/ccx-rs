@@ -1,0 +1,50 @@
+** The curved plate of S8 elements of shell_s8, held along two edges, whose edge at y=1 is
+** loaded through the DCOUP3D reference node 20 of a *DISTRIBUTING COUPLING.
+*NODE, NSET=NALL
+1, 0, 0, 0
+2, 1, 0, 0.05
+3, 1, 1, 0.09
+4, 0, 1, 0.04
+5, 0.5, 0, 0.0125
+6, 1, 0.5, 0.06
+7, 0.5, 1, 0.0525
+8, 0, 0.5, 0.01
+9, 2, 0, 0.2
+10, 2, 1, 0.24
+11, 1.5, 0, 0.1125
+12, 2, 0.5, 0.21
+13, 1.5, 1, 0.1525
+20, 1.8, 1.3, 0.25
+*ELEMENT, TYPE=S8, ELSET=EALL
+2, 2, 9, 10, 3, 11, 12, 13, 6
+1, 1, 2, 3, 4, 5, 6, 7, 8
+*MATERIAL, NAME=STEEL
+*ELASTIC
+210000., 0.3
+*SHELL SECTION, ELSET=EALL, MATERIAL=STEEL
+0.1
+*NSET, NSET=HELD
+1, 2, 4, 5, 8, 9, 11,
+*BOUNDARY
+HELD, 1, 3
+*ELEMENT, TYPE=DCOUP3D, ELSET=EREF
+3, 20
+*DISTRIBUTING COUPLING, ELSET=EREF
+13, 1.
+12, 2.
+10, 1.5
+*STEP
+*STATIC
+*CLOAD
+20, 3, 2.
+20, 1, 1.
+20, 2, -0.5
+*NODE FILE
+U, RF
+*EL FILE
+S, E
+*NODE PRINT, NSET=NALL
+U, RF
+*EL PRINT, ELSET=EALL
+S
+*END STEP

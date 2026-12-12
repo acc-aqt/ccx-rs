@@ -22,3 +22,13 @@ Spec #194 adds two exceptions, both about output only. `NT` on `*NODE PRINT` and
 run without temperatures gives a warning and is dropped, as in ccx. `OUTPUT=2D` or `OUTPUT=3D` on a
 file card after the first step gives a warning and has no effect, as in ccx, where only the first
 step counts. Neither changes what is computed.
+
+## Amendment: rotations about the normal of a shell
+
+Spec #208 adds an exception for rotations about a shell's normal, which have no effect in ccx
+away from a knot. A `*CLOAD` moment exactly about the normal gives a warning and is dropped; a
+moment even slightly off it acts. A `*BOUNDARY` on a rotation within 2.6 degrees of the normal
+(a dot product above 0.999) is dropped without a warning; at a larger angle its part across the
+normal acts. A hard error is not possible: `1,1,6` is the usual way to clamp a shell, and decks
+such as `shell5` load moments about the normal. DOFs 4-6 at a node without rotations, which ccx
+skips, stay a hard error.

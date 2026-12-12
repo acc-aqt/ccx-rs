@@ -235,6 +235,10 @@ pub fn solve_step(
         convergence.start_attempt(prediction);
         let unknowns = dofs.free_values(&predicted);
         let trial = dofs.displacements(&unknowns, model.nodes.len());
+        let dofs = match &mut mpcs {
+            Some(mpcs) => held_from(model, mpcs, dofs, &trial, &step_at)?,
+            None => dofs,
+        };
         // ccx nonlingeo.c (iforbou): in the first increment of a step whose prescribed
         // displacements change, the first iteration is linear, with the internal forces of the
         // prescribed change only: ccx adds them to `f`, which a static step starts at zero, so
@@ -341,6 +345,10 @@ pub fn solve_step(
                 .collect(),
         );
         u.clone_from(&trial);
+        if mpcs.is_some() {
+            // ccx linearises the nonlinear MPCs of the next increment there (`vold`).
+            take_mean_displacements(model, renewed.as_ref().unwrap_or(&dofs), &mut u);
+        }
         if let Some(ContactStep { contact, .. }) = &mut contact {
             contact.commit(&contact_elements);
         }
@@ -476,6 +484,32 @@ fn predicted(
     (predicted, prediction)
 }
 
+/// The displacements by node id as ccx keeps them (`v`) after it has found them for the free
+/// unknowns of `dofs`: a DOF of an original node that is not an unknown has the mean over the
+/// thickness (map3dto1d2d_v.f, after every iteration), and the MPCs see it there.
+fn as_ccx_keeps(model: &Model, dofs: &DofMap, displacements: &[[f64; 3]]) -> Vec<[f64; 3]> {
+    let mut kept = displacements.to_vec();
+    take_mean_displacements(model, dofs, &mut kept);
+    kept
+}
+
+/// The constraint elimination for the iterations that follow putting `trial` on the
+/// constraints of `dofs`. Where linear and nonlinear MPCs depend on each other the
+/// nonlinear ones hold the changes from there on ([`Equations::held_from`]).
+fn held_from(
+    model: &Model,
+    mpcs: &mut Equations,
+    dofs: DofMap,
+    trial: &[[f64; 3]],
+    step: &Step,
+) -> Result<DofMap> {
+    if !mpcs.nonlinear_depend() {
+        return Ok(dofs);
+    }
+    mpcs.held_from(&as_ccx_keeps(model, &dofs, trial));
+    DofMap::new(model, mpcs, step)
+}
+
 /// The element states of the linear first iteration of a step: the elastic response to the
 /// change from `u` to `trial`, at the strain of `u`.
 fn linear_states(
@@ -594,21 +628,27 @@ impl Equilibrium<'_> {
                     new_step: false,
                     attempt_start: false,
                 };
-                *mpcs = mpcs
-                    .linearised_at(model, &trial, self.prescribed, point)?
-                    .equations;
-                let dofs = DofMap::new(model, mpcs, self.prescribed)?;
-                if dofs.same_unknowns(previous) {
+                let at = as_ccx_keeps(model, previous, &trial);
+                let linearised = mpcs.linearised_at(model, &at, self.prescribed, point)?;
+                *mpcs = linearised.equations;
+                let mut dofs = DofMap::new(model, mpcs, self.prescribed)?;
+                if dofs.same_unknowns(previous)
+                    && !mpcs.nonlinear_depend()
+                    && !linearised.restructured
+                {
                     let unloaded = vec![[0.0; 3]; model.nodes.len()];
                     let reduced =
                         analysis::residual(model, previous, &states, &elements, &unloaded);
                     internal = Some(reduced);
                 } else {
-                    // A dependent DOF has changed (ccx `icascade`, remastruct.c): ccx puts
+                    // A dependent DOF has changed, linear MPCs and nonlinear ones depend on
+                    // each other, or an MPC asks for it (ccx `icascade` 1 and 2,
+                    // remastruct.c): ccx puts
                     // the displacements on the constraints as they are linearised now and
                     // takes the internal forces there.
                     unknowns = dofs.free_values(&trial);
                     trial = dofs.displacements(&unknowns, model.nodes.len());
+                    dofs = held_from(model, mpcs, dofs, &trial, self.prescribed)?;
                     states = timed(&mut times.recovery, || {
                         element_states(deck, &trial, iterate, self.committed)
                     })?;
@@ -1024,7 +1064,10 @@ fn element_states(
     for index in by_number {
         let element = &model.elements[index];
         let previous_tangent = before
-            .filter(|&before| model.elements[before].material == element.material)
+            .filter(|&before| {
+                let last = model.materials_of(&model.elements[before]);
+                last.last() == model.materials_of(element).first()
+            })
             .and_then(|before| states[before].as_ref()?.law_tangent.as_ref());
         let points = committed.map(|points| points[index].as_slice());
         let state = analysis::element_state(

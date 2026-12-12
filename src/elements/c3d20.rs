@@ -2,6 +2,7 @@
 //! (gauss3d3) and 3x3 face pressure (gauss2d3); C3D20R uses 2x2x2 (gauss3d2) without
 //! hourglass control and 2x2 face pressure (gauss2d2) (e_c3d.f).
 
+use super::beam::{self, SectionPoints};
 use super::face::{self, Face};
 use super::isoparametric::{self, Point, Shape};
 use super::{BodyForce, ElementState, ElementStiffness, ElementType, Evaluation, c3d8};
@@ -13,6 +14,8 @@ const NODES: usize = 20;
 pub enum Integration {
     Full,
     Reduced,
+    /// That of a beam: 2 points along xi times those over its cross-section.
+    Beam(SectionPoints),
 }
 
 /// Natural coordinates of the nodes: corners, then midsides 9(1-2) 10(2-3) 11(3-4) 12(4-1)
@@ -40,7 +43,7 @@ const NATURAL: [[f64; 3]; NODES] = [
     [-1.0, 1.0, 0.0],
 ];
 
-struct Hex20;
+pub(super) struct Hex20;
 
 impl Shape for Hex20 {
     fn values(&self, point: [f64; 3]) -> Vec<f64> {
@@ -53,12 +56,13 @@ impl Shape for Hex20 {
 }
 
 /// Tensor-product Gauss rule, xi fastest, then eta, then zeta (gauss3d2 / gauss3d3).
-fn integration_points(integration: Integration) -> Vec<Point> {
+pub(super) fn integration_points(integration: Integration) -> Vec<Point> {
     let g3 = 0.6f64.sqrt();
     let g2 = 1.0 / 3f64.sqrt();
     let rule: &[(f64, f64)] = match integration {
         Integration::Full => &[(-g3, 5.0 / 9.0), (0.0, 8.0 / 9.0), (g3, 5.0 / 9.0)],
         Integration::Reduced => &[(-g2, 1.0), (g2, 1.0)],
+        Integration::Beam(section) => return beam::points(section),
     };
     let mut points = Vec::with_capacity(rule.len().pow(3));
     for &(zeta, wz) in rule {
@@ -197,6 +201,7 @@ const A27: [[f64; 27]; NODES] = [
 pub fn extrapolate(integration: Integration, at_points: &[[f64; 6]]) -> Vec<[f64; 6]> {
     match integration {
         Integration::Full => super::extrapolate_with(&A27, at_points),
+        Integration::Beam(section) => beam::extrapolate(section, at_points),
         Integration::Reduced => {
             let mut nodal = c3d8::extrapolate(at_points);
             super::push_midside_means(&mut nodal, ElementType::C3D20R.spec().midside_edges);

@@ -80,17 +80,17 @@ impl RigidMpc {
 }
 
 /// The rotation by a rotation vector w (ccx nonlinmpc.f).
-struct Rotation {
+pub(super) struct Rotation {
     /// R(w) − 1.
-    change: [[f64; 3]; 3],
+    pub change: [[f64; 3]; 3],
     /// ∂R(i, j)/∂w(k) as `derivative[i][j][k]`.
-    derivative: [[[f64; 3]; 3]; 3],
+    pub derivative: [[[f64; 3]; 3]; 3],
 }
 
 impl Rotation {
     /// R = cos|w|·1 + (sin|w|/|w|)·[w]× + ((1 − cos|w|)/|w|²)·w⊗w, with ccx's limits of the
     /// factors and of their derivatives for a small angle.
-    fn new(w: [f64; 3]) -> Self {
+    pub(super) fn new(w: [f64; 3]) -> Self {
         let angle = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
         let c1 = angle.cos();
         let c2 = if angle > 1e-10 {

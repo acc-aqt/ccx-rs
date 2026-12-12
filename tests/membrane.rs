@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::in_memory::{assert_fails_with, solve_text, succeeded};
+use common::in_memory::{assert_rejected, solve_text, succeeded};
 
 const YOUNG: f64 = 1000.0;
 const NU: f64 = 0.3;
@@ -165,10 +165,6 @@ fn elements_other_than_m3d3_that_are_not_held_are_singular() {
 
 fn square() -> String {
     rectangle("M3D4", VERTICES, "1,1,2,3,4\n")
-}
-
-fn assert_rejected(deck: &str, needles: &[&str]) {
-    assert_fails_with(solve_text("membrane.inp", deck), needles);
 }
 
 #[test]

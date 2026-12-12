@@ -1,0 +1,41 @@
+** The curved cantilever of B32 elements of beam_b32_output_2d, held at one end and loaded
+** at the other through the DCOUP3D reference node 9 of a *DISTRIBUTING COUPLING of its last
+** two nodes. Output in 3D.
+*NODE, NSET=NALL
+1, 0, 0, 0
+2, 0.5, 0, 0
+3, 1, 0, 0
+4, 1.4924, 0.0868, 0
+5, 1.9848, 0.1736, 0
+9, 2.2, 0.3, 0.1
+*ELEMENT, TYPE=B32, ELSET=EALL
+1, 1, 2, 3
+2, 3, 4, 5
+*MATERIAL, NAME=STEEL
+*ELASTIC
+210000., 0.3
+*BEAM SECTION, ELSET=EALL, MATERIAL=STEEL, SECTION=CIRC
+0.12
+0., 0., -1.
+*BOUNDARY
+1, 1, 6
+*ELEMENT, TYPE=DCOUP3D, ELSET=EREF
+3, 9
+*DISTRIBUTING COUPLING, ELSET=EREF
+4, 1.
+5, 2.
+*STEP
+*STATIC
+*CLOAD
+9, 2, 6.
+9, 3, 3.
+9, 1, 1.
+*NODE PRINT, NSET=NALL
+U, RF
+*EL PRINT, ELSET=EALL
+S
+*NODE FILE
+U, RF
+*EL FILE
+S, E
+*END STEP

@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::in_memory::{assert_fails_with, solve_text, succeeded};
+use common::in_memory::{assert_rejected, solve_text, succeeded};
 
 const YOUNG: f64 = 1000.0;
 const AREA: f64 = 0.04;
@@ -87,10 +87,6 @@ fn a_bar_in_tension_has_the_stress_f_over_a_and_stretches_by_fl_over_ea() {
     }
 }
 
-fn assert_rejected(deck: &str, needles: &[&str]) {
-    assert_fails_with(solve_text("truss.inp", deck), needles);
-}
-
 fn inclined_bar() -> String {
     bar("T3D2", [2.0, 3.0, 6.0])
 }
@@ -108,12 +104,47 @@ fn a_section_needs_the_area_of_its_trusses() {
     }
 }
 
+/// A bar from (0,0,0) to (1,0,0) whose end is moved to `STRETCH` times `TURNED_TO`, a quarter
+/// turn, under NLGEOM in ten increments. ccx 2.24 cannot turn it that far out of the plane
+/// z=0: it gives up after a fifth of a turn towards (0, 0.6, 0.8).
+const STRETCH: f64 = 1.02;
+const TURNED_TO: [f64; 3] = [0.0, 1.0, 0.0];
+
+fn turned_bar(element_type: &str) -> String {
+    let [x, y, z] = TURNED_TO.map(|c| STRETCH * c);
+    let ux = x - 1.0;
+    format!(
+        "*NODE\n1,0,0,0\n2,1,0,0\n\
+         *ELEMENT,TYPE={element_type},ELSET=EALL\n1,1,2\n\
+         *MATERIAL,NAME=M\n*ELASTIC\n{YOUNG},0.3\n\
+         *SOLID SECTION,ELSET=EALL,MATERIAL=M\n{AREA}\n\
+         *BOUNDARY\n1,1,3\n\
+         *STEP,NLGEOM\n*STATIC\n0.1,1.\n\
+         *BOUNDARY\n2,1,1,{ux}\n2,2,2,{y}\n2,3,3,{z}\n*END STEP\n"
+    )
+}
+
 #[test]
-fn a_nonlinear_step_is_an_error() {
-    let deck = inclined_bar().replace("*STEP\n", "*STEP,NLGEOM\n");
-    let line = deck.lines().position(|line| line == "1,1,2").unwrap() + 1;
-    let line = format!("line {line} of");
-    assert_rejected(&deck, &["T3D2 element 1", "nonlinear step", &line]);
+fn a_bar_turned_far_and_stretched_under_nlgeom_carries_the_force_of_its_stretch_along_its_new_axis()
+{
+    // St. Venant-Kirchhoff in uniaxial tension: the second Piola-Kirchhoff stress is E times
+    // the Green strain (λ² - 1)/2, the force on the deformed bar λ A times that.
+    let force = YOUNG * AREA * STRETCH * (STRETCH * STRETCH - 1.0) / 2.0;
+    let analysis = succeeded(solve_text("truss.inp", &turned_bar("T3D2")));
+    let result = &analysis.steps[0].result;
+    // The mean rotation MPC holds the corners for the displacements in the corner ties, as
+    // in ccx (resultsini.c), which leaves the ends a little apart from the original nodes:
+    // ccx 2.24 has the same force across the bar, 6e-7 of the axial one.
+    for (node, sign) in [(1, -1.0), (2, 1.0)] {
+        for (actual, along) in result.forces[node].iter().zip(TURNED_TO) {
+            let expected = sign * force * along;
+            let what = format!("node {node}");
+            assert!(
+                (actual - expected).abs() <= 1e-6 * force,
+                "{what}: {actual} instead of {expected}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -170,4 +201,30 @@ fn a_truss_moves_with_a_plane_element_at_its_node() {
     let axial = YOUNG * joined / 5.0;
     let point = &result.integration_points[0][0].stress;
     assert_close(point[0] + point[1], axial, axial, "axial stress");
+}
+
+#[test]
+fn grav_on_a_hanging_t3d3_bar_loads_its_nodes_with_a_sixth_two_thirds_and_a_sixth_of_its_weight() {
+    let (density, gravity, length) = (7.8, 9.81, 2.0);
+    let deck = format!(
+        "*NODE\n1,0,0,0\n2,0,0,-1\n3,0,0,-{length}\n\
+         *ELEMENT,TYPE=T3D3,ELSET=EALL\n1,1,2,3\n\
+         *MATERIAL,NAME=M\n*ELASTIC\n{YOUNG},0.3\n*DENSITY\n{density}\n\
+         *SOLID SECTION,ELSET=EALL,MATERIAL=M\n{AREA}\n\
+         *BOUNDARY\n1,1,3\n2,1,2\n3,1,2\n\
+         *STEP\n*STATIC\n*DLOAD\nEALL,GRAV,{gravity},0.,0.,-1.\n*END STEP\n"
+    );
+    let analysis = succeeded(solve_text("truss.inp", &deck));
+    let forces = &analysis.steps[0].result.forces;
+    let weight = density * gravity * AREA * length;
+    // The forces at the nodes are the internal ones (as in ccx): at the free nodes the
+    // weight that lands there, at the top what the bar carries of the rest.
+    for (node, part) in [(1, 5.0 / 6.0), (2, -2.0 / 3.0), (3, -1.0 / 6.0)] {
+        assert_close(
+            forces[node][2],
+            part * weight,
+            weight,
+            &format!("node {node}"),
+        );
+    }
 }

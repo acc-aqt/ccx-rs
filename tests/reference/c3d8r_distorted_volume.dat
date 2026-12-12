@@ -1,0 +1,33 @@
+
+                        S T E P       1
+
+
+                                INCREMENT     1
+
+
+ volume (element, volume) for set EALL and time  0.1000000E+01
+
+         1  4.686083E+00
+
+ total volume for set EALL and time  0.1000000E+01
+
+        4.686083E+00
+
+ internal energy (element, energy) for set EALL and time  0.1000000E+01
+
+         1  2.359732E-03
+
+ total internal energy for set EALL and time  0.1000000E+01
+
+        2.359732E-03
+
+ displacements (vx,vy,vz) for set NALL and time  0.1000000E+01
+
+         1  0.000000E+00  0.000000E+00  0.000000E+00
+         2 -6.707309E-04  0.000000E+00  0.000000E+00
+         3  1.070509E-02 -6.673212E-03 -2.593542E-02
+         4  0.000000E+00  7.240054E-03  0.000000E+00
+         5  5.405096E-03  1.400408E-02  8.040186E-03
+         6  2.525085E-03  6.864391E-03 -3.835207E-03
+         7  3.174281E-02  9.351729E-03 -2.877423E-02
+         8  1.174688E-02  1.634406E-02  1.552789E-03

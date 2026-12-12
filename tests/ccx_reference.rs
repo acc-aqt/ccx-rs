@@ -13,6 +13,11 @@ fn single_distorted_c3d8r_with_point_load_matches_ccx() {
 }
 
 #[test]
+fn volume_and_energy_of_a_distorted_c3d8r_match_ccx() {
+    common::assert_deck_matches_ccx("c3d8r_distorted_volume");
+}
+
+#[test]
 fn c3d8r_pressure_on_warped_faces_matches_ccx() {
     common::assert_deck_matches_ccx("c3d8r_pressure_surface");
 }
@@ -336,9 +341,15 @@ fn stateless_user_materials_under_nlgeom_match_ccx_with_their_attempts_and_itera
         "user_material_ciarlet_el",
         "user_material_ciarlet_el_c3d8r",
         "user_material_undo_nlgeom",
+        "user_material_tension_only",
     ] {
         assert_deck_and_status_file_match_ccx(name);
     }
+}
+
+#[test]
+fn compression_only_without_nlgeom_matches_ccx_with_its_attempts_and_iterations() {
+    assert_deck_and_status_file_match_ccx("user_material_compression_only");
 }
 
 #[test]
@@ -885,6 +896,14 @@ fn a_c3d10_block_presses_on_a_c3d20_block_like_ccx() {
     assert_contact_deck_matches_ccx("contact_c3d20_c3d10");
 }
 
+/// A shell of ordinary thickness tied to a block as the slave surface, and pressed onto one
+/// as the master surface under NLGEOM: its face is that of the solid its expansion makes.
+#[test]
+fn a_shell_in_contact_with_a_block_matches_ccx() {
+    assert_contact_deck_matches_ccx("contact_shell_tied");
+    assert_contact_deck_matches_ccx("contact_shell_master");
+}
+
 #[test]
 fn contact_under_nlgeom_takes_the_increments_of_ccx() {
     assert_contact_deck_matches_ccx("contact_nlgeom");
@@ -1390,6 +1409,11 @@ fn cax4r() {
 }
 
 #[test]
+fn a_preload_that_is_a_force_and_then_held_matches_ccx() {
+    common::assert_deck_matches_ccx("pretension_axisymmetric");
+}
+
+#[test]
 fn cpe6() {
     common::assert_deck_matches_ccx("cpe6");
 }
@@ -1479,6 +1503,16 @@ fn a_truss_weighs_four_times_at_a_node_it_shares_with_plane_elements_like_ccx() 
 }
 
 #[test]
+fn a_shallow_arch_of_plane_trusses_pushed_down_under_nlgeom_matches_ccx() {
+    common::assert_deck_matches_ccx("truss_nlgeom_arch");
+}
+
+#[test]
+fn a_tripod_of_trusses_pushed_down_under_nlgeom_matches_ccx() {
+    common::assert_deck_matches_ccx("truss_nlgeom_tripod");
+}
+
+#[test]
 fn boundary_fixed_holds_original_nodes_at_their_mean_displacement_like_ccx() {
     common::assert_deck_matches_ccx("cax_boundary_fixed");
     common::assert_deck_matches_ccx("m3d8_boundary_fixed");
@@ -1487,6 +1521,90 @@ fn boundary_fixed_holds_original_nodes_at_their_mean_displacement_like_ccx() {
 #[test]
 fn an_nlgeom_step_goes_on_from_the_mean_displacement_of_original_nodes_like_ccx() {
     common::assert_deck_matches_ccx("cax_carry_over_nlgeom");
+}
+
+#[test]
+fn shells_of_every_type_match_ccx() {
+    for element_type in ["s3", "s4", "s4r", "s6", "s8", "s8r"] {
+        common::assert_deck_matches_ccx(&format!("shell_{element_type}"));
+    }
+    common::assert_deck_matches_ccx("shell_output_2d");
+}
+
+#[test]
+fn a_distributing_coupling_on_shells_and_on_beams_matches_ccx() {
+    common::assert_deck_matches_ccx("distributing_coupling_shell");
+    common::assert_deck_matches_ccx("distributing_coupling_beam");
+}
+
+#[test]
+fn shells_under_nlgeom_match_ccx() {
+    common::assert_deck_matches_ccx("shell_nlgeom");
+}
+
+#[test]
+fn shells_with_nodal_thickness_match_ccx() {
+    common::assert_deck_matches_ccx("shell_nodal_thickness");
+}
+
+#[test]
+fn shells_with_an_orientation_match_ccx() {
+    common::assert_deck_matches_ccx("shell_orientation");
+    common::assert_deck_matches_ccx("shell_orientation_curved");
+}
+
+#[test]
+fn shells_with_an_offset_match_ccx() {
+    common::assert_deck_matches_ccx("shell_offset");
+    common::assert_deck_matches_ccx("shell_offset_output_2d");
+}
+
+#[test]
+fn composite_shells_match_ccx() {
+    common::assert_deck_matches_ccx("shell_composite");
+    common::assert_deck_matches_ccx("shell_composite_output_2d");
+    common::assert_deck_matches_ccx("shell_composite_nlgeom");
+}
+
+#[test]
+fn gravity_on_shells_matches_ccx() {
+    common::assert_deck_matches_ccx("shell_gravity");
+}
+
+#[test]
+fn pressure_on_shells_matches_ccx() {
+    common::assert_deck_matches_ccx("shell_pressure");
+    common::assert_deck_matches_ccx("shell_pressure_nlgeom");
+}
+
+#[test]
+fn shells_that_share_nodes_with_a_solid_match_ccx() {
+    common::assert_deck_matches_ccx("shell_solid_output_2d");
+    common::assert_deck_matches_ccx("shell_solid_output_3d");
+}
+
+#[test]
+fn rotations_and_moments_on_shells_match_ccx() {
+    common::assert_deck_matches_ccx("shell_moment");
+    common::assert_deck_matches_ccx("shell_moment_near_normal");
+    common::assert_deck_matches_ccx("shell_rotation");
+    common::assert_deck_matches_ccx("shell_rotation_steps");
+    common::assert_deck_matches_ccx("shell_rotation_nlgeom");
+}
+
+#[test]
+fn knots_of_shells_match_ccx() {
+    common::assert_deck_matches_ccx("shell_knot");
+    common::assert_deck_matches_ccx("shell_knot_nlgeom");
+    common::assert_deck_matches_ccx("shell_knot_thickness");
+    common::assert_deck_matches_ccx("shell_knot_thickness_nlgeom");
+}
+
+#[test]
+fn knots_of_beams_match_ccx() {
+    common::assert_deck_matches_ccx("beam_normal");
+    common::assert_deck_matches_ccx("beam_knot_in_plane");
+    common::assert_deck_matches_ccx("beam_knot_off_plane");
 }
 
 /// Hand-written decks whose reference output is stored ahead of scope: the gate's readers
@@ -1501,4 +1619,22 @@ fn decks_ahead_of_scope_have_a_readable_reference_and_are_rejected() {
             "{name} runs now: take it off the list and compare it with ccx"
         );
     }
+}
+
+#[test]
+fn beams_of_every_type_match_ccx() {
+    common::assert_deck_matches_ccx("beam_b31_output_3d");
+    common::assert_deck_matches_ccx("beam_b31r_output_2d");
+    common::assert_deck_matches_ccx("beam_b32_output_2d");
+    common::assert_deck_matches_ccx("beam_b32r_output_3d");
+}
+
+#[test]
+fn pipes_and_boxes_with_walls_of_different_thickness_match_ccx() {
+    common::assert_deck_matches_ccx("beam_pipe_box_output_3d");
+}
+
+#[test]
+fn beams_that_share_nodes_with_a_solid_match_ccx() {
+    common::assert_deck_matches_ccx("beam_solid_output_2d");
 }

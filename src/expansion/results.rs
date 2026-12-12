@@ -2,14 +2,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::by_element_id;
 use super::truss::CORNERS;
 use crate::analysis::StepResult;
 use crate::constraints::DofMap;
-use crate::model::{ExpandedNodes, Model, NodeId, StructuralElement};
+use crate::elements::composite;
+use crate::model::{ExpandedNodes, Layers, Model, NodeId, StructuralElement};
 
 impl StructuralElement {
     /// The expanded nodes of its original node `local` that the solid has, each with its
-    /// weight in the mean over the thickness, or over the corners of a truss (map3dto1d2d.f).
+    /// weight in the mean over the thickness, or over the corners of a truss or beam
+    /// (map3dto1d2d.f).
     fn weighted_nodes(&self, local: usize) -> Vec<(NodeId, f64)> {
         match &self.expanded {
             ExpandedNodes::CrossSections(sections) => {
@@ -32,8 +35,22 @@ impl StructuralElement {
         }
     }
 
+    /// The expanded nodes of its original node `local` whose forces add up to that of the
+    /// node: at an end of a quadratic truss or beam all the nodes of the section, else those
+    /// of the mean (map3dto1d2d.f).
+    fn summed_nodes(&self, local: usize) -> Vec<NodeId> {
+        match &self.expanded {
+            ExpandedNodes::CrossSections(sections) if self.spec.quadratic() && local != 1 => {
+                sections[local].to_vec()
+            }
+            _ => (self.weighted_nodes(local).into_iter())
+                .map(|(node, _)| node)
+                .collect(),
+        }
+    }
+
     /// How much it counts in the mean over the elements at a node. ccx counts each corner of
-    /// a truss like a whole element of another family (map3dto1d2d.f).
+    /// a truss or beam like a whole element of another family (map3dto1d2d.f).
     fn weight(&self) -> f64 {
         match &self.expanded {
             ExpandedNodes::CrossSections(_) => CORNERS as f64,
@@ -44,10 +61,12 @@ impl StructuralElement {
 
 /// Gives the original nodes of `result` the results of their expanded nodes: the mean
 /// displacement over the thickness ([`take_mean_displacements`]) and the sum of the forces.
+/// The nodes of the layers of composite shells get their displacements too.
 /// As in ccx the next step starts from these, so a displacement that it holds with
 /// `*BOUNDARY,FIXED` or ramps is the mean.
 pub fn take_original_results(model: &Model, dofs: &DofMap, result: &mut StepResult) {
     take_mean_displacements(model, dofs, &mut result.displacements);
+    take_layer_displacements(model, &mut result.displacements);
     take_sum_over_thickness(model, &mut result.forces);
 }
 
@@ -59,6 +78,37 @@ pub fn take_mean_displacements(model: &Model, dofs: &DofMap, displacements: &mut
         for (direction, value) in mean.into_iter().enumerate() {
             if !dofs.keeps_own_value(node, direction) {
                 displacements[node][direction] = value;
+            }
+        }
+    }
+}
+
+/// Sets the displacements of the nodes of the layers of composite shells, which no solid of
+/// the system has, to those of the shell there (map3dtolayer.f).
+fn take_layer_displacements(model: &Model, displacements: &mut [[f64; 3]]) {
+    for (index, shell) in by_element_id(model) {
+        if shell.layers.is_empty() {
+            continue;
+        }
+        let solid = &model.elements[index];
+        let of_solid: Vec<[f64; 3]> = solid.nodes.iter().map(|&n| displacements[n]).collect();
+        for (local, outer) in shell.expanded.layers().iter().enumerate() {
+            let [xi, eta] = shell.spec.local_coordinates(local);
+            let distance = |node| {
+                let [a, b] = [outer.bottom, node].map(|n| model.node(n).expect("expanded node"));
+                (0..3).map(|i| (b[i] - a[i]).powi(2)).sum::<f64>().sqrt()
+            };
+            for number in 0..shell.layers.len() {
+                let Layers {
+                    bottom,
+                    middle,
+                    top,
+                } = outer.of_layer(number);
+                for node in [bottom, middle, top] {
+                    let zeta = 2.0 * distance(node) / distance(outer.top) - 1.0;
+                    displacements[node] =
+                        composite::interpolate(solid.kind, [xi, eta, zeta], &of_solid);
+                }
             }
         }
     }
@@ -100,8 +150,7 @@ fn take_sum_over_thickness(model: &Model, values: &mut [[f64; 3]]) {
     let mut expanded: BTreeMap<NodeId, BTreeSet<NodeId>> = BTreeMap::new();
     for element in model.structural_elements.values() {
         for (local, &node) in element.nodes.iter().enumerate() {
-            let nodes = element.weighted_nodes(local);
-            let nodes = nodes.into_iter().map(|(node, _)| node);
+            let nodes = element.summed_nodes(local);
             expanded.entry(node).or_default().extend(nodes);
         }
     }

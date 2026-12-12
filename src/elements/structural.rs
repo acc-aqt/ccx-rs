@@ -1,7 +1,7 @@
 //! The fixed facts of each structural element type, one descriptor per type.
 
-use super::face::{FaceShape, QUAD4_CORNERS};
-use super::{ElementType, ErrorHeuristic, face_sample};
+use super::face::{FaceSample, FaceShape, QUAD4_CORNERS};
+use super::{ElementType, ErrorHeuristic, SectionPoints, face_sample};
 
 /// The families of structural elements, by how they are expanded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,7 +10,9 @@ pub enum Family {
     PlaneStress,
     Axisymmetric,
     Membrane,
+    Shell,
     Truss,
+    Beam,
 }
 
 impl Family {
@@ -18,7 +20,7 @@ impl Family {
     pub fn is_2d(self) -> bool {
         match self {
             Family::PlaneStrain | Family::PlaneStress | Family::Axisymmetric => true,
-            Family::Membrane | Family::Truss => false,
+            Family::Membrane | Family::Shell | Family::Truss | Family::Beam => false,
         }
     }
 }
@@ -68,6 +70,11 @@ impl StructuralSpec {
     /// The vector normal to the element at its original node `local`, of any length
     /// (norshell3.f to norshell8.f). `coords` are those of the original nodes.
     pub fn normal(&self, coords: &[[f64; 3]], local: usize) -> [f64; 3] {
+        self.sample(coords, self.local_coordinates(local)).normal
+    }
+
+    /// The local coordinates of its original node `local`.
+    pub fn local_coordinates(&self, local: usize) -> [f64; 2] {
         const TRIANGLE: [[f64; 2]; 6] = [
             [0.0, 0.0],
             [1.0, 0.0],
@@ -77,18 +84,27 @@ impl StructuralSpec {
             [0.0, 0.5],
         ];
         const QUAD_MIDSIDES: [[f64; 2]; 4] = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]];
+        match self.vertices {
+            3 => TRIANGLE[local],
+            _ if local < 4 => QUAD4_CORNERS[local],
+            _ => QUAD_MIDSIDES[local - 4],
+        }
+    }
+
+    /// The element where its local coordinates are zero: at the centre of a quadrilateral, at
+    /// the first node of a triangle. `coords` are those of the original nodes.
+    pub fn at_origin(&self, coords: &[[f64; 3]]) -> FaceSample {
+        self.sample(coords, [0.0, 0.0])
+    }
+
+    fn sample(&self, coords: &[[f64; 3]], at: [f64; 2]) -> FaceSample {
         let shape = match (self.vertices, self.quadratic()) {
             (3, false) => FaceShape::Tri3,
             (3, true) => FaceShape::Tri6,
             (_, false) => FaceShape::Quad4,
             (_, true) => FaceShape::Quad8,
         };
-        let at = match self.vertices {
-            3 => TRIANGLE[local],
-            _ if local < 4 => QUAD4_CORNERS[local],
-            _ => QUAD_MIDSIDES[local - 4],
-        };
-        face_sample(shape, coords, at, 1.0).normal
+        face_sample(shape, coords, at, 1.0)
     }
 }
 
@@ -110,10 +126,17 @@ const fn spec(
     }
 }
 
+/// The solid of a B32R beam, until its *BEAM SECTION says otherwise.
+const B32R_SOLID: ElementType = ElementType::C3D20RBeam(SectionPoints::Solid);
+
 /// Every supported structural element type (ccx gen3dfrom2d.f, gen3dfrom1d.f).
-pub static STRUCTURAL_SPECS: [StructuralSpec; 27] = {
+pub static STRUCTURAL_SPECS: [StructuralSpec; 37] = {
     use Family::*;
     [
+        spec("B31", Beam, 2, 2, ElementType::C3D8I, 11),
+        spec("B31R", Beam, 2, 2, ElementType::C3D8R, 11),
+        spec("B32", Beam, 3, 2, ElementType::C3D20, 12),
+        spec("B32R", Beam, 3, 2, B32R_SOLID, 12),
         spec("CAX3", Axisymmetric, 3, 3, ElementType::C3D6, 7),
         spec("CAX4", Axisymmetric, 4, 4, ElementType::C3D8, 9),
         spec("CAX4R", Axisymmetric, 4, 4, ElementType::C3D8R, 9),
@@ -138,6 +161,12 @@ pub static STRUCTURAL_SPECS: [StructuralSpec; 27] = {
         spec("M3D6", Membrane, 6, 3, ElementType::C3D15, 8),
         spec("M3D8", Membrane, 8, 4, ElementType::C3D20, 10),
         spec("M3D8R", Membrane, 8, 4, ElementType::C3D20R, 10),
+        spec("S3", Shell, 3, 3, ElementType::C3D6, 7),
+        spec("S4", Shell, 4, 4, ElementType::C3D8I, 9),
+        spec("S4R", Shell, 4, 4, ElementType::C3D8R, 9),
+        spec("S6", Shell, 6, 3, ElementType::C3D15, 8),
+        spec("S8", Shell, 8, 4, ElementType::C3D20, 10),
+        spec("S8R", Shell, 8, 4, ElementType::C3D20R, 10),
         spec("T2D2", Truss, 2, 2, ElementType::C3D8I, 11),
         spec("T3D2", Truss, 2, 2, ElementType::C3D8I, 11),
         spec("T3D3", Truss, 3, 2, ElementType::C3D20, 12),

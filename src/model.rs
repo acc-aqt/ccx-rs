@@ -16,9 +16,11 @@ pub struct Element {
     pub kind: ElementType,
     /// The nodes the deck gives, then the mode nodes ([`Model::add_mode_nodes`]).
     pub nodes: Vec<NodeId>,
-    /// Index into `Model::materials`, assigned by `*SOLID SECTION`.
+    /// Index into `Model::materials`, assigned by `*SOLID SECTION`; of a composite shell that
+    /// of its lowest layer.
     pub material: Option<usize>,
-    /// Index into `Model::orientations`, assigned by `*SOLID SECTION, ORIENTATION=`.
+    /// Index into `Model::orientations`, assigned by `*SOLID SECTION, ORIENTATION=`; of a
+    /// composite shell that of its lowest layer.
     pub orientation: Option<usize>,
 }
 
@@ -41,22 +43,89 @@ pub struct StructuralElement {
     pub spec: &'static StructuralSpec,
     /// Its original nodes.
     pub nodes: Vec<NodeId>,
-    /// The thickness at each original node; of a truss the side of its square cross-section.
+    /// The thickness at each original node; of a truss the side of its square cross-section,
+    /// of a beam the thickness in the first direction of its section.
     pub thickness: Vec<f64>,
+    /// Of a beam the thickness in the second direction of its section at each original node;
+    /// empty for any other element.
+    pub second_thickness: Vec<f64>,
+    /// `OFFSET=` of a shell: how far its middle lies from its original nodes against its normal,
+    /// in thicknesses.
+    pub offset: f64,
+    /// `ORIENTATION=` of a shell, from which the orientation of the element is made.
+    pub orientation: Option<ShellOrientation>,
+    /// The section of a beam, once its `*BEAM SECTION` is read.
+    pub beam: Option<BeamSection>,
+    /// The layers of a composite shell, from the bottom up; empty for any other element.
+    pub layers: Vec<CompositeLayer>,
+    /// The unit normals that `*NORMAL` gives a shell, or the second direction of the section
+    /// that it gives a beam, by the place of the node in `nodes`.
+    pub given_normals: BTreeMap<usize, [f64; 3]>,
     pub expanded: ExpandedNodes,
+}
+
+impl StructuralElement {
+    /// The expanded nodes of layer `number` (from 0) at each original node.
+    pub fn layer_nodes(&self, number: usize) -> Vec<Layers> {
+        let nodes = self.expanded.layers().iter();
+        nodes.map(|at| at.of_layer(number)).collect()
+    }
+}
+
+/// A layer of a composite shell: a data line of `*SHELL SECTION, COMPOSITE`.
+#[derive(Debug, Clone)]
+pub struct CompositeLayer {
+    pub thickness: f64,
+    /// Index into `Model::materials`.
+    pub material: usize,
+    /// The `*ORIENTATION` of the layer, from which that at `axes` is made.
+    pub orientation: Option<ShellOrientation>,
+    /// Index into `Model::orientations`; `None` until the whole deck is read.
+    pub axes: Option<usize>,
+}
+
+/// The `*ORIENTATION` that a `*SHELL SECTION` names.
+#[derive(Debug, Clone)]
+pub struct ShellOrientation {
+    pub name: String,
+    pub axes: Transform,
+}
+
+/// `*BEAM SECTION`: the cross-section of a beam besides its first thickness.
+#[derive(Debug, Clone, Copy)]
+pub struct BeamSection {
+    pub shape: BeamShape,
+    /// `OFFSET1=` and `OFFSET2=`: how far the middle of the section lies from the original
+    /// node against its first and second direction, in thicknesses.
+    pub offsets: [f64; 2],
+    /// The first direction, which the cross-section is turned to as far as it goes across the
+    /// beam.
+    pub direction: [f64; 3],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BeamShape {
+    /// `SECTION=RECT`.
+    Rectangle,
+    /// `SECTION=CIRC`: an ellipse with the two thicknesses as its diameters.
+    Circle,
+    /// `SECTION=PIPE`: in a square with the outer diameter as its sides.
+    Pipe,
+    /// `SECTION=BOX`: walls round a rectangle.
+    Box,
 }
 
 /// The expanded nodes of each original node of a structural element.
 #[derive(Debug, Clone)]
 pub enum ExpandedNodes {
-    /// Of a 2D element or a membrane. Empty before the expansion, for any element.
+    /// Of a 2D element, a membrane or a shell. Empty before the expansion, for any element.
     Layers(Vec<Layers>),
-    /// Of a truss: the cross-section at each original node, its corners first.
+    /// Of a truss or beam: the cross-section at each original node, its corners first.
     CrossSections(Vec<[NodeId; 8]>),
 }
 
 impl ExpandedNodes {
-    /// Those of a 2D element or a membrane; none for a truss.
+    /// Those of a 2D element, a membrane or a shell; none for a truss or beam.
     pub fn layers(&self) -> &[Layers] {
         match self {
             ExpandedNodes::Layers(layers) => layers,
@@ -64,7 +133,7 @@ impl ExpandedNodes {
         }
     }
 
-    /// Those of a truss; none for a 2D element or a membrane.
+    /// Those of a truss or beam; none for any other element.
     pub fn cross_sections(&self) -> &[[NodeId; 8]] {
         match self {
             ExpandedNodes::Layers(_) => &[],
@@ -79,6 +148,19 @@ pub struct Layers {
     pub bottom: NodeId,
     pub middle: NodeId,
     pub top: NodeId,
+}
+
+impl Layers {
+    /// Those of layer `number` (from 0) of composite shells, if these are those of the whole
+    /// thickness. Their numbers follow (gen3dnor.f).
+    pub fn of_layer(self, number: usize) -> Layers {
+        let shift = 3 * (number + 1);
+        Layers {
+            bottom: self.bottom + shift,
+            middle: self.middle + shift,
+            top: self.top + shift,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -309,7 +391,7 @@ pub struct Orientation {
 }
 
 /// `*ORIENTATION, SYSTEM=CYLINDRICAL`: local 1 is radial, 2 tangential and 3 axial about the
-/// axis through the points a and b. Only a `*COUPLING` may use it.
+/// axis through the points a and b. Only a `*COUPLING` and a `*SHELL SECTION` may use it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CylindricalOrientation {
     pub name: String,
@@ -326,7 +408,7 @@ pub enum TransformKind {
 }
 
 /// `*TRANSFORM`: local nodal axes for SPCs, concentrated loads and nodal output. Also the
-/// local axes of a `*COUPLING` with an orientation.
+/// local axes of a `*COUPLING` or a `*SHELL SECTION` with an orientation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transform {
     pub kind: TransformKind,
@@ -360,8 +442,13 @@ pub struct Model {
     /// The deck's structural elements by their index in `elements`.
     pub structural_elements: BTreeMap<usize, StructuralElement>,
     /// `OUTPUT=3D`: the `.frd` file shows the solids and expanded nodes of the structural
-    /// elements, not the elements on their original nodes (`OUTPUT=2D`).
+    /// elements, not the elements on their original nodes (`OUTPUT=2D`). The default in a deck
+    /// with shells or beams.
     pub expanded_output: bool,
+    /// `SECTION FORCES` on an `*EL FILE` card of any step: the stress block shows the section
+    /// forces and moments of beams and trusses on their original nodes (ccx `filab(3)(5:5)`,
+    /// which no later card resets).
+    pub section_forces: bool,
     pub element_index: HashMap<ElementId, usize>,
     /// The `DCOUP3D` elements by their reference node, which is all they are: they have no
     /// stiffness and no output, so they are kept out of `elements`.
@@ -615,6 +702,22 @@ impl Model {
         self.element_index.contains_key(&id) || self.coupling_elements.contains_key(&id)
     }
 
+    /// Takes the element `id` out of the model and its element sets; the elements after it
+    /// move up by one place. Returns its place.
+    pub fn remove_element(&mut self, id: ElementId) -> Option<usize> {
+        let index = self.element_index.remove(&id)?;
+        self.elements.remove(index);
+        for place in self.element_index.values_mut() {
+            *place -= usize::from(*place > index);
+        }
+        self.structural_elements =
+            shift_after(std::mem::take(&mut self.structural_elements), index);
+        for members in self.element_sets.values_mut() {
+            members.retain(|&member| member != id);
+        }
+        Some(index)
+    }
+
     /// Whether the deck has an axisymmetric element, which makes loads, plane sections and
     /// reaction forces those of a wedge ([`CIRCLE_TO_WEDGE`]).
     pub fn axisymmetric(&self) -> bool {
@@ -635,6 +738,28 @@ impl Model {
     /// The structural element with the id `id`.
     pub fn structural_element(&self, id: ElementId) -> Option<&StructuralElement> {
         self.structural_elements.get(self.element_index.get(&id)?)
+    }
+
+    /// The layers of the composite shell with the id `id`, from the bottom up; none for any
+    /// other element.
+    pub fn composite_layers(&self, id: ElementId) -> &[CompositeLayer] {
+        let element = self.structural_element(id);
+        element.map_or(&[], |element| &element.layers)
+    }
+
+    /// The indices of the materials of `element`: one per layer of a composite shell, from the
+    /// bottom up. None for an element without a section.
+    pub fn materials_of(&self, element: &Element) -> Vec<usize> {
+        match self.composite_layers(element.id) {
+            [] => element.material.into_iter().collect(),
+            layers => layers.iter().map(|layer| layer.material).collect(),
+        }
+    }
+
+    /// Whether the deck has a shell element.
+    pub fn has_shells(&self) -> bool {
+        let mut elements = self.structural_elements.values();
+        elements.any(|element| element.spec.family == Family::Shell)
     }
 
     /// Whether `node` is an original node of a structural element.
@@ -700,6 +825,17 @@ pub fn to_local(axes: &Axes, global: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|j| (0..3).map(|i| axes[i][j] * global[i]).sum())
 }
 
+/// A map by element place without the element at `removed`, the places after it moved up by
+/// one ([`Model::remove_element`]).
+pub fn shift_after<V, M>(map: impl IntoIterator<Item = (usize, V)>, removed: usize) -> M
+where
+    M: FromIterator<(usize, V)>,
+{
+    let kept = map.into_iter().filter(|&(index, _)| index != removed);
+    kept.map(|(index, value)| (index - usize::from(index > removed), value))
+        .collect()
+}
+
 /// A displacement DOF: 1, 2 or 3 (x, y, z).
 pub type Dof = usize;
 
@@ -741,6 +877,8 @@ pub enum ElementOutput {
     Centrifugal,
     /// ELSE: the element's internal energy, one row per element.
     InternalEnergy,
+    /// EVOL: the element's volume in the reference configuration, one row per element.
+    Volume,
     /// ENER: the internal energy per reference volume at the integration points.
     EnergyDensity,
 }
@@ -750,7 +888,7 @@ pub struct ElementPrint {
     pub set: String,
     pub output: ElementOutput,
     /// `TOTALS=`: the total over the set, after the rows (`Yes`) or in their place (`Only`).
-    /// Only [`ElementOutput::InternalEnergy`] has a total; ccx prints the other outputs the
+    /// Only [`ElementOutput::InternalEnergy`] and [`ElementOutput::Volume`] have a total; ccx prints the other outputs the
     /// same whatever the value (printout.f).
     pub totals: Totals,
     /// `GLOBAL=YES`; otherwise elements with an orientation print in their material axes.
@@ -1079,6 +1217,8 @@ pub struct Step {
     /// The DOFs of original nodes that only a later step uses. ccx ties them to the model in
     /// that step; until then it writes the mean over the thickness for them.
     pub unused_original_dofs: BTreeSet<(NodeId, Dof)>,
+    /// The dependent DOFs of the MPCs that ccx makes in a later step only.
+    pub later_mpcs: BTreeSet<(NodeId, Dof)>,
     /// Concentrated loads active in the step, end-of-step values (amplitudes applied).
     pub concentrated_loads: BTreeMap<(NodeId, Dof), f64>,
     /// The prescribed displacements and concentrated loads above that follow an amplitude,

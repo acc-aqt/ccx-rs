@@ -6,7 +6,7 @@ mod common;
 
 use std::fmt::Write as _;
 
-use common::in_memory::{assert_fails_with, solve_text, succeeded};
+use common::in_memory::{assert_rejected, solve_text, succeeded};
 
 /// Four elements through the wall of a cylinder 1 <= r <= 2 that cannot stretch along its axis,
 /// under a pressure of 100 on the bore.
@@ -105,10 +105,6 @@ fn the_thickness_of_a_plane_section_is_divided_like_the_loads_unless_it_is_the_d
         let expected = 2.0 / 180.0 / (1000.0 * thickness);
         assert!((actual / expected - 1.0).abs() < 1e-10, "{section}{actual}");
     }
-}
-
-fn assert_rejected(deck: &str, needles: &[&str]) {
-    assert_fails_with(solve_text("ring.inp", deck), needles);
 }
 
 #[test]

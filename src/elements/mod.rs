@@ -4,12 +4,14 @@
 //! integration-point values to the nodes, and the consistent nodal forces of a face pressure
 //! and of a body force.
 
+mod beam;
 mod c3d15;
 mod c3d20;
 mod c3d6;
 mod c3d8;
 mod c3d8i;
 mod c3d8r;
+pub mod composite;
 mod face;
 mod isoparametric;
 mod spec;
@@ -18,8 +20,9 @@ mod structural;
 mod tests;
 mod tet;
 
+pub use beam::{SectionPoints, cross_section_points};
 use c3d20::Integration;
-pub use face::{Face, FaceSample, FaceShape, QUAD4_CORNERS, sample as face_sample};
+pub use face::{Face, FaceSample, FaceShape, QUAD_GAUSS_2X2, QUAD4_CORNERS, sample as face_sample};
 pub use spec::{COUPLING_ELEMENT_LABEL, ElementType, ErrorHeuristic, supported_element_labels};
 pub use structural::{Family, StructuralSpec};
 
@@ -66,6 +69,7 @@ pub fn stiffness(
         ElementType::C3D15 => c3d15::stiffness(coords, d),
         ElementType::C3D20 => c3d20::stiffness(Integration::Full, coords, d),
         ElementType::C3D20R => c3d20::stiffness(Integration::Reduced, coords, d),
+        ElementType::C3D20RBeam(section) => c3d20::stiffness(Integration::Beam(section), coords, d),
     }
 }
 
@@ -180,6 +184,9 @@ pub fn element_state(
         ElementType::C3D15 => c3d15::element_state(evaluation, coords, u),
         ElementType::C3D20 => c3d20::element_state(Integration::Full, evaluation, coords, u),
         ElementType::C3D20R => c3d20::element_state(Integration::Reduced, evaluation, coords, u),
+        ElementType::C3D20RBeam(section) => {
+            c3d20::element_state(Integration::Beam(section), evaluation, coords, u)
+        }
     }
 }
 
@@ -202,7 +209,9 @@ pub fn pressure_forces(
         ElementType::C3D6 => c3d6::pressure_forces(coords, face, pressure),
         ElementType::C3D15 => c3d15::pressure_forces(coords, face, pressure),
         ElementType::C3D20 => c3d20::pressure_forces(coords, face, pressure),
-        ElementType::C3D20R => c3d20::pressure_forces(coords, face, pressure),
+        ElementType::C3D20R | ElementType::C3D20RBeam(_) => {
+            c3d20::pressure_forces(coords, face, pressure)
+        }
     }
 }
 
@@ -275,6 +284,9 @@ pub fn body_forces(
         ElementType::C3D15 => c3d15::body_forces(coords, force),
         ElementType::C3D20 => c3d20::body_forces(Integration::Full, coords, force),
         ElementType::C3D20R => c3d20::body_forces(Integration::Reduced, coords, force),
+        ElementType::C3D20RBeam(section) => {
+            c3d20::body_forces(Integration::Beam(section), coords, force)
+        }
     }
 }
 
@@ -290,6 +302,9 @@ pub fn integration_point_coordinates(kind: ElementType, coords: &[[f64; 3]]) -> 
         ElementType::C3D15 => c3d15::integration_point_coordinates(coords),
         ElementType::C3D20 => c3d20::integration_point_coordinates(Integration::Full, coords),
         ElementType::C3D20R => c3d20::integration_point_coordinates(Integration::Reduced, coords),
+        ElementType::C3D20RBeam(section) => {
+            c3d20::integration_point_coordinates(Integration::Beam(section), coords)
+        }
     }
 }
 
@@ -305,6 +320,18 @@ pub fn extrapolate_to_nodes(kind: ElementType, at_points: &[[f64; 6]]) -> Vec<[f
         ElementType::C3D15 => c3d15::extrapolate(at_points),
         ElementType::C3D20 => c3d20::extrapolate(Integration::Full, at_points),
         ElementType::C3D20R => c3d20::extrapolate(Integration::Reduced, at_points),
+        ElementType::C3D20RBeam(section) => {
+            c3d20::extrapolate(Integration::Beam(section), at_points)
+        }
+    }
+}
+
+/// The values of an element's integration points that ccx takes for the stress error: of a B32R
+/// beam the first 8, which with a RECT or CIRC section are those of C3D20R (errorestimator.f).
+pub fn points_for_nodes<T>(kind: ElementType, points: &[T]) -> &[T] {
+    match kind {
+        ElementType::C3D20RBeam(_) => &points[..8],
+        _ => points,
     }
 }
 

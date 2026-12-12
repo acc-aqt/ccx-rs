@@ -79,7 +79,8 @@ ELEMENT_STYLE = {
 # C3D8I runs in the locking cases only, where it is a fifth linear type: the violet of C3D10
 # (a quadratic type) with a marker of its own.
 LOCKING_STYLE = {"C3D8": ELEMENT_STYLE["C3D8"], "C3D8I": (SLOTS[6], "v")} | ELEMENT_STYLE
-# Plane elements run in benchmarks of their own and take the style of a solid of their order.
+# Plane, shell and beam elements run in benchmarks of their own and take the style of a solid of
+# their order; a beam that of the solid ccx makes of it.
 ALL_STYLES = LOCKING_STYLE | {
     "CPS4": ELEMENT_STYLE["C3D8"],
     "CPS4R": ELEMENT_STYLE["C3D8R"],
@@ -93,6 +94,16 @@ ALL_STYLES = LOCKING_STYLE | {
     "CAX8": ELEMENT_STYLE["C3D20"],
     "CAX8R": ELEMENT_STYLE["C3D20R"],
     "CAX6": ELEMENT_STYLE["C3D10"],
+    "S4": ELEMENT_STYLE["C3D8"],
+    "S4R": ELEMENT_STYLE["C3D8R"],
+    "S3": ELEMENT_STYLE["C3D4"],
+    "S8": ELEMENT_STYLE["C3D20"],
+    "S8R": ELEMENT_STYLE["C3D20R"],
+    "S6": ELEMENT_STYLE["C3D10"],
+    "B31": LOCKING_STYLE["C3D8I"],
+    "B31R": ELEMENT_STYLE["C3D8R"],
+    "B32": ELEMENT_STYLE["C3D20"],
+    "B32R": ELEMENT_STYLE["C3D20R"],
 }
 LINEAR = [
     "C3D8",
@@ -106,8 +117,29 @@ LINEAR = [
     "CAX4",
     "CAX4R",
     "CAX3",
+    "S4",
+    "S4R",
+    "S3",
+    "B31",
+    "B31R",
 ]
-QUADRATIC = ["C3D20", "C3D20R", "C3D10", "C3D15", "CPS8", "CPS8R", "CPS6", "CAX8", "CAX8R", "CAX6"]
+QUADRATIC = [
+    "C3D20",
+    "C3D20R",
+    "C3D10",
+    "C3D15",
+    "CPS8",
+    "CPS8R",
+    "CPS6",
+    "CAX8",
+    "CAX8R",
+    "CAX6",
+    "S8",
+    "S8R",
+    "S6",
+    "B32",
+    "B32R",
+]
 SOLVER_STYLE = {"ccx": (SLOTS[0], "o", "ccx 2.24"), "ccx-rs": (SLOTS[1], "s", "ccx-rs")}
 
 # ---------------------------------------------------------------- inputs
@@ -778,6 +810,18 @@ RATIO_TABLES = [
         "Cook's membrane with plane stress elements (n x n cells)",
         {"cooks_membrane_plane_stress": ""},
     ),
+    (
+        "Scordelis-Lo roof with shell elements (n x n cells on a quarter)",
+        {"scordelis_lo_roof": ""},
+    ),
+    (
+        "Pinched cylinder with shell elements (n x n cells on an octant)",
+        {"pinched_cylinder": ""},
+    ),
+    (
+        "Cantilever with beam elements (5n elements along the length)",
+        {"cantilever_beam": ""},
+    ),
 ]
 OFF_REFERENCE = 0.1  # an element further than this from the reference is listed as a finding
 # Why the elements behave as the tables show. The numbers are those of the tables at the time
@@ -832,6 +876,32 @@ LOCKING_NOTES = [
     "elements, which is the slab above: CPS4, CPS8, CPS8R, CPS3 and CPS6 give the ratios of "
     "C3D8, C3D20, C3D20R, C3D6 and C3D15 to 0.001. CPS4R is the exception: it is softer than "
     "C3D8R on every mesh (0.448 against 0.288 at n = 4).",
+    "**Shells: the meshes.** A roof (a quarter of it) and a cylinder (an octant) of MacNeal and "
+    "Harder, held by diaphragms, each with symmetry planes. ccx makes a knot where the normals "
+    "of two shells at a node are more than 20 degrees apart, and ccx-rs stops there. The flat "
+    "elements S3, S4 and S4R would need one on 2 x 2 cells of the roof and on 4 x 4 of the "
+    "cylinder, so their series leave these levels out.",
+    "**Shells: S8R** is the best shell element of ccx: within 1.5% on the roof from n = 2, and "
+    "0.870, 0.973 and 1.004 on the cylinder at n = 4, 8 and 16. Beyond that the deflection "
+    "under the point force keeps rising (1.014 at n = 32): the reference is that of thin "
+    "shells, while a solid, also the one ccx makes of a shell, has no finite deflection under a "
+    "point force.",
+    "**Shells: S4, S8 and S6** lock on coarse meshes and converge. All three need n = 8 on the "
+    "roof and n = 32 on the cylinder to come within 6%, the quadratic S8 and S6 with more "
+    "nodes for little gain over S4 (0.524 and 0.701 against 0.450 on the cylinder at n = 8).",
+    "**Shells: S3** becomes one layer of the linear wedge C3D6, which locks in bending: it "
+    "reaches 0.71 (roof) and 0.70 (cylinder) at n = 64.",
+    "**Shells: S4R does not converge.** It becomes one layer of C3D8R, whose one integration "
+    "point sees no bending, so that the bending stiffness is that of ccx's hourglass control "
+    "and falls with the mesh size. From far too stiff (0.02 on the coarsest meshes) the "
+    "deflection of the roof passes the reference and reaches 1.38 at n = 64; at n = 128, "
+    "outside this series, ccx-rs has 2.04 and, on the cylinder, 1.55.",
+    "**Beams.** The Timoshenko cantilever of the convergence section with beam elements, held "
+    "at the root node and loaded at the tip node: ccx makes one solid element across the "
+    "section of each beam. B32 and B32R (C3D20 and C3D20R) are within 0.3% from n = 1, and "
+    "B31 (C3D8I) within 0.7%: its incompatible modes bend. B31R becomes C3D8R, whose one "
+    "integration point sees no bending: the beam is 5.4 times too soft at n = 2 and 8.1 times "
+    "at n = 16, held only by ccx's hourglass control.",
 ]
 
 
@@ -865,12 +935,15 @@ def ratio_table(names, rows):
 
 def off_reference(benchmark, rows):
     """'C3D8 (0.026 in_plane_shear), ...': each element whose worst ccx-rs ratio on the
-    coarsest mesh of the benchmark (the only one of a MacNeal-Harder problem) is further than
+    coarsest mesh it runs on (the only one of a MacNeal-Harder problem) is further than
     OFF_REFERENCE from 1."""
-    worst = {}
-    coarsest = min(int(r["level"]) for r in rows if r["benchmark"] == benchmark)
+    rows = [r for r in rows if r["benchmark"] == benchmark]
+    worst, coarsest = {}, {}
     for r in rows:
-        if r["benchmark"] == benchmark and int(r["level"]) == coarsest:
+        level = int(r["level"])
+        coarsest[r["element"]] = min(level, coarsest.get(r["element"], level))
+    for r in rows:
+        if int(r["level"]) == coarsest[r["element"]]:
             error = float(r["error_ccx_rs"])
             if abs(error) > abs(worst.get(r["element"], (0.0, ""))[0]):
                 worst[r["element"]] = (error, r["quantity"])
@@ -994,7 +1067,9 @@ def locking_section(rows, summary, plots=None):
         "ratio below 1 is a model that is too stiff. A poor ratio is a property of the element "
         "on that mesh, shared by ccx 2.24 (its line is under each ccx-rs line), and not a "
         "failure: these series have no criterion and the verdict `reported`. `-` = the element "
-        "does not run on the case.",
+        "does not run on the case. The Scordelis-Lo roof and the pinched cylinder do the same for "
+        "the shell elements, and the cantilever for the beam elements, on successively finer "
+        "meshes.",
         "",
     ]
     if plots:
@@ -1008,7 +1083,7 @@ def locking_section(rows, summary, plots=None):
     out += [
         f"### Elements more than {OFF_REFERENCE:.0%} from the reference",
         "",
-        "Worst ratio of ccx-rs on the coarsest mesh of each benchmark (the tables have the "
+        "Worst ratio of ccx-rs on the coarsest mesh each element runs on (the tables have the "
         "finer ones):",
         "",
     ]

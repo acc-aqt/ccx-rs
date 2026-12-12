@@ -1,0 +1,48 @@
+** A clamped strip with moments at its end: about its axis of bending, changed by the second
+** step, and about its normal, which ccx drops with a warning.
+*NODE, NSET=NALL
+1, 0, 0, 0
+2, 0, 0.5, 0
+3, 0, 1, 0
+4, 0.5, 0, 0
+5, 0.5, 1, 0
+6, 1, 0, 0
+7, 1, 0.5, 0
+8, 1, 1, 0
+9, 1.5, 0, 0
+10, 1.5, 1, 0
+11, 2, 0, 0
+12, 2, 0.5, 0
+13, 2, 1, 0
+*ELEMENT, TYPE=S8, ELSET=EALL
+1, 1, 6, 8, 3, 4, 7, 5, 2
+2, 6, 11, 13, 8, 9, 12, 10, 7
+*NSET, NSET=ROOT
+1, 2, 3
+*NSET, NSET=TIP
+11, 12, 13
+*MATERIAL, NAME=STEEL
+*ELASTIC
+210000., 0.3
+*SHELL SECTION, ELSET=EALL, MATERIAL=STEEL
+0.1
+*BOUNDARY
+ROOT, 1, 6
+*STEP
+*STATIC
+*CLOAD
+TIP, 5, 0.1
+TIP, 6, 1.
+*NODE FILE
+U, RF
+*EL FILE
+S
+*NODE PRINT, NSET=NALL
+U, RF
+*END STEP
+*STEP
+*STATIC
+*CLOAD
+TIP, 5, -0.2
+13, 4, 0.1
+*END STEP

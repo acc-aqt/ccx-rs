@@ -1,0 +1,65 @@
+** Two flanges at a right angle: the knots at their edge are loaded by forces and moments in
+** the first step and turned about all axes in the second.
+*NODE, NSET=NALL
+1, 0, 0, 0
+2, 0, 0.5, 0
+3, 0, 1, 0
+4, 0.5, 0, 0
+5, 0.5, 0.5, 0
+6, 0.5, 1, 0
+7, 1, 0, 0
+8, 1, 0.5, 0
+9, 1, 1, 0
+10, 1, 0, 0.5
+11, 1, 0.5, 0.5
+12, 1, 1, 0.5
+13, 1, 0, 1
+14, 1, 0.5, 1
+15, 1, 1, 1
+*ELEMENT, TYPE=S4, ELSET=EA
+1, 1, 4, 5, 2
+2, 2, 5, 6, 3
+3, 4, 7, 8, 5
+4, 5, 8, 9, 6
+*ELEMENT, TYPE=S4, ELSET=EB
+5, 7, 10, 11, 8
+6, 8, 11, 12, 9
+7, 10, 13, 14, 11
+8, 11, 14, 15, 12
+*ELSET, ELSET=EALL
+EA, EB
+*NSET, NSET=ROOT
+1, 2, 3
+*NSET, NSET=KNOT
+7, 8, 9
+*NSET, NSET=TIP
+13, 14, 15
+*MATERIAL, NAME=STEEL
+*ELASTIC
+210000., 0.3
+*SHELL SECTION, ELSET=EA, MATERIAL=STEEL
+0.1
+*SHELL SECTION, ELSET=EB, MATERIAL=STEEL
+0.1
+*BOUNDARY
+ROOT, 1, 6
+*STEP
+*STATIC
+*CLOAD
+7, 1, 2.
+8, 4, 0.5
+8, 5, 1.
+9, 6, 0.7
+*NODE FILE
+U, RF
+*EL FILE
+S
+*NODE PRINT, NSET=NALL
+U, RF
+*END STEP
+*STEP
+*STATIC
+*BOUNDARY
+7, 4, 6, 0.01
+9, 5, 5, -0.02
+*END STEP

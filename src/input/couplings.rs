@@ -72,7 +72,7 @@ impl DeckReader {
         }
         let orientation = match card.param("ORIENTATION") {
             None => None,
-            Some(name) => Some(self.coupling_orientation(card, name)?),
+            Some(name) => Some(self.named_axes(card, name, "a *COUPLING")?),
         };
         let oriented_in_nonlinear_step = orientation.is_some().then(|| {
             card.error(format!(
@@ -90,9 +90,10 @@ impl DeckReader {
         Ok(())
     }
 
-    /// The local axes the orientation `name` gives a coupling (ccx keeps the points a and b
-    /// of the card, for a rectangular system after its extra rotation: orientations.f).
-    fn coupling_orientation(&self, card: &Card, name: &str) -> Result<Transform> {
+    /// The local axes of the orientation `name` that `user` names on its card (ccx keeps the
+    /// points a and b of the `*ORIENTATION`, for a rectangular system after its extra rotation:
+    /// orientations.f).
+    pub(super) fn named_axes(&self, card: &Card, name: &str, user: &str) -> Result<Transform> {
         let model = &self.model;
         if let Some(system) = model
             .cylindrical_orientations
@@ -111,7 +112,7 @@ impl DeckReader {
             system.ok_or_else(|| card.error(format!("orientation {name} is not defined")))?;
         if systems.next().is_some() {
             return Err(card.error(format!(
-                "orientation {name} uses a *DISTRIBUTION, which is not supported for a *COUPLING"
+                "orientation {name} uses a *DISTRIBUTION, which is not supported for {user}"
             )));
         }
         Ok(Transform {
@@ -259,10 +260,11 @@ impl DeckReader {
         passed_on.then(|| coupling.nodal_forces(dof as Dof, value))
     }
 
-    /// The node and its DOF 1 to 3 that stand for the DOF `dof` of `node` on a `*BOUNDARY`
+    /// The node and its DOF that stand for the DOF `dof` of `node` on a `*BOUNDARY`
     /// or `*CLOAD` line: the DOFs 4 to 6 of the reference node of a kinematic coupling are
-    /// the DOFs 1 to 3 of its rotation node (ccx bounadd.f, forcadd.f).
-    pub(super) fn translational_dof(
+    /// the DOFs 1 to 3 of its rotation node (ccx bounadd.f, forcadd.f). Those of a node of a
+    /// shell or beam stay until it is expanded.
+    pub(super) fn loaded_dof(
         &self,
         data: &DataLine,
         node: NodeId,
@@ -272,6 +274,7 @@ impl DeckReader {
             1..=3 => Ok((node, dof as Dof)),
             4..=6 => match self.model.rotation_node(node) {
                 Some(rotation) => Ok((rotation, dof as Dof - 3)),
+                None if self.rotating_nodes.contains_key(&node) => Ok((node, dof as Dof)),
                 None if self.model.distributing_coupling(node).is_some() => {
                     Err(data.error(format!(
                         "unsupported degree of freedom {dof} on node {node}, the reference node \
@@ -281,7 +284,7 @@ impl DeckReader {
                 }
                 None => Err(data.error(format!(
                     "unsupported degree of freedom {dof} on node {node}, which is not the \
-                     reference node of a *COUPLING with *KINEMATIC"
+                     reference node of a *COUPLING with *KINEMATIC or a node of a shell or beam element"
                 ))),
             },
             _ => Err(data.error(format!("unsupported degree of freedom {dof}"))),

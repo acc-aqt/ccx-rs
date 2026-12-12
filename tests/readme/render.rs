@@ -363,7 +363,7 @@ mod tests {
             procedures: vec![row(Kind::Procedure, "*STATIC", true)],
             elements: vec![
                 row(Kind::Element, "C3D8", true),
-                row(Kind::Element, "S8R", false),
+                row(Kind::Element, "B21", false),
             ],
             keywords: vec![
                 row(Kind::Keyword, "*STATIC", true),

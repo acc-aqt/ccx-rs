@@ -2,14 +2,14 @@
 //! `*RIGID BODY` and `*MPC`.
 
 use super::cards::{Card, DataLine, parse_fortran_real};
-use super::history::Definitions;
+use super::history::{Definitions, Op};
 use super::steps::op_param;
 use super::{DeckReader, positive_id};
 use crate::constraints::{
     Equations, couple_mean_displacement, fix_mean_rotation, fix_to_rigid_body, keep_distance,
     keep_in_plane, keep_on_line, limit_distance,
 };
-use crate::elements::COUPLING_ELEMENT_LABEL;
+use crate::elements::{COUPLING_ELEMENT_LABEL, Family};
 use crate::error::Result;
 use crate::model::{Dof, EquationTerm, MeanRotation, Model, NodeId, RigidBody, Tie};
 
@@ -41,8 +41,23 @@ impl DeckReader {
             let value = if fixed { 0.0 } else { data.real(3)? };
             for node in nodes {
                 for dof in first..=last {
-                    definitions.push((self.translational_dof(data, node, dof)?, value));
+                    let key = self.loaded_dof(data, node, dof)?;
+                    if fixed && key.1 > 3 {
+                        return Err(data.error("FIXED cannot be used for rotations"));
+                    }
+                    definitions.push((key, value));
                 }
+            }
+        }
+        if op == Op::New {
+            // ccx removes the SPCs of the angles too, but goes on setting those of shells at
+            // their places in its list (gen3dboun.f), whatever they are by then.
+            let shell = |node: &NodeId| self.rotating_nodes.get(node) == Some(&Family::Shell);
+            if let Some(node) = self.history.removable_rotations().find(shell) {
+                return Err(card.error(format!(
+                    "OP=NEW after a step with a rotation of a shell, at node {node}, is not \
+                     supported"
+                )));
             }
         }
         let definitions = Definitions::Boundaries {
@@ -151,8 +166,8 @@ impl DeckReader {
         let nodes = nodes.ok_or_else(|| card.error(format!("node set {set} is not defined")))?;
         let body = RigidBody {
             nodes: nodes.clone(),
-            reference: self.rigid_body_node(card, "REFNODE", "REF NODE")?,
-            rotation: self.rigid_body_node(card, "ROTNODE", "ROT NODE")?,
+            reference: self.reference_node(card, "REFNODE", "REF NODE")?,
+            rotation: self.reference_node(card, "ROTNODE", "ROT NODE")?,
         };
         if body.reference == body.rotation {
             let node = body.reference;
@@ -170,9 +185,9 @@ impl DeckReader {
         Ok(())
     }
 
-    /// The node the parameter `name` of a `*RIGID BODY` card gives (`label` is its name
-    /// with the blank).
-    fn rigid_body_node(&self, card: &Card, name: &str, label: &str) -> Result<NodeId> {
+    /// The node the parameter `name` of the card gives (`label` is its name with the
+    /// blank).
+    pub(super) fn reference_node(&self, card: &Card, name: &str, label: &str) -> Result<NodeId> {
         let value = card.required_param(name)?;
         let node = value.parse::<NodeId>().ok().filter(|&node| node > 0);
         let node = node
@@ -365,10 +380,17 @@ impl DeckReader {
             for node in set_nodes.unwrap_or_else(|| vec![terms[0].node]) {
                 terms[0].node = node;
                 let mut along_z = terms.iter().filter(|term| term.dof == 3);
-                if let Some(term) = along_z.find(|term| self.model.is_original_node(term.node)) {
+                let no_rotations = |node| {
+                    let mut elements = self.model.structural_elements.values();
+                    elements.any(|e| {
+                        !matches!(e.spec.family, Family::Shell | Family::Beam)
+                            && e.nodes.contains(&node)
+                    })
+                };
+                if let Some(term) = along_z.find(|term| no_rotations(term.node)) {
                     return Err(header.error(format!(
-                        "an *EQUATION with DOF 3 of node {} of a structural element is not \
-                         supported",
+                        "an *EQUATION with DOF 3 of node {} of a structural element other than \
+                         a shell or beam is not supported",
                         term.node
                     )));
                 }

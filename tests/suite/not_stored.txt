@@ -4,3 +4,4 @@
 # Format: <deck name> <reason>. Read by scripts/classify_test_suite.py and tests/ccx_test_suite.rs.
 hueeber2 2.1 MB input and 1.8 MB reference .frd; hueeber1 and hueeber4 are stored and cover both parameter sets and both orders of slave and master
 hueeber3 2.1 MB input and 1.8 MB reference .frd; hueeber1 and hueeber4 are stored and cover both parameter sets and both orders of slave and master
+truss2 its straight hanging chain starts as a mechanism, so round-off decides its path: ccx-rs converges on macOS but not with x86 AVX2, and ccx 2.24 itself misses its own increments under 1e-14 perturbations (decided by the maintainer 2026-12-12)
