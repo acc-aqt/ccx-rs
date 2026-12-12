@@ -7,7 +7,8 @@ environment.csv if present), <suite-dir>/classification.txt and expected_failure
 report with PNG plots in <report dir>/plots. The long sections go to files of their own beside
 it, named after it (REPORT-accuracy.md, -waivers, -locking, -agreement, -performance), which
 REPORT.md links; a section without content has no file, and an old one is removed. By default
-the existing CSVs are reused; --rerun measures again first (release build, then the named harnesses):
+the existing CSVs are reused; --rerun measures again first (release build, then the named
+harnesses):
   accuracy  bench/accuracy.py (analytical benchmarks, ccx-rs and ccx 2.24)      ~2 min
   models    bench/models.py (model picture and GIFs per benchmark, after accuracy)
   suite     every in-scope test-suite deck vs its stored ccx 2.24 reference    ~10 s
