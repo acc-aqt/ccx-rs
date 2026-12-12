@@ -8,7 +8,8 @@
 #   partial = true marks a Supported item Partial; the note then says what is missing.
 #
 # [[differences]], [[tolerance_decisions]], [[comparison_notes]], [[dev_vs_2_24]]: entries
-#   rendered where `render` says: "readme" (README.md), "report" (bench/REPORT.md and its section files) or both.
+#   rendered where `render` says: "readme" (README.md), "report" (bench/REPORT.md and its
+#   section files) or both.
 #   differences: what / ccx (what ccx 2.24 does) / ccx_rs (what ccx-rs does) / why.
 #   tolerance_decisions, comparison_notes (how specific outputs are compared), dev_vs_2_24:
 #   title / text.
