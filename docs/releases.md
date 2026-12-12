@@ -26,7 +26,7 @@ Terms as in [GLOSSARY.md](../GLOSSARY.md).
    python3 bench/report.py --rerun all
    ```
 
-   This builds the release binary, runs the accuracy, suite and perf harnesses (perf takes 1–2 h), rewrites `bench/results/*.csv` including `environment.csv`, and regenerates `bench/REPORT.md` and `bench/plots/`. Commit all of them. The perf harness runs under `caffeinate`, but the machine must still be idle.
+   This builds the release binary, runs the accuracy, suite and perf harnesses (perf takes 1–2 h), rewrites `bench/results/*.csv` including `environment.csv`, and regenerates `bench/REPORT.md`, its section files `bench/REPORT-*.md` and `bench/plots/`. Commit all of them. The perf harness runs under `caffeinate`, but the machine must still be idle.
 
    Before going on, check both release blockers; either failure blocks the release:
    - accuracy and benchmark agreement: `bench/accuracy.py` printed no `FAIL` verdict (on one it exits non-zero and `report.py` stops);
@@ -53,7 +53,7 @@ Terms as in [GLOSSARY.md](../GLOSSARY.md).
 Same steps, with these differences:
 
 - The changelog heading links the epic whose released feature the patch fixes. Step 6 only merges the PR; the roadmap and the epic stay as they are.
-- In step 2, skip the perf harness unless the fix touches solver code: `python3 bench/report.py --rerun accuracy,suite`. The Performance section then says the numbers are unchanged from the previous release.
+- In step 2, skip the perf harness unless the fix touches solver code: `python3 bench/report.py --rerun accuracy,suite`. The Performance section (`bench/REPORT-performance.md`) then says the numbers are unchanged from the previous release.
 
 ## Changelog entry
 

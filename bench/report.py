@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Benchmark report: regenerates bench/REPORT.md and its plots from the result CSVs.
+"""Benchmark report: regenerates bench/REPORT.md, its section files and plots from the CSVs.
 
 Reads <results>/accuracy.csv, accuracy_summary.csv, perf.csv, suite.csv (and
 environment.csv if present), <suite-dir>/classification.txt and expected_failures.txt, and the
 "report"-tagged entries of docs/ccx-notes.toml (shared with the README), and writes the Markdown
-report with PNG plots in <report dir>/plots. By default the existing CSVs are reused;
---rerun measures again first (release build, then the named harnesses):
+report with PNG plots in <report dir>/plots. The long sections go to files of their own beside
+it, named after it (REPORT-accuracy.md, -waivers, -locking, -agreement, -performance), which
+REPORT.md links; a section without content has no file, and an old one is removed. By default
+the existing CSVs are reused; --rerun measures again first (release build, then the named
+harnesses):
   accuracy  bench/accuracy.py (analytical benchmarks, ccx-rs and ccx 2.24)      ~2 min
   models    bench/models.py (model picture and GIFs per benchmark, after accuracy)
   suite     every in-scope test-suite deck vs its stored ccx 2.24 reference    ~10 s
@@ -705,7 +708,8 @@ def plot_speedup(perf, ccx, path):
 # ---------------------------------------------------------------- sections
 
 
-def accuracy_section(rows, summary, plots):
+def accuracy_section(rows, summary, plots, stem="REPORT"):
+    files = section_files(stem)
     out = [
         "## Accuracy against analytical solutions",
         "",
@@ -715,10 +719,10 @@ def accuracy_section(rows, summary, plots):
         'print-precision noise floor ("exact" = reproduced to print precision, "-" = one '
         "level above it: no rate). Verdict: "
         "ok = rate within 0.3 of the expected order and finest error within the limit; "
-        "waived = a documented element limitation (reasons below); a waiver never covers "
-        "ccx-rs vs ccx agreement; reported = a benchmark on the coarse meshes of its paper, "
-        'without a criterion: its ratio to the reference is the result (see "Distorted meshes '
-        'and locking").',
+        f"waived = a documented element limitation (reasons in [Waivers]({files['waivers']})); "
+        "a waiver never covers ccx-rs vs ccx agreement; reported = a benchmark on the coarse "
+        "meshes of its paper, without a criterion: its ratio to the reference is the result "
+        f"(see [Distorted meshes and locking]({files['locking']})).",
         "",
     ]
     body = [
@@ -758,9 +762,31 @@ def accuracy_section(rows, summary, plots):
     out += [
         "",
         f"{len(summary)} benchmark/element/quantity series: {counts['ok']} ok, "
-        f"{counts['waived']} waived, {reported}{len(summary) - sum(counts.values())} failed.",
+        f"{counts['waived']} waived, {reported}{len(summary) - sum(counts.values())} failed. "
+        f"The reason for each waiver is in [Waivers]({files['waivers']}).",
+    ]
+    out += closed_form_notes(dict.fromkeys(r["benchmark"] for r in rows))
+    out += ["", "### Convergence plots", ""]
+    for benchmark in dict.fromkeys(r["benchmark"] for r in rows):
+        series = [r for r in rows if r["benchmark"] == benchmark]
+        if len({r["level"] for r in series}) < 2:
+            continue
+        if benchmark not in models.PICTURES:  # shown with its ratio table
+            out += media_row(benchmark, plots)
+        name = f"convergence_{benchmark}.png"
+        plot_convergence(benchmark, series, plots / name)
+        out += [figure_link(plots, name, f"convergence of {benchmark}"), ""]
+    return out
+
+
+def waivers_section(summary):
+    """The documented element limitations behind the verdict `waived`, and the waivers on file
+    that a series no longer needs."""
+    out = [
+        "## Waivers",
         "",
-        "### Waivers",
+        "Why each series with the verdict `waived` in the accuracy table may miss its rate or "
+        "its limit. A waiver never covers ccx-rs vs ccx agreement.",
         "",
     ]
     out += [
@@ -777,17 +803,6 @@ def accuracy_section(rows, summary, plots):
             + ", ".join(f"{s['benchmark']} {s['element']} {s['quantity']}" for s in unused)
             + ".",
         ]
-    out += closed_form_notes(dict.fromkeys(r["benchmark"] for r in rows))
-    out += ["", "### Convergence plots", ""]
-    for benchmark in dict.fromkeys(r["benchmark"] for r in rows):
-        series = [r for r in rows if r["benchmark"] == benchmark]
-        if len({r["level"] for r in series}) < 2:
-            continue
-        if benchmark not in models.PICTURES:  # shown with its ratio table
-            out += media_row(benchmark, plots)
-        name = f"convergence_{benchmark}.png"
-        plot_convergence(benchmark, series, plots / name)
-        out += [figure_link(plots, name, f"convergence of {benchmark}"), ""]
     return out
 
 
@@ -851,7 +866,8 @@ LOCKING_NOTES = [
     "The trapezoidal mesh costs it 4 to 9% against the rectangular one.",
     "**C3D20R** is not run on the straight beam: a row of single elements with 2 x 2 x 2 "
     "integration has a zero-energy mode, the stiffness matrix is singular, and ccx-rs stops "
-    '(see "Singular models" below; the paper notes the same singularity for its HEX20(R)). '
+    '(see "Singular models" in [Deliberate behavioural differences]({differences}); the paper '
+    "notes the same singularity for its HEX20(R)). "
     "Where it runs it is the most accurate element of every case.",
     "**Quadratic tetrahedra and wedges (C3D10, C3D15)** match C3D20 on the rectangular beam "
     "(0.96 to 0.97) but lose most of it when the cells they split are distorted: 0.31 to 0.58 "
@@ -896,12 +912,12 @@ LOCKING_NOTES = [
     "and falls with the mesh size. From far too stiff (0.02 on the coarsest meshes) the "
     "deflection of the roof passes the reference and reaches 1.38 at n = 64; at n = 128, "
     "outside this series, ccx-rs has 2.04 and, on the cylinder, 1.55.",
-    "**Beams.** The Timoshenko cantilever of the convergence section with beam elements, held "
-    "at the root node and loaded at the tip node: ccx makes one solid element across the "
-    "section of each beam. B32 and B32R (C3D20 and C3D20R) are within 0.3% from n = 1, and "
-    "B31 (C3D8I) within 0.7%: its incompatible modes bend. B31R becomes C3D8R, whose one "
-    "integration point sees no bending: the beam is 5.4 times too soft at n = 2 and 8.1 times "
-    "at n = 16, held only by ccx's hourglass control.",
+    "**Beams.** The Timoshenko cantilever of the [convergence section]({accuracy}) with beam "
+    "elements, held at the root node and loaded at the tip node: ccx makes one solid element "
+    "across the section of each beam. B32 and B32R (C3D20 and C3D20R) are within 0.3% from "
+    "n = 1, and B31 (C3D8I) within 0.7%: its incompatible modes bend. B31R becomes C3D8R, "
+    "whose one integration point sees no bending: the beam is 5.4 times too soft at n = 2 and "
+    "8.1 times at n = 16, held only by ccx's hourglass control.",
 ]
 
 
@@ -1048,7 +1064,7 @@ def picture_lines(names, plots):
     return out
 
 
-def locking_section(rows, summary, plots=None):
+def locking_section(rows, summary, plots=None, stem="REPORT"):
     """The cases without a criterion: the ratio chart, per table the model pictures that exist
     and the ratios, the elements far from the reference and the notes on why. Empty if the
     results have no such case; without `plots` no chart is drawn and no picture linked."""
@@ -1090,7 +1106,7 @@ def locking_section(rows, summary, plots=None):
     for benchmark in sorted(reported):
         out.append(f"- **{benchmark}**: {off_reference(benchmark, rows) or 'none'}")
     out += ["", "### Why", ""]
-    out += [f"- {note}" for note in LOCKING_NOTES]
+    out += [f"- {note.format(**section_files(stem))}" for note in LOCKING_NOTES]
     return out
 
 
@@ -1122,7 +1138,7 @@ def media_row(benchmark, plots):
     return out
 
 
-def agreement_section(rows, summary, suite, plots, notes):
+def agreement_section(rows, summary, suite, plots, notes, stem="REPORT"):
     out = [
         "## Agreement between ccx-rs and ccx 2.24",
         "",
@@ -1174,7 +1190,7 @@ def agreement_section(rows, summary, suite, plots, notes):
         "",
         "Run time: wall time of all decks of the benchmark, one thread per run, measured "
         "while the other decks of the harness ran in parallel (a rough figure; the timing "
-        "sweep is in the performance section).",
+        f"sweep is in [Performance]({section_files(stem)['performance']})).",
         "",
         f"Largest benchmark gate ratio: {worst['gate_ratio']} ({worst['benchmark']} "
         f"{worst['element']} level {worst['level']}, {int(worst['dof']):,} DOF).",
@@ -1287,7 +1303,8 @@ def perf_cases(perf):
     return sorted(cases.values(), key=lambda r: (r["source"] != "sweep", r["kind"], int(r["dofs"])))
 
 
-def performance_section(perf, environment, plots):
+def performance_section(perf, environment, plots, stem="REPORT"):
+    files = section_files(stem)
     ccx_name = ccx_label(environment)
     loads = [number(r["load_avg_1m"]) for r in perf if number(r["load_avg_1m"]) is not None]
     dates = sorted(r["date"] for r in perf if r["date"])
@@ -1310,9 +1327,10 @@ def performance_section(perf, environment, plots):
         "",
         "Scope: the size sweep covers C3D10 and C3D20R, the element types ticket #19 asks to "
         "time. The other six types (C3D4, C3D6, C3D8, C3D8R, C3D15, C3D20) are covered by the "
-        "accuracy benchmarks and the test suite above but not timed. 1M DOF was not run: the "
-        "sparse factor alone would exceed this machine's memory (see the soft performance "
-        "goal).",
+        f"[accuracy benchmarks]({files['accuracy']}) and the "
+        f"[test suite]({files['agreement']}) but not timed. 1M DOF was not run: the sparse "
+        "factor alone would exceed this machine's memory (see the "
+        f"[soft performance goal]({files['report']}#soft-performance-goal)).",
         "",
         "Real decks: the NAFEMS LE10 fine meshes (C3D20 and C3D20R) from the calculix-models "
         "project, with only *EL PRINT S, COORD reduced to S. Those meshes are mapped, not "
@@ -1527,6 +1545,9 @@ def entry_lines(entries):
     return [f"- **{markdown(e['title'])}**: {markdown(e['text'])}" for e in entries]
 
 
+DIFFERENCES = "Deliberate behavioural differences from ccx 2.24"
+
+
 def differences_section(notes):
     out = [
         "## CalculiX development source vs ccx 2.24",
@@ -1538,7 +1559,7 @@ def differences_section(notes):
     out += entry_lines(notes["dev_vs_2_24"])
     out += [
         "",
-        "## Deliberate behavioural differences from ccx 2.24",
+        f"## {DIFFERENCES}",
         "",
         table(
             ["What", "ccx 2.24", "ccx-rs", "Why"],
@@ -1594,6 +1615,51 @@ def headline(summary, classification, expected_failures):
     ]
 
 
+# The long sections, each in a file of its own beside the report, titled after the "## "
+# heading its section starts with.
+SECTION_FILES = ["accuracy", "waivers", "locking", "agreement", "performance"]
+
+
+def section_files(stem):
+    """File name of each section file of the report `<stem>.md`, and `report` for the report,
+    with the anchor of the deliberate differences in `differences`."""
+    files = {key: f"{stem}-{key}.md" for key in SECTION_FILES}
+    files["report"] = f"{stem}.md"
+    files["differences"] = f"{stem}.md#{anchor(DIFFERENCES)}"
+    return files
+
+
+def anchor(heading):
+    """The anchor GitHub gives a Markdown heading."""
+    return re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
+
+
+def title(lines):
+    """The heading of a section, without its "## "."""
+    return lines[0].removeprefix("## ")
+
+
+def section_file(stem, lines):
+    """A section file: its title, a link back to the report, then the section."""
+    return [
+        f"# ccx-rs v1 benchmark report: {title(lines)}",
+        "",
+        f"Part of the [benchmark report]({stem}.md).",
+        "",
+        *lines,
+        "",
+    ]
+
+
+def contents(stem, sections, headings):
+    """The list of the sections: the files of their own, then the headings of the report."""
+    files = section_files(stem)
+    out = ["## Sections", ""]
+    out += [f"- [{title(lines)}]({files[key]})" for key, lines in sections.items()]
+    out += [f"- [{heading}](#{anchor(heading)})" for heading in headings]
+    return out
+
+
 def build_report(results, suite_dir, report, environment, notes):
     rows = read_csv(results / "accuracy.csv")
     summary = read_csv(results / "accuracy_summary.csv")
@@ -1603,27 +1669,44 @@ def build_report(results, suite_dir, report, environment, notes):
     expected_failures = read_expected_failures(suite_dir / "expected_failures.txt")
     plots = report.parent / "plots"
     plots.mkdir(parents=True, exist_ok=True)
-    performance = performance_section(perf, environment, plots)
+    stem = report.stem
+    sections = {
+        "accuracy": accuracy_section(rows, summary, plots, stem),
+        "waivers": waivers_section(summary),
+        "locking": locking_section(rows, summary, plots, stem),
+        "agreement": agreement_section(rows, summary, suite, plots, notes, stem),
+        "performance": performance_section(perf, environment, plots, stem),
+    }
+    sections = {key: lines for key, lines in sections.items() if lines}
     soft_goal = soft_goal_section(perf, environment)
     lines = [
         "# ccx-rs v1 benchmark report",
         "",
-        "Generated by `python3 bench/report.py` from the CSVs in bench/results (raw data). "
+        "Generated by `python3 bench/report.py` from the CSVs in bench/results (raw data), "
+        f"with the long sections in files of their own ({stem}-*.md). "
         "Re-measure with `--rerun all` (see the script header).",
         "",
     ]
     lines += headline(summary, classification, expected_failures)
     lines += ["- " + next(line for line in soft_goal if line.startswith("Soft goal")), ""]
-    lines += environment_section(environment, perf) + [""]
-    lines += accuracy_section(rows, summary, plots) + [""]
-    if locking := locking_section(rows, summary, plots):
-        lines += locking + [""]
-    lines += agreement_section(rows, summary, suite, plots, notes) + [""]
-    lines += coverage_section(classification, expected_failures) + [""]
-    lines += performance + [""]
-    lines += soft_goal + [""]
-    lines += differences_section(notes) + [""]
+    rest = [
+        environment_section(environment, perf),
+        coverage_section(classification, expected_failures),
+        soft_goal,
+        differences_section(notes),
+    ]
+    headings = [line[3:] for part in rest for line in part if line.startswith("## ")]
+    lines += contents(stem, sections, headings) + [""]
+    for part in rest:
+        lines += part + [""]
     report.write_text("\n".join(lines))
+    files = section_files(stem)
+    for key in SECTION_FILES:
+        path = report.with_name(files[key])
+        if key in sections:
+            path.write_text("\n".join(section_file(stem, sections[key])))
+        else:
+            path.unlink(missing_ok=True)
 
 
 def main():
@@ -1633,7 +1716,12 @@ def main():
     )
     parser.add_argument("--results", type=Path, default=REPO / "bench/results")
     parser.add_argument("--suite-dir", type=Path, default=REPO / "tests/suite")
-    parser.add_argument("--report", type=Path, default=REPO / "bench/REPORT.md")
+    parser.add_argument(
+        "--report",
+        type=Path,
+        default=REPO / "bench/REPORT.md",
+        help="main report; its section files are written beside it as <stem>-<section>.md",
+    )
     parser.add_argument("--notes", type=Path, default=NOTES)
     parser.add_argument("--ccx", type=Path, default=Path(os.environ.get("CCX", DEFAULT_CCX)))
     parser.add_argument(
@@ -1668,7 +1756,10 @@ def main():
         run_perf(args.results)
     environment = read_environment(environment_file) or collect_environment(args.ccx, solver)
     build_report(args.results, args.suite_dir, args.report, environment, read_notes(args.notes))
-    print(f"wrote {args.report} and plots in {args.report.parent / 'plots'}")
+    print(
+        f"wrote {args.report}, its section files {args.report.stem}-*.md "
+        f"and plots in {args.report.parent / 'plots'}"
+    )
 
 
 if __name__ == "__main__":

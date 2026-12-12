@@ -226,7 +226,13 @@ def generate(tmp_path, fixture_notes=True, media=(), **kwargs):
         capture_output=True,
         text=True,
     )
-    return report.read_text(), report.parent
+    return report_text(report), report.parent
+
+
+def report_text(report):
+    """REPORT.md followed by its section files, so that a test finds a section wherever it is."""
+    files = [report, *sorted(report.parent.glob(f"{report.stem}-*.md"))]
+    return "\n".join(path.read_text() for path in files)
 
 
 def section(text, heading):
@@ -757,6 +763,90 @@ def test_a_report_without_such_cases_has_no_locking_section(tmp_path):
     text, _ = generate(tmp_path)
     assert "## Distorted meshes and locking" not in text
     assert "reported" not in section(text, "Summary")
+
+
+SECTION_FILES = {
+    "REPORT-accuracy.md": "## Accuracy against analytical solutions",
+    "REPORT-waivers.md": "## Waivers",
+    "REPORT-agreement.md": "## Agreement between ccx-rs and ccx 2.24",
+    "REPORT-performance.md": "## Performance",
+}
+
+
+def test_the_long_sections_are_files_of_their_own_linked_from_the_main_report(tmp_path):
+    generate(tmp_path)
+    main = (tmp_path / "REPORT.md").read_text()
+    for name, heading in SECTION_FILES.items():
+        assert f"]({name})" in main, name
+        assert heading not in main, heading
+        text = (tmp_path / name).read_text()
+        assert text.startswith("# ccx-rs v1 benchmark report: "), name
+        assert "](REPORT.md)" in text and heading + "\n" in text, name
+
+
+def test_the_main_report_keeps_the_short_sections_and_the_changelog_anchor(tmp_path):
+    generate(tmp_path)
+    main = (tmp_path / "REPORT.md").read_text()
+    for heading in (
+        "Summary",
+        "Environment",
+        "CalculiX test-suite coverage",
+        "Soft performance goal",
+        "CalculiX development source vs ccx 2.24",
+        "Deliberate behavioural differences from ccx 2.24",
+    ):
+        assert f"\n## {heading}\n" in main, heading
+
+
+def test_waivers_are_in_their_own_file_and_the_accuracy_file_links_it(tmp_path):
+    generate(tmp_path)
+    accuracy = (tmp_path / "REPORT-accuracy.md").read_text()
+    waivers = (tmp_path / "REPORT-waivers.md").read_text()
+    assert "shear locking in the fixture" in waivers
+    assert "shear locking in the fixture" not in accuracy
+    assert "](REPORT-waivers.md)" in accuracy
+
+
+def with_locking_case(tmp_path):
+    """make_results plus one series without a criterion, which gives a locking section."""
+    results, suite = make_results(tmp_path)
+    rows = report.read_csv(results / "accuracy.csv")
+    rows += [dict(r, benchmark="cooks_membrane") for r in rows if r["element"] == "C3D8"]
+    summary = report.read_csv(results / "accuracy_summary.csv")
+    case = dict(summary[0], **reported_summary("cooks_membrane", "C3D8", "tip_deflection"))
+    write_csv(results / "accuracy.csv", rows)
+    write_csv(results / "accuracy_summary.csv", summary + [case])
+    return results, suite
+
+
+def build(tmp_path, results, suite, name="REPORT.md"):
+    """build_report called in-process, which lets a test hand it results of its own."""
+    path = tmp_path / name
+    notes = report.read_notes(tmp_path / "notes.toml")
+    report.build_report(results, suite, path, {"ccx version": "fixture"}, notes)
+    return path
+
+
+def test_the_locking_section_is_a_file_of_its_own_when_there_are_such_cases(tmp_path):
+    path = build(tmp_path, *with_locking_case(tmp_path))
+    locking = (tmp_path / "REPORT-locking.md").read_text()
+    assert "## Distorted meshes and locking" in locking
+    assert "](REPORT-locking.md)" in path.read_text()
+    assert "](REPORT-locking.md)" in (tmp_path / "REPORT-accuracy.md").read_text()
+
+
+def test_a_stale_locking_file_is_removed_when_there_are_no_such_cases(tmp_path):
+    (tmp_path / "REPORT-locking.md").write_text("stale")
+    path = build(tmp_path, *make_results(tmp_path))
+    assert not (tmp_path / "REPORT-locking.md").exists()
+    assert "REPORT-locking.md" not in path.read_text()
+
+
+def test_section_files_are_named_after_the_report_option(tmp_path):
+    path = build(tmp_path, *make_results(tmp_path), name="OUT.md")
+    assert "](OUT-accuracy.md)" in path.read_text()
+    assert "](OUT.md)" in (tmp_path / "OUT-accuracy.md").read_text()
+    assert not list(tmp_path.glob("REPORT*.md"))
 
 
 def test_a_series_on_one_mesh_gets_no_convergence_plot(tmp_path):
