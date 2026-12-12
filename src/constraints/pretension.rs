@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::{Equations, term};
 use crate::elements::Family;
-use crate::material::cross;
+use crate::material::{cross, normalized};
 use crate::model::{ElementId, Equation, Model, NodeId, StructuralElement};
 
 /// Components of the normal that are smaller are left out of the MPCs.
@@ -74,7 +74,7 @@ pub(crate) fn tie_ends(
         Some(normal) => normal,
         None => {
             let [from, to] = ends.map(|node| model.node(node).expect("validated node"));
-            unit(std::array::from_fn(|i| to[i] - from[i]))
+            normalized(std::array::from_fn(|i| to[i] - from[i]))
                 .ok_or_else(|| format!("nodes {first} and {second} of the beam coincide"))?
         }
     };
@@ -162,7 +162,8 @@ fn mean_normal(model: &Model, faces: &[(ElementId, usize)]) -> Result<[f64; 3], 
             *sum += component;
         }
     }
-    unit(sum).ok_or_else(|| "the normals of the surface cancel out: give the normal".to_string())
+    normalized(sum)
+        .ok_or_else(|| "the normals of the surface cancel out: give the normal".to_string())
 }
 
 /// The unit normal of an edge, out of its element and across the element's normal at the
@@ -177,7 +178,7 @@ fn edge_normal(model: &Model, element: &StructuralElement, edge: usize) -> Optio
     let (start, end) = (coords[places[0]], coords[*places.last()?]);
     let along = std::array::from_fn(|i| end[i] - start[i]);
     let middle = element.spec.vertices + edge - 1;
-    unit(cross(along, element.spec.normal(&coords, middle)))
+    normalized(cross(along, element.spec.normal(&coords, middle)))
 }
 
 /// Gives the elements of the faces new nodes there, in the order of the faces.
@@ -264,7 +265,7 @@ fn tie_sides(
 fn tangent_of(normal: [f64; 3]) -> [f64; 3] {
     let axis = usize::from(normal[0].abs() >= ALONG_X);
     let across = std::array::from_fn(|i| f64::from(u8::from(i == axis)) - normal[axis] * normal[i]);
-    unit(across).expect("the axis is not along the normal")
+    normalized(across).expect("the axis is not along the normal")
 }
 
 /// The components of the normal, the tangent and the binormal that the MPCs take as
@@ -286,11 +287,6 @@ fn dependent_dofs(normal: [f64; 3], tangent: [f64; 3], binormal: [f64; 3]) -> [u
         .iter()
         .find(usable)
         .expect("three vectors at right angles")
-}
-
-fn unit(vector: [f64; 3]) -> Option<[f64; 3]> {
-    let length = vector.iter().map(|c| c * c).sum::<f64>().sqrt();
-    (length > 0.0).then(|| vector.map(|c| c / length))
 }
 
 #[cfg(test)]
